@@ -121,7 +121,8 @@ export class Session {
   }
 
   pause(now: number): void {
-    if (!this.paused && !this.done) this.pausedAt = now;
+    // 还没开始计时就不用暂停
+    if (!this.paused && !this.done && this.startedAt !== undefined) this.pausedAt = now;
   }
 
   resume(now: number): void {

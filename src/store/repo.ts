@@ -97,10 +97,11 @@ export class Repo {
       lesson?: { id: string; progress: LessonProgress };
       keyStats?: Record<string, KeyStat>;
     },
-  ): Promise<void> {
+  ): Promise<number | undefined> {
     const tx = this.db.transaction(['sessions', 'progress', 'keyStats'], 'readwrite');
     const ops: Promise<unknown>[] = [];
-    if (r.session) ops.push(tx.objectStore('sessions').put(r.session));
+    const sid = r.session ? tx.objectStore('sessions').put(r.session) : undefined;
+    if (sid) ops.push(sid);
     if (r.lesson)
       ops.push(
         tx.objectStore('progress').put({ ...r.lesson.progress, profileId, lessonId: r.lesson.id }),
@@ -108,6 +109,7 @@ export class Repo {
     for (const [key, s] of Object.entries(r.keyStats ?? {}))
       ops.push(tx.objectStore('keyStats').put({ ...s, profileId, key }));
     await Promise.all([...ops, tx.done]);
+    return sid && (await sid);
   }
 
   // ---- meta ----

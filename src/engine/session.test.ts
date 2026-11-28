@@ -79,6 +79,15 @@ describe('Session', () => {
     expect(sum.observations.map((o) => o.ms)).toEqual([undefined, 1500, 500]);
   });
 
+  it('开始前暂停不影响计时', () => {
+    const s = new Session('ab');
+    s.pause(0);
+    s.resume(5000);
+    s.press('a', 6000);
+    s.press('b', 7000);
+    expect(s.activeMs(7000)).toBe(1000);
+  });
+
   it('没按任何键：各项为 0，不报错', () => {
     const sum = new Session('abc').summary(1000);
     expect(sum).toMatchObject({ activeMs: 0, accuracy: 0, wpm: 0, cpm: 0, complete: false });

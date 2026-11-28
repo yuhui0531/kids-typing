@@ -1,0 +1,103 @@
+<!-- 结算页：星星、成绩、新解锁；空格 = 主按钮，R = 再练一次 -->
+<script lang="ts">
+  import { buildDrill } from '../../engine/adaptive';
+  import { LESSONS, materialFor } from '../../content/lessons';
+  import { app, type LessonResult, type Route } from '../state.svelte';
+  import Mascot from '../components/Mascot.svelte';
+  import Stars from '../components/Stars.svelte';
+
+  let { result }: { result: LessonResult } = $props();
+
+  // svelte-ignore state_referenced_locally
+  const res = result;
+  const lesson = LESSONS.find((l) => l.id === (res.lessonId ?? res.rescueFor));
+  const s = res.summary;
+  const secs = Math.round(s.activeMs / 1000);
+  const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+
+  const headline =
+    res.kind === 'drill'
+      ? '加练完成！'
+      : res.needRescue
+        ? '这课有点难，先练练弱键'
+        : ['差一点点，再来一次！', '过关啦！', '真厉害！', '太棒了，满分！'][res.stars]!;
+
+  function rescueDrill(): Route {
+    const d = buildDrill(app.keyStats, lesson!.learned, materialFor(lesson!.learned), 60);
+    // 没有错误记录时，就练这课的新键
+    const weak = d.weak.length ? d.weak : lesson!.newKeys;
+    const text =
+      d.text ||
+      weak
+        .map((k) => `${k}${k}${k} ${k}f${k} ${k}j${k}`)
+        .join(' ')
+        .repeat(3)
+        .trim();
+    return { name: 'drill', text, weak, rescueFor: lesson!.id };
+  }
+
+  const primary: { label: string; go: () => Route } = res.needRescue
+    ? { label: '去加练 →', go: rescueDrill }
+    : res.kind === 'lesson' && !res.passed
+      ? { label: '↻ 再来一次', go: () => ({ name: 'lesson', lessonId: lesson!.id }) }
+      : { label: '下一课 →', go: () => ({ name: 'lesson', lessonId: app.currentLesson.id }) };
+  const retry: Route | undefined =
+    res.kind === 'lesson' && res.passed ? { name: 'lesson', lessonId: lesson!.id } : undefined;
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.repeat) return;
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      app.route = primary.go();
+    } else if ((e.key === 'r' || e.key === 'R') && retry) app.route = retry;
+    else if (e.key === 'Escape') app.route = { name: 'map' };
+  }
+</script>
+
+<svelte:window {onkeydown} />
+
+<section class="screen on" id="result">
+  <div class="cap rcard">
+    <div class="rmascot"><Mascot cheer={res.passed ? 1 : 0} size={150} /></div>
+    <div class="h1">{headline}</div>
+    {#if res.kind === 'lesson'}<Stars n={res.stars} />{/if}
+    <div class="tiles">
+      <div class="cap tile">
+        <div class="v">{Math.round(s.accuracy * 100)}%</div>
+        <div class="l">准确率</div>
+      </div>
+      <div class="cap tile">
+        <div class="v">{Math.round(s.wpm)}</div>
+        <div class="l">每分钟单词</div>
+      </div>
+      <div class="cap tile">
+        <div class="v">{s.maxCombo}</div>
+        <div class="l">最多连对</div>
+      </div>
+      <div class="cap tile">
+        <div class="v">{time}</div>
+        <div class="l">用时</div>
+      </div>
+    </div>
+    {#if res.unlocked}
+      <div class="cap unlock">
+        <div class="badge">{res.unlocked.id}</div>
+        <div><b>新关卡解锁！</b><br />{res.unlocked.title}</div>
+      </div>
+    {/if}
+    {#if res.rescueFor}
+      <div class="muted">可以往后走了，以后记得回来重练 {res.rescueFor}</div>
+    {/if}
+    <div class="actions">
+      <button class="cap btn" onclick={() => (app.route = { name: 'map' })}>回地图</button>
+      {#if retry}
+        <button class="cap btn" onclick={() => (app.route = retry)}>
+          ↻ 再练一次 <small>R</small>
+        </button>
+      {/if}
+      <button class="cap btn primary" onclick={() => (app.route = primary.go())}>
+        {primary.label} <small>空格</small>
+      </button>
+    </div>
+  </div>
+</section>

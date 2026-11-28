@@ -10,7 +10,7 @@ export interface Lesson extends LessonRef {
   newKeys: string[];
   /** 学完本课后已学过的全部键（含空格） */
   learned: string[];
-  /** 练习文本；引导课 0-1、0-2 为空（只看动画和说明） */
+  /** 练习文本；引导课 0-1 为空（只看说明） */
   text: string;
 }
 
@@ -89,7 +89,9 @@ function combos(newKeys: string[], learned: string[]): string[] {
 }
 
 function buildText(def: Def, focus: string[], learned: string[], seed: number): string {
-  if (def.kind === 'guide') return def.newKeys === ' ' ? ' '.repeat(8) : '';
+  // 引导课：0-1 只看说明；0-2 摸凸点按 F、J；0-3 用拇指按空格
+  if (def.kind === 'guide')
+    return def.newKeys === ' ' ? ' '.repeat(8) : def.id === '0-2' ? 'fjfjfj' : '';
   const letters = learned.filter((k) => k !== ' ');
   const has = (w: string) => focus.some((k) => w.includes(k));
   const pick = (list: readonly string[]) =>
