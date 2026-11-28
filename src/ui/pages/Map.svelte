@@ -14,7 +14,14 @@
     { name: '基准键岛', sub: 'ASDF JKL;' },
     { name: '上排岛', sub: 'QWERTYUIOP' },
     { name: '下排岛', sub: 'ZXCVBNM,./' },
+    { name: '大写岛', sub: 'Shift + 字母' },
+    { name: '数字岛', sub: '1234567890' },
+    { name: '标点岛', sub: `? ! ' " - :` },
+    { name: '句子岛', sub: '短句和短段落' },
   ];
+  /** 一屏放 4 座岛 */
+  const PER_PAGE = 4;
+  const pages = Math.ceil(ISLES.length / PER_PAGE);
   const POS = [
     [32, 10],
     [68, 23],
@@ -29,6 +36,7 @@
   const goal = $derived(today(app.sessions, now));
   const week = $derived(weekMinutes(app.sessions, now));
   const cur = $derived(app.currentLesson);
+  let page = $state(Math.floor(app.currentLesson.unit / PER_PAGE));
   // 弱项加练：U1 完成后开放
   const drillOpen = $derived(isCleared(app.progress['1-6']));
   const weak = $derived(weakKeys(app.keyStats, app.learnedKeys, 2));
@@ -79,14 +87,15 @@
   </div>
   <div class="sea">
     <div class="isles">
-      {#each ISLES as isle, u (u)}
+      {#each ISLES.slice(page * PER_PAGE, (page + 1) * PER_PAGE) as isle, i (isle.name)}
+        {@const u = page * PER_PAGE + i}
         {@const ls = LESSONS.filter((l) => l.unit === u)}
         {@const locked = !app.isUnlocked(ls[0]!.id)}
         <div class="isle" class:lock={locked}>
           <div class="name">{locked ? '🔒 ' : ''}{isle.name}</div>
           <div class="sub">{isle.sub}</div>
           <div class="nodes">
-            {#each ls as l, i (l.id)}
+            {#each ls as l, j (l.id)}
               {@const p = app.progress[l.id]}
               {@const open = app.isUnlocked(l.id)}
               {@const isCur = l.id === cur.id}
@@ -96,8 +105,8 @@
                 class:cur={isCur}
                 class:lock={!open}
                 class:quiz={l.kind === 'quiz'}
-                style:left="{POS[i]![0]}%"
-                style:top="{POS[i]![1]}%"
+                style:left="{POS[j]![0]}%"
+                style:top="{POS[j]![1]}%"
                 disabled={!open}
                 title={l.title}
                 onclick={() => startLesson(l.id)}
@@ -114,6 +123,12 @@
         </div>
       {/each}
     </div>
+    {#if page > 0}
+      <button class="cap btn small turn prev" onclick={() => page--}>← 前面的岛</button>
+    {/if}
+    {#if page < pages - 1}
+      <button class="cap btn small turn next" onclick={() => page++}>后面的岛 →</button>
+    {/if}
     <div class="dock">
       {#if drillOpen && weak.length}
         <button class="cap btn sun" onclick={startDrill}>

@@ -1,4 +1,5 @@
-// U0–U3 课程定义。练习文本由素材库按"已学过的键"自动生成，结果固定（不随机）。
+// U0–U7 课程定义。U0–U3 的练习文本由素材库按"已学过的键"自动生成，结果固定（不随机）；
+// U4–U7（大写、数字、标点、句段）用手写的短句，读起来更自然。
 
 import { fingerFor, keyFor } from '../engine/fingers';
 import type { LessonRef } from '../engine/progress';
@@ -22,8 +23,14 @@ interface Def {
   id: string;
   title: string;
   newKeys?: string;
+  /** 学完后也算学过、但不要求重点练的键（如 4-1 之后全部大写字母） */
+  extra?: string;
+  /** 手写练习文本 */
+  text?: string;
   kind?: Lesson['kind'];
 }
+
+const UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 const UNITS: Def[][] = [
   [
@@ -57,6 +64,102 @@ const UNITS: Def[][] = [
     { id: '3-5', title: 'Z 和 /', newKeys: 'z/' },
     { id: '3-6', title: '下排复习' },
     { id: '3-7', title: '下排小考', kind: 'quiz' },
+  ],
+  [
+    {
+      id: '4-1',
+      title: 'Shift 规则',
+      newKeys: 'FJ',
+      extra: UPPER,
+      text: 'FFF JJJ Fjf Jfj Fa Ja Fu Jia Fei Jie Fang Jing Fan Jun Fa Jia Fu Jie',
+    },
+    {
+      id: '4-2',
+      title: '首字母大写',
+      text: 'Tom likes cats. Amy has a dog. Beijing is big. Mom and Dad go to Shanghai. I see Lily.',
+    },
+    {
+      id: '4-3',
+      title: '大写小考',
+      kind: 'quiz',
+      text: 'Jack and Rose ride bikes. Kate, Ben and Wu Ming play. I like Xi Hu in Hangzhou.',
+    },
+  ],
+  [
+    {
+      id: '5-1',
+      title: '4 5 6 7',
+      newKeys: '4567',
+      text: '444 555 666 777 4f4 5f5 6j6 7j7 45 67 456 567 74 65 4 cats 5 dogs 6 pigs 7 kites 47 56',
+    },
+    {
+      id: '5-2',
+      title: '3 和 8',
+      newKeys: '38',
+      text: '333 888 3d3 8k8 38 83 3 cats 8 dogs 34 48 35 86 73 38 kg 83 58 36 87',
+    },
+    {
+      id: '5-3',
+      title: '2 和 9',
+      newKeys: '29',
+      text: '222 999 2s2 9l9 29 92 2 cats 9 kites 23 89 42 97 25 96 29 kg 92 82',
+    },
+    {
+      id: '5-4',
+      title: '1 和 0',
+      newKeys: '10',
+      text: '111 000 1a1 0;0 10 100 101 1000 1 2 3 10 20 30 41 50 60 2026 11 10',
+    },
+    {
+      id: '5-5',
+      title: '数字小考',
+      kind: 'quiz',
+      text: 'I am 8. My dad is 36. We have 2 cats and 1 dog. 2026 is a good year. 1 2 3 4 5 6 7 8 9 10',
+    },
+  ],
+  [
+    {
+      id: '6-1',
+      title: '? 和 !',
+      newKeys: '?!',
+      text: 'Hi! Yes! Wow! Who is it? Is it Tom? No! Go, go, go! Can you see? Ni hao ma? Hao! Ok? Why?',
+    },
+    {
+      id: '6-2',
+      title: '\' 和 "',
+      newKeys: `'"`,
+      text: `I'm ok. It's fun. Don't run. Mom said "Hi". "Go!" said Dad. It's Tom's cat. "Yes," I said. Let's go.`,
+    },
+    {
+      id: '6-3',
+      title: '- 和 :',
+      newKeys: '-:',
+      text: 'Time: 7:30. Tel: 123-456. A-B-C. one-two. Go: up-down. 8:00 - 9:00. Mon-Fri. Day: 1-2.',
+    },
+    {
+      id: '6-4',
+      title: '标点小考',
+      kind: 'quiz',
+      text: `"Is it 8:00?" Mom said. "Yes!" I'm up. It's a sunny day - let's go! Can you run? Ok!`,
+    },
+  ],
+  [
+    {
+      id: '7-1',
+      title: '短句',
+      text: 'I like to read. The sun is hot today. My cat can jump. We play in the park. Wo ai ma ma.',
+    },
+    {
+      id: '7-2',
+      title: '短段落',
+      text: 'Tom has a red bike. He rides it to school. His friend Amy runs with him. They are happy!',
+    },
+    {
+      id: '7-3',
+      title: '句段小考',
+      kind: 'quiz',
+      text: `It's 7:30. Lily gets up and eats 2 eggs. "Let's go!" says Dad. She walks to school. Hi, Tom!`,
+    },
   ],
 ];
 
@@ -142,7 +245,7 @@ function build(): Lesson[] {
     const unitKeys = uniq(defs.flatMap((d) => [...(d.newKeys ?? '')])).filter((k) => k !== ' ');
     for (const def of defs) {
       const newKeys = [...(def.newKeys ?? '')];
-      learned = uniq([...learned, ...newKeys]);
+      learned = uniq([...learned, ...newKeys, ...(def.extra ?? '')]);
       const focus = newKeys.length ? newKeys : unitKeys;
       lessons.push({
         id: def.id,
@@ -151,7 +254,7 @@ function build(): Lesson[] {
         title: def.title,
         newKeys,
         learned: [...learned],
-        text: buildText(def, focus, learned, lessons.length),
+        text: def.text ?? buildText(def, focus, learned, lessons.length),
       });
     }
   });

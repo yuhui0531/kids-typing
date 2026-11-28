@@ -198,7 +198,8 @@
   }
 
   onMount(() => {
-    const detach = attachKeyboard(onInput);
+    // 要打大写的课里，Caps Lock 开着不暂停
+    const detach = attachKeyboard(onInput, { capsMatters: !/[A-Z]/.test(text) });
     const tick = setInterval(() => (now = performance.now()), 200);
     const onHide = () => void flush();
     window.addEventListener('pagehide', onHide);
@@ -243,7 +244,8 @@
       {:else if sayWrong}
         再想想，用哪根手指？
       {:else if highlight && finger}
-        用 <b style:background="color-mix(in srgb,var(--{FINGER_COLOR[finger.kind]}) 30%,#fff)">
+        {#if target?.shift}{target.shift === 'ShiftRight' ? '右手' : '左手'}按住 Shift，{/if}用
+        <b style:background="color-mix(in srgb,var(--{FINGER_COLOR[finger.kind]}) 30%,#fff)">
           {fingerLabel(finger)}
         </b>
         按 {keyLabel(expected)}

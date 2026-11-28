@@ -304,6 +304,17 @@ button.cap:active,
   padding: 34px 30px 110px;
   align-items: center;
 }
+.sea .turn {
+  position: absolute;
+  top: 8px;
+  z-index: 2;
+}
+.sea .turn.prev {
+  left: 16px;
+}
+.sea .turn.next {
+  right: 16px;
+}
 .isle {
   position: relative;
   height: 100%;

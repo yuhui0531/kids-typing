@@ -26,14 +26,25 @@ export const QUIZ_MEDIAN_MS = 1200;
 /**
  * 星级：0 = 没通关；1 = 通关；2 ≥ 95%；3 ≥ 98%。
  * 小考额外要求中位反应时间 ≤ QUIZ_MEDIAN_MS。
- * U4 起三星的速度要求属于 P1，MVP（U0–U3）不涉及。
+ * U4 起三星还要求速度（threeStarWpm），不够只给两星。
  */
-export function stars(unit: number, acc: number, quizMedianMs?: number): 0 | 1 | 2 | 3 {
+export function stars(
+  unit: number,
+  acc: number,
+  quizMedianMs?: number,
+  wpmNow = Infinity,
+): 0 | 1 | 2 | 3 {
   if (acc < passLine(unit)) return 0;
   if (quizMedianMs !== undefined && quizMedianMs > QUIZ_MEDIAN_MS) return 0;
-  if (acc >= 0.98) return 3;
+  if (acc >= 0.98 && wpmNow >= threeStarWpm(unit)) return 3;
   if (acc >= 0.95) return 2;
   return 1;
+}
+
+/** 三星速度门槛：U4 为 10 WPM，逐步提高到 U7 的 20 WPM；U3 及以前不要求 */
+export function threeStarWpm(unit: number): number {
+  if (unit < 4) return 0;
+  return Math.round(10 + ((Math.min(unit, 7) - 4) * 10) / 3);
 }
 
 export function median(xs: readonly number[]): number | undefined {

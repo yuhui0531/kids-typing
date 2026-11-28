@@ -25,7 +25,7 @@
   function rescueDrill(): Route {
     const d = buildDrill(app.keyStats, lesson!.learned, materialFor(lesson!.learned), 60);
     // 没有错误记录时，就练这课的新键
-    const weak = d.weak.length ? d.weak : lesson!.newKeys;
+    const weak = d.weak.length ? d.weak : lesson!.newKeys.length ? lesson!.newKeys : ['f', 'j'];
     const text =
       d.text ||
       weak

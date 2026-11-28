@@ -8,7 +8,8 @@
 
   const MAX_MS = 3 * 60000;
   const LIVES = 3;
-  const keys = app.learnedKeys.filter((k) => k !== ' ');
+  // 字母都显示成大写，所以只出小写字母（大写字母和小写会分不清）
+  const keys = app.learnedKeys.filter((k) => k !== ' ' && !/[A-Z]/.test(k));
 
   interface Drop {
     id: number;

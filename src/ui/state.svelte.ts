@@ -167,6 +167,7 @@ class AppState {
       lesson.unit,
       summary.accuracy,
       lesson.kind === 'quiz' ? summary.medianMs : undefined,
+      summary.wpm,
     );
     const wasUnlocked = new Set(LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id));
     const { next, needRescue } = applyAttempt(

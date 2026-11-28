@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accuracy, cpm, median, stars, wpm } from './scoring';
+import { accuracy, cpm, median, stars, threeStarWpm, wpm } from './scoring';
 
 describe('scoring', () => {
   it('0 次按键 / 0 时长不出 NaN', () => {
@@ -30,6 +30,14 @@ describe('scoring', () => {
   it('小考：中位反应时间超过阈值不通关', () => {
     expect(stars(1, 1, 1200)).toBe(3);
     expect(stars(1, 1, 1201)).toBe(0);
+  });
+
+  it('U4 起三星要速度：U4 10 WPM，逐步到 U7 20 WPM', () => {
+    expect([3, 4, 5, 6, 7].map(threeStarWpm)).toEqual([0, 10, 13, 17, 20]);
+    expect(stars(3, 1, undefined, 1)).toBe(3);
+    expect(stars(4, 1, undefined, 9.9)).toBe(2);
+    expect(stars(4, 1, undefined, 10)).toBe(3);
+    expect(stars(7, 0.99, undefined, 19)).toBe(2);
   });
 
   it('median', () => {
