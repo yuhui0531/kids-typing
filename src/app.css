@@ -146,8 +146,10 @@ button.cap:active,
   padding: 10px 16px;
   font-size: 20px;
   font-weight: 700;
-  max-width: 300px;
+  max-width: 360px;
   line-height: 1.4;
+  /* 两行时上下差不多长，不会只剩一个字掉到第二行 */
+  text-wrap: balance;
 }
 .bubble::before {
   content: '';
@@ -869,7 +871,7 @@ button.cap:active,
   box-shadow: 0 4px 0 var(--ink);
   font-size: 19px;
 }
-.unlock .badge {
+.unlock-id {
   width: 54px;
   height: 54px;
   border-radius: 50%;
@@ -900,7 +902,7 @@ button.cap:active,
   display: grid;
   grid-template-columns: 1.6fr 1fr;
   gap: 20px;
-  align-items: start;
+  align-items: stretch;
 }
 .panel {
   padding: 18px 22px;
@@ -1164,6 +1166,12 @@ input.name {
   opacity: 1;
   filter: none;
 }
+/* 游戏大厅：顶栏和卡片网格用同一列，左右对齐 */
+#games .top {
+  max-width: 980px;
+  width: 100%;
+  align-self: center;
+}
 .ggrid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1385,7 +1393,7 @@ input.name {
   width: 100%;
   align-self: center;
 }
-.pgrid {
+.parent-grid {
   display: grid;
   grid-template-columns: 1.5fr 1fr;
   gap: 26px 24px;
@@ -1783,7 +1791,7 @@ input.pin:focus {
 }
 
 @media (max-width: 860px) {
-  .pgrid {
+  .parent-grid {
     grid-template-columns: 1fr;
   }
   .person {

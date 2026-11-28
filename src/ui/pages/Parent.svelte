@@ -188,7 +188,7 @@
       </form>
     {/if}
   {:else}
-    <div class="pgrid">
+    <div class="parent-grid">
       <!-- 云同步 -->
       <section class="cap pcard2 sync-card">
         <header>

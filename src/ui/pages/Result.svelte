@@ -82,7 +82,7 @@
     </div>
     {#if res.unlocked}
       <div class="cap unlock">
-        <div class="badge">{res.unlocked.id}</div>
+        <div class="unlock-id">{res.unlocked.id}</div>
         <div><b>新关卡解锁！</b><br />{res.unlocked.title}</div>
       </div>
     {/if}
