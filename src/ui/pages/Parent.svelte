@@ -1,10 +1,11 @@
-<!-- 家长区：4 位 PIN → 导出 / 导入 / 删除档案 -->
+<!-- 家长区：4 位 PIN → 云同步 / 备份 / 档案。三张卡片，像一个给家长的小工具箱 -->
 <script lang="ts">
   import { app } from '../state.svelte';
   import { validateExport, type ExportData } from '../../store/repo';
   import { formatCode, normalizeCode, reviveDeleted } from '../../store/sync';
   import { copyText, pasteText } from '../clipboard';
   import Avatar from '../components/Avatar.svelte';
+  import Icon from '../components/Icon.svelte';
 
   const repo = app.repo!;
   let hasPin = $state<boolean | null>(null);
@@ -52,15 +53,16 @@
   let showCode = $state(false);
   let confirmOff = $state(false);
   let copyTip = $state('');
-  const syncLabel = $derived(
-    app.syncState === 'syncing'
-      ? '正在同步…'
-      : app.syncState === 'error'
-        ? `同步失败：${app.syncError}`
-        : app.lastSyncAt
-          ? `上次同步：${new Date(app.lastSyncAt).toLocaleString()}`
-          : '还没同步过',
-  );
+  let copied = $state(false);
+  /** "3 分钟前"这种说法 */
+  function ago(t: number) {
+    const m = Math.floor((Date.now() - t) / 60000);
+    if (m < 1) return '刚刚';
+    if (m < 60) return `${m} 分钟前`;
+    if (m < 1440) return `${Math.floor(m / 60)} 小时前`;
+    return new Date(t).toLocaleDateString();
+  }
+  const groups = $derived(app.syncCode ? (formatCode(app.syncCode).split('-') as string[]) : []);
   async function joinCode() {
     const c = normalizeCode(codeInput);
     if (!c) return (msg = '同步码不对：应该是 24 个字母或数字');
@@ -70,12 +72,17 @@
   }
 
   async function copyCode() {
-    if (await copyText(formatCode(app.syncCode!))) copyTip = '已复制，发到另一台设备上粘贴就行';
-    else {
+    if (await copyText(formatCode(app.syncCode!))) {
+      copied = true;
+      copyTip = '已复制，发到另一台设备上粘贴就行';
+    } else {
       showCode = true;
-      copyTip = '浏览器不让复制：请手动选中同步码复制';
+      copyTip = '浏览器不让复制：请长按同步码手动复制';
     }
-    setTimeout(() => (copyTip = ''), 4000);
+    setTimeout(() => {
+      copied = false;
+      copyTip = '';
+    }, 2500);
   }
 
   async function pasteCode() {
@@ -124,150 +131,260 @@
 </script>
 
 <section class="screen on" id="parent">
-  <div class="top">
+  <header class="ptop">
     <button
       class="cap btn small"
       onclick={() => (app.route = app.profile ? { name: 'map' } : { name: 'profiles' })}
     >
-      ← 返回
+      <Icon name="back" size={18} /> 返回
     </button>
     <div class="h2">家长区</div>
-  </div>
-  <div class="cap panel parent-panel">
-    {#if !unlocked}
-      {#if hasPin !== null}
-        <b>{hasPin ? '请输入家长 PIN' : '第一次进入，请设置 4 位家长 PIN'}</b>
-        <form
-          class="pinrow"
-          onsubmit={(e) => {
-            e.preventDefault();
-            void submitPin();
-          }}
-        >
+    <span class="muted">孩子的数据都在这里</span>
+  </header>
+
+  {#if !unlocked}
+    {#if hasPin !== null}
+      <form
+        class="cap pinbox"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void submitPin();
+        }}
+      >
+        <span class="badge sun"><Icon name="lock" size={30} /></span>
+        <div class="h2">{hasPin ? '请输入家长 PIN' : '设一个 4 位家长 PIN'}</div>
+        <div class="muted">{hasPin ? '只有家长知道' : '以后进家长区都要用它，别让孩子看到'}</div>
+        <input
+          class="cap pin"
+          type="password"
+          inputmode="numeric"
+          maxlength="4"
+          placeholder="••••"
+          aria-label="PIN"
+          bind:value={pin}
+        />
+        {#if !hasPin}
           <input
-            class="cap name"
+            class="cap pin"
             type="password"
             inputmode="numeric"
             maxlength="4"
-            placeholder="PIN"
-            bind:value={pin}
+            placeholder="再输一次"
+            bind:value={pin2}
           />
-          {#if !hasPin}
-            <input
-              class="cap name"
-              type="password"
-              inputmode="numeric"
-              maxlength="4"
-              placeholder="再输一次"
-              bind:value={pin2}
-            />
-          {/if}
-          <button class="cap btn primary">确定</button>
-        </form>
-      {/if}
-    {:else}
-      <div>
-        <b>备份</b>
-        <span class="muted">
-          上次导出：{daysAgo === null ? '从没导出过' : daysAgo === 0 ? '今天' : `${daysAgo} 天前`}
-        </span>
-      </div>
-      <div class="actions">
-        <button class="cap btn" onclick={() => download(`kids-typing-备份-${stamp()}.json`)}>
-          ⬇ 导出全部数据
-        </button>
-        <label class="cap btn">
-          ⬆ 从文件导入<input
-            type="file"
-            accept="application/json,.json"
-            hidden
-            onchange={pickImport}
-          />
-        </label>
-      </div>
-      {#if pendingImport}
-        <div class="cap confirm">
-          导入会<b>替换</b>现在的全部数据（{pendingImport.profiles.length} 个档案）。确定吗？
-          <button class="cap btn small" onclick={() => (pendingImport = null)}>取消</button>
-          <button class="cap btn small danger" onclick={doImport}>确定导入</button>
-        </div>
-      {/if}
-      <b>云同步</b>
-      {#if app.syncCode}
-        <div class="sync">
-          <span>
-            同步码：<code>
-              {showCode ? formatCode(app.syncCode) : '••••-••••-••••-••••-••••-••••'}
-            </code>
-          </span>
-          <button class="cap btn small" onclick={() => (showCode = !showCode)}>
-            {showCode ? '隐藏' : '显示'}
-          </button>
-          <button class="cap btn small" onclick={copyCode}>📋 复制</button>
-          <button class="cap btn small" onclick={() => app.syncNow()}>立即同步</button>
-          {#if confirmOff}
-            <button
-              class="cap btn small danger"
-              onclick={async () => {
-                confirmOff = false;
-                await app.setSyncCode(undefined);
-              }}
+        {/if}
+        <button class="cap btn primary">确定</button>
+        {#if msg}<div class="err-msg">{msg}</div>{/if}
+      </form>
+    {/if}
+  {:else}
+    <div class="pgrid">
+      <!-- 云同步 -->
+      <section class="cap pcard2 sync-card">
+        <header>
+          <span class="badge sea"><Icon name="cloud" /></span>
+          <div class="ttl">云同步</div>
+          {#if app.syncCode}
+            <span
+              class="pill"
+              class:ok={app.syncState !== 'error' && app.syncState !== 'syncing' && app.lastSyncAt}
+              class:bad={app.syncState === 'error'}
+              class:busy={app.syncState === 'syncing'}
             >
-              确定关闭
-            </button>
-            <button class="cap btn small" onclick={() => (confirmOff = false)}>取消</button>
+              {#if app.syncState === 'syncing'}
+                <Icon name="sync" size={16} /> 正在同步
+              {:else if app.syncState === 'error'}
+                同步失败
+              {:else if app.lastSyncAt}
+                <Icon name="check" size={16} /> {ago(app.lastSyncAt)}同步过
+              {:else}
+                还没同步过
+              {/if}
+            </span>
           {:else}
-            <button class="cap btn small" onclick={() => (confirmOff = true)}>关闭同步</button>
+            <span class="pill">没开启</span>
           {/if}
+        </header>
+
+        {#if app.syncCode}
+          <div class="labelrow">
+            <div class="label">家庭同步码</div>
+            <div class="tools">
+              <button
+                class="cap ibtn"
+                title={showCode ? '隐藏' : '显示'}
+                aria-label={showCode ? '隐藏' : '显示'}
+                onclick={() => (showCode = !showCode)}
+              >
+                <Icon name={showCode ? 'eyeOff' : 'eye'} />
+              </button>
+              <button
+                class="cap ibtn copy"
+                class:done={copied}
+                title="复制"
+                aria-label="复制"
+                onclick={copyCode}
+              >
+                <Icon name={copied ? 'check' : 'copy'} />
+              </button>
+            </div>
+          </div>
+          <div class="code" class:hide={!showCode} aria-label="同步码">
+            {#each groups as g, i (i)}
+              <span class="key">{showCode ? g : '••••'}</span>
+            {/each}
+          </div>
+          {#if copyTip}
+            <div class="tip" class:ok={copied}>{copyTip}</div>
+          {:else if app.syncState === 'error'}
+            <div class="tip bad">{app.syncError}</div>
+          {:else}
+            <div class="tip">
+              在别的设备上粘贴这个码，两边的数据就会合在一起。它相当于密码，别给外人。
+            </div>
+          {/if}
+          <div class="row">
+            <button class="cap btn small" onclick={() => app.syncNow()}>
+              <Icon name="sync" size={18} /> 立即同步
+            </button>
+            <div class="spacer"></div>
+            {#if confirmOff}
+              <span class="muted">关掉后这台设备不再同步</span>
+              <button class="cap btn small" onclick={() => (confirmOff = false)}>取消</button>
+              <button
+                class="cap btn small danger"
+                onclick={async () => {
+                  confirmOff = false;
+                  await app.setSyncCode(undefined);
+                }}
+              >
+                确定关闭
+              </button>
+            {:else}
+              <button class="link" onclick={() => (confirmOff = true)}>
+                <Icon name="off" size={16} /> 关闭同步
+              </button>
+            {/if}
+          </div>
+        {:else}
+          <div class="tip">
+            开启后，每节课结束都会把数据存到云端；换设备、清了浏览器也能找回来。
+          </div>
+          <button class="cap btn primary big" onclick={() => app.enableSync()}>
+            <Icon name="cloud" /> 开启云同步
+          </button>
+          <div class="or"><span>已经在别的设备上开过？</span></div>
+          <div class="joinrow">
+            <div class="cap codefield">
+              <input
+                placeholder="粘贴同步码"
+                aria-label="同步码"
+                bind:value={codeInput}
+                onkeydown={(e) => e.key === 'Enter' && void joinCode()}
+              />
+              <button class="ibtn flat" title="粘贴" aria-label="粘贴" onclick={pasteCode}>
+                <Icon name="paste" />
+              </button>
+            </div>
+            <button class="cap btn small" onclick={joinCode}>
+              <Icon name="link" size={18} /> 连接
+            </button>
+          </div>
+        {/if}
+      </section>
+
+      <!-- 备份 -->
+      <section class="cap pcard2">
+        <header>
+          <span class="badge sun"><Icon name="box" /></span>
+          <div class="ttl">备份文件</div>
+          <span
+            class="pill"
+            class:ok={daysAgo !== null && daysAgo <= 7}
+            class:warn={daysAgo === null || daysAgo > 7}
+          >
+            {daysAgo === null ? '从没导出过' : daysAgo === 0 ? '今天导出过' : `${daysAgo} 天前导出`}
+          </span>
+        </header>
+        <div class="tip">把全部数据存成一个文件，放在电脑或网盘里，万一出事可以导回来。</div>
+        <div class="row">
+          <button
+            class="cap btn small"
+            onclick={() => download(`kids-typing-备份-${stamp()}.json`)}
+          >
+            <Icon name="download" size={18} /> 导出
+          </button>
+          <label class="cap btn small">
+            <Icon name="upload" size={18} /> 导入<input
+              type="file"
+              accept="application/json,.json"
+              hidden
+              onchange={pickImport}
+            />
+          </label>
         </div>
-        {#if copyTip}<div class="muted">{copyTip}</div>{/if}
-        <div class="muted">
-          {syncLabel}。新设备打开后，在选头像的页面点"输入同步码"；已经有档案的设备，在这里输入。两边的数据会合在一起。同步码相当于密码，别给外人。
-        </div>
-      {:else}
-        <div class="sync">
-          <button class="cap btn primary" onclick={() => app.enableSync()}> ☁ 开启云同步 </button>
-          <span class="muted">或者输入已有的同步码：</span>
-          <input
-            class="cap name"
-            placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-            bind:value={codeInput}
-            onkeydown={(e) => e.key === 'Enter' && void joinCode()}
-          />
-          <button class="cap btn small" onclick={pasteCode}>📋 粘贴</button>
-          <button class="cap btn small" onclick={joinCode}>连接</button>
-        </div>
-        <div class="muted">
-          开启后，每节课结束会自动把数据存到云端；换设备、清了浏览器也能找回来。
-        </div>
-      {/if}
-      <b>档案</b>
-      <div class="plist small">
+        {#if pendingImport}
+          <div class="confirm2">
+            导入会{app.syncCode ? '和云端合并' : '替换现在的全部数据'}（文件里有 {pendingImport
+              .profiles.length} 个档案）。确定吗？
+            <div class="row">
+              <button class="cap btn small" onclick={() => (pendingImport = null)}>取消</button>
+              <button class="cap btn small danger" onclick={doImport}>确定导入</button>
+            </div>
+          </div>
+        {/if}
+        {#if app.persistDenied}
+          <div class="tip warn">浏览器没有同意持久保存，数据可能被清理，请开云同步或定期导出。</div>
+        {/if}
+      </section>
+
+      <!-- 档案 -->
+      <section class="cap pcard2 people">
+        <header>
+          <span class="badge green"><Icon name="users" /></span>
+          <div class="ttl">孩子的档案</div>
+          <span class="pill">{app.profiles.length} 个</span>
+        </header>
         {#each app.profiles as p (p.id)}
-          <div class="cap pcard">
-            <Avatar name={p.avatar} size={64} />{p.name ?? '（没起名）'}
-            <label class="muted">
+          <div class="person">
+            <Avatar name={p.avatar} size={52} />
+            <div class="who2">
+              <b>{p.name ?? '（没起名）'}</b>
+              <span class="muted">{new Date(p.createdAt).toLocaleDateString()} 加入</span>
+            </div>
+            <label class="switch" title="每个键都马上亮起提示，不按熟练度减弱">
               <input
                 type="checkbox"
                 checked={p.settings.alwaysHint ?? false}
                 onchange={(e) => app.setAlwaysHint(p.id, e.currentTarget.checked)}
               />
+              <span class="track"><span class="knob"></span></span>
               总是马上提示
             </label>
             {#if confirmDelete === p.id}
-              <span class="muted">删除前会自动导出备份</span>
-              <button class="cap btn small danger" onclick={() => doDelete(p.id)}>确定删除</button>
-              <button class="cap btn small" onclick={() => (confirmDelete = null)}>取消</button>
+              <div class="confirm2 inline">
+                删除前会自动导出备份
+                <button class="cap btn small" onclick={() => (confirmDelete = null)}>取消</button>
+                <button class="cap btn small danger" onclick={() => doDelete(p.id)}>
+                  确定删除
+                </button>
+              </div>
             {:else}
-              <button class="cap btn small" onclick={() => (confirmDelete = p.id)}>删除</button>
+              <button
+                class="cap ibtn del"
+                title="删除"
+                aria-label="删除"
+                onclick={() => (confirmDelete = p.id)}
+              >
+                <Icon name="trash" />
+              </button>
             {/if}
           </div>
+        {:else}
+          <div class="tip">还没有档案</div>
         {/each}
-      </div>
-      {#if app.persistDenied}
-        <div class="muted">浏览器没有同意持久保存，数据可能被清理，请定期导出。</div>
-      {/if}
-    {/if}
+      </section>
+    </div>
     {#if msg}<div class="err-msg">{msg}</div>{/if}
-  </div>
+  {/if}
 </section>

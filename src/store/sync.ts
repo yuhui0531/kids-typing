@@ -245,6 +245,7 @@ export async function syncOnce(
 ): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const got = await api(code, 'GET');
+    if (got.status === 429) throw new Error('请求太频繁，过一会儿再试');
     if (got.status !== 200) throw new Error(got.json.error ?? `服务器出错（${got.status}）`);
     const rev = got.json.rev ?? 0;
     const remote = validateRemote(got.json.data ?? null);
@@ -261,6 +262,7 @@ export async function syncOnce(
     const put = await api(code, 'PUT', { baseRev: rev, data: merged });
     if (put.status === 200) return;
     if (put.status === 413) throw new Error('云端数据太大了，请先导出备份');
+    if (put.status === 429) throw new Error('今天新开的同步太多了，明天再试');
     if (put.status !== 409) throw new Error(put.json.error ?? `服务器出错（${put.status}）`);
     // 409：别的设备刚传过，重新拉一遍再合并
   }
