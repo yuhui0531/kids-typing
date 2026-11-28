@@ -6,3 +6,5 @@ package-lock.json
 *.md
 .claude
 src/fonts.css
+test-results
+playwright-report
