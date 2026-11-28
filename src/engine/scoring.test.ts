@@ -34,10 +34,9 @@ describe('scoring', () => {
 
   it('U4 起三星要速度：U4 10 WPM，逐步到 U7 20 WPM', () => {
     expect([3, 4, 5, 6, 7].map(threeStarWpm)).toEqual([0, 10, 13, 17, 20]);
-    expect(stars(3, 1, undefined, 1)).toBe(3);
-    expect(stars(4, 1, undefined, 9.9)).toBe(2);
-    expect(stars(4, 1, undefined, 10)).toBe(3);
-    expect(stars(7, 0.99, undefined, 19)).toBe(2);
+    expect(stars(4, 1, undefined, false)).toBe(2);
+    expect(stars(4, 1, undefined, true)).toBe(3);
+    expect(stars(4, 0.96, undefined, false)).toBe(2);
   });
 
   it('median', () => {

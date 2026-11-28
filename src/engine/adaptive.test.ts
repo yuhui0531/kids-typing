@@ -70,14 +70,15 @@ describe('mastery', () => {
     expect(hintLevel(undefined)).toBe('strong');
     expect(hintLevel(stat(0, 5))).toBe('strong');
     expect(hintLevel(stat(0.3, 100))).toBe('strong');
-    expect(hintLevel(stat(0.1, 30, 900))).toBe('medium');
+    expect(hintLevel(stat(0.1, 30, 700))).toBe('medium');
+    expect(hintLevel(stat(0.1, 30, 900))).toBe('strong'); // 还要 0.9 秒才找到键：继续马上提示
     expect(hintLevel(stat(0.02, 60, 400))).toBe('weak');
   });
 
   it('何时高亮', () => {
     expect(shouldHighlight('strong', 0, 0)).toBe(true);
-    expect(shouldHighlight('medium', 1499, 0)).toBe(false);
-    expect(shouldHighlight('medium', 1500, 0)).toBe(true);
+    expect(shouldHighlight('medium', 799, 0)).toBe(false);
+    expect(shouldHighlight('medium', 800, 0)).toBe(true);
     expect(shouldHighlight('weak', 99999, 1)).toBe(false);
     expect(shouldHighlight('weak', 0, 2)).toBe(true);
   });

@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { fingerFor, keyFor, type Finger } from '../../engine/fingers';
-  import { hintLevel, shouldHighlight } from '../../engine/mastery';
+  import { hintLevel, MASTERY, shouldHighlight } from '../../engine/mastery';
   import { Session } from '../../engine/session';
   import { attachKeyboard, type KeyInput } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
@@ -21,7 +21,8 @@
   // svelte-ignore state_referenced_locally
   const r = route;
   const lesson = r.name === 'lesson' ? LESSONS.find((l) => l.id === r.lessonId)! : undefined;
-  const text = r.name === 'drill' ? r.text : lesson!.text || ' ';
+  // U8 起每次随机出题
+  const text = r.name === 'drill' ? r.text : (lesson!.gen?.().text ?? lesson!.text) || ' ';
   const title =
     r.name === 'drill'
       ? `加练 · ${r.weak.map((k) => k.toUpperCase()).join(' ')}`
@@ -58,13 +59,22 @@
   const target = $derived(expected === undefined ? undefined : keyFor(expected));
   const finger = $derived<Finger | undefined>(target ? fingerFor(target.code) : undefined);
   const level = $derived.by(() => {
-    if (!expected || lesson?.kind === 'guide') return 'strong';
+    if (!expected || lesson?.kind === 'guide' || app.profile?.settings.alwaysHint) return 'strong';
     const l = hintLevel(app.keyStats[expected]);
     return isQuiz && l === 'strong' ? 'medium' : l; // 小考提示较弱
   });
   const highlight = $derived(
     after(v, shouldHighlight(level, session.waitingMs(now), session.wrongsOnCurrent)),
   );
+  // 犹豫到点那一刻准时刷新（不等 200ms 的时钟）
+  $effect(() => {
+    void v;
+    if (phase !== 'run' || level !== 'medium') return;
+    const left = MASTERY.hesitateMs - session.waitingMs(performance.now());
+    if (left <= 0) return;
+    const t = setTimeout(() => (now = performance.now()), left + 5);
+    return () => clearTimeout(t);
+  });
   const accuracy = $derived(cursor === 0 ? null : (cursor - missed.size) / cursor);
   const seconds = $derived(after(v, Math.floor(session.activeMs(now) / 1000)));
 
@@ -267,7 +277,11 @@
       shift={highlight ? target?.shift : undefined}
       {flash}
     />
-    <Hands finger={highlight ? finger : undefined} {home} />
+    <Hands
+      finger={highlight ? finger : undefined}
+      soft={!highlight && level === 'medium' ? finger : undefined}
+      {home}
+    />
   </div>
 </section>
 

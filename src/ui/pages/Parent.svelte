@@ -151,6 +151,14 @@
         {#each app.profiles as p (p.id)}
           <div class="cap pcard">
             <Avatar name={p.avatar} size={64} />{p.name ?? '（没起名）'}
+            <label class="muted">
+              <input
+                type="checkbox"
+                checked={p.settings.alwaysHint ?? false}
+                onchange={(e) => app.setAlwaysHint(p.id, e.currentTarget.checked)}
+              />
+              总是马上提示
+            </label>
             {#if confirmDelete === p.id}
               <span class="muted">删除前会自动导出备份</span>
               <button class="cap btn small danger" onclick={() => doDelete(p.id)}>确定删除</button>

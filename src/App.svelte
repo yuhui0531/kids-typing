@@ -4,6 +4,8 @@
   import Profiles from './ui/pages/Profiles.svelte';
   import Map from './ui/pages/Map.svelte';
   import Lesson from './ui/pages/Lesson.svelte';
+  import ImeLesson from './ui/pages/ImeLesson.svelte';
+  import { LESSONS } from './content/lessons';
   import Result from './ui/pages/Result.svelte';
   import Progress from './ui/pages/Progress.svelte';
   import Parent from './ui/pages/Parent.svelte';
@@ -31,6 +33,8 @@
     {@const r = app.route}
     {#if r.name === 'profiles'}<Profiles />
     {:else if r.name === 'map'}<Map />
+    {:else if r.name === 'lesson' && LESSONS.find((l) => l.id === r.lessonId)?.ime}
+      <ImeLesson lesson={LESSONS.find((l) => l.id === r.lessonId)!} />
     {:else if r.name === 'lesson' || r.name === 'drill'}<Lesson route={r} />
     {:else if r.name === 'result'}<Result result={r.result} />
     {:else if r.name === 'progress'}<Progress />

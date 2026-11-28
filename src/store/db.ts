@@ -12,7 +12,13 @@ export interface Profile {
   name?: string;
   avatar: string;
   createdAt: number;
-  settings: { sound: boolean; voice: boolean; animations: boolean };
+  settings: {
+    sound: boolean;
+    voice: boolean;
+    animations: boolean;
+    /** 家长区开关：每个键都马上提示，不按熟练度减弱 */
+    alwaysHint?: boolean;
+  };
 }
 
 export interface ProgressRec extends LessonProgress {

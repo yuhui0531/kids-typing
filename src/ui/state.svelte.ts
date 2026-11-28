@@ -8,7 +8,7 @@ import {
   isUnlocked,
   type LessonProgress,
 } from '../engine/progress';
-import { stars as starsFor } from '../engine/scoring';
+import { IME_THREE_STAR_CPM, stars as starsFor, threeStarWpm } from '../engine/scoring';
 import type { KeyObservation, SessionSummary } from '../engine/session';
 import { LESSONS, type Lesson } from '../content/lessons';
 import { openDb, requestPersist, type Profile, type SessionRec } from '../store/db';
@@ -110,6 +110,12 @@ class AppState {
     await this.repo!.updateProfile(plain(this.profile));
   }
 
+  async setAlwaysHint(id: string, on: boolean) {
+    for (const p of [this.profile, ...this.profiles]) if (p?.id === id) p.settings.alwaysHint = on;
+    const p = this.profiles.find((x) => x.id === id);
+    if (p) await this.repo!.updateProfile(plain(p));
+  }
+
   /**
    * 写一次练习数据（结算、暂停、页面隐藏时调用）。
    * obs 只传尚未写入的新观测；返回会话 id，下次用同一 id 覆盖。
@@ -166,8 +172,9 @@ class AppState {
     const stars = starsFor(
       lesson.unit,
       summary.accuracy,
-      lesson.kind === 'quiz' ? summary.medianMs : undefined,
-      summary.wpm,
+      // 中文课每个字要拼好几个键，不考反应时间
+      lesson.kind === 'quiz' && !lesson.ime ? summary.medianMs : undefined,
+      lesson.ime ? summary.cpm >= IME_THREE_STAR_CPM : summary.wpm >= threeStarWpm(lesson.unit),
     );
     const wasUnlocked = new Set(LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id));
     const { next, needRescue } = applyAttempt(

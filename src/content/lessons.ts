@@ -1,9 +1,31 @@
-// U0–U7 课程定义。U0–U3 的练习文本由素材库按"已学过的键"自动生成，结果固定（不随机）；
-// U4–U7（大写、数字、标点、句段）用手写的短句，读起来更自然。
+// U0–U10 课程定义。U0–U3 的练习文本由素材库按"已学过的键"自动生成，结果固定（不随机）；
+// U4 起（大写、数字、标点、句段、拼音、英语）用手写的短句，读起来更自然。
+// U8–U10 每次上课从素材库随机出题（gen）；U10 中文课用输入法打汉字，按词给出汉字和拼音。
 
 import { fingerFor, keyFor } from '../engine/fingers';
 import type { LessonRef } from '../engine/progress';
-import { ENGLISH_WORDS, PINYIN_SYLLABLES, PINYIN_WORDS } from './words';
+import {
+  CN_CHARS,
+  CN_LONG,
+  CN_SENTENCES,
+  CN_WORDS,
+  EN_ANIMALS,
+  EN_COLORS_NUMBERS,
+  EN_PHRASES,
+  EN_SENTENCES,
+  EN_THINGS,
+  ENGLISH_WORDS,
+  PINYIN_SYLLABLES,
+  PINYIN_WORDS,
+  PY_NASAL,
+  PY_SENTENCES,
+  PY_V,
+  PY_WORDS,
+  PY_ZCS,
+  type ImeWord,
+} from './words';
+
+export type { ImeWord };
 
 export interface Lesson extends LessonRef {
   title: string;
@@ -13,7 +35,73 @@ export interface Lesson extends LessonRef {
   learned: string[];
   /** 练习文本；引导课 0-1 为空（只看说明） */
   text: string;
+  /** 中文课：要用输入法打的词（汉字 + 拼音提示），text 是它们连起来 */
+  ime?: ImeWord[];
+  /** U8 起：每次上课随机出题；text / ime 只是一份固定样例 */
+  gen?: (rng?: Rng) => Generated;
 }
+
+export type Rng = () => number;
+export interface Generated {
+  text: string;
+  ime?: ImeWord[];
+}
+
+/** 可复现的随机数（样例、校验用） */
+export function seeded(seed: number): Rng {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 随机抽素材直到总长够 target，不超过 max；先不重复地抽，抽完一轮再洗牌 */
+function fill<T>(
+  pool: readonly T[],
+  len: (t: T) => number,
+  sep: number,
+  target: number,
+  max: number,
+  rng: Rng,
+) {
+  const out: T[] = [];
+  let bag: T[] = [];
+  let n = -sep;
+  for (let tries = 0; n < target && tries < 300; tries++) {
+    if (bag.length === 0) bag = [...pool];
+    const item = bag.splice(Math.floor(rng() * bag.length), 1)[0]!;
+    const add = sep + len(item);
+    if (n + add > max) continue;
+    out.push(item);
+    n += add;
+  }
+  return out;
+}
+
+/** 键盘课：空格隔开的随机素材 */
+const keys =
+  (pool: readonly string[]) =>
+  (rng: Rng = Math.random): Generated => ({
+    text: fill(pool, (w) => w.length, 1, TEXT_TARGET, TEXT_MAX, rng).join(' '),
+  });
+
+/** 中文课：随机抽词或句子，总字数约 target */
+const cn =
+  (pool: readonly ImeWord[][], target: number) =>
+  (rng: Rng = Math.random): Generated => {
+    const ime = fill(
+      pool,
+      (s) => s.reduce((n, w) => n + w.hanzi.length, 0),
+      0,
+      target,
+      40,
+      rng,
+    ).flat();
+    return { text: ime.map((w) => w.hanzi).join(''), ime };
+  };
 
 export const TEXT_MIN = 60;
 export const TEXT_MAX = 120;
@@ -27,6 +115,7 @@ interface Def {
   extra?: string;
   /** 手写练习文本 */
   text?: string;
+  gen?: Lesson['gen'];
   kind?: Lesson['kind'];
 }
 
@@ -161,6 +250,57 @@ const UNITS: Def[][] = [
       text: `It's 7:30. Lily gets up and eats 2 eggs. "Let's go!" says Dad. She walks to school. Hi, Tom!`,
     },
   ],
+  [
+    { id: '8-1', title: '拼音音节', gen: keys(PINYIN_SYLLABLES) },
+    { id: '8-2', title: 'zh ch sh', gen: keys(PY_ZCS) },
+    { id: '8-3', title: '前鼻音和后鼻音', gen: keys(PY_NASAL) },
+    { id: '8-4', title: 'ü 用 v 打', gen: keys(PY_V) },
+    { id: '8-5', title: '拼音词语', gen: keys(PY_WORDS) },
+    { id: '8-6', title: '拼音句子', gen: keys(PY_SENTENCES) },
+    { id: '8-7', title: '拼音小考', kind: 'quiz', gen: keys([...PY_WORDS, ...PY_SENTENCES]) },
+  ],
+  [
+    { id: '9-1', title: '动物单词', gen: keys(EN_ANIMALS) },
+    { id: '9-2', title: '颜色和数字', gen: keys(EN_COLORS_NUMBERS) },
+    { id: '9-3', title: '吃的和用的', gen: keys(EN_THINGS) },
+    { id: '9-4', title: '英语短语', gen: keys(EN_PHRASES) },
+    { id: '9-5', title: '英语句子', gen: keys(EN_SENTENCES) },
+    { id: '9-6', title: '英语小考', kind: 'quiz', gen: keys([...EN_PHRASES, ...EN_SENTENCES]) },
+  ],
+  [
+    {
+      id: '10-1',
+      title: '打单字',
+      gen: cn(
+        CN_CHARS.map((w) => [w]),
+        12,
+      ),
+    },
+    {
+      id: '10-2',
+      title: '打词语',
+      gen: cn(
+        CN_WORDS.map((w) => [w]),
+        16,
+      ),
+    },
+    {
+      id: '10-3',
+      title: '打长词语',
+      gen: cn(
+        CN_LONG.map((w) => [w]),
+        18,
+      ),
+    },
+    { id: '10-4', title: '打短句', gen: cn(CN_SENTENCES, 16) },
+    { id: '10-5', title: '打一段话', gen: cn(CN_SENTENCES, 28) },
+    {
+      id: '10-6',
+      title: '中文小考',
+      kind: 'quiz',
+      gen: cn(CN_SENTENCES, 24),
+    },
+  ],
 ];
 
 const uniq = (xs: Iterable<string>) => [...new Set(xs)];
@@ -254,7 +394,8 @@ function build(): Lesson[] {
         title: def.title,
         newKeys,
         learned: [...learned],
-        text: def.text ?? buildText(def, focus, learned, lessons.length),
+        text: def.text ?? (def.gen ? '' : buildText(def, focus, learned, lessons.length)),
+        ...(def.gen && { gen: def.gen, ...def.gen(seeded(lessons.length)) }),
       });
     }
   });

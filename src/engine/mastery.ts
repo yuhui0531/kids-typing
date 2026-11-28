@@ -2,7 +2,7 @@
 
 import type { KeyStat } from './adaptive';
 
-/** strong：立即高亮；medium：犹豫 1.5 秒后高亮；weak：不高亮，连续按错 2 次才提示 */
+/** strong：立即高亮；medium：犹豫 0.8 秒后高亮；weak：不高亮，连续按错 2 次才提示 */
 export type HintLevel = 'strong' | 'medium' | 'weak';
 
 // 阈值可调
@@ -11,9 +11,9 @@ export const MASTERY = {
   minSamplesHigh: 50,
   mediumErr: 0.15,
   highErr: 0.05,
-  mediumMs: 1200,
-  highMs: 700,
-  hesitateMs: 1500,
+  mediumMs: 800,
+  highMs: 500,
+  hesitateMs: 800,
   wrongsBeforeHint: 2,
 };
 

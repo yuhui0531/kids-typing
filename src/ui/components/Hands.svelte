@@ -1,8 +1,13 @@
-<!-- 双手图：当前手指着色并点动；home=true 时播放"手指回家"动画 -->
+<!-- 双手图：当前手指着色并点动；soft 只淡淡着色不点动（提示出来前先指一下手指）；
+     home=true 时播放"手指回家"动画 -->
 <script lang="ts">
   import type { Finger } from '../../engine/fingers';
 
-  let { finger = undefined, home = false }: { finger?: Finger; home?: boolean } = $props();
+  let {
+    finger = undefined,
+    soft = undefined,
+    home = false,
+  }: { finger?: Finger; soft?: Finger; home?: boolean } = $props();
 
   const COLS = { p: 'pinky', r: 'ring', m: 'middle', i: 'index' } as const;
   const GEO: [keyof typeof COLS, number, number, number][] = [
@@ -11,9 +16,13 @@
     ['m', 82, 12, 98],
     ['i', 114, 30, 80],
   ];
-  const on = (hand: 'L' | 'R', k: string) =>
-    !!finger &&
-    (k === 'th' ? finger.kind === 'thumb' : finger.hand === hand && finger.kind[0] === k);
+  const is = (f: Finger | undefined, hand: 'L' | 'R', k: string) =>
+    !!f && (k === 'th' ? f.kind === 'thumb' : f.hand === hand && f.kind[0] === k);
+  const on = (hand: 'L' | 'R', k: string) => is(finger, hand, k);
+  const tint = (hand: 'L' | 'R', k: string, c: string) =>
+    on(hand, k)
+      ? `var(--${c})`
+      : `color-mix(in srgb,var(--${c}) ${is(soft, hand, k) ? 65 : 30}%,#fff)`;
 </script>
 
 <div class="hands" class:home>
@@ -41,9 +50,7 @@
             width="28"
             height={h}
             rx="14"
-            fill={on(hand, k)
-              ? `var(--${COLS[k]})`
-              : `color-mix(in srgb,var(--${COLS[k]}) 30%,#fff)`}
+            fill={tint(hand, k, COLS[k])}
           />
         {/each}
         <g transform="rotate(-40 160 112)">
@@ -55,7 +62,7 @@
             width="28"
             height="56"
             rx="14"
-            fill={on(hand, 'th') ? 'var(--thumb)' : 'color-mix(in srgb,var(--thumb) 30%,#fff)'}
+            fill={tint(hand, 'th', 'thumb')}
           />
         </g>
       </g>

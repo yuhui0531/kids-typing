@@ -67,8 +67,8 @@
         <div class="l">准确率</div>
       </div>
       <div class="cap tile">
-        <div class="v">{Math.round(s.wpm)}</div>
-        <div class="l">每分钟单词</div>
+        <div class="v">{Math.round(lesson?.ime ? s.cpm : s.wpm)}</div>
+        <div class="l">{lesson?.ime ? '每分钟字数' : '每分钟单词'}</div>
       </div>
       <div class="cap tile">
         <div class="v">{s.maxCombo}</div>
