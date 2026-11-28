@@ -12,6 +12,8 @@ export interface Profile {
   name?: string;
   avatar: string;
   createdAt: number;
+  /** 最近一次改名字、头像或设置的时间（云同步时以最近改过的为准） */
+  editedAt?: number;
   settings: {
     sound: boolean;
     voice: boolean;

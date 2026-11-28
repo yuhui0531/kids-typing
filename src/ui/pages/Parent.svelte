@@ -2,7 +2,7 @@
 <script lang="ts">
   import { app } from '../state.svelte';
   import { validateExport, type ExportData } from '../../store/repo';
-  import { formatCode, newCode, normalizeCode } from '../../store/sync';
+  import { formatCode, newCode, normalizeCode, reviveDeleted } from '../../store/sync';
   import Avatar from '../components/Avatar.svelte';
 
   const repo = app.repo!;
@@ -79,7 +79,10 @@
   }
 
   async function doImport() {
-    await repo.importAll(pendingImport);
+    // 恢复被删掉的档案：换个新 id，免得同步时被墓碑再删一次
+    await repo.importAll(
+      reviveDeleted(pendingImport!, (await repo.getMeta('deletedProfiles')) ?? []),
+    );
     pendingImport = null;
     app.requestSync();
     app.profiles = await repo.listProfiles();

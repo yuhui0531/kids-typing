@@ -32,6 +32,13 @@ export const formatCode = (c: string) => c.match(/.{1,4}/g)!.join('-');
 
 // ---------- 合并 ----------
 
+/** 两份记录选一份：先按 better 比，分不出来就按内容排序，保证两台设备选的一样 */
+function pick<T>(a: T, b: T, better: (x: T, y: T) => number): T {
+  const c = better(a, b);
+  if (c) return c > 0 ? a : b;
+  return stable(a) >= stable(b) ? a : b;
+}
+
 const sessionKey = (s: SessionRec) => `${s.profileId}|${s.startedAt}|${s.kind}|${s.refId}`;
 
 function mergeProgress(a: ProgressRec, b: ProgressRec): ProgressRec {
@@ -41,7 +48,8 @@ function mergeProgress(a: ProgressRec, b: ProgressRec): ProgressRec {
       : b.firstPassedAt === undefined
         ? a.firstPassedAt
         : Math.min(a.firstPassedAt, b.firstPassedAt);
-  const more = b.attempts > a.attempts ? b : a;
+  // 次数多的那份更新；一样多时取连续失败少的
+  const more = pick(a, b, (x, y) => x.attempts - y.attempts || y.failStreak - x.failStreak);
   const p: LessonProgress = {
     stars: Math.max(a.stars, b.stars),
     bestAccuracy: Math.max(a.bestAccuracy, b.bestAccuracy),
@@ -57,12 +65,13 @@ function mergeProgress(a: ProgressRec, b: ProgressRec): ProgressRec {
 function mergeProfile(a: Profile, b: Profile): Profile {
   const games = { ...b.games };
   for (const [k, g] of Object.entries(a.games ?? {}))
-    if (!games[k] || g.score > games[k].score) games[k] = g;
+    games[k] = games[k] ? pick(g, games[k], (x, y) => x.score - y.score || x.level - y.level) : g;
   const badges = { ...b.badges };
   for (const [k, t] of Object.entries(a.badges ?? {})) badges[k] = Math.min(t, badges[k] ?? t);
-  // 名字、头像、设置以本机为准；没有的字段不凭空加上
+  // 名字、头像、设置以最近改过的为准；没有的字段不凭空加上
+  const base = pick(a, b, (x, y) => (x.editedAt ?? x.createdAt) - (y.editedAt ?? y.createdAt));
   return {
-    ...a,
+    ...base,
     ...((a.games || b.games) && { games }),
     ...((a.badges || b.badges) && { badges }),
   };
@@ -108,15 +117,21 @@ export function merge(local: SyncDoc, remote: SyncDoc | null): SyncDoc {
     const l = sessions.get(k);
     if (!l) sessions.set(k, { ...r, id: nextId++ });
     // 同一条记录：留写得更完整的那份，id 用本机的
-    else if ((r.complete && !l.complete) || r.durationMs > l.durationMs)
-      sessions.set(k, { ...r, id: l.id });
+    else {
+      const w = pick(
+        { ...l, id: 0 },
+        { ...r, id: 0 },
+        (x, y) => +x.complete - +y.complete || x.durationMs - y.durationMs,
+      );
+      sessions.set(k, { ...w, id: l.id });
+    }
   }
 
   const keyStats = new Map(remote.keyStats.map((s) => [`${s.profileId}|${s.key}`, s]));
   for (const s of local.keyStats) {
     const k = `${s.profileId}|${s.key}`;
     const r = keyStats.get(k);
-    if (!r || s.n >= r.n) keyStats.set(k, s);
+    keyStats.set(k, r ? pick(s, r, (x, y) => x.n - y.n || x.updatedAt - y.updatedAt) : s);
   }
 
   return {
@@ -176,6 +191,7 @@ async function api(code: string, method: 'GET' | 'PUT', body?: unknown) {
     method,
     headers: { authorization: `Bearer ${code}`, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(20000),
   });
   const json = (await res.json().catch(() => ({}))) as {
     rev?: number;
@@ -185,34 +201,57 @@ async function api(code: string, method: 'GET' | 'PUT', body?: unknown) {
   return { status: res.status, json };
 }
 
+/** 拉到服务器数据时发现孩子已经开始打字了：这次先不写本机，稍后再同步 */
+export class SyncDeferred extends Error {}
+
 /**
- * 同步一次：拉服务器数据 → 合并 → 本机有变化就整体导入 → 服务器缺东西就上传（冲突时重来，最多 3 次）。
- * 返回本机数据是否变了（变了要刷新界面）。
+ * 同步一次：拉服务器数据 → 在一个事务里和本机合并并写回 → 服务器缺东西就上传（冲突时重来，最多 3 次）。
+ * canWrite() 为假时不写本机（抛 SyncDeferred）；本机变了马上调用 onChanged 刷新界面。
  */
-export async function syncOnce(repo: Repo, code: string): Promise<{ localChanged: boolean }> {
-  let localChanged = false;
+export async function syncOnce(
+  repo: Repo,
+  code: string,
+  hooks: { canWrite: () => boolean; onChanged: () => Promise<void> },
+): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const got = await api(code, 'GET');
     if (got.status !== 200) throw new Error(got.json.error ?? `服务器出错（${got.status}）`);
     const rev = got.json.rev ?? 0;
     const remote = validateRemote(got.json.data ?? null);
+    if (!hooks.canWrite()) throw new SyncDeferred();
 
-    const local: SyncDoc = {
-      ...(await repo.exportAll()),
-      deleted: (await repo.getMeta('deletedProfiles')) ?? [],
-    };
-    const merged = merge(local, remote);
-    if (!sameData(merged, local)) {
-      await repo.importAll(merged);
-      await repo.setMeta('deletedProfiles', merged.deleted ?? []);
-      localChanged = true;
-    }
-    if (sameData(merged, remote)) return { localChanged };
+    let merged!: SyncDoc;
+    const changed = await repo.mergeLocal<SyncDoc>((local) => {
+      merged = merge(local, remote);
+      return sameData(merged, local) ? null : merged;
+    });
+    if (changed) await hooks.onChanged();
+    if (sameData(merged, remote)) return;
 
     const put = await api(code, 'PUT', { baseRev: rev, data: merged });
-    if (put.status === 200) return { localChanged };
+    if (put.status === 200) return;
     if (put.status !== 409) throw new Error(put.json.error ?? `服务器出错（${put.status}）`);
     // 409：别的设备刚传过，重新拉一遍再合并
   }
   throw new Error('同步冲突太多，稍后再试');
+}
+
+/**
+ * 导入备份文件时：被删过的档案（有墓碑）换一个新 id，否则同步时会被墓碑再删一次。
+ */
+export function reviveDeleted<T extends ExportData>(data: T, deleted: string[]): T {
+  const gone = new Set(deleted);
+  const ids = new Map(
+    data.profiles.filter((p) => gone.has(p.id)).map((p) => [p.id, crypto.randomUUID()]),
+  );
+  if (!ids.size) return data;
+  const re = <X extends { profileId: string }>(x: X) =>
+    ids.has(x.profileId) ? { ...x, profileId: ids.get(x.profileId)! } : x;
+  return {
+    ...data,
+    profiles: data.profiles.map((p) => (ids.has(p.id) ? { ...p, id: ids.get(p.id)! } : p)),
+    progress: data.progress.map(re),
+    sessions: data.sessions.map(re),
+    keyStats: data.keyStats.map(re),
+  };
 }

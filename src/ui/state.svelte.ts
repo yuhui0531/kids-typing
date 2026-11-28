@@ -12,7 +12,7 @@ import { IME_THREE_STAR_CPM, stars as starsFor, threeStarWpm } from '../engine/s
 import type { KeyObservation, SessionSummary } from '../engine/session';
 import { LESSONS, type Lesson } from '../content/lessons';
 import { openDb, requestPersist, type Profile, type SessionRec } from '../store/db';
-import { syncOnce } from '../store/sync';
+import { SyncDeferred, syncOnce } from '../store/sync';
 import { Repo } from '../store/repo';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
@@ -74,6 +74,8 @@ class AppState {
   lastSyncAt = $state<number>();
   private syncTimer: ReturnType<typeof setTimeout> | undefined;
   private syncing: Promise<void> | null = null;
+  /** 同步进行中又有新改动：这次完了再来一次 */
+  private syncAgain = false;
 
   async init() {
     try {
@@ -112,26 +114,43 @@ class AppState {
   async syncNow(): Promise<void> {
     if (!this.syncCode || !this.repo) return;
     if (this.busy) return this.requestSync(10000);
-    if (this.syncing) return this.syncing;
+    if (this.syncing) {
+      this.syncAgain = true;
+      return this.syncing;
+    }
     this.syncState = 'syncing';
+    const code = this.syncCode;
     this.syncing = (async () => {
       try {
-        const { localChanged } = await syncOnce(this.repo!, this.syncCode!);
-        if (localChanged) await this.afterDataReplaced();
+        await syncOnce(this.repo!, code, {
+          canWrite: () => !this.busy,
+          onChanged: () => this.afterDataReplaced(),
+        });
         this.lastSyncAt = Date.now();
         await this.repo!.setMeta('lastSyncAt', this.lastSyncAt);
         this.syncState = 'ok';
         this.syncError = '';
       } catch (e) {
+        if (e instanceof SyncDeferred) {
+          this.syncState = 'idle';
+          this.requestSync(10000);
+          return;
+        }
         this.syncState = 'error';
         this.syncError = navigator.onLine
           ? String((e as Error).message ?? e)
           : '没有网络，联网后会自动同步';
+        this.requestSync(60000);
       } finally {
         this.syncing = null;
       }
     })();
-    return this.syncing;
+    await this.syncing;
+    // 同步期间有新改动，或者换了同步码：再同步一次
+    if (this.syncAgain || this.syncCode !== code) {
+      this.syncAgain = false;
+      this.requestSync(0);
+    }
   }
 
   /** 本机数据被整体替换后（同步或导入），刷新界面上的档案和进度 */
@@ -187,6 +206,7 @@ class AppState {
   async setSoundOn(on: boolean) {
     if (!this.profile) return;
     this.profile.settings.sound = on;
+    this.profile.editedAt = Date.now();
     setSound(on);
     await this.repo!.updateProfile(plain(this.profile));
   }
@@ -211,7 +231,12 @@ class AppState {
   }
 
   async setAlwaysHint(id: string, on: boolean) {
-    for (const p of [this.profile, ...this.profiles]) if (p?.id === id) p.settings.alwaysHint = on;
+    const t = Date.now();
+    for (const p of [this.profile, ...this.profiles])
+      if (p?.id === id) {
+        p.settings.alwaysHint = on;
+        p.editedAt = t;
+      }
     const p = this.profiles.find((x) => x.id === id);
     if (p) await this.repo!.updateProfile(plain(p));
     this.requestSync();

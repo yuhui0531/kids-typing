@@ -44,7 +44,12 @@ export class Repo {
 
   /** 删除档案及其全部数据（调用方应先自动导出备份） */
   async deleteProfile(id: string): Promise<void> {
-    const tx = this.db.transaction(['profiles', 'progress', 'sessions', 'keyStats'], 'readwrite');
+    // meta 也在同一个事务里：删除和墓碑要么都成，要么都不成
+    const tx = this.db.transaction(
+      ['profiles', 'progress', 'sessions', 'keyStats', 'meta'],
+      'readwrite',
+    );
+    const meta = tx.objectStore('meta');
     const range = IDBKeyRange.bound([id, ''], [id, '￿']);
     await Promise.all([
       tx.objectStore('profiles').delete(id),
@@ -60,11 +65,13 @@ export class Repo {
           c = await c.continue();
         }
       })(),
+      // 记下来：云同步时让别的设备也删掉
+      (async () => {
+        const gone = ((await meta.get('deletedProfiles')) as string[] | undefined) ?? [];
+        await meta.put([...new Set([...gone, id])], 'deletedProfiles');
+      })(),
       tx.done,
     ]);
-    // 记下来：云同步时让别的设备也删掉
-    const gone = (await this.getMeta('deletedProfiles')) ?? [];
-    await this.setMeta('deletedProfiles', [...new Set([...gone, id])]);
   }
 
   // ---- 进度 / 统计 ----
@@ -155,6 +162,50 @@ export class Repo {
     for (const s of data.sessions) ops.push(tx.objectStore('sessions').put(s));
     for (const k of data.keyStats) ops.push(tx.objectStore('keyStats').put(k));
     await Promise.all([...ops, tx.done]);
+  }
+
+  /**
+   * 云同步用：在一个事务里读出本机数据（含删除墓碑）、交给 fn 合并、需要时整体写回。
+   * fn 必须是同步函数（事务里不能等网络），这样中间不会插进别的写入。
+   * fn 返回 null 表示本机不用改。
+   */
+  async mergeLocal<T extends ExportData & { deleted?: string[] }>(
+    fn: (local: T) => T | null,
+  ): Promise<T | null> {
+    const stores = ['profiles', 'progress', 'sessions', 'keyStats', 'meta'] as const;
+    const tx = this.db.transaction(stores, 'readwrite');
+    const [profiles, progress, sessions, keyStats, deleted] = await Promise.all([
+      tx.objectStore('profiles').getAll(),
+      tx.objectStore('progress').getAll(),
+      tx.objectStore('sessions').getAll(),
+      tx.objectStore('keyStats').getAll(),
+      tx.objectStore('meta').get('deletedProfiles') as Promise<string[] | undefined>,
+    ]);
+    const local = {
+      app: EXPORT_APP,
+      version: EXPORT_VERSION,
+      exportedAt: Date.now(),
+      profiles,
+      progress,
+      sessions,
+      keyStats,
+      deleted: deleted ?? [],
+    } as T;
+    const next = fn(local);
+    if (next) {
+      const data = validateExport(next);
+      const ops: Promise<unknown>[] = [];
+      for (const st of ['profiles', 'progress', 'sessions', 'keyStats'] as const)
+        ops.push(tx.objectStore(st).clear());
+      for (const p of data.profiles) ops.push(tx.objectStore('profiles').put(p));
+      for (const p of data.progress) ops.push(tx.objectStore('progress').put(p));
+      for (const x of data.sessions) ops.push(tx.objectStore('sessions').put(x));
+      for (const k of data.keyStats) ops.push(tx.objectStore('keyStats').put(k));
+      ops.push(tx.objectStore('meta').put(next.deleted ?? [], 'deletedProfiles'));
+      await Promise.all(ops);
+    }
+    await tx.done;
+    return next;
   }
 
   /** 自动快照：保留最近 SNAPSHOT_KEEP 份 */

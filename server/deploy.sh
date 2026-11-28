@@ -15,7 +15,7 @@ docker network inspect kt-sync >/dev/null 2>&1 || docker network create kt-sync 
 docker rm -f kt-sync kt-caddy >/dev/null 2>&1 || true
 docker run -d --name kt-sync --network kt-sync --network-alias sync --restart unless-stopped \
   -v $DIR/app:/app:ro -v $DIR/data:/data -e DATA_DIR=/data \
-  --memory 128m node:22-alpine node /app/sync.mjs >/dev/null
+  --memory 256m node:22-alpine node /app/sync.mjs >/dev/null
 docker run -d --name kt-caddy --network kt-sync --restart unless-stopped \
   -p 80:80 -p 443:443 -e SYNC_HOST=$HOST \
   -v $DIR/app/Caddyfile:/etc/caddy/Caddyfile:ro -v $DIR/caddy:/data \

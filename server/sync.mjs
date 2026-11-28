@@ -16,6 +16,10 @@ const MAX_BODY = 5 * 1024 * 1024;
 const MAX_FAMILIES = 2000;
 /** 每个 IP 每分钟最多请求数 */
 const RATE_PER_MIN = 60;
+/** 每个 IP 每天最多新建几个家庭（防止有人刷满磁盘） */
+const NEW_PER_DAY = 5;
+/** 同时处理的上传数（每个最大 5 MB，解析时内存会翻好几倍） */
+const MAX_INFLIGHT = 2;
 const CODE_RE = /^[A-Z2-9]{20,64}$/;
 
 const DEFAULT_ORIGINS = ['https://yuhui0531.github.io'];
@@ -26,13 +30,16 @@ const DEFAULT_ORIGINS = ['https://yuhui0531.github.io'];
  */
 export function createHandler({ dataDir, origins = DEFAULT_ORIGINS, now = Date.now }) {
   const hits = new Map(); // ip → { t, n }
+  const created = new Map(); // ip → { day, n }
+  let inflight = 0;
   const allowed = (o) => !!o && (origins.includes(o) || /^http:\/\/localhost(:\d+)?$/.test(o));
 
   const limited = (ip) => {
     const t = Math.floor(now() / 60000);
     const h = hits.get(ip);
     if (!h || h.t !== t) {
-      if (hits.size > 10000) hits.clear();
+      // 只清掉过期的计数，不能整个清空（否则换着 IP 刷就能重置所有人的限额）
+      if (hits.size > 10000) for (const [k, v] of hits) if (v.t !== t) hits.delete(k);
       hits.set(ip, { t, n: 1 });
       return false;
     }
@@ -54,11 +61,21 @@ export function createHandler({ dataDir, origins = DEFAULT_ORIGINS, now = Date.n
   const queues = new Map();
   const serial = (key, fn) => {
     const p = (queues.get(key) ?? Promise.resolve()).then(fn, fn);
-    queues.set(
-      key,
-      p.catch(() => {}),
-    );
+    const tail = p.catch(() => {});
+    queues.set(key, tail);
+    // 队尾跑完就删掉，免得 Map 一直变大
+    void tail.then(() => queues.get(key) === tail && queues.delete(key));
     return p;
+  };
+
+  const canCreate = (ip) => {
+    const day = Math.floor(now() / 86400000);
+    const c = created.get(ip);
+    if (!c || c.day !== day) {
+      if (created.size > 10000) for (const [k, v] of created) if (v.day !== day) created.delete(k);
+      created.set(ip, { day, n: 0 });
+    }
+    return created.get(ip).n < NEW_PER_DAY;
   };
 
   function readBody(req) {
@@ -115,15 +132,27 @@ export function createHandler({ dataDir, origins = DEFAULT_ORIGINS, now = Date.n
       if (req.method === 'GET') return send(200, await load(code));
 
       if (req.method === 'PUT') {
-        const body = JSON.parse(await readBody(req));
+        if (inflight >= MAX_INFLIGHT) return send(503, { error: 'busy, retry later' });
+        inflight++;
+        let raw;
+        try {
+          raw = await readBody(req);
+        } finally {
+          inflight--;
+        }
+        const body = JSON.parse(raw);
         if (!Number.isInteger(body?.baseRev) || typeof body?.data !== 'object' || !body.data)
           return send(400, { error: 'bad body' });
         if (body.data.app !== 'kids-typing') return send(400, { error: 'not kids-typing data' });
         return await serial(code, async () => {
           const cur = await load(code);
           if (cur.rev !== body.baseRev) return send(409, cur);
-          if (cur.rev === 0 && (await readdir(dataDir)).length >= MAX_FAMILIES)
-            return send(507, { error: 'server full' });
+          if (cur.rev === 0) {
+            if (!canCreate(ip)) return send(429, { error: 'too many new families' });
+            if ((await readdir(dataDir)).length >= MAX_FAMILIES)
+              return send(507, { error: 'server full' });
+            created.get(ip).n++;
+          }
           const next = { rev: cur.rev + 1, updatedAt: now(), data: body.data };
           const file = fileOf(code);
           await writeFile(file + '.tmp', JSON.stringify(next));

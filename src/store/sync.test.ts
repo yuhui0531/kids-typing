@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile, ProgressRec, SessionRec } from './db';
-import { formatCode, merge, newCode, normalizeCode, sameData, type SyncDoc } from './sync';
+import {
+  formatCode,
+  merge,
+  newCode,
+  normalizeCode,
+  reviveDeleted,
+  sameData,
+  type SyncDoc,
+} from './sync';
 
 const profile = (id: string, extra: Partial<Profile> = {}): Profile => ({
   id,
@@ -115,6 +123,40 @@ describe('sync merge', () => {
     // 对方拿到 m 后合并：只是会话 id 不同，也算一样
     expect(sameData(merge(b, m), m)).toBe(true);
     expect(sameData(a, b)).toBe(false);
+  });
+
+  it('两台设备各自合并，结果一样（设置不同、次数打平也不会来回上传）', () => {
+    const a = doc({
+      profiles: [profile('p1', { settings: { sound: false, voice: false, animations: true } })],
+      progress: [prog('p1', '1-1', { attempts: 3, failStreak: 0 })],
+      keyStats: [
+        { profileId: 'p1', key: 'f', n: 5, emaErr: 0.1, emaMs: 300, confusions: {}, updatedAt: 1 },
+      ],
+    });
+    const b = doc({
+      profiles: [profile('p1', { name: '小明', editedAt: 50 })],
+      progress: [prog('p1', '1-1', { attempts: 3, failStreak: 2 })],
+      keyStats: [
+        { profileId: 'p1', key: 'f', n: 5, emaErr: 0.3, emaMs: 400, confusions: {}, updatedAt: 1 },
+      ],
+    });
+    const ab = merge(a, b);
+    expect(sameData(ab, merge(b, a))).toBe(true);
+    expect(ab.profiles[0]!.name).toBe('小明'); // 最近改过的赢
+    expect(ab.progress[0]!.failStreak).toBe(0);
+  });
+
+  it('导入备份时，被删过的档案换新 id 恢复', () => {
+    const d = doc({
+      profiles: [profile('p1'), profile('p2')],
+      progress: [prog('p1', '1-1'), prog('p2', '1-1')],
+    });
+    const r = reviveDeleted(d, ['p1']);
+    const id = r.profiles[0]!.id;
+    expect(id).not.toBe('p1');
+    expect(r.profiles[1]!.id).toBe('p2');
+    expect(r.progress.map((p) => p.profileId)).toEqual([id, 'p2']);
+    expect(reviveDeleted(d, [])).toBe(d);
   });
 
   it('同步码：24 位、去掉易混字符；抄写时的空格横线小写都能认', () => {

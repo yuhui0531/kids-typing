@@ -68,6 +68,23 @@ describe('Repo', () => {
     expect(await repo.listSessions(p.id)).toEqual([]);
     expect(await repo.getKeyStats(p.id)).toEqual({});
     expect(await repo.getProgress(q.id)).toEqual({ '1-1': progress });
+    expect(await repo.getMeta('deletedProfiles')).toEqual([p.id]);
+  });
+
+  it('mergeLocal：一个事务里读出、合并、写回；返回 null 时不动数据', async () => {
+    const p = await repo.createProfile('a');
+    await repo.saveResult(p.id, { session: session(p.id, 1) });
+    expect(await repo.mergeLocal(() => null)).toBeNull();
+    expect(await repo.listSessions(p.id)).toHaveLength(1);
+    await repo.mergeLocal((local) => ({
+      ...local,
+      sessions: [...local.sessions, { ...session(p.id, 5), id: 99 }],
+      deleted: ['gone'],
+    }));
+    expect(await repo.listSessions(p.id)).toHaveLength(2);
+    expect(await repo.getMeta('deletedProfiles')).toEqual(['gone']);
+    // 显式写入大 id 后，自增 id 不会撞上
+    expect(await repo.saveResult(p.id, { session: session(p.id, 9) })).toBeGreaterThan(99);
   });
 
   it('导出再导入，数据一致', async () => {

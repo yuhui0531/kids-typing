@@ -59,4 +59,12 @@ describe('sync server', () => {
     expect(bad.headers.get('access-control-allow-origin')).toBeNull();
     expect((await call('PUT', { baseRev: 2, data: { app: 'x' } })).status).toBe(400);
   });
+
+  it('同一个 IP 一天最多新建 5 个家庭', async () => {
+    const codes = [...'ABCDEFG'].map((x) => 'NEWFAMILYABCDEFGHJKLMNP' + x);
+    const st = [];
+    for (const c of codes) st.push((await call('PUT', { baseRev: 0, data: data(1) }, c)).status);
+    // 前面的测试已经建过 1 个
+    expect(st).toEqual([200, 200, 200, 200, 429, 429, 429]);
+  });
 });
