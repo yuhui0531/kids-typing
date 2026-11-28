@@ -22,7 +22,8 @@
 <body>
 <h1>输入法实机验证</h1>
 <div id="env"></div>
-<p>开着中文输入法，<b>不要点页面</b>，直接敲：<code>asdf jkl;</code>（按 Esc 清空重来）</p>
+<p>① 先点这个框敲几个字母，弹出中文候选 = 中文模式：<input id="check" placeholder="确认输入法用" style="font-size:16px"> <span id="checked"></span></p>
+<p>② 确认后<b>点一下页面空白处</b>（离开框），直接敲：<code>asdf jkl;</code>（按 Esc 清空重来）</p>
 <div id="target"></div>
 <div id="verdict"></div>
 <div id="status"></div>
@@ -53,7 +54,9 @@
     log.prepend(tr);
   }
 
+  $('check').addEventListener('compositionstart', () => $('checked').textContent = '✅ 是中文模式');
   window.addEventListener('keydown', (e) => {
+    if (e.target === $('check')) return; // 确认框里的按键不计入测试
     if (e.key === 'Escape') { pos = 0; bad = 0; n = 0; log.innerHTML = ''; render(); return; }
     if ([' ', "'", '/', 'Tab', 'Backspace'].includes(e.key)) e.preventDefault();
     const reasons = [];
@@ -71,7 +74,7 @@
 
   // 顺带记录：输入法是否在 window 上产生 composition 事件、焦点变化
   for (const t of ['compositionstart', 'compositionend', 'blur', 'focus'])
-    window.addEventListener(t, (e) => row(['', `(${t})`, e.data ?? '', '', '', '', '', ''], 'evt'));
+    window.addEventListener(t, (e) => e.target !== $('check') && row(['', `(${t})`, e.data ?? '', '', '', '', '', ''], 'evt'));
   document.addEventListener('visibilitychange', () => row(['', `(visibility: ${document.visibilityState})`, '', '', '', '', '', ''], 'evt'));
   const sync = () => $('status').textContent = document.hasFocus() ? '页面有焦点，可以开始敲' : '页面没有焦点：点一下空白处再敲';
   window.addEventListener('focus', sync); window.addEventListener('blur', sync); sync();
