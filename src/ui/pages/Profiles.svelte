@@ -3,12 +3,27 @@
   import { unlockAudio } from '../../audio/sound';
   import { AVATARS } from '../art';
   import { app } from '../state.svelte';
+  import { normalizeCode } from '../../store/sync';
   import Avatar from '../components/Avatar.svelte';
   import Mascot from '../components/Mascot.svelte';
 
   let adding = $state(app.profiles.length === 0);
   let avatar = $state('');
   let name = $state('');
+
+  // 新设备：还没有档案时，可以直接输入同步码把别的设备上的数据拿过来（没数据，不用家长 PIN）
+  let joining = $state(false);
+  let code = $state('');
+  let joinMsg = $state('');
+  async function join() {
+    const c = normalizeCode(code);
+    if (!c) return (joinMsg = '同步码不对：应该是 24 个字母或数字');
+    joinMsg = '正在同步…';
+    await app.setSyncCode(c);
+    if (app.syncState === 'error') joinMsg = `同步失败：${app.syncError}`;
+    else if (!app.profiles.length) joinMsg = '同步成功，但这个同步码下还没有档案';
+    else adding = false;
+  }
 </script>
 
 <section class="screen on" id="profiles">
@@ -62,6 +77,25 @@
         <span class="plus">+</span>新的小伙伴
       </button>
     </div>
+  {/if}
+  {#if !app.profiles.length}
+    {#if joining}
+      <div class="actions join">
+        <input
+          class="cap name"
+          placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+          bind:value={code}
+          onkeydown={(e) => e.key === 'Enter' && void join()}
+        />
+        <button class="cap btn primary" onclick={join}>连接</button>
+        <button class="cap btn" onclick={() => (joining = false)}>取消</button>
+      </div>
+      {#if joinMsg}<div class="muted">{joinMsg}</div>{/if}
+    {:else}
+      <button class="cap btn join-link" onclick={() => (joining = true)}>
+        ☁ 在别的设备上用过？输入同步码，找回数据
+      </button>
+    {/if}
   {/if}
   <button class="cap btn small parent-link" onclick={() => (app.route = { name: 'parent' })}>
     🔒 家长区（备份、云同步）

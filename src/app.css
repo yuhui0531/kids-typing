@@ -1362,3 +1362,10 @@ input.name {
   margin-top: 24px;
   opacity: 0.6;
 }
+.join-link {
+  margin-top: 28px;
+}
+.join input {
+  width: 380px;
+  max-width: 80vw;
+}
