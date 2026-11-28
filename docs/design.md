@@ -180,6 +180,17 @@ scripts/
 
 验证结果决定下表"输入法"一行的最终方案。
 
+**验证结果（工具：`spike/ime.html`，说明：`docs/ime-test.md`）：**
+
+| 日期 | 环境 | 结果 |
+| --- | --- | --- |
+| 2026-11-28 | mac Chrome 158 + 系统拼音（已确认为中文模式） | ✅ 通过：`asdf jkl;` 的 `key`/`code` 全部正确，`isComposing` 均为 false，没有出现 229/Process |
+| 待测 | mac Safari + 系统拼音 | — |
+| 待测 | Windows Chrome/Edge + 微软拼音、搜狗 | — |
+| 待测 | iPad Safari + 外接键盘 | — |
+
+**当前结论：** 不聚焦可编辑元素、只监听 `window` 的方案在 mac Chrome 上可以绕过输入法，按此方案开发。下表"输入法"一行的暂停 + 提示切换保留为兜底，其他环境测完后再补充结论。
+
 | 场景 | 处理 |
 | --- | --- |
 | 监听方式 | 英文课只在 `window` 上监听 keydown，**不聚焦任何 input**，避免招出输入法，也避免 iPad 自动大写和纠错。只有 U8-2 用隐藏 input 加 composition 事件 |
