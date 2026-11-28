@@ -1,5 +1,7 @@
 /* 视觉规范沿用 design/prototype.html（design.md 2.6） */
 :root {
+  /* 所有页面内容统一的最大宽度 */
+  --page: 1320px;
   --ink: #2a2838;
   --ink-soft: #6b6880;
   --paper: #fff7e8;
@@ -701,6 +703,32 @@ button.cap:active,
   margin-right: 5px;
 }
 
+/* 练习时的键盘随屏幕变大（进步页的热力图键盘不变） */
+.kb-wrap .kb {
+  width: min(1240px, 100%);
+  padding: clamp(14px, 1.6vh, 20px);
+  gap: clamp(7px, 0.9vh, 10px);
+}
+.kb-wrap .row {
+  gap: clamp(7px, 0.9vh, 10px);
+}
+.kb-wrap .k {
+  height: clamp(46px, 6.6vh, 70px);
+  font-size: clamp(21px, 3vh, 30px);
+  border-radius: 13px;
+}
+.kb-wrap .k.mod {
+  font-size: clamp(13px, 1.7vh, 17px);
+}
+.kb-wrap .hands {
+  gap: clamp(150px, 14vw, 240px);
+}
+.kb-wrap .hands svg {
+  height: clamp(118px, 13vh, 150px);
+  width: auto;
+  aspect-ratio: 150 / 118;
+}
+
 /* ---------- 双手 ---------- */
 .hands {
   display: flex;
@@ -983,15 +1011,12 @@ button.cap:active,
   .line {
     font-size: 50px;
   }
-  .k {
+  .kb-wrap .k {
     height: 44px;
     font-size: 18px;
   }
-  .hands {
+  .kb-wrap .hands {
     gap: 70px;
-  }
-  .hands svg {
-    width: 160px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1159,7 +1184,7 @@ input.name {
 }
 /* 游戏大厅：顶栏和卡片网格用同一列，左右对齐 */
 #games .top {
-  max-width: 980px;
+  max-width: var(--page);
   width: 100%;
   align-self: center;
 }
@@ -1167,7 +1192,7 @@ input.name {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 18px;
-  max-width: 980px;
+  max-width: var(--page);
   width: 100%;
   margin: 18px auto 0;
 }
@@ -1340,7 +1365,7 @@ input.name {
 }
 /* 家长区、我的进步、勋章墙：顶栏和内容用同一列，左右对齐 */
 .pagecol {
-  max-width: 1040px;
+  max-width: var(--page);
   width: 100%;
   align-self: center;
 }
@@ -1354,7 +1379,7 @@ input.name {
   display: flex;
   align-items: center;
   gap: 14px;
-  max-width: 1040px;
+  max-width: var(--page);
   width: 100%;
   align-self: center;
 }
@@ -1362,7 +1387,7 @@ input.name {
   display: grid;
   grid-template-columns: 1.5fr 1fr;
   gap: 26px 24px;
-  max-width: 1040px;
+  max-width: var(--page);
   width: 100%;
   align-self: center;
   align-items: stretch;

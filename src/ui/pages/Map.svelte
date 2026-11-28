@@ -10,6 +10,7 @@
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
   import GoalRing from '../components/GoalRing.svelte';
+  import Icon from '../components/Icon.svelte';
 
   /** 一屏放 4 座岛 */
   const PER_PAGE = 4;
@@ -57,7 +58,7 @@
 <svelte:window {onkeydown} />
 
 <section class="screen on" id="map">
-  <div class="top">
+  <header class="top pagecol">
     <button class="cap me" onclick={() => (app.route = { name: 'profiles' })}>
       <Avatar name={app.profile!.avatar} size={46} />{app.profile!.name ?? ''}
     </button>
@@ -74,16 +75,17 @@
     </div>
     <div class="spacer"></div>
     <button class="cap btn small" onclick={() => (app.route = { name: 'badges' })}>
-      🏅 勋章 {Object.keys(app.profile?.badges ?? {}).length}/{BADGES.length}
+      <Icon name="medal" size={20} /> 勋章 {Object.keys(app.profile?.badges ?? {})
+        .length}/{BADGES.length}
     </button>
     <button class="cap btn small" onclick={() => (app.route = { name: 'progress' })}>
-      📈 我的进步
+      <Icon name="chart" size={20} /> 我的进步
     </button>
     <button class="cap parent" title="家长区" onclick={() => (app.route = { name: 'parent' })}>
-      🔒
+      <Icon name="lock" size={20} />
     </button>
-  </div>
-  <div class="sea">
+  </header>
+  <div class="sea pagecol">
     <div class="isles">
       {#each ISLES.slice(page * PER_PAGE, (page + 1) * PER_PAGE) as isle, i (isle.name)}
         {@const u = page * PER_PAGE + i}
