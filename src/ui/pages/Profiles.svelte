@@ -63,6 +63,9 @@
       </button>
     </div>
   {/if}
+  <button class="cap btn small parent-link" onclick={() => (app.route = { name: 'parent' })}>
+    🔒 家长区（备份、云同步）
+  </button>
   {#if app.persistDenied}
     <div class="muted note">浏览器可能会清理数据，请家长记得在家长区导出备份</div>
   {/if}

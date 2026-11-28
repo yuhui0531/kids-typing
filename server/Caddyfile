@@ -1,0 +1,17 @@
+# 云同步服务的 HTTPS 入口：没有域名，直接给 IP 申请 Let's Encrypt 证书（IP 证书只有 6 天的 shortlived，Caddy 自动续）
+{
+	admin off
+	# 用 IP 访问时浏览器不发 SNI，要告诉 Caddy 默认用哪张证书
+	default_sni {$SYNC_HOST}
+}
+
+{$SYNC_HOST} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
+	header -Server
+	reverse_proxy sync:8787
+}

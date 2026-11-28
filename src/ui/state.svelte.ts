@@ -12,6 +12,7 @@ import { IME_THREE_STAR_CPM, stars as starsFor, threeStarWpm } from '../engine/s
 import type { KeyObservation, SessionSummary } from '../engine/session';
 import { LESSONS, type Lesson } from '../content/lessons';
 import { openDb, requestPersist, type Profile, type SessionRec } from '../store/db';
+import { syncOnce } from '../store/sync';
 import { Repo } from '../store/repo';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
@@ -66,6 +67,13 @@ class AppState {
   gamesInRow = $state(0);
   /** 距离上次休息累计练习的毫秒数 */
   practiceMs = 0;
+  /** 云同步 */
+  syncCode = $state<string>();
+  syncState = $state<'idle' | 'syncing' | 'ok' | 'error'>('idle');
+  syncError = $state('');
+  lastSyncAt = $state<number>();
+  private syncTimer: ReturnType<typeof setTimeout> | undefined;
+  private syncing: Promise<void> | null = null;
 
   async init() {
     try {
@@ -77,15 +85,82 @@ class AppState {
       this.repo = new Repo(db);
       this.persistDenied = !(await requestPersist(db).catch(() => false));
       this.profiles = await this.repo.listProfiles();
+      this.syncCode = await this.repo.getMeta('syncCode');
+      this.lastSyncAt = await this.repo.getMeta('lastSyncAt');
       this.ready = true;
+      if (this.syncCode) void this.syncNow();
+      window.addEventListener('online', () => this.requestSync());
     } catch (e) {
       this.error = String(e);
     }
   }
 
+  // ---------- 云同步 ----------
+
+  /** 结算后调用：稍等一下再同步，把连着的几次改动并成一次 */
+  requestSync(delay = 1500) {
+    if (!this.syncCode) return;
+    clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => void this.syncNow(), delay);
+  }
+
+  /** 正在打字或玩游戏时不同步（不在打字时做网络和整库写入），过一会儿再试 */
+  private get busy() {
+    return ['lesson', 'drill', 'rain'].includes(this.route.name);
+  }
+
+  async syncNow(): Promise<void> {
+    if (!this.syncCode || !this.repo) return;
+    if (this.busy) return this.requestSync(10000);
+    if (this.syncing) return this.syncing;
+    this.syncState = 'syncing';
+    this.syncing = (async () => {
+      try {
+        const { localChanged } = await syncOnce(this.repo!, this.syncCode!);
+        if (localChanged) await this.afterDataReplaced();
+        this.lastSyncAt = Date.now();
+        await this.repo!.setMeta('lastSyncAt', this.lastSyncAt);
+        this.syncState = 'ok';
+        this.syncError = '';
+      } catch (e) {
+        this.syncState = 'error';
+        this.syncError = navigator.onLine
+          ? String((e as Error).message ?? e)
+          : '没有网络，联网后会自动同步';
+      } finally {
+        this.syncing = null;
+      }
+    })();
+    return this.syncing;
+  }
+
+  /** 本机数据被整体替换后（同步或导入），刷新界面上的档案和进度 */
+  async afterDataReplaced() {
+    this.profiles = await this.repo!.listProfiles();
+    if (!this.profile) return;
+    const p = this.profiles.find((x) => x.id === this.profile!.id);
+    if (!p) {
+      this.profile = null;
+      this.route = { name: 'profiles' };
+      return;
+    }
+    this.profile = p;
+    await this.reload();
+  }
+
+  /** 开启 / 换一个同步码：本机数据和服务器上的合并 */
+  async setSyncCode(code: string | undefined) {
+    this.syncCode = code;
+    await this.repo!.setMeta('syncCode', code);
+    this.syncState = 'idle';
+    this.syncError = '';
+    if (code) await this.syncNow();
+  }
+
   async createProfile(avatar: string, name?: string) {
     const p = await this.repo!.createProfile(avatar, name);
     this.profiles = [...this.profiles, p];
+    this.requestSync();
     await this.selectProfile(p);
     this.route = { name: 'lesson', lessonId: LESSONS[0]!.id };
   }
@@ -139,6 +214,7 @@ class AppState {
     for (const p of [this.profile, ...this.profiles]) if (p?.id === id) p.settings.alwaysHint = on;
     const p = this.profiles.find((x) => x.id === id);
     if (p) await this.repo!.updateProfile(plain(p));
+    this.requestSync();
   }
 
   /**
@@ -218,6 +294,7 @@ class AppState {
     await this.repo!.snapshot();
     this.gamesInRow = 0;
     const badges = await this.checkBadges();
+    this.requestSync();
     const { observations: _, ...rest } = summary;
     return {
       badges,
@@ -243,6 +320,7 @@ class AppState {
     await this.save({ ...base, kind: 'drill', refId: route.rescueFor ?? 'daily', summary, lesson });
     await this.repo!.snapshot();
     const badges = await this.checkBadges();
+    this.requestSync();
     const { observations: _, ...rest } = summary;
     return {
       badges,
@@ -293,7 +371,9 @@ class AppState {
     };
     rec.id = await this.repo.saveResult(this.profile.id, { session: rec });
     this.sessions = [...this.sessions, rec];
-    return { record, badges: await this.checkBadges() };
+    const badges = await this.checkBadges();
+    this.requestSync();
+    return { record, badges };
   }
 
   isUnlocked(id: string) {

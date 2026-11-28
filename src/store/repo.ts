@@ -62,6 +62,9 @@ export class Repo {
       })(),
       tx.done,
     ]);
+    // 记下来：云同步时让别的设备也删掉
+    const gone = (await this.getMeta('deletedProfiles')) ?? [];
+    await this.setMeta('deletedProfiles', [...new Set([...gone, id])]);
   }
 
   // ---- 进度 / 统计 ----

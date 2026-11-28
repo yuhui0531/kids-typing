@@ -1341,3 +1341,24 @@ input.name {
   height: 44px;
   font-size: 22px;
 }
+
+/* ---------- 云同步 ---------- */
+.sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.sync code {
+  font-family: var(--f-type);
+  font-size: 18px;
+  letter-spacing: 1px;
+}
+.sync input.name {
+  width: 330px;
+  text-transform: uppercase;
+}
+.parent-link {
+  margin-top: 24px;
+  opacity: 0.6;
+}

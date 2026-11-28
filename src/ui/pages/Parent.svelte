@@ -2,6 +2,7 @@
 <script lang="ts">
   import { app } from '../state.svelte';
   import { validateExport, type ExportData } from '../../store/repo';
+  import { formatCode, newCode, normalizeCode } from '../../store/sync';
   import Avatar from '../components/Avatar.svelte';
 
   const repo = app.repo!;
@@ -45,6 +46,27 @@
   }
   const stamp = () => new Date().toISOString().slice(0, 10);
 
+  // ---- 云同步 ----
+  let codeInput = $state('');
+  let showCode = $state(false);
+  let confirmOff = $state(false);
+  const syncLabel = $derived(
+    app.syncState === 'syncing'
+      ? '正在同步…'
+      : app.syncState === 'error'
+        ? `同步失败：${app.syncError}`
+        : app.lastSyncAt
+          ? `上次同步：${new Date(app.lastSyncAt).toLocaleString()}`
+          : '还没同步过',
+  );
+  async function joinCode() {
+    const c = normalizeCode(codeInput);
+    if (!c) return (msg = '同步码不对：应该是 24 个字母或数字');
+    msg = '';
+    codeInput = '';
+    await app.setSyncCode(c);
+  }
+
   async function pickImport(e: Event) {
     const file = (e.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -59,6 +81,7 @@
   async function doImport() {
     await repo.importAll(pendingImport);
     pendingImport = null;
+    app.requestSync();
     app.profiles = await repo.listProfiles();
     app.profile = null;
     app.route = { name: 'profiles' };
@@ -69,6 +92,7 @@
     await download(`kids-typing-删除前备份-${stamp()}.json`);
     await repo.deleteProfile(id);
     app.profiles = await repo.listProfiles();
+    app.requestSync();
     confirmDelete = null;
     if (app.profile?.id === id) {
       app.profile = null;
@@ -144,6 +168,53 @@
           导入会<b>替换</b>现在的全部数据（{pendingImport.profiles.length} 个档案）。确定吗？
           <button class="cap btn small" onclick={() => (pendingImport = null)}>取消</button>
           <button class="cap btn small danger" onclick={doImport}>确定导入</button>
+        </div>
+      {/if}
+      <b>云同步</b>
+      {#if app.syncCode}
+        <div class="sync">
+          <span>
+            同步码：<code>
+              {showCode ? formatCode(app.syncCode) : '••••-••••-••••-••••-••••-••••'}
+            </code>
+          </span>
+          <button class="cap btn small" onclick={() => (showCode = !showCode)}>
+            {showCode ? '隐藏' : '显示'}
+          </button>
+          <button class="cap btn small" onclick={() => app.syncNow()}>立即同步</button>
+          {#if confirmOff}
+            <button
+              class="cap btn small danger"
+              onclick={async () => {
+                confirmOff = false;
+                await app.setSyncCode(undefined);
+              }}
+            >
+              确定关闭
+            </button>
+            <button class="cap btn small" onclick={() => (confirmOff = false)}>取消</button>
+          {:else}
+            <button class="cap btn small" onclick={() => (confirmOff = true)}>关闭同步</button>
+          {/if}
+        </div>
+        <div class="muted">
+          {syncLabel}。在另一台设备的家长区输入同一个同步码，两边的数据就会合在一起。同步码相当于密码，别给外人。
+        </div>
+      {:else}
+        <div class="sync">
+          <button class="cap btn primary" onclick={() => app.setSyncCode(newCode())}>
+            ☁ 开启云同步
+          </button>
+          <span class="muted">或者输入已有的同步码：</span>
+          <input
+            class="cap name"
+            placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+            bind:value={codeInput}
+          />
+          <button class="cap btn small" onclick={joinCode}>连接</button>
+        </div>
+        <div class="muted">
+          开启后，每节课结束会自动把数据存到云端；换设备、清了浏览器也能找回来。
         </div>
       {/if}
       <b>档案</b>

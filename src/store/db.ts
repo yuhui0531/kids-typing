@@ -65,6 +65,11 @@ export interface Meta {
   persistGranted?: boolean;
   snapshots?: Snapshot[];
   schemaVersion?: number;
+  /** 云同步：家庭同步码（只存在本机） */
+  syncCode?: string;
+  lastSyncAt?: number;
+  /** 删除过的档案 id，同步时告诉别的设备也删掉 */
+  deletedProfiles?: string[];
 }
 
 interface Schema extends DBSchema {

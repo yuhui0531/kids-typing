@@ -1,0 +1,153 @@
+// 小八打字岛 云同步服务：只用 Node 自带模块。
+// 一个"家庭同步码"对应一份数据（整份导出 JSON）。服务器不合并数据，只做带版本号的存取：
+//   GET  /v1/data   → { rev, data }（没有数据时 rev = 0, data = null）
+//   PUT  /v1/data   { baseRev, data } → { rev }；baseRev 不是最新时返回 409 + 最新的 { rev, data }，
+//                   由前端合并后重试。
+// 同步码放在 Authorization: Bearer <code>；磁盘上只用它的 SHA-256 当文件名，不存同步码本身。
+//
+// 环境变量：PORT（默认 8787）、DATA_DIR（默认 ./data）、ALLOW_ORIGINS（逗号分隔，默认见下）
+
+import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+const MAX_BODY = 5 * 1024 * 1024;
+const MAX_FAMILIES = 2000;
+/** 每个 IP 每分钟最多请求数 */
+const RATE_PER_MIN = 60;
+const CODE_RE = /^[A-Z2-9]{20,64}$/;
+
+const DEFAULT_ORIGINS = ['https://yuhui0531.github.io'];
+
+/**
+ * @param {{ dataDir: string, origins?: string[], now?: () => number }} opts
+ * @returns {import('node:http').RequestListener}
+ */
+export function createHandler({ dataDir, origins = DEFAULT_ORIGINS, now = Date.now }) {
+  const hits = new Map(); // ip → { t, n }
+  const allowed = (o) => !!o && (origins.includes(o) || /^http:\/\/localhost(:\d+)?$/.test(o));
+
+  const limited = (ip) => {
+    const t = Math.floor(now() / 60000);
+    const h = hits.get(ip);
+    if (!h || h.t !== t) {
+      if (hits.size > 10000) hits.clear();
+      hits.set(ip, { t, n: 1 });
+      return false;
+    }
+    return ++h.n > RATE_PER_MIN;
+  };
+
+  const fileOf = (code) => join(dataDir, createHash('sha256').update(code).digest('hex') + '.json');
+
+  async function load(code) {
+    try {
+      return JSON.parse(await readFile(fileOf(code), 'utf8'));
+    } catch (e) {
+      if (e.code === 'ENOENT') return { rev: 0, data: null };
+      throw e;
+    }
+  }
+
+  // ponytail: 单进程里按同步码串行写；多进程部署要换成文件锁
+  const queues = new Map();
+  const serial = (key, fn) => {
+    const p = (queues.get(key) ?? Promise.resolve()).then(fn, fn);
+    queues.set(
+      key,
+      p.catch(() => {}),
+    );
+    return p;
+  };
+
+  function readBody(req) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > MAX_BODY) {
+          reject(Object.assign(new Error('too large'), { status: 413 }));
+          req.destroy();
+        } else chunks.push(c);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      req.on('error', reject);
+    });
+  }
+
+  return async (req, res) => {
+    const origin = req.headers.origin;
+    const send = (status, body) => {
+      const h = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+      if (allowed(origin)) {
+        h['access-control-allow-origin'] = origin;
+        h['vary'] = 'Origin';
+      }
+      res.writeHead(status, h);
+      res.end(body === undefined ? '' : JSON.stringify(body));
+    };
+
+    try {
+      const url = new URL(req.url ?? '/', 'http://x');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(allowed(origin) ? 204 : 403, {
+          'access-control-allow-origin': allowed(origin) ? origin : '',
+          'access-control-allow-methods': 'GET, PUT, OPTIONS',
+          'access-control-allow-headers': 'authorization, content-type',
+          'access-control-max-age': '86400',
+          vary: 'Origin',
+        });
+        return res.end();
+      }
+      if (url.pathname === '/v1/health') return send(200, { ok: true });
+      if (url.pathname !== '/v1/data') return send(404, { error: 'not found' });
+
+      const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '')
+        .split(',')[0]
+        .trim();
+      if (limited(ip)) return send(429, { error: 'too many requests' });
+
+      const code = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+      if (!CODE_RE.test(code)) return send(401, { error: 'bad code' });
+
+      if (req.method === 'GET') return send(200, await load(code));
+
+      if (req.method === 'PUT') {
+        const body = JSON.parse(await readBody(req));
+        if (!Number.isInteger(body?.baseRev) || typeof body?.data !== 'object' || !body.data)
+          return send(400, { error: 'bad body' });
+        if (body.data.app !== 'kids-typing') return send(400, { error: 'not kids-typing data' });
+        return await serial(code, async () => {
+          const cur = await load(code);
+          if (cur.rev !== body.baseRev) return send(409, cur);
+          if (cur.rev === 0 && (await readdir(dataDir)).length >= MAX_FAMILIES)
+            return send(507, { error: 'server full' });
+          const next = { rev: cur.rev + 1, updatedAt: now(), data: body.data };
+          const file = fileOf(code);
+          await writeFile(file + '.tmp', JSON.stringify(next));
+          await rename(file + '.tmp', file);
+          return send(200, { rev: next.rev });
+        });
+      }
+      return send(405, { error: 'method not allowed' });
+    } catch (e) {
+      if (e instanceof SyntaxError) return send(400, { error: 'bad json' });
+      if (e.status) return send(e.status, { error: e.message });
+      console.error(e);
+      return send(500, { error: 'server error' });
+    }
+  };
+}
+
+// 直接运行时启动服务
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const dataDir = process.env.DATA_DIR ?? './data';
+  await mkdir(dataDir, { recursive: true });
+  const origins = process.env.ALLOW_ORIGINS?.split(',').map((s) => s.trim());
+  const port = Number(process.env.PORT ?? 8787);
+  createServer(createHandler({ dataDir, origins })).listen(port, () =>
+    console.log(`kids-typing sync on :${port}, data in ${dataDir}`),
+  );
+}
