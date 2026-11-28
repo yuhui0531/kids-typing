@@ -1,0 +1,44 @@
+// 指标定义见 design.md 2.2。
+
+/** 准确率 = 第一次就按对的目标字符数 ÷ 目标字符总数 */
+export function accuracy(firstTryCorrect: number, targetChars: number): number {
+  return targetChars > 0 ? firstTryCorrect / targetChars : 0;
+}
+
+/** CPM = 正确字符数 ÷ 有效分钟数（暂停时间已在 activeMs 中扣除） */
+export function cpm(correctChars: number, activeMs: number): number {
+  return activeMs > 0 ? correctChars / (activeMs / 60000) : 0;
+}
+
+/** WPM = (正确字符数 ÷ 5) ÷ 有效分钟数 */
+export function wpm(correctChars: number, activeMs: number): number {
+  return cpm(correctChars, activeMs) / 5;
+}
+
+/** 通关线：U0–U1 ≥ 85%，U2 起 ≥ 90% */
+export function passLine(unit: number): number {
+  return unit <= 1 ? 0.85 : 0.9;
+}
+
+/** 单元小考的盲打替代指标：本单元键中位反应时间上限（可调） */
+export const QUIZ_MEDIAN_MS = 1200;
+
+/**
+ * 星级：0 = 没通关；1 = 通关；2 ≥ 95%；3 ≥ 98%。
+ * 小考额外要求中位反应时间 ≤ QUIZ_MEDIAN_MS。
+ * U4 起三星的速度要求属于 P1，MVP（U0–U3）不涉及。
+ */
+export function stars(unit: number, acc: number, quizMedianMs?: number): 0 | 1 | 2 | 3 {
+  if (acc < passLine(unit)) return 0;
+  if (quizMedianMs !== undefined && quizMedianMs > QUIZ_MEDIAN_MS) return 0;
+  if (acc >= 0.98) return 3;
+  if (acc >= 0.95) return 2;
+  return 1;
+}
+
+export function median(xs: readonly number[]): number | undefined {
+  if (xs.length === 0) return undefined;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+}

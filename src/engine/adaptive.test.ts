@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import { applyObservations, buildDrill, updateKeyStat, weakKeys, type KeyStat } from './adaptive';
+import { hintLevel, shouldHighlight } from './mastery';
+
+const obs = (key: string, err: boolean, ms = 500) => ({
+  key,
+  err,
+  ms,
+  confusions: err ? ['x'] : [],
+});
+const stat = (emaErr: number, n = 100, emaMs = 500): KeyStat => ({
+  emaErr,
+  emaMs,
+  n,
+  confusions: {},
+  updatedAt: 0,
+});
+
+describe('adaptive', () => {
+  it('EMA：样本少时是累计平均，之后按约 200 次窗口衰减', () => {
+    let s = updateKeyStat(undefined, obs('f', true), 1);
+    expect(s.emaErr).toBe(1);
+    s = updateKeyStat(s, obs('f', false), 2);
+    expect(s.emaErr).toBe(0.5);
+    expect(s.confusions).toEqual({ x: 1 });
+    for (let i = 0; i < 1000; i++) s = updateKeyStat(s, obs('f', false), 3);
+    expect(s.emaErr).toBeLessThan(0.001);
+    const before = s.emaErr;
+    s = updateKeyStat(s, obs('f', true), 4);
+    expect(s.emaErr - before).toBeCloseTo(2 / 201, 5);
+  });
+
+  it('不修改原对象', () => {
+    const stats = { f: stat(0.5) };
+    const out = applyObservations(stats, [obs('f', false)], 1);
+    expect(stats.f.emaErr).toBe(0.5);
+    expect(out.f!.emaErr).toBeLessThan(0.5);
+  });
+
+  it('弱键只从已学过的键里选', () => {
+    const stats = { f: stat(0.3), g: stat(0.5), q: stat(0.9), j: stat(0) };
+    expect(weakKeys(stats, ['f', 'g', 'j'])).toEqual(['g', 'f']);
+  });
+
+  it('加练只用已学键，且包含弱键', () => {
+    const stats = { g: stat(0.5) };
+    const learned = [...'asdfghjkl'];
+    const pool = ['ga', 'ha', 'gal', 'gas', 'qi', 'fa'];
+    const { text, weak } = buildDrill(stats, learned, pool, 40, () => 0.5);
+    expect(weak).toEqual(['g']);
+    expect(text.length).toBeGreaterThanOrEqual(39);
+    for (const w of text.split(' ')) {
+      expect([...w].every((c) => learned.includes(c))).toBe(true);
+      expect(w).toContain('g');
+    }
+  });
+
+  it('素材不够时降级为弱键往返练习', () => {
+    const { text } = buildDrill({ g: stat(0.5), k: stat(0.4) }, ['g', 'k', 'f', 'j'], [], 10);
+    expect(text).toBe('gfg kjk gfg');
+  });
+
+  it('没有弱键时不出题', () => {
+    expect(buildDrill({}, ['f'], ['ff'], 10).text).toBe('');
+  });
+});
+
+describe('mastery', () => {
+  it('三档提示', () => {
+    expect(hintLevel(undefined)).toBe('strong');
+    expect(hintLevel(stat(0, 5))).toBe('strong');
+    expect(hintLevel(stat(0.3, 100))).toBe('strong');
+    expect(hintLevel(stat(0.1, 30, 900))).toBe('medium');
+    expect(hintLevel(stat(0.02, 60, 400))).toBe('weak');
+  });
+
+  it('何时高亮', () => {
+    expect(shouldHighlight('strong', 0, 0)).toBe(true);
+    expect(shouldHighlight('medium', 1499, 0)).toBe(false);
+    expect(shouldHighlight('medium', 1500, 0)).toBe(true);
+    expect(shouldHighlight('weak', 99999, 1)).toBe(false);
+    expect(shouldHighlight('weak', 0, 2)).toBe(true);
+  });
+});

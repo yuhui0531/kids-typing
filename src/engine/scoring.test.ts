@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { accuracy, cpm, median, stars, wpm } from './scoring';
+
+describe('scoring', () => {
+  it('0 次按键 / 0 时长不出 NaN', () => {
+    expect(accuracy(0, 0)).toBe(0);
+    expect(wpm(10, 0)).toBe(0);
+    expect(cpm(0, 0)).toBe(0);
+  });
+
+  it('全部按错：准确率 0', () => {
+    expect(accuracy(0, 60)).toBe(0);
+  });
+
+  it('WPM = 正确字符/5/分钟，CPM = 正确字符/分钟', () => {
+    expect(cpm(100, 60000)).toBe(100);
+    expect(wpm(100, 60000)).toBe(20);
+    expect(wpm(50, 30000)).toBe(20);
+  });
+
+  it('星级阈值：U0–U1 85% 通关，U2 起 90%', () => {
+    expect(stars(1, 0.849)).toBe(0);
+    expect(stars(1, 0.85)).toBe(1);
+    expect(stars(2, 0.89)).toBe(0);
+    expect(stars(2, 0.9)).toBe(1);
+    expect(stars(3, 0.95)).toBe(2);
+    expect(stars(3, 0.98)).toBe(3);
+  });
+
+  it('小考：中位反应时间超过阈值不通关', () => {
+    expect(stars(1, 1, 1200)).toBe(3);
+    expect(stars(1, 1, 1201)).toBe(0);
+  });
+
+  it('median', () => {
+    expect(median([])).toBeUndefined();
+    expect(median([3, 1, 2])).toBe(2);
+    expect(median([4, 1, 2, 3])).toBe(2.5);
+  });
+});
