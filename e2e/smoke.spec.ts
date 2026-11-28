@@ -49,6 +49,7 @@ test('字母雨：按错少一颗心，消 10 个升到第 2 关', async ({ page
   await newProfileThrough11(page);
   await expect(page.locator('#result')).toBeVisible();
   await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /游戏/ }).click();
   await page.getByRole('button', { name: /字母雨/ }).click();
   await page.keyboard.press('Space');
   const hud = page.locator('.pbar');

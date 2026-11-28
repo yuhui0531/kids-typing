@@ -4,6 +4,7 @@
   import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
   import { isCleared } from '../../engine/progress';
   import { LESSONS, materialFor } from '../../content/lessons';
+  import { GAMES } from '../../content/games';
   import { unlockAudio } from '../../audio/sound';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
@@ -42,6 +43,9 @@
   let page = $state(Math.floor(app.currentLesson.unit / PER_PAGE));
   // 弱项加练：U1 完成后开放
   const drillOpen = $derived(isCleared(app.progress['1-6']));
+  const unlockedGames = $derived(
+    GAMES.filter((g) => isCleared(app.progress[g.unlockAfter])).length,
+  );
   const weak = $derived(weakKeys(app.keyStats, app.learnedKeys, 2));
 
   function startLesson(id: string) {
@@ -149,10 +153,10 @@
           style="background:var(--pinky);color:#fff"
           onclick={() => {
             unlockAudio();
-            app.route = { name: 'rain' };
+            app.route = { name: 'games' };
           }}
         >
-          🌧 字母雨<span class="hint">玩一局 3 分钟</span>
+          🎮 游戏<span class="hint">{unlockedGames} 种玩法，一局 3 分钟</span>
         </button>
       {/if}
     </div>

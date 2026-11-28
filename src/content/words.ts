@@ -174,3 +174,14 @@ export const EN_SENTENCES =
 | It is red. | How old are you? | I'm 8. | Good morning, Miss Li! | The dog is under the bed. | We play with a ball.
 | I love my mom. | Happy birthday to you! | Can you see the moon? | My dad has a blue car. | Where is my pen?
 | It's on the desk. | The monkey eats a banana.`);
+
+/** 英语雨：单词和中文意思 */
+export const EN_DICT: readonly [string, string][] = `
+cat 猫|dog 狗|pig 猪|cow 奶牛|duck 鸭子|fish 鱼|bird 鸟|lion 狮子|tiger 老虎|panda 熊猫|monkey 猴子
+|rabbit 兔子|horse 马|bear 熊|frog 青蛙|red 红色|blue 蓝色|green 绿色|yellow 黄色|pink 粉色|black 黑色
+|white 白色|one 一|two 二|three 三|four 四|five 五|six 六|seven 七|eight 八|nine 九|ten 十|apple 苹果
+|banana 香蕉|egg 鸡蛋|milk 牛奶|cake 蛋糕|book 书|pen 笔|bag 书包|ball 球|kite 风筝|car 汽车|bike 自行车
+|sun 太阳|moon 月亮|water 水`
+  .trim()
+  .split(/\s*\|\s*|\n\|/)
+  .map((p) => p.trim().split(' ') as [string, string]);

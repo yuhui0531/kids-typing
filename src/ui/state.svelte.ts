@@ -25,7 +25,8 @@ export type Route =
   | { name: 'result'; result: LessonResult }
   | { name: 'progress' }
   | { name: 'parent' }
-  | { name: 'rain' };
+  | { name: 'games' }
+  | { name: 'rain'; mode: string };
 
 export interface LessonResult {
   lessonId?: string;
@@ -227,13 +228,29 @@ class AppState {
     };
   }
 
-  /** 字母雨结束：只记时长，供"本周练了几天"之外的统计参考（游戏不算进每日目标） */
-  async saveGame(startedAt: number, durationMs: number, score: number) {
-    if (!this.profile || !this.repo) return;
+  /**
+   * 游戏结束：记一条游戏会话（不算进每日目标），并更新这个玩法的最好成绩。
+   * 返回是否破了纪录。
+   */
+  async saveGame(
+    mode: string,
+    startedAt: number,
+    durationMs: number,
+    score: number,
+    level: number,
+  ): Promise<boolean> {
+    if (!this.profile || !this.repo) return false;
+    const best = this.profile.games?.[mode];
+    const record = score > 0 && (!best || score > best.score);
+    if (record) {
+      for (const p of [this.profile, ...this.profiles])
+        if (p.id === this.profile.id) p.games = { ...p.games, [mode]: { level, score } };
+      await this.repo.updateProfile(plain(this.profile));
+    }
     const rec: SessionRec = {
       profileId: this.profile.id,
       kind: 'game',
-      refId: 'rain',
+      refId: `rain:${mode}`,
       startedAt,
       durationMs,
       complete: true,
@@ -248,6 +265,7 @@ class AppState {
     };
     rec.id = await this.repo.saveResult(this.profile.id, { session: rec });
     this.sessions = [...this.sessions, rec];
+    return record;
   }
 
   isUnlocked(id: string) {

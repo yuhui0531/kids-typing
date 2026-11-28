@@ -1,32 +1,39 @@
-<!-- 字母雨：只出已学过的键；每消 10 个升一关，越往后掉得越快、越密；按错或漏掉都少一颗心，
-     心没了结束；每局最长 3 分钟；连玩 2 局后提示去上课 -->
+<!-- 各种"雨"（玩法见 content/games.ts）：掉下来的东西打对就消掉；多字的先打第一个字就锁定它。
+     按错或漏掉都少一颗心，心没了结束；每局最长 3 分钟；连玩 2 局后提示去上课 -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { attachKeyboard, type KeyInput } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
+  import { GAMES, MEDALS, type RainItem } from '../../content/games';
   import { app } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
 
+  let { mode }: { mode: string } = $props();
+
+  const game = GAMES.find((g) => g.id === mode) ?? GAMES[0]!;
+  const learned = app.learnedKeys;
   const MAX_MS = 3 * 60000;
   const LIVES = 5;
-  const PER_LEVEL = 10;
-  // 字母都显示成大写，所以只出小写字母（大写字母和小写会分不清）
-  const keys = app.learnedKeys.filter((k) => k !== ' ' && !/[A-Z]/.test(k));
+  const best = app.profile?.games?.[game.id];
 
   interface Drop {
     id: number;
-    ch: string;
+    item: RainItem;
     x: number;
     y: number;
+    /** 已经打对了几个字 */
+    typed: number;
     pop?: boolean;
   }
   let drops = $state<Drop[]>([]);
+  let lockId = $state<number>();
   let score = $state(0);
   let missed = $state(0);
   let phase = $state<'ready' | 'run' | 'paused' | 'over'>('ready');
   let elapsed = $state(0);
   let cheer = $state(0);
   let banner = $state('');
+  let record = $state(false);
   let field = $state<HTMLDivElement>();
   let nextId = 0;
   let spawnIn = 0;
@@ -34,10 +41,13 @@
   let raf = 0;
   const startedAt = Date.now();
 
-  // 难度随关数上升：第 1 关 50 px/s、1.5 秒一个；每关快 20 px/s、间隔少 130 ms
-  const level = $derived(Math.floor(score / PER_LEVEL) + 1);
-  const speed = () => 50 + 20 * (level - 1); // px/s
-  const spawnEvery = () => Math.max(400, 1500 - 130 * (level - 1));
+  const level = $derived(Math.floor(score / game.perLevel) + 1);
+  const medal = $derived([...MEDALS].reverse().find((m) => level >= m.level));
+
+  function say(t: string, ms = 1400) {
+    banner = t;
+    setTimeout(() => banner === t && (banner = ''), ms);
+  }
 
   function lose() {
     missed++;
@@ -52,19 +62,24 @@
     const h = field?.clientHeight ?? 500;
     spawnIn -= dt;
     if (spawnIn <= 0) {
-      spawnIn = spawnEvery();
+      spawnIn = game.spawnEvery(level);
+      const item = game.next(level, learned, Math.random);
+      // 长的东西离两边远一点
+      const pad = Math.min(30, 6 + item.show.length * 3);
       drops.push({
         id: nextId++,
-        ch: keys[Math.floor(Math.random() * keys.length)]!,
-        x: 6 + Math.random() * 88,
-        y: -60,
+        item,
+        x: pad + Math.random() * (100 - 2 * pad),
+        y: -70,
+        typed: 0,
       });
     }
-    const v = (speed() * dt) / 1000;
+    const v = (game.speed(level) * dt) / 1000;
     for (const d of drops) if (!d.pop) d.y += v;
-    const fallen = drops.filter((d) => !d.pop && d.y > h - 40);
+    const fallen = drops.filter((d) => !d.pop && d.y > h - 50);
     if (fallen.length) {
       fallen.forEach(lose);
+      if (fallen.some((d) => d.id === lockId)) lockId = undefined;
       drops = drops.filter((d) => !fallen.includes(d));
     }
     if (missed >= LIVES || elapsed >= MAX_MS) return void end();
@@ -79,10 +94,43 @@
   }
 
   async function end() {
+    if (phase === 'over') return;
     phase = 'over';
     cancelAnimationFrame(raf);
     app.gamesInRow++;
-    await app.saveGame(startedAt, elapsed, score);
+    record = await app.saveGame(game.id, startedAt, elapsed, score, level);
+  }
+
+  function hit(d: Drop) {
+    d.pop = true;
+    lockId = undefined;
+    const before = level;
+    score++;
+    beep('pop');
+    if (level > before) {
+      cheer++;
+      const m = MEDALS.find((x) => x.level === level);
+      say(m ? `第 ${level} 关！拿到 ${m.icon}` : `第 ${level} 关！`);
+    }
+    setTimeout(() => (drops = drops.filter((x) => x.id !== d.id)), 200);
+  }
+
+  function press(k: string) {
+    const live = drops.filter((d) => !d.pop);
+    const locked = live.find((d) => d.id === lockId);
+    if (locked) {
+      // 已锁定：只看这一个的下一个字
+      if (locked.item.answer[locked.typed] !== k) return lose();
+      locked.typed++;
+      if (locked.typed === locked.item.answer.length) hit(locked);
+      return;
+    }
+    // 没锁定：找第一个字对得上、离地面最近的
+    const d = live.filter((x) => x.item.answer[0] === k).sort((a, b) => b.y - a.y)[0];
+    if (!d) return lose();
+    d.typed = 1;
+    if (d.item.answer.length === 1) hit(d);
+    else lockId = d.id;
   }
 
   function onInput(i: KeyInput) {
@@ -93,33 +141,24 @@
       }
       return;
     }
+    if (i.type === 'ime') return say('键盘变成中文啦，切回英文再玩');
+    if (i.type === 'caps') return say('大写锁定开着，按 Caps Lock 关掉');
     if (i.type !== 'key') return;
     if (phase === 'ready' && i.key === ' ') return start();
     if (phase === 'over') {
-      if (i.key === ' ') app.route = { name: 'rain' };
-      if (i.key === 'Enter') app.route = { name: 'lesson', lessonId: app.currentLesson.id };
+      if (i.key === ' ') app.route = { name: 'rain', mode: game.id };
+      else if (i.key === 'Enter') app.route = { name: 'lesson', lessonId: app.currentLesson.id };
+      else if (i.key === 'Escape') app.route = { name: 'games' };
       return;
     }
-    if (phase !== 'run') return;
-    const hit = drops.filter((d) => !d.pop && d.ch === i.key).sort((a, b) => b.y - a.y)[0];
-    if (!hit) {
-      lose(); // 按了雨里没有的键
-      if (missed >= LIVES) void end();
-      return;
-    }
-    hit.pop = true;
-    score++;
-    beep('pop');
-    if (score % PER_LEVEL === 0) {
-      cheer++;
-      banner = `第 ${level} 关！`;
-      setTimeout(() => banner === `第 ${level} 关！` && (banner = ''), 1200);
-    }
-    setTimeout(() => (drops = drops.filter((d) => d !== hit && d.id !== hit.id)), 200);
+    if (phase !== 'run' || i.key === ' ' || i.key === 'Backspace') return;
+    press(i.key);
+    if (missed >= LIVES) void end();
   }
 
   onMount(() => {
-    const detach = attachKeyboard(onInput);
+    // 大小写雨要打大写，Caps Lock 开着也照常玩
+    const detach = attachKeyboard(onInput, { capsMatters: game.id !== 'caps' });
     return () => {
       detach();
       cancelAnimationFrame(raf);
@@ -133,14 +172,14 @@
       class="cap btn small"
       onclick={async () => {
         if (phase === 'run' || phase === 'paused') await end();
-        app.route = { name: 'map' };
+        app.route = { name: 'games' };
       }}
     >
-      ← 地图
+      ← 游戏
     </button>
-    <div class="title">🌧 字母雨</div>
+    <div class="title">{game.icon} {game.title}</div>
     <div class="spacer"></div>
-    <div class="acc">第 {level} 关</div>
+    <div class="acc">第 {level} 关 {medal?.icon ?? ''}</div>
     <div class="acc">得分 {score}</div>
     <div class="acc">
       {'❤️'.repeat(Math.max(0, LIVES - missed))}{'🤍'.repeat(Math.min(LIVES, missed))}
@@ -153,8 +192,26 @@
   </div>
   <div class="field cap" bind:this={field}>
     {#each drops as d (d.id)}
-      <div class="drop" class:pop={d.pop} style:left="{d.x}%" style:transform="translateY({d.y}px)">
-        {d.ch.toUpperCase()}
+      <div
+        class="drop"
+        class:pop={d.pop}
+        class:long={d.item.show.length > 1}
+        class:lock={d.id === lockId}
+        style:left="{d.x}%"
+        style:transform="translate(-50%, {d.y}px)"
+      >
+        {#if d.item.show === d.item.answer && d.typed > 0}
+          <span>
+            <span class="done">{d.item.show.slice(0, d.typed)}</span>{d.item.show.slice(d.typed)}
+          </span>
+        {:else}
+          <span>{d.item.show}</span>
+        {/if}
+        {#if d.item.show !== d.item.answer && d.typed > 0}
+          <small class="done">{d.item.answer.slice(0, d.typed)}</small>
+        {:else if d.item.sub}
+          <small>{d.item.sub}</small>
+        {/if}
       </div>
     {/each}
     {#if banner}<div class="h1 levelup">{banner}</div>{/if}
@@ -164,8 +221,9 @@
 {#if phase === 'ready'}
   <div class="veil on">
     <div class="cap sheet">
-      <div class="h2">字母雨</div>
-      <div class="big">字母掉下来，按对就消掉<br />按错或漏掉，都会少一颗心</div>
+      <div class="h2">{game.icon} {game.title}</div>
+      <div class="big">{game.desc}<br />按错或漏掉，都会少一颗心</div>
+      {#if best}<div class="muted">最好成绩：第 {best.level} 关，{best.score} 分</div>{/if}
       <div class="big">准备好了按 <span class="kbd" style="padding:2px 40px">空格</span></div>
     </div>
   </div>
@@ -180,13 +238,21 @@
   <div class="veil on">
     <div class="cap sheet">
       <Mascot {cheer} size={100} />
-      <div class="h2">到了第 {level} 关，消掉了 {score} 个字母！</div>
+      <div class="h2">{record ? '🎉 新纪录！' : ''}到了第 {level} 关，得了 {score} 分</div>
+      <div class="medals big">
+        {#each MEDALS as m (m.level)}
+          <span class:got={level >= m.level}>{m.icon}</span>
+        {/each}
+      </div>
       {#if app.gamesInRow >= 2}
         <div class="big">玩得真开心，去上一节课吧？</div>
       {/if}
       <div class="actions">
-        <button class="cap btn" onclick={() => (app.route = { name: 'rain' })}>
+        <button class="cap btn" onclick={() => (app.route = { name: 'rain', mode: game.id })}>
           再玩一局 <small>空格</small>
+        </button>
+        <button class="cap btn" onclick={() => (app.route = { name: 'games' })}>
+          换个游戏 <small>Esc</small>
         </button>
         <button
           class="cap btn primary"

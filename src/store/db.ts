@@ -19,6 +19,8 @@ export interface Profile {
     /** 家长区开关：每个键都马上提示，不按熟练度减弱 */
     alwaysHint?: boolean;
   };
+  /** 各种游戏的最好成绩（按玩法 id） */
+  games?: Record<string, { level: number; score: number }>;
 }
 
 export interface ProgressRec extends LessonProgress {
