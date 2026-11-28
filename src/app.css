@@ -1350,6 +1350,7 @@ input.name {
   gap: 10px;
 }
 .sync code {
+  user-select: all;
   font-family: var(--f-type);
   font-size: 18px;
   letter-spacing: 1px;

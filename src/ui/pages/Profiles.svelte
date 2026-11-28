@@ -4,6 +4,7 @@
   import { AVATARS } from '../art';
   import { app } from '../state.svelte';
   import { normalizeCode } from '../../store/sync';
+  import { pasteText } from '../clipboard';
   import Avatar from '../components/Avatar.svelte';
   import Mascot from '../components/Mascot.svelte';
 
@@ -23,6 +24,13 @@
     if (app.syncState === 'error') joinMsg = `同步失败：${app.syncError}`;
     else if (!app.profiles.length) joinMsg = '同步成功，但这个同步码下还没有档案';
     else adding = false;
+  }
+  async function paste() {
+    const t = await pasteText();
+    if (t === null)
+      return (joinMsg = '浏览器不让读剪贴板：请点输入框，按 Ctrl+V（平板上长按选“粘贴”）');
+    code = t.trim();
+    await join();
   }
 </script>
 
@@ -87,6 +95,7 @@
           bind:value={code}
           onkeydown={(e) => e.key === 'Enter' && void join()}
         />
+        <button class="cap btn" onclick={paste}>📋 粘贴</button>
         <button class="cap btn primary" onclick={join}>连接</button>
         <button class="cap btn" onclick={() => (joining = false)}>取消</button>
       </div>

@@ -2,7 +2,8 @@
 <script lang="ts">
   import { app } from '../state.svelte';
   import { validateExport, type ExportData } from '../../store/repo';
-  import { formatCode, newCode, normalizeCode, reviveDeleted } from '../../store/sync';
+  import { formatCode, normalizeCode, reviveDeleted } from '../../store/sync';
+  import { copyText, pasteText } from '../clipboard';
   import Avatar from '../components/Avatar.svelte';
 
   const repo = app.repo!;
@@ -50,6 +51,7 @@
   let codeInput = $state('');
   let showCode = $state(false);
   let confirmOff = $state(false);
+  let copyTip = $state('');
   const syncLabel = $derived(
     app.syncState === 'syncing'
       ? '正在同步…'
@@ -65,6 +67,23 @@
     msg = '';
     codeInput = '';
     await app.setSyncCode(c);
+  }
+
+  async function copyCode() {
+    if (await copyText(formatCode(app.syncCode!))) copyTip = '已复制，发到另一台设备上粘贴就行';
+    else {
+      showCode = true;
+      copyTip = '浏览器不让复制：请手动选中同步码复制';
+    }
+    setTimeout(() => (copyTip = ''), 4000);
+  }
+
+  async function pasteCode() {
+    const t = await pasteText();
+    if (t === null)
+      return (msg = '浏览器不让读剪贴板：请点输入框，按 Ctrl+V（平板上长按选“粘贴”）');
+    codeInput = t.trim();
+    await joinCode();
   }
 
   async function pickImport(e: Event) {
@@ -184,6 +203,7 @@
           <button class="cap btn small" onclick={() => (showCode = !showCode)}>
             {showCode ? '隐藏' : '显示'}
           </button>
+          <button class="cap btn small" onclick={copyCode}>📋 复制</button>
           <button class="cap btn small" onclick={() => app.syncNow()}>立即同步</button>
           {#if confirmOff}
             <button
@@ -200,20 +220,21 @@
             <button class="cap btn small" onclick={() => (confirmOff = true)}>关闭同步</button>
           {/if}
         </div>
+        {#if copyTip}<div class="muted">{copyTip}</div>{/if}
         <div class="muted">
           {syncLabel}。新设备打开后，在选头像的页面点"输入同步码"；已经有档案的设备，在这里输入。两边的数据会合在一起。同步码相当于密码，别给外人。
         </div>
       {:else}
         <div class="sync">
-          <button class="cap btn primary" onclick={() => app.setSyncCode(newCode())}>
-            ☁ 开启云同步
-          </button>
+          <button class="cap btn primary" onclick={() => app.enableSync()}> ☁ 开启云同步 </button>
           <span class="muted">或者输入已有的同步码：</span>
           <input
             class="cap name"
             placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
             bind:value={codeInput}
+            onkeydown={(e) => e.key === 'Enter' && void joinCode()}
           />
+          <button class="cap btn small" onclick={pasteCode}>📋 粘贴</button>
           <button class="cap btn small" onclick={joinCode}>连接</button>
         </div>
         <div class="muted">

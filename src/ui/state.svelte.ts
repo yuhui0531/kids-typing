@@ -12,7 +12,7 @@ import { IME_THREE_STAR_CPM, stars as starsFor, threeStarWpm } from '../engine/s
 import type { KeyObservation, SessionSummary } from '../engine/session';
 import { LESSONS, type Lesson } from '../content/lessons';
 import { openDb, requestPersist, type Profile, type SessionRec } from '../store/db';
-import { SyncDeferred, syncOnce } from '../store/sync';
+import { newCode, SyncDeferred, syncOnce } from '../store/sync';
 import { Repo } from '../store/repo';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
@@ -169,11 +169,17 @@ class AppState {
 
   /** 开启 / 换一个同步码：本机数据和服务器上的合并 */
   async setSyncCode(code: string | undefined) {
+    if (!code && this.syncCode) await this.repo!.setMeta('oldSyncCode', this.syncCode);
     this.syncCode = code;
     await this.repo!.setMeta('syncCode', code);
     this.syncState = 'idle';
     this.syncError = '';
     if (code) await this.syncNow();
+  }
+
+  /** 开启云同步：以前用过的同步码接着用，没有才新生成 */
+  async enableSync() {
+    await this.setSyncCode((await this.repo!.getMeta('oldSyncCode')) ?? newCode());
   }
 
   async createProfile(avatar: string, name?: string) {
