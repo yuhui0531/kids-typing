@@ -1,0 +1,106 @@
+// IndexedDB 封装（design.md 3.5）：库名 kids-typing，版本 1。
+
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { KeyStat } from '../engine/adaptive';
+import type { LessonProgress } from '../engine/progress';
+
+export const DB_NAME = 'kids-typing';
+export const DB_VERSION = 1;
+
+export interface Profile {
+  id: string;
+  name?: string;
+  avatar: string;
+  createdAt: number;
+  settings: { sound: boolean; voice: boolean; animations: boolean };
+}
+
+export interface ProgressRec extends LessonProgress {
+  profileId: string;
+  lessonId: string;
+}
+
+export interface SessionRec {
+  id?: number;
+  profileId: string;
+  kind: 'lesson' | 'drill' | 'game';
+  refId: string;
+  startedAt: number;
+  durationMs: number;
+  complete: boolean;
+  targetChars: number;
+  firstTryCorrect: number;
+  extraErrors: number;
+  accuracy: number;
+  cpm: number;
+  wpm: number;
+  maxCombo: number;
+  perKey: Record<string, { n: number; err: number; medianMs?: number }>;
+}
+
+export interface KeyStatRec extends KeyStat {
+  profileId: string;
+  key: string;
+}
+
+export interface Snapshot {
+  at: number;
+  json: string;
+}
+
+export interface Meta {
+  parentPinHash?: string;
+  lastExportAt?: number;
+  lastSnapshotAt?: number;
+  persistGranted?: boolean;
+  snapshots?: Snapshot[];
+  schemaVersion?: number;
+}
+
+interface Schema extends DBSchema {
+  profiles: { key: string; value: Profile };
+  progress: { key: [string, string]; value: ProgressRec };
+  sessions: { key: number; value: SessionRec; indexes: { byProfile: [string, number] } };
+  keyStats: { key: [string, string]; value: KeyStatRec };
+  meta: { key: string; value: Meta[keyof Meta] };
+}
+
+export type DB = IDBPDatabase<Schema>;
+
+export interface DbEvents {
+  /** 升级被其他标签页挡住：提示"关掉其他窗口" */
+  onBlocked?: () => void;
+  /** 别的标签页要升级：本连接已关闭，需要刷新页面 */
+  onStale?: () => void;
+}
+
+export async function openDb(ev: DbEvents = {}): Promise<DB> {
+  const db = await openDB<Schema>(DB_NAME, DB_VERSION, {
+    upgrade(db, oldVersion) {
+      if (oldVersion < 1) {
+        db.createObjectStore('profiles', { keyPath: 'id' });
+        db.createObjectStore('progress', { keyPath: ['profileId', 'lessonId'] });
+        db.createObjectStore('sessions', { keyPath: 'id', autoIncrement: true }).createIndex(
+          'byProfile',
+          ['profileId', 'startedAt'],
+        );
+        db.createObjectStore('keyStats', { keyPath: ['profileId', 'key'] });
+        db.createObjectStore('meta');
+      }
+    },
+    blocked: () => ev.onBlocked?.(),
+    blocking: () => {
+      db.close();
+      ev.onStale?.();
+    },
+  });
+  await db.put('meta', DB_VERSION, 'schemaVersion');
+  return db;
+}
+
+/** 申请持久存储；返回是否获准 */
+export async function requestPersist(db: DB): Promise<boolean> {
+  const granted = (await navigator.storage?.persist?.()) ?? false;
+  await db.put('meta', granted, 'persistGranted');
+  return granted;
+}

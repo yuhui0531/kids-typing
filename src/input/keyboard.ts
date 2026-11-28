@@ -1,0 +1,80 @@
+// 把 window 上的 keydown 统一转成 KeyInput（design.md 3.3）。英文课不聚焦任何可编辑元素。
+
+export type PauseReason = 'blur' | 'hidden' | 'fullscreen';
+
+export type KeyInput =
+  | { type: 'key'; key: string; code: string; t: number }
+  /** 输入法拦截：isComposing / Process / 229 */
+  | { type: 'ime' }
+  /** 死键或无法识别：键盘布局可能不是美式，跳过这次判定 */
+  | { type: 'layout' }
+  /** Caps Lock 开着（本课不需要大写）：暂停提示，不算错 */
+  | { type: 'caps' }
+  | { type: 'pause'; reason: PauseReason };
+
+export type KeyEventLike = Pick<
+  KeyboardEvent,
+  | 'key'
+  | 'code'
+  | 'isComposing'
+  | 'keyCode'
+  | 'repeat'
+  | 'ctrlKey'
+  | 'metaKey'
+  | 'altKey'
+  | 'timeStamp'
+  | 'getModifierState'
+>;
+
+/** 这些键会触发浏览器默认行为（滚动、焦点切换、后退、快速查找），要拦下 */
+const PREVENT = new Set([' ', 'Tab', 'Backspace', "'", '/']);
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'OS', 'Fn']);
+
+export function shouldPreventDefault(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey'>) {
+  return !e.ctrlKey && !e.metaKey && PREVENT.has(e.key);
+}
+
+/** 返回 null 表示忽略这次按键 */
+export function classify(e: KeyEventLike, capsMatters = true): KeyInput | null {
+  if (e.isComposing || e.key === 'Process' || e.keyCode === 229) return { type: 'ime' };
+  if (e.repeat) return null;
+  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (e.key === 'Dead' || e.key === 'Unidentified') return { type: 'layout' };
+  if (MODIFIERS.has(e.key))
+    return e.key === 'CapsLock' && capsMatters && capsOn(e) ? { type: 'caps' } : null;
+  if (capsMatters && capsOn(e)) return { type: 'caps' };
+  return { type: 'key', key: e.key, code: e.code, t: e.timeStamp };
+}
+
+function capsOn(e: Pick<KeyboardEvent, 'getModifierState'>): boolean {
+  return typeof e.getModifierState === 'function' && e.getModifierState('CapsLock');
+}
+
+/** 挂到 window 上；返回卸载函数 */
+export function attachKeyboard(
+  onInput: (i: KeyInput) => void,
+  opts: { capsMatters?: boolean } = {},
+): () => void {
+  const onKey = (e: KeyboardEvent) => {
+    if (shouldPreventDefault(e)) e.preventDefault();
+    const i = classify(e, opts.capsMatters ?? true);
+    if (i) onInput(i);
+  };
+  const onBlur = () => onInput({ type: 'pause', reason: 'blur' });
+  const onVis = () => {
+    if (document.visibilityState === 'hidden') onInput({ type: 'pause', reason: 'hidden' });
+  };
+  const onFs = () => {
+    if (!document.fullscreenElement) onInput({ type: 'pause', reason: 'fullscreen' });
+  };
+  window.addEventListener('keydown', onKey);
+  window.addEventListener('blur', onBlur);
+  document.addEventListener('visibilitychange', onVis);
+  document.addEventListener('fullscreenchange', onFs);
+  return () => {
+    window.removeEventListener('keydown', onKey);
+    window.removeEventListener('blur', onBlur);
+    document.removeEventListener('visibilitychange', onVis);
+    document.removeEventListener('fullscreenchange', onFs);
+  };
+}
