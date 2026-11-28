@@ -61,12 +61,15 @@
 </script>
 
 <script lang="ts">
+  import type { Snippet } from 'svelte';
+
   let {
     platform,
     target = undefined,
     shift = undefined,
     flash = undefined,
     heat = undefined,
+    hands,
   }: {
     platform: Platform;
     target?: string;
@@ -74,6 +77,7 @@
     /** 按键反馈：n 变化时重新触发动画 */
     flash?: { code: string; ok: boolean; n: number };
     heat?: Record<string, number>;
+    hands?: Snippet;
   } = $props();
 
   const layout = $derived(rows(platform));
@@ -88,7 +92,14 @@
 
 <div class="kb" class:heat={!!heat}>
   {#each layout as row, ri (ri)}
-    <div class="row">
+    {@const homeRow = hands && row[0]?.code === 'CapsLock'}
+    <div
+      class="row"
+      class:home-row={homeRow}
+      style:grid-template-columns={homeRow
+        ? row.map((k) => `[${k.code}] minmax(0, ${k.w}fr)`).join(' ')
+        : undefined}
+    >
       {#each row as k (k.code)}
         <div
           class="k"
@@ -97,6 +108,7 @@
           class:target={!heat && (k.code === target || k.code === shift)}
           class:hit={shown?.ok && shown.code === k.code}
           class:wrong={shown && !shown.ok && shown.code === k.code}
+          data-code={k.code}
           data-f={fingerAttr(k.code)}
           style:--w={k.w}
           style:background={heat?.[k.code] !== undefined ? heatColor(heat[k.code]!) : undefined}
@@ -104,6 +116,9 @@
           {k.label}
         </div>
       {/each}
+      {#if homeRow}
+        {@render hands?.()}
+      {/if}
     </div>
   {/each}
 </div>

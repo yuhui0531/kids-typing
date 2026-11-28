@@ -1,7 +1,7 @@
 /* 视觉规范沿用 design/prototype.html（design.md 2.6） */
 :root {
   /* 所有页面内容统一的最大宽度 */
-  --page: 1320px;
+  --page: 1600px;
   --ink: #2a2838;
   --ink-soft: #6b6880;
   --paper: #fff7e8;
@@ -322,36 +322,106 @@ button.cap:active,
 .isle {
   position: relative;
   height: 100%;
-  max-height: 430px;
+  max-height: 470px;
   border: var(--bw) solid var(--ink);
   border-radius: 46% 54% 42% 58% / 40% 38% 62% 60%;
-  background: var(--paper-2);
-  box-shadow: 0 8px 0 color-mix(in srgb, var(--ink) 75%, var(--sea-2));
+  /* 中间草地，外圈沙滩 */
+  background: radial-gradient(ellipse 62% 66% at 50% 50%, #d4efb0 0 70%, #f7e2ad 72%);
+  box-shadow:
+    0 8px 0 color-mix(in srgb, var(--ink) 75%, var(--sea-2)),
+    0 0 0 10px color-mix(in srgb, #fff 45%, transparent);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 22px;
+  padding: 20px 0 14px;
+  transition: transform 0.2s;
 }
 .isle:nth-child(2) {
   border-radius: 56% 44% 60% 40% / 44% 56% 44% 56%;
-  transform: translateY(-10px);
+  transform: translateY(22px);
 }
 .isle:nth-child(3) {
   border-radius: 40% 60% 46% 54% / 58% 40% 60% 42%;
-  transform: translateY(12px);
+  transform: translateY(-14px);
+}
+.isle:nth-child(4) {
+  border-radius: 52% 48% 38% 62% / 46% 60% 40% 54%;
+  transform: translateY(18px);
+}
+.isle.here {
+  background: radial-gradient(ellipse 62% 66% at 50% 50%, #bfe88f 0 70%, #ffe1a0 72%);
+  box-shadow:
+    0 8px 0 color-mix(in srgb, var(--ink) 75%, var(--sea-2)),
+    0 0 0 10px color-mix(in srgb, var(--ring) 55%, transparent);
+}
+.isle.clear {
+  background: radial-gradient(ellipse 62% 66% at 50% 50%, #b6e2a0 0 70%, #f7e2ad 72%);
 }
 .isle.lock {
+  background: #e6e2da;
   filter: saturate(0.25);
-  opacity: 0.75;
+  opacity: 0.8;
 }
 .isle .name {
   font-family: var(--f-head);
-  font-size: 24px;
+  font-size: 22px;
+  background: var(--card);
+  border: var(--bw) solid var(--ink);
+  border-radius: 14px;
+  padding: 2px 16px;
+  box-shadow: 0 4px 0 var(--ink);
 }
 .isle .sub {
   font-size: 14px;
   color: var(--ink-soft);
-  margin-bottom: 6px;
+  margin: 6px 0 4px;
+}
+.isle-count {
+  font: 800 15px var(--f-num);
+  background: var(--card);
+  border: 2.5px solid var(--ink);
+  border-radius: 12px;
+  padding: 1px 10px;
+}
+.isle.clear .isle-count {
+  background: var(--good);
+  color: #fff;
+}
+/* 岛上的小路 */
+.trail {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.trail line {
+  stroke: #b0894a;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-dasharray: 2 11;
+  vector-effect: non-scaling-stroke;
+}
+.trail line.walked {
+  stroke: #e0a93a;
+  stroke-width: 7;
+  stroke-dasharray: none;
+}
+/* 岛和岛之间的航线 */
+.searoute {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.searoute path {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-dasharray: 3 16;
+  opacity: 0.85;
+  vector-effect: non-scaling-stroke;
 }
 .nodes {
   position: relative;
@@ -414,9 +484,12 @@ button.cap:active,
   border-radius: 10px;
   border: 2px solid var(--ink);
 }
+/* 提示牌在当前课上方；课是左右两列错开的，不会压到相邻的课 */
 .node .go {
   position: absolute;
-  left: calc(100% + 10px);
+  bottom: calc(100% + 10px);
+  left: 50%;
+  translate: -50% 0;
   background: var(--ink);
   color: #fff;
   font: 700 15px var(--f-body);
@@ -427,12 +500,12 @@ button.cap:active,
 .node .go::after {
   content: '';
   position: absolute;
-  top: 50%;
-  left: -6px;
-  margin-top: -6px;
+  left: 50%;
+  top: 100%;
+  margin-left: -6px;
   border: 6px solid transparent;
-  border-left: 0;
-  border-right-color: var(--ink);
+  border-bottom: 0;
+  border-top-color: var(--ink);
 }
 .dock {
   position: absolute;
@@ -704,59 +777,130 @@ button.cap:active,
 }
 
 /* 练习时的键盘随屏幕变大（进步页的热力图键盘不变） */
+/* 练习时的键盘随屏幕变大（进步页的热力图键盘不变）。--kh 键高、--kp 键盘内边距 */
+.kb-wrap {
+  --kh: clamp(46px, 6.6vh, 70px);
+  --kp: clamp(14px, 1.6vh, 20px);
+  --key-gap: clamp(7px, 0.9vh, 10px);
+  --row-step: calc(var(--kh) + var(--key-gap));
+  padding-bottom: calc(2 * var(--row-step));
+  isolation: isolate;
+}
 .kb-wrap .kb {
   width: min(1240px, 100%);
-  padding: clamp(14px, 1.6vh, 20px);
-  gap: clamp(7px, 0.9vh, 10px);
+  padding: var(--kp);
+  gap: var(--key-gap);
 }
 .kb-wrap .row {
-  gap: clamp(7px, 0.9vh, 10px);
+  position: relative;
+  gap: var(--key-gap);
 }
 .kb-wrap .k {
-  height: clamp(46px, 6.6vh, 70px);
+  height: var(--kh);
   font-size: clamp(21px, 3vh, 30px);
   border-radius: 13px;
 }
 .kb-wrap .k.mod {
   font-size: clamp(13px, 1.7vh, 17px);
 }
-.kb-wrap .hands {
-  gap: clamp(150px, 14vw, 240px);
+
+/* 基准行的命名网格线取自物理键码，手和键帽共用同一组列。 */
+.kb-wrap .home-row {
+  display: grid;
 }
-.kb-wrap .hands svg {
-  height: clamp(118px, 13vh, 150px);
-  width: auto;
-  aspect-ratio: 150 / 118;
+.kb-wrap .k.target {
+  z-index: 3;
 }
 
 /* ---------- 双手 ---------- */
 .hands {
-  display: flex;
-  gap: 150px;
-  margin-top: -2px;
+  --skin: #ffdfc3;
+  --hint-gold: #f4bc4d;
+  display: contents;
+  pointer-events: none;
 }
 .hands svg {
-  width: 150px;
-  height: 118px;
+  position: absolute;
+  z-index: 2;
+  grid-row: 1;
+  top: 68%;
+  /* 四列加上两侧各半个间距，绘图区恰好覆盖四个完整键距。 */
+  left: calc(var(--key-gap) / -2);
+  width: calc(100% + var(--key-gap));
+  height: calc(5 * var(--row-step));
   overflow: visible;
+  filter: drop-shadow(3px 6px 2px rgb(42 40 56 / 13%));
 }
-.fg {
+.hands svg[data-hand='L'] {
+  grid-column: KeyA / span 4;
+}
+.hands svg[data-hand='R'] {
+  grid-column: KeyJ / span 4;
+}
+.hands .hand-line,
+.hands .fold,
+.hands .rib,
+.hands .cuff-edge,
+.hands .tap-rays {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hands .hand-line {
   stroke: var(--ink);
-  stroke-width: 3;
-  transition: transform 0.15s;
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
 }
-.fg.on {
-  animation: tap 0.7s ease-in-out infinite;
+.hands .skin-shade {
+  fill: #ed926b;
+  opacity: 0.4;
+}
+.hands .knuckles {
+  fill: #f5ac88;
+  opacity: 0.65;
+}
+.hands .fold {
+  stroke: #d69172;
+  stroke-width: 1.25;
+}
+.hands .nail {
+  fill: #ffe1d5;
+  stroke: #e6b19d;
+  stroke-width: 1;
+}
+.hands .cuff-edge {
+  stroke: #7584a4;
+  stroke-width: 6;
+  opacity: 0.5;
+}
+.hands .rib {
+  stroke: #2d3a5c;
+  stroke-width: 2.6;
+}
+.hands .fg {
+  --finger-fill: var(--skin);
+}
+.hands .fg.soft {
+  --finger-fill: color-mix(in srgb, var(--hint-gold) 28%, var(--skin));
+}
+.hands .fg.on,
+.hands .fg.striking {
+  --finger-fill: color-mix(in srgb, var(--hint-gold) 74%, var(--skin));
+}
+.hands .fg.on {
+  animation: tap 0.75s ease-in-out infinite;
+}
+.hands .tap-rays {
+  stroke: var(--hint-gold);
+  stroke-width: 2.8;
 }
 @keyframes tap {
   50% {
-    transform: translateY(8px);
+    transform: skewX(-1deg) scaleY(0.965);
   }
 }
-.fg,
-.palm {
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
+.hands.home .fg.homekey {
+  animation: tap 0.45s ease-in-out;
 }
 
 /* ---------- 浮层 ---------- */
@@ -1011,12 +1155,11 @@ button.cap:active,
   .line {
     font-size: 50px;
   }
-  .kb-wrap .k {
-    height: 44px;
-    font-size: 18px;
+  .kb-wrap {
+    --kh: 44px;
   }
-  .kb-wrap .hands {
-    gap: 70px;
+  .kb-wrap .k {
+    font-size: 18px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1086,9 +1229,6 @@ input.name {
   font-size: 12px;
   opacity: 0.7;
   font-weight: 400;
-}
-.hands.home .fg.homekey {
-  animation: tap 0.45s ease-in-out;
 }
 #parent {
   gap: 18px;

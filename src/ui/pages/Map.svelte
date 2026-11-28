@@ -15,15 +15,9 @@
   /** 一屏放 4 座岛 */
   const PER_PAGE = 4;
   const pages = Math.ceil(ISLES.length / PER_PAGE);
-  const POS = [
-    [32, 10],
-    [68, 23],
-    [34, 36],
-    [66, 49],
-    [34, 62],
-    [66, 75],
-    [42, 89],
-  ];
+  /** n 课在岛上的位置（%）：左右交替的之字形，从上到下铺满整座岛 */
+  const spots = (n: number) =>
+    Array.from({ length: n }, (_, j) => [j % 2 ? 70 : 30, n > 1 ? 22 + (j * 68) / (n - 1) : 50]);
 
   const now = Date.now();
   const goal = $derived(today(app.sessions, now));
@@ -86,15 +80,38 @@
     </button>
   </header>
   <div class="sea pagecol">
+    <!-- 岛和岛之间的航线 -->
+    <svg class="searoute" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M2 52 C 14 34, 24 70, 37 50 S 60 32, 63 52 S 86 70, 98 48" />
+    </svg>
     <div class="isles">
       {#each ISLES.slice(page * PER_PAGE, (page + 1) * PER_PAGE) as isle, i (isle.name)}
         {@const u = page * PER_PAGE + i}
         {@const ls = LESSONS.filter((l) => l.unit === u)}
         {@const locked = !app.isUnlocked(ls[0]!.id)}
-        <div class="isle" class:lock={locked}>
+        {@const cleared = ls.filter((l) => isCleared(app.progress[l.id])).length}
+        {@const POS = spots(ls.length)}
+        <div
+          class="isle"
+          class:lock={locked}
+          class:here={cur.unit === u}
+          class:clear={cleared === ls.length}
+        >
           <div class="name">{locked ? '🔒 ' : ''}{isle.name}</div>
           <div class="sub">{isle.sub}</div>
           <div class="nodes">
+            <!-- 岛上的小路：按顺序连起每一课，走过的路变实线 -->
+            <svg class="trail" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              {#each ls.slice(1) as l, j (l.id)}
+                <line
+                  x1={POS[j]![0]}
+                  y1={POS[j]![1]}
+                  x2={POS[j + 1]![0]}
+                  y2={POS[j + 1]![1]}
+                  class:walked={isCleared(app.progress[ls[j]!.id])}
+                />
+              {/each}
+            </svg>
             {#each ls as l, j (l.id)}
               {@const p = app.progress[l.id]}
               {@const open = app.isUnlocked(l.id)}
@@ -120,6 +137,7 @@
               </button>
             {/each}
           </div>
+          {#if !locked}<div class="isle-count">{cleared} / {ls.length}</div>{/if}
         </div>
       {/each}
     </div>

@@ -45,6 +45,7 @@
   const missed = new SvelteSet<number>();
   let errN = $state(0);
   let flash = $state<{ code: string; ok: boolean; n: number }>();
+  let handGuide: ReturnType<typeof Hands> | undefined;
   let cheer = $state(0);
   let comboPop = $state(0);
   let home = $state(false);
@@ -139,6 +140,7 @@
 
   async function finish() {
     phase = 'done';
+    const lastStroke = handGuide?.whenHome();
     const t = performance.now();
     const summary = session.summary(t);
     const newObs = session.observations.slice(flushed);
@@ -146,13 +148,14 @@
     await saving;
     const base = { sessionId, startedAt, newObs };
     app.practiceMs += summary.activeMs;
-    if (r.name === 'drill') {
-      app.route = { name: 'result', result: await app.finishDrill(r, summary, base) };
-      return;
-    }
-    const result = await app.finishLesson(lesson!, summary, base);
-    if (lesson!.kind === 'guide') {
-      const next = LESSONS[LESSONS.indexOf(lesson!) + 1];
+    const result =
+      r.name === 'drill'
+        ? await app.finishDrill(r, summary, base)
+        : await app.finishLesson(lesson!, summary, base);
+    await lastStroke;
+    if (app.route !== r) return;
+    if (lesson?.kind === 'guide') {
+      const next = LESSONS[LESSONS.indexOf(lesson) + 1];
       app.route = next?.kind === 'guide' ? { name: 'lesson', lessonId: next.id } : { name: 'map' };
     } else app.route = { name: 'result', result };
   }
@@ -209,7 +212,12 @@
 
   onMount(() => {
     // 要打大写的课里，Caps Lock 开着不暂停
-    const detach = attachKeyboard(onInput, { capsMatters: !/[A-Z]/.test(text) });
+    const detach = attachKeyboard(onInput, {
+      capsMatters: !/[A-Z]/.test(text),
+      onPhysicalKey: (code) => {
+        if (phase === 'run' || (phase === 'ready' && code === 'Space')) handGuide?.press(code);
+      },
+    });
     const tick = setInterval(() => (now = performance.now()), 200);
     const onHide = () => void flush();
     window.addEventListener('pagehide', onHide);
@@ -276,12 +284,16 @@
       target={highlight ? target?.code : undefined}
       shift={highlight ? target?.shift : undefined}
       {flash}
-    />
-    <Hands
-      finger={highlight ? finger : undefined}
-      soft={!highlight && level === 'medium' ? finger : undefined}
-      {home}
-    />
+    >
+      {#snippet hands()}
+        <Hands
+          bind:this={handGuide}
+          finger={highlight ? finger : undefined}
+          soft={!highlight && level === 'medium' ? finger : undefined}
+          {home}
+        />
+      {/snippet}
+    </Keyboard>
   </div>
 </section>
 

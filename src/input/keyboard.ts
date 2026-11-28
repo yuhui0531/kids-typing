@@ -53,11 +53,13 @@ function capsOn(e: Pick<KeyboardEvent, 'getModifierState'>): boolean {
 /** 挂到 window 上；返回卸载函数 */
 export function attachKeyboard(
   onInput: (i: KeyInput) => void,
-  opts: { capsMatters?: boolean } = {},
+  opts: { capsMatters?: boolean; onPhysicalKey?: (code: string) => void } = {},
 ): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (shouldPreventDefault(e)) e.preventDefault();
     const i = classify(e, opts.capsMatters ?? true);
+    // 指法演示也接收修饰键，课程计分继续使用过滤后的输入。
+    if (!e.repeat && i?.type !== 'ime' && i?.type !== 'layout') opts.onPhysicalKey?.(e.code);
     if (i) onInput(i);
   };
   const onBlur = () => onInput({ type: 'pause', reason: 'blur' });
