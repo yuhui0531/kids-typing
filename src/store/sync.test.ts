@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile, ProgressRec, SessionRec } from './db';
 import {
+  COMPACT_AFTER_MS,
   formatCode,
   merge,
   newCode,
@@ -157,6 +158,56 @@ describe('sync merge', () => {
     expect(r.profiles[1]!.id).toBe('p2');
     expect(r.progress.map((p) => p.profileId)).toEqual([id, 'p2']);
     expect(reviveDeleted(d, [])).toBe(d);
+  });
+
+  it('30 天前的记录压缩：游戏记录删掉，练习记录去掉逐键明细；最近的不动', () => {
+    const now = 100 * 86400000;
+    const old = now - COMPACT_AFTER_MS - 1;
+    const perKey = { f: { n: 3, err: 0, medianMs: 300 } };
+    const local = doc({
+      profiles: [profile('p1')],
+      sessions: [
+        sess(1, old, { perKey }),
+        sess(2, old - 1, { kind: 'game', refId: 'letters' }),
+        sess(3, now - 1000, { perKey }),
+      ],
+    });
+    const m = merge(local, null, now);
+    expect(m.sessions.map((s) => [s.id, Object.keys(s.perKey).length])).toEqual([
+      [1, 0],
+      [3, 1],
+    ]);
+    // 另一台还没压缩：合并后取压缩过的，结果一样，不会来回上传
+    expect(sameData(merge(local, m, now), m)).toBe(true);
+    expect(sameData(merge(m, local, now), m)).toBe(true);
+  });
+
+  it('两个孩子每天 5 节课 + 3 局游戏，练 3 年，同步数据不到 5 MB', () => {
+    const day = 86400000;
+    const now = 3 * 365 * day;
+    const perKey = Object.fromEntries(
+      [...'asdfjkl;ghqweruiop'].map((k) => [k, { n: 12, err: 1, medianMs: 312 }]),
+    );
+    const sessions: SessionRec[] = [];
+    let id = 1;
+    for (const p of ['p1', 'p2'])
+      for (let d = 0; d < 3 * 365; d++)
+        for (let i = 0; i < 8; i++)
+          sessions.push(
+            sess(id++, d * day + i * 600000, {
+              profileId: p,
+              kind: i < 5 ? 'lesson' : 'game',
+              refId: i < 5 ? '4-3' : 'words',
+              perKey: i < 5 ? perKey : {},
+              accuracy: 0.9731,
+              cpm: 87.4,
+              wpm: 17.48,
+            }),
+          );
+    const m = merge(doc({ profiles: [profile('p1'), profile('p2')], sessions }), null, now);
+    const mb = JSON.stringify(m).length / 1024 / 1024;
+    expect(JSON.stringify(doc({ sessions })).length / 1024 / 1024).toBeGreaterThan(9);
+    expect(mb).toBeLessThan(5);
   });
 
   it('同步码：24 位、去掉易混字符；抄写时的空格横线小写都能认', () => {

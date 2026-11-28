@@ -77,11 +77,27 @@ function mergeProfile(a: Profile, b: Profile): Profile {
   };
 }
 
+/** 多久以前的练习记录要压缩 */
+export const COMPACT_AFTER_MS = 30 * 86400000;
+
+/**
+ * 压缩旧记录，免得同步数据越长越大：
+ * - 30 天前的游戏记录删掉（统计只看最近两周，游戏成绩存在档案里）
+ * - 30 天前的练习记录去掉逐键明细 perKey（没有地方读它，逐键情况在 keyStats 里）
+ * 勋章和进步页要用的字段（类型、时长、是否完成、速度、连击）都留着。
+ */
+export function compactSessions(sessions: SessionRec[], now: number): SessionRec[] {
+  const old = now - COMPACT_AFTER_MS;
+  return sessions
+    .filter((x) => !(x.kind === 'game' && x.startedAt < old))
+    .map((x) => (x.startedAt < old && Object.keys(x.perKey).length ? { ...x, perKey: {} } : x));
+}
+
 /**
  * 本机数据和服务器数据合并：星星和最好成绩取高的，练习记录取并集，勋章取最早得到的。
  * 本机的练习记录 id 不变（正在写的会话还要用），只给服务器带来的新记录分配新 id。
  */
-export function merge(local: SyncDoc, remote: SyncDoc | null): SyncDoc {
+export function merge(local: SyncDoc, remote: SyncDoc | null, now = Date.now()): SyncDoc {
   const deleted = [...new Set([...(local.deleted ?? []), ...(remote?.deleted ?? [])])].sort();
   const gone = new Set(deleted);
   const keep = <T extends { profileId: string }>(xs: T[]) =>
@@ -92,7 +108,7 @@ export function merge(local: SyncDoc, remote: SyncDoc | null): SyncDoc {
       deleted,
       profiles: local.profiles.filter((p) => !gone.has(p.id)),
       progress: keep(local.progress),
-      sessions: keep(local.sessions),
+      sessions: compactSessions(keep(local.sessions), now),
       keyStats: keep(local.keyStats),
     };
   }
@@ -121,7 +137,11 @@ export function merge(local: SyncDoc, remote: SyncDoc | null): SyncDoc {
       const w = pick(
         { ...l, id: 0 },
         { ...r, id: 0 },
-        (x, y) => +x.complete - +y.complete || x.durationMs - y.durationMs,
+        // 一样完整时取压缩过的那份：两台设备时钟差一点也能收敛
+        (x, y) =>
+          +x.complete - +y.complete ||
+          x.durationMs - y.durationMs ||
+          Object.keys(y.perKey).length - Object.keys(x.perKey).length,
       );
       sessions.set(k, { ...w, id: l.id });
     }
@@ -139,7 +159,7 @@ export function merge(local: SyncDoc, remote: SyncDoc | null): SyncDoc {
     deleted,
     profiles: [...profiles.values()].filter((p) => !gone.has(p.id)),
     progress: keep([...progress.values()]),
-    sessions: keep([...sessions.values()]),
+    sessions: compactSessions(keep([...sessions.values()]), now),
     keyStats: keep([...keyStats.values()]),
   };
 }
@@ -230,6 +250,7 @@ export async function syncOnce(
 
     const put = await api(code, 'PUT', { baseRev: rev, data: merged });
     if (put.status === 200) return;
+    if (put.status === 413) throw new Error('云端数据太大了，请先导出备份');
     if (put.status !== 409) throw new Error(put.json.error ?? `服务器出错（${put.status}）`);
     // 409：别的设备刚传过，重新拉一遍再合并
   }
