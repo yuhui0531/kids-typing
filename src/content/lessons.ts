@@ -103,6 +103,21 @@ const cn =
     return { text: ime.map((w) => w.hanzi).join(''), ime };
   };
 
+/** 地图上每个单元一座岛 */
+export const ISLES = [
+  { name: '入门岛', sub: '坐姿和手型' },
+  { name: '基准键岛', sub: 'ASDF JKL;' },
+  { name: '上排岛', sub: 'QWERTYUIOP' },
+  { name: '下排岛', sub: 'ZXCVBNM,./' },
+  { name: '大写岛', sub: 'Shift + 字母' },
+  { name: '数字岛', sub: '1234567890' },
+  { name: '标点岛', sub: `? ! ' " - :` },
+  { name: '句子岛', sub: '短句和短段落' },
+  { name: '拼音岛', sub: '连着打、难拼的音' },
+  { name: '英语岛', sub: '单词和句子' },
+  { name: '中文岛', sub: '用输入法打汉字' },
+] as const;
+
 export const TEXT_MIN = 60;
 export const TEXT_MAX = 120;
 const TEXT_TARGET = 100;

@@ -21,6 +21,8 @@ export interface Profile {
   };
   /** 各种游戏的最好成绩（按玩法 id） */
   games?: Record<string, { level: number; score: number }>;
+  /** 得到的勋章：id → 得到的时间 */
+  badges?: Record<string, number>;
 }
 
 export interface ProgressRec extends LessonProgress {

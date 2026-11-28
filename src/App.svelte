@@ -11,6 +11,7 @@
   import Parent from './ui/pages/Parent.svelte';
   import Rain from './ui/pages/Rain.svelte';
   import Games from './ui/pages/Games.svelte';
+  import Badges from './ui/pages/Badges.svelte';
 
   onMount(() => void app.init());
 </script>
@@ -41,6 +42,7 @@
     {:else if r.name === 'progress'}<Progress />
     {:else if r.name === 'parent'}<Parent />
     {:else if r.name === 'games'}<Games />
+    {:else if r.name === 'badges'}<Badges />
     {:else if r.name === 'rain'}<Rain mode={r.mode} />
     {/if}
   {/key}

@@ -1259,3 +1259,85 @@ input.name {
 #practice > .muted {
   text-align: center;
 }
+
+/* ---------- 勋章 ---------- */
+#badges {
+  gap: 12px;
+}
+#badges .top .muted {
+  margin-left: auto;
+  font-size: 18px;
+}
+.bwall {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 20px;
+}
+.gname {
+  font-family: var(--f-head);
+  font-size: 22px;
+  font-weight: 400;
+}
+.bgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+  margin-top: 6px;
+}
+.badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  padding: 10px 6px;
+}
+.badge small {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.badge:not(.got) b {
+  color: var(--ink-soft);
+}
+.medal {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: var(--bw) solid var(--ink);
+  background: #e9e5dc;
+  font-size: 32px;
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+.medal.got {
+  background: radial-gradient(circle at 35% 30%, #fff6cf, #ffbe2e);
+  box-shadow: 0 4px 0 var(--ink);
+  filter: none;
+  opacity: 1;
+}
+.newbadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 16px;
+  padding: 10px 16px;
+  background: #fff6cf;
+  font: inherit;
+  cursor: pointer;
+}
+.newbadges .nb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+.newbadges .medal {
+  width: 44px;
+  height: 44px;
+  font-size: 22px;
+}

@@ -1,0 +1,254 @@
+// 勋章墙：根据课程进度、练习记录和游戏成绩算出该得的勋章。纯逻辑，拿到就永久保存在档案里。
+
+import { isCleared, type LessonProgress } from '../engine/progress';
+import { GAMES } from './games';
+import { ISLES, LESSONS } from './lessons';
+
+export interface BadgeSession {
+  kind: 'lesson' | 'drill' | 'game';
+  startedAt: number;
+  durationMs: number;
+  complete: boolean;
+  maxCombo: number;
+  wpm: number;
+  refId: string;
+}
+
+export interface BadgeInput {
+  progress: Readonly<Record<string, LessonProgress | undefined>>;
+  /** 全部练习记录（不只最近两周） */
+  sessions: readonly BadgeSession[];
+  games: Readonly<Record<string, { level: number; score: number }>>;
+}
+
+export type BadgeGroup = '学习' | '小岛' | '坚持' | '本领' | '游戏';
+
+export interface Badge {
+  id: string;
+  group: BadgeGroup;
+  icon: string;
+  title: string;
+  /** 怎么得：一句话 */
+  how: string;
+  /** 数到 goal 就得；没给 goal 就是 1 */
+  goal?: number;
+  value: (s: BadgeInput) => number;
+}
+
+const day = (ts: number) => {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+const practice = (s: BadgeInput) => s.sessions.filter((x) => x.kind !== 'game' && x.durationMs > 0);
+/** U0 引导课不算"一节课" */
+const GUIDES = new Set(LESSONS.filter((l) => l.kind === 'guide').map((l) => l.id));
+const doneLessons = (s: BadgeInput) =>
+  s.sessions.filter((x) => x.kind === 'lesson' && x.complete && !GUIDES.has(x.refId));
+const totalStars = (s: BadgeInput) =>
+  LESSONS.filter((l) => l.kind !== 'guide').reduce((n, l) => n + (s.progress[l.id]?.stars ?? 0), 0);
+
+/** 最长连续练习天数 */
+export function longestStreak(s: BadgeInput): number {
+  const days = [...new Set(practice(s).map((x) => day(x.startedAt)))].sort((a, b) => a - b);
+  let best = 0;
+  let run = 0;
+  for (let i = 0; i < days.length; i++) {
+    // 夏令时也按"隔一天"算：差 20–28 小时
+    const gap = i ? days[i]! - days[i - 1]! : 0;
+    run = i && gap > 20 * 3600000 && gap < 28 * 3600000 ? run + 1 : 1;
+    best = Math.max(best, run);
+  }
+  return best;
+}
+
+/** 练得最多的一周练了几天（周一到周日） */
+export function bestWeekDays(s: BadgeInput): number {
+  const weeks = new Map<number, Set<number>>();
+  for (const x of practice(s)) {
+    const d = new Date(day(x.startedAt));
+    const monday = new Date(d);
+    monday.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    const k = monday.getTime();
+    weeks.set(k, (weeks.get(k) ?? new Set()).add(d.getTime()));
+  }
+  return Math.max(0, ...[...weeks.values()].map((w) => w.size));
+}
+
+const minutes = (s: BadgeInput) => practice(s).reduce((m, x) => m + x.durationMs, 0) / 60000;
+const has = (b: boolean) => (b ? 1 : 0);
+
+const ISLE_ICONS = ['🌱', '🏠', '⛰️', '🌊', '🔠', '🔢', '❓', '📖', '🀄', '🔤', '🏮'];
+
+export const BADGES: readonly Badge[] = [
+  {
+    id: 'first-lesson',
+    group: '学习',
+    icon: '🐣',
+    title: '第一课',
+    how: '完成第一节课',
+    value: (s) => has(doneLessons(s).length > 0 || totalStars(s) > 0),
+  },
+  {
+    id: 'first-3star',
+    group: '学习',
+    icon: '⭐',
+    title: '满分',
+    how: '第一次拿到三颗星',
+    value: (s) =>
+      has(LESSONS.some((l) => !GUIDES.has(l.id) && (s.progress[l.id]?.stars ?? 0) >= 3)),
+  },
+  {
+    id: 'stars-30',
+    group: '学习',
+    icon: '🌟',
+    title: '星星收集家',
+    how: '一共拿到 30 颗星',
+    goal: 30,
+    value: totalStars,
+  },
+  {
+    id: 'stars-100',
+    group: '学习',
+    icon: '✨',
+    title: '满天星',
+    how: '一共拿到 100 颗星',
+    goal: 100,
+    value: totalStars,
+  },
+  {
+    id: 'quiz-3star',
+    group: '学习',
+    icon: '🎓',
+    title: '小考满分',
+    how: '任意一次单元小考拿三颗星',
+    value: (s) =>
+      has(LESSONS.some((l) => l.kind === 'quiz' && (s.progress[l.id]?.stars ?? 0) >= 3)),
+  },
+  {
+    id: 'comeback',
+    group: '学习',
+    icon: '💪',
+    title: '不放弃',
+    how: '完成一次加练',
+    value: (s) => has(s.sessions.some((x) => x.kind === 'drill' && x.complete)),
+  },
+  ...ISLES.map((isle, unit): Badge => ({
+    id: `isle-${unit}`,
+    group: '小岛',
+    icon: ISLE_ICONS[unit] ?? '🏝️',
+    title: `${isle.name}通关`,
+    how: `打通${isle.name}的全部课（小考除外）`,
+    value: (s) =>
+      has(
+        LESSONS.filter((l) => l.unit === unit && l.kind !== 'quiz').every((l) =>
+          isCleared(s.progress[l.id]),
+        ),
+      ),
+  })),
+  {
+    id: 'streak-3',
+    group: '坚持',
+    icon: '🔥',
+    title: '连续 3 天',
+    how: '连续 3 天都练习',
+    goal: 3,
+    value: longestStreak,
+  },
+  {
+    id: 'streak-7',
+    group: '坚持',
+    icon: '🌈',
+    title: '连续 7 天',
+    how: '连续 7 天都练习',
+    goal: 7,
+    value: longestStreak,
+  },
+  {
+    id: 'week-5',
+    group: '坚持',
+    icon: '📅',
+    title: '勤快的一周',
+    how: '同一周里练 5 天',
+    goal: 5,
+    value: bestWeekDays,
+  },
+  {
+    id: 'time-60',
+    group: '坚持',
+    icon: '⏰',
+    title: '练满 1 小时',
+    how: '上课和加练一共满 60 分钟',
+    goal: 60,
+    value: minutes,
+  },
+  {
+    id: 'time-300',
+    group: '坚持',
+    icon: '🏆',
+    title: '练满 5 小时',
+    how: '上课和加练一共满 300 分钟',
+    goal: 300,
+    value: minutes,
+  },
+  {
+    id: 'combo-50',
+    group: '本领',
+    icon: '🎯',
+    title: '连对 50',
+    how: '一节课里连续按对 50 个',
+    goal: 50,
+    value: (s) => Math.max(0, ...doneLessons(s).map((x) => x.maxCombo)),
+  },
+  {
+    id: 'combo-100',
+    group: '本领',
+    icon: '🏹',
+    title: '连对 100',
+    how: '一节课里连续按对 100 个',
+    goal: 100,
+    value: (s) => Math.max(0, ...doneLessons(s).map((x) => x.maxCombo)),
+  },
+  {
+    id: 'wpm-20',
+    group: '本领',
+    icon: '🚀',
+    title: '小火箭',
+    how: '一节课速度到每分钟 20 个单词',
+    goal: 20,
+    value: (s) => Math.max(0, ...doneLessons(s).map((x) => Math.floor(x.wpm))),
+  },
+  {
+    id: 'wpm-30',
+    group: '本领',
+    icon: '⚡',
+    title: '闪电手',
+    how: '一节课速度到每分钟 30 个单词',
+    goal: 30,
+    value: (s) => Math.max(0, ...doneLessons(s).map((x) => Math.floor(x.wpm))),
+  },
+  {
+    id: 'game-gold',
+    group: '游戏',
+    icon: '🥇',
+    title: '金牌玩家',
+    how: '任意一个游戏玩到第 10 关',
+    value: (s) => has(Object.values(s.games).some((g) => g.level >= 10)),
+  },
+  {
+    id: 'game-all',
+    group: '游戏',
+    icon: '🎮',
+    title: '游戏全能',
+    how: `${GAMES.length} 种游戏都玩出成绩`,
+    goal: GAMES.length,
+    value: (s) => GAMES.filter((g) => s.games[g.id]).length,
+  },
+];
+
+export const BADGE_GROUPS: readonly BadgeGroup[] = ['学习', '小岛', '坚持', '本领', '游戏'];
+
+/** 现在满足条件的全部勋章 */
+export function earnedBadges(s: BadgeInput): Badge[] {
+  return BADGES.filter((b) => b.value(s) >= (b.goal ?? 1));
+}

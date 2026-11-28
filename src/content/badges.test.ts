@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { BADGES, bestWeekDays, earnedBadges, longestStreak, type BadgeInput } from './badges';
+import type { LessonProgress } from '../engine/progress';
+
+const DAY = 86400000;
+const mon = new Date(2026, 10, 2, 18).getTime(); // 2026-11-02 周一傍晚
+const lesson = (startedAt: number, extra: Partial<BadgeInput['sessions'][number]> = {}) => ({
+  kind: 'lesson' as const,
+  startedAt,
+  durationMs: 5 * 60000,
+  complete: true,
+  maxCombo: 10,
+  wpm: 8,
+  refId: '1-1',
+  ...extra,
+});
+const passed = (stars: number): LessonProgress => ({
+  stars,
+  bestAccuracy: 1,
+  bestWpm: 10,
+  attempts: 1,
+  failStreak: 0,
+  provisional: false,
+  firstPassedAt: 1,
+});
+const empty: BadgeInput = { progress: {}, sessions: [], games: {} };
+const ids = (s: BadgeInput) => earnedBadges(s).map((b) => b.id);
+
+describe('badges', () => {
+  it('勋章 id 不重复', () => {
+    expect(new Set(BADGES.map((b) => b.id)).size).toBe(BADGES.length);
+  });
+
+  it('什么都没练：一个都没有', () => {
+    expect(ids(empty)).toEqual([]);
+  });
+
+  it('连续天数：中间断一天就重新数', () => {
+    const s = { ...empty, sessions: [0, 1, 2, 4, 5].map((d) => lesson(mon + d * DAY)) };
+    expect(longestStreak(s)).toBe(3);
+    expect(ids(s)).toContain('streak-3');
+    expect(ids(s)).not.toContain('streak-7');
+  });
+
+  it('同一周练 5 天；游戏不算练习', () => {
+    const s = {
+      ...empty,
+      sessions: [
+        ...[0, 1, 2, 3].map((d) => lesson(mon + d * DAY)),
+        { ...lesson(mon + 4 * DAY), kind: 'game' as const },
+      ],
+    };
+    expect(bestWeekDays(s)).toBe(4);
+    s.sessions.push(lesson(mon + 6 * DAY));
+    expect(bestWeekDays(s)).toBe(5);
+  });
+
+  it('只走完 U0 引导课：只有入门岛，不算第一课和满分', () => {
+    const s: BadgeInput = {
+      ...empty,
+      progress: { '0-1': passed(3), '0-2': passed(3), '0-3': passed(3) },
+      sessions: [lesson(mon, { refId: '0-1' })],
+    };
+    expect(ids(s)).toEqual(['isle-0']);
+  });
+
+  it('星星、小岛、连对、速度、游戏', () => {
+    const s: BadgeInput = {
+      progress: { '0-1': passed(0), '0-2': passed(0), '0-3': passed(0), '1-1': passed(3) },
+      sessions: [lesson(mon, { maxCombo: 55, wpm: 21.5 })],
+      games: { letters: { level: 10, score: 95 } },
+    };
+    const got = ids(s);
+    expect(got).toEqual(
+      expect.arrayContaining([
+        'first-lesson',
+        'first-3star',
+        'isle-0',
+        'combo-50',
+        'wpm-20',
+        'game-gold',
+      ]),
+    );
+    expect(got).not.toContain('isle-1');
+    expect(got).not.toContain('stars-30');
+    expect(got).not.toContain('game-all');
+  });
+});

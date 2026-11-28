@@ -14,6 +14,7 @@ import { LESSONS, type Lesson } from '../content/lessons';
 import { openDb, requestPersist, type Profile, type SessionRec } from '../store/db';
 import { Repo } from '../store/repo';
 import { setSound } from '../audio/sound';
+import { earnedBadges, type Badge } from '../content/badges';
 import { weekStart } from '../engine/goal';
 
 export type Route =
@@ -26,6 +27,7 @@ export type Route =
   | { name: 'progress' }
   | { name: 'parent' }
   | { name: 'games' }
+  | { name: 'badges' }
   | { name: 'rain'; mode: string };
 
 export interface LessonResult {
@@ -38,6 +40,8 @@ export interface LessonResult {
   needRescue: boolean;
   /** 本次刚解锁的下一课 */
   unlocked?: Lesson;
+  /** 本次新得的勋章 */
+  badges?: Badge[];
 }
 
 export const isMac = /Mac|iPad|iPhone/.test(globalThis.navigator?.platform ?? '');
@@ -90,6 +94,7 @@ class AppState {
     this.profile = p;
     setSound(p.settings.sound);
     await this.reload();
+    await this.checkBadges(); // 补发以前就该得的勋章（不弹提示）
     this.gamesInRow = 0;
     this.route = { name: 'map' };
   }
@@ -109,6 +114,25 @@ class AppState {
     this.profile.settings.sound = on;
     setSound(on);
     await this.repo!.updateProfile(plain(this.profile));
+  }
+
+  /** 算一遍勋章，新得的存进档案；返回新得的 */
+  async checkBadges(): Promise<Badge[]> {
+    const profile = this.profile;
+    if (!profile || !this.repo) return [];
+    const sessions = await this.repo.listSessions(profile.id);
+    const fresh = earnedBadges({
+      progress: this.progress,
+      sessions,
+      games: profile.games ?? {},
+    }).filter((b) => !profile.badges?.[b.id]);
+    if (!fresh.length) return [];
+    const now = Date.now();
+    const add = Object.fromEntries(fresh.map((b) => [b.id, now]));
+    for (const p of [profile, ...this.profiles])
+      if (p.id === profile.id) p.badges = { ...p.badges, ...add };
+    await this.repo.updateProfile(plain(profile));
+    return fresh;
   }
 
   async setAlwaysHint(id: string, on: boolean) {
@@ -193,8 +217,10 @@ class AppState {
     });
     await this.repo!.snapshot();
     this.gamesInRow = 0;
+    const badges = await this.checkBadges();
     const { observations: _, ...rest } = summary;
     return {
+      badges,
       lessonId: lesson.id,
       kind: 'lesson',
       summary: rest,
@@ -216,8 +242,10 @@ class AppState {
       : undefined;
     await this.save({ ...base, kind: 'drill', refId: route.rescueFor ?? 'daily', summary, lesson });
     await this.repo!.snapshot();
+    const badges = await this.checkBadges();
     const { observations: _, ...rest } = summary;
     return {
+      badges,
       kind: 'drill',
       rescueFor: route.rescueFor,
       summary: rest,
@@ -230,7 +258,7 @@ class AppState {
 
   /**
    * 游戏结束：记一条游戏会话（不算进每日目标），并更新这个玩法的最好成绩。
-   * 返回是否破了纪录。
+   * 返回是否破了纪录，以及新得的勋章。
    */
   async saveGame(
     mode: string,
@@ -238,8 +266,8 @@ class AppState {
     durationMs: number,
     score: number,
     level: number,
-  ): Promise<boolean> {
-    if (!this.profile || !this.repo) return false;
+  ): Promise<{ record: boolean; badges: Badge[] }> {
+    if (!this.profile || !this.repo) return { record: false, badges: [] };
     const best = this.profile.games?.[mode];
     const record = score > 0 && (!best || score > best.score);
     if (record) {
@@ -265,7 +293,7 @@ class AppState {
     };
     rec.id = await this.repo.saveResult(this.profile.id, { session: rec });
     this.sessions = [...this.sessions, rec];
-    return record;
+    return { record, badges: await this.checkBadges() };
   }
 
   isUnlocked(id: string) {

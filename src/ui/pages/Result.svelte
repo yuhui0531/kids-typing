@@ -5,6 +5,7 @@
   import { app, type LessonResult, type Route } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
   import Stars from '../components/Stars.svelte';
+  import NewBadges from '../components/NewBadges.svelte';
 
   let { result }: { result: LessonResult } = $props();
 
@@ -85,6 +86,7 @@
         <div><b>新关卡解锁！</b><br />{res.unlocked.title}</div>
       </div>
     {/if}
+    <NewBadges badges={res.badges ?? []} />
     {#if res.rescueFor}
       <div class="muted">可以往后走了，以后记得回来重练 {res.rescueFor}</div>
     {/if}

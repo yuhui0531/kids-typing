@@ -3,26 +3,14 @@
   import { buildDrill, weakKeys } from '../../engine/adaptive';
   import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
   import { isCleared } from '../../engine/progress';
-  import { LESSONS, materialFor } from '../../content/lessons';
+  import { ISLES, LESSONS, materialFor } from '../../content/lessons';
   import { GAMES } from '../../content/games';
+  import { BADGES } from '../../content/badges';
   import { unlockAudio } from '../../audio/sound';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
   import GoalRing from '../components/GoalRing.svelte';
 
-  const ISLES = [
-    { name: '入门岛', sub: '坐姿和手型' },
-    { name: '基准键岛', sub: 'ASDF JKL;' },
-    { name: '上排岛', sub: 'QWERTYUIOP' },
-    { name: '下排岛', sub: 'ZXCVBNM,./' },
-    { name: '大写岛', sub: 'Shift + 字母' },
-    { name: '数字岛', sub: '1234567890' },
-    { name: '标点岛', sub: `? ! ' " - :` },
-    { name: '句子岛', sub: '短句和短段落' },
-    { name: '拼音岛', sub: '连着打、难拼的音' },
-    { name: '英语岛', sub: '单词和句子' },
-    { name: '中文岛', sub: '用输入法打汉字' },
-  ];
   /** 一屏放 4 座岛 */
   const PER_PAGE = 4;
   const pages = Math.ceil(ISLES.length / PER_PAGE);
@@ -85,6 +73,9 @@
       </div>
     </div>
     <div class="spacer"></div>
+    <button class="cap btn small" onclick={() => (app.route = { name: 'badges' })}>
+      🏅 勋章 {Object.keys(app.profile?.badges ?? {}).length}/{BADGES.length}
+    </button>
     <button class="cap btn small" onclick={() => (app.route = { name: 'progress' })}>
       📈 我的进步
     </button>

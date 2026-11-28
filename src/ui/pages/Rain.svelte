@@ -5,6 +5,8 @@
   import { attachKeyboard, type KeyInput } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
   import { GAMES, MEDALS, type RainItem } from '../../content/games';
+  import type { Badge } from '../../content/badges';
+  import NewBadges from '../components/NewBadges.svelte';
   import { app } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
 
@@ -34,6 +36,7 @@
   let cheer = $state(0);
   let banner = $state('');
   let record = $state(false);
+  let badges = $state<Badge[]>([]);
   let field = $state<HTMLDivElement>();
   let nextId = 0;
   let spawnIn = 0;
@@ -98,7 +101,7 @@
     phase = 'over';
     cancelAnimationFrame(raf);
     app.gamesInRow++;
-    record = await app.saveGame(game.id, startedAt, elapsed, score, level);
+    ({ record, badges } = await app.saveGame(game.id, startedAt, elapsed, score, level));
   }
 
   function hit(d: Drop) {
@@ -244,6 +247,7 @@
           <span class:got={level >= m.level}>{m.icon}</span>
         {/each}
       </div>
+      <NewBadges {badges} />
       {#if app.gamesInRow >= 2}
         <div class="big">玩得真开心，去上一节课吧？</div>
       {/if}
