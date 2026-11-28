@@ -105,6 +105,9 @@ describe('Repo', () => {
   it('导入前校验，坏文件不动现有数据', async () => {
     const p = await repo.createProfile('a');
     await expect(repo.importAll({ app: 'other' })).rejects.toThrow('不是本应用');
+    await expect(repo.importAll({ ...(await repo.exportAll()), version: 2 })).rejects.toThrow(
+      '新版本',
+    );
     const bad = {
       ...(await repo.exportAll()),
       progress: [{ profileId: 'ghost', lessonId: 'x', stars: 1 }],

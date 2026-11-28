@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { Repo } from './repo';
 import type { Profile, ProgressRec, SessionRec } from './db';
 import {
   COMPACT_AFTER_MS,
@@ -8,6 +9,7 @@ import {
   normalizeCode,
   reviveDeleted,
   sameData,
+  syncOnce,
   type SyncDoc,
 } from './sync';
 
@@ -216,5 +218,21 @@ describe('sync merge', () => {
     expect(normalizeCode(formatCode(c).toLowerCase())).toBe(c);
     expect(normalizeCode('ABC')).toBeNull();
     expect(normalizeCode('O'.repeat(24))).toBeNull();
+  });
+});
+
+describe('syncOnce 报错', () => {
+  const run = (data: unknown) => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ rev: 1, data })));
+    const hooks = { canWrite: () => true, onChanged: async () => {} };
+    return syncOnce({} as Repo, 'X', hooks).finally(() => vi.unstubAllGlobals());
+  };
+  it('云端数据来自新版本：提示刷新页面更新，不写本机', async () => {
+    await expect(run({ ...doc({}), version: 2 })).rejects.toThrow('请刷新页面更新');
+  });
+  it('云端数据坏了：说清楚是云端的数据', async () => {
+    await expect(run({ ...doc({}), profiles: 'x' })).rejects.toThrow(
+      '云端数据格式不对：缺少 profiles',
+    );
   });
 });

@@ -3,7 +3,7 @@
 
 import type { LessonProgress } from '../engine/progress';
 import type { Profile, ProgressRec, SessionRec } from './db';
-import { validateExport, type ExportData, type Repo } from './repo';
+import { TooNewError, validateExport, type ExportData, type Repo } from './repo';
 
 export const SYNC_URL: string = import.meta.env.VITE_SYNC_URL ?? 'https://8.137.110.203';
 
@@ -195,12 +195,22 @@ export function sameData(a: SyncDoc, b: SyncDoc | null): boolean {
 
 function validateRemote(raw: unknown): SyncDoc | null {
   if (raw === null) return null;
-  const d = validateExport(raw) as SyncDoc;
+  let d: SyncDoc;
+  try {
+    d = validateExport(raw) as SyncDoc;
+  } catch (e) {
+    if (e instanceof TooNewError) throw e;
+    // 换掉"导入文件无效"的说法：这是云端的数据
+    throw new Error(
+      `云端数据格式不对：${String((e as Error).message).replace(/^导入文件无效：/, '')}`,
+      { cause: e },
+    );
+  }
   if (
     d.deleted !== undefined &&
     !(Array.isArray(d.deleted) && d.deleted.every((x) => typeof x === 'string'))
   )
-    throw new Error('同步数据格式不对');
+    throw new Error('云端数据格式不对');
   return d;
 }
 

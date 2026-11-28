@@ -18,6 +18,13 @@ export interface ExportData {
   keyStats: KeyStatRec[];
 }
 
+/** 数据来自更新版本的应用：旧版本读不懂，要先更新 */
+export class TooNewError extends Error {
+  constructor() {
+    super('这份数据来自新版本的小八打字岛，请刷新页面更新后再试');
+  }
+}
+
 export class Repo {
   constructor(private db: DB) {}
 
@@ -255,6 +262,7 @@ export function validateExport(raw: unknown): ExportData {
   if (!isObj(raw)) fail('不是 JSON 对象');
   const d = raw as Record<string, unknown>;
   if (d.app !== EXPORT_APP) fail('不是本应用的备份');
+  if (typeof d.version === 'number' && d.version > EXPORT_VERSION) throw new TooNewError();
   if (d.version !== EXPORT_VERSION) fail(`不支持的版本 ${String(d.version)}`);
   for (const k of ['profiles', 'progress', 'sessions', 'keyStats'])
     if (!Array.isArray(d[k])) fail(`缺少 ${k}`);
