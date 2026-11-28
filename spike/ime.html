@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>输入法实机验证</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 16px; background: #FFF7E8; color: #2b2b2b; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  #env { color: #666; font-size: 12px; word-break: break-all; }
+  #target { font: 32px/1.4 ui-monospace, Menlo, monospace; margin: 12px 0; letter-spacing: 4px; }
+  #target .ok { color: #3FBF84; } #target .cur { background: #3A9BEF33; border-bottom: 3px solid #3A9BEF; }
+  #verdict { font-weight: bold; margin: 8px 0; }
+  #status { color: #666; }
+  table { border-collapse: collapse; width: 100%; font: 13px ui-monospace, Menlo, monospace; }
+  th, td { border: 1px solid #ddd; padding: 2px 6px; text-align: left; }
+  th { background: #f3ead8; position: sticky; top: 0; }
+  tr.bad td { background: #FF7B6B44; }
+  tr.evt td { color: #888; font-style: italic; }
+</style>
+</head>
+<body>
+<h1>输入法实机验证</h1>
+<div id="env"></div>
+<p>开着中文输入法，<b>不要点页面</b>，直接敲：<code>asdf jkl;</code>（按 Esc 清空重来）</p>
+<div id="target"></div>
+<div id="verdict"></div>
+<div id="status"></div>
+<table>
+  <thead><tr><th>#</th><th>key</th><th>code</th><th>isComposing</th><th>keyCode</th><th>repeat</th><th>CapsLock</th><th>疑似拦截</th></tr></thead>
+  <tbody id="log"></tbody>
+</table>
+<script>
+  const TARGET = 'asdf jkl;';
+  const $ = (id) => document.getElementById(id);
+  const log = $('log');
+  let n = 0, pos = 0, bad = 0;
+
+  $('env').textContent = navigator.userAgent;
+
+  function render() {
+    $('target').innerHTML = [...TARGET].map((c, i) =>
+      `<span class="${i < pos ? 'ok' : i === pos ? 'cur' : ''}">${c === ' ' ? '␣' : c}</span>`).join('');
+    $('verdict').textContent = pos === TARGET.length
+      ? (bad ? `打完了，但有 ${bad} 次疑似拦截` : '✅ 全部拿到正确英文字符')
+      : (bad ? `⚠️ 已出现 ${bad} 次疑似输入法拦截` : '');
+  }
+
+  function row(cells, cls) {
+    const tr = document.createElement('tr');
+    if (cls) tr.className = cls;
+    tr.innerHTML = cells.map((c) => `<td>${c}</td>`).join('');
+    log.prepend(tr);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { pos = 0; bad = 0; n = 0; log.innerHTML = ''; render(); return; }
+    if ([' ', "'", '/', 'Tab', 'Backspace'].includes(e.key)) e.preventDefault();
+    const reasons = [];
+    if (e.key === 'Process') reasons.push('Process');
+    if (e.keyCode === 229) reasons.push('229');
+    if (e.key === 'Dead') reasons.push('Dead');
+    if (e.key === 'Unidentified') reasons.push('Unidentified');
+    if (e.isComposing) reasons.push('isComposing');
+    if (reasons.length) bad++;
+    else if (!e.repeat && e.key === TARGET[pos]) pos++;
+    row([++n, JSON.stringify(e.key), e.code, e.isComposing, e.keyCode, e.repeat,
+      e.getModifierState('CapsLock'), reasons.join(' ')], reasons.length ? 'bad' : '');
+    render();
+  });
+
+  // 顺带记录：输入法是否在 window 上产生 composition 事件、焦点变化
+  for (const t of ['compositionstart', 'compositionend', 'blur', 'focus'])
+    window.addEventListener(t, (e) => row(['', `(${t})`, e.data ?? '', '', '', '', '', ''], 'evt'));
+  document.addEventListener('visibilitychange', () => row(['', `(visibility: ${document.visibilityState})`, '', '', '', '', '', ''], 'evt'));
+  const sync = () => $('status').textContent = document.hasFocus() ? '页面有焦点，可以开始敲' : '页面没有焦点：点一下空白处再敲';
+  window.addEventListener('focus', sync); window.addEventListener('blur', sync); sync();
+  render();
+</script>
+</body>
+</html>
