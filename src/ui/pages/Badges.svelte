@@ -1,7 +1,24 @@
-<!-- 勋章墙：按组排列；得到的亮起来并写上日期，没得到的灰着，写怎么得、还差多少。Esc 回地图 -->
+<!-- 勋章墙：上面一张总览（得到几枚 + 快要得到的三枚），下面按组一张卡片。
+     得到的亮起来并写上日期；没得到的灰着，写怎么得，能计数的显示进度条。Esc 回地图 -->
 <script lang="ts">
-  import { BADGES, BADGE_GROUPS, type Badge } from '../../content/badges';
+  import { BADGES, BADGE_GROUPS, type Badge, type BadgeGroup } from '../../content/badges';
   import { app } from '../state.svelte';
+  import Icon from '../components/Icon.svelte';
+
+  const GROUP_ICON: Record<BadgeGroup, string> = {
+    学习: '📘',
+    小岛: '🏝️',
+    坚持: '🔥',
+    本领: '💪',
+    游戏: '🎮',
+  };
+  const GROUP_COLOR: Record<BadgeGroup, string> = {
+    学习: 'c-sea',
+    小岛: 'c-green',
+    坚持: 'c-red',
+    本领: 'c-sun',
+    游戏: 'c-violet',
+  };
 
   const got = $derived(app.profile?.badges ?? {});
   const count = $derived(BADGES.filter((b) => got[b.id]).length);
@@ -16,8 +33,20 @@
     const input = { progress: app.progress, sessions, games: app.profile?.games ?? {} };
     values = Object.fromEntries(BADGES.map((b) => [b.id, b.value(input)]));
   });
-  const left = (b: Badge) =>
-    b.goal && values[b.id] !== undefined ? Math.max(0, b.goal - Math.floor(values[b.id]!)) : 0;
+  const goal = (b: Badge) => b.goal ?? 1;
+  const ratio = (b: Badge) => Math.min(1, (values[b.id] ?? 0) / goal(b));
+  const left = (b: Badge) => Math.max(0, goal(b) - Math.floor(values[b.id] ?? 0));
+
+  /** 快要得到的：能计数、已经有进度的，按完成比例排 */
+  const soon = $derived(
+    BADGES.filter((b) => !got[b.id] && goal(b) > 1 && (values[b.id] ?? 0) > 0)
+      .sort((a, b) => ratio(b) - ratio(a))
+      .slice(0, 3),
+  );
+
+  // 总进度圆环
+  const R = 40;
+  const C = 2 * Math.PI * R;
 </script>
 
 <svelte:window
@@ -27,28 +56,82 @@
 />
 
 <section class="screen on" id="badges">
-  <div class="top">
-    <button class="cap btn small" onclick={() => (app.route = { name: 'map' })}>← 地图</button>
-    <div class="h2">🏅 勋章墙</div>
-    <div class="muted">得到 {count} / {BADGES.length} 枚</div>
-  </div>
-  <div class="bwall">
-    {#each BADGE_GROUPS as g (g)}
-      <div class="bgroup">
-        <b class="gname">{g}</b>
-        <div class="bgrid">
-          {#each BADGES.filter((b) => b.group === g) as b (b.id)}
-            {@const at = got[b.id]}
-            <div class="badge" class:got={at}>
-              <span class="medal" class:got={at}>{b.icon}</span>
-              <b>{b.title}</b>
-              <small>
-                {#if at}{date(at)}得到{:else}{b.how}{#if left(b)}，还差 {left(b)}{/if}{/if}
-              </small>
+  <header class="ptop pagecol">
+    <button class="cap btn small" onclick={() => (app.route = { name: 'map' })}>
+      <Icon name="back" size={18} /> 地图
+    </button>
+    <div class="h2">勋章墙</div>
+    <span class="muted">每一枚都是你努力的证明</span>
+  </header>
+
+  <div class="pagecol stack">
+    <section class="cap pcard2 bhero">
+      <div class="bring">
+        <svg viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r={R} class="bg" />
+          <circle
+            cx="50"
+            cy="50"
+            r={R}
+            class="fg"
+            stroke-dasharray="{(count / BADGES.length) * C} {C}"
+          />
+        </svg>
+        <div><b>{count}</b><small>/ {BADGES.length}</small></div>
+      </div>
+      <div class="hero-text">
+        <div class="h2">已经得到 {count} 枚勋章！</div>
+        <div class="ptip">
+          {count === BADGES.length
+            ? '全部集齐了，太厉害了！'
+            : `还有 ${BADGES.length - count} 枚等你来拿，坚持练习就能点亮它们。`}
+        </div>
+      </div>
+      {#if soon.length}
+        <div class="soon">
+          <div class="label"><Icon name="sparkle" size={16} /> 快要得到</div>
+          {#each soon as b (b.id)}
+            <div class="soon-row">
+              <span class="medal sm">{b.icon}</span>
+              <div class="soon-main">
+                <div class="soon-top"><b>{b.title}</b><small>还差 {left(b)}</small></div>
+                <div class="meter"><i style:width="{ratio(b) * 100}%"></i></div>
+              </div>
             </div>
           {/each}
         </div>
-      </div>
+      {/if}
+    </section>
+
+    {#each BADGE_GROUPS as g (g)}
+      {@const list = BADGES.filter((b) => b.group === g)}
+      <section class="cap pcard2">
+        <header>
+          <span class="pbadge {GROUP_COLOR[g]} emoji">{GROUP_ICON[g]}</span>
+          <div class="ttl">{g}</div>
+          <span class="pill" class:ok={list.every((b) => got[b.id])}>
+            {list.filter((b) => got[b.id]).length} / {list.length}
+          </span>
+        </header>
+        <div class="bw-grid">
+          {#each list as b (b.id)}
+            {@const at = got[b.id]}
+            <div class="bw-tile" class:got={at}>
+              <span class="medal" class:got={at}>{b.icon}</span>
+              <b>{b.title}</b>
+              {#if at}
+                <small class="when">{date(at)}得到</small>
+              {:else}
+                <small>{b.how}</small>
+                {#if goal(b) > 1}
+                  <div class="meter"><i style:width="{ratio(b) * 100}%"></i></div>
+                  <small class="left">还差 {left(b)}</small>
+                {/if}
+              {/if}
+            </div>
+          {/each}
+        </div>
+      </section>
     {/each}
   </div>
 </section>

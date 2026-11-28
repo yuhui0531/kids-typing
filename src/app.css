@@ -895,15 +895,6 @@ button.cap:active,
 }
 
 /* ---------- 我的进步 ---------- */
-#progress {
-  gap: 16px;
-}
-.pgrid {
-  display: grid;
-  grid-template-columns: 1.6fr 1fr;
-  gap: 20px;
-  align-items: stretch;
-}
 .panel {
   padding: 18px 22px;
   display: flex;
@@ -1269,46 +1260,6 @@ input.name {
 }
 
 /* ---------- 勋章 ---------- */
-#badges {
-  gap: 12px;
-}
-#badges .top .muted {
-  margin-left: auto;
-  font-size: 18px;
-}
-.bwall {
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding-bottom: 20px;
-}
-.gname {
-  font-family: var(--f-head);
-  font-size: 22px;
-  font-weight: 400;
-}
-.bgrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 12px;
-  margin-top: 6px;
-}
-.badge {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  text-align: center;
-  padding: 10px 6px;
-}
-.badge small {
-  font-size: 13px;
-  color: var(--ink-soft);
-}
-.badge:not(.got) b {
-  color: var(--ink-soft);
-}
 .medal {
   display: grid;
   place-items: center;
@@ -1380,10 +1331,24 @@ input.name {
 }
 
 /* ---------- 家长区：给家长的小工具箱（同一套键帽语言，更安静） ---------- */
-#parent {
+#parent,
+#progress,
+#badges {
   overflow-y: auto;
   gap: 22px;
   padding-bottom: 40px;
+}
+/* 家长区、我的进步、勋章墙：顶栏和内容用同一列，左右对齐 */
+.pagecol {
+  max-width: 1040px;
+  width: 100%;
+  align-self: center;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  animation: rise 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
 }
 .ptop {
   display: flex;
@@ -1799,5 +1764,276 @@ input.pin:focus {
   }
   .code {
     grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.pbadge.c-red {
+  background: color-mix(in srgb, var(--pinky) 55%, white);
+}
+.pbadge.c-violet {
+  background: color-mix(in srgb, var(--thumb) 55%, white);
+}
+.pbadge.emoji {
+  font-size: 22px;
+}
+.pcard2 .heatlegend span {
+  width: 110px;
+}
+
+/* ---------- 我的进步 ---------- */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 18px;
+}
+.stat {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 14px;
+  align-items: center;
+  padding: 14px 18px;
+}
+.stat .si {
+  grid-row: 1 / 3;
+  font-size: 34px;
+}
+.stat b {
+  font-family: var(--f-num);
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1;
+}
+.stat b i {
+  font-style: normal;
+  font-size: 18px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+.stat small {
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+.two {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr;
+  gap: 24px;
+  align-items: stretch;
+}
+.two .bars {
+  flex: 1;
+  min-height: 170px;
+}
+.weeksum {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.weeksum > div {
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.weeksum b {
+  font-family: var(--f-num);
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.weeksum small {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.weeksum .met {
+  background: color-mix(in srgb, var(--good) 14%, white);
+}
+.weeksum .met b {
+  color: var(--good);
+}
+
+/* ---------- 勋章墙 ---------- */
+.bhero {
+  display: grid;
+  grid-template-columns: auto 1fr minmax(260px, 340px);
+  align-items: center;
+  gap: 24px;
+}
+.bring {
+  position: relative;
+  width: 120px;
+  height: 120px;
+}
+.bring svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.bring circle {
+  fill: none;
+  stroke-width: 12;
+}
+.bring .bg {
+  stroke: var(--paper-2);
+}
+.bring .fg {
+  stroke: var(--ring);
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.6s ease;
+}
+.bring > div {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  padding-top: 40px;
+  gap: 2px;
+}
+.bring b {
+  font-family: var(--f-num);
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1;
+}
+.bring small {
+  font-size: 15px;
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+.hero-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.soon {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 22px;
+  border-left: 2px dashed color-mix(in srgb, var(--ink) 18%, transparent);
+}
+.soon .label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.soon-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.soon-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.soon-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 15px;
+}
+.soon-top small {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.medal.sm {
+  width: 38px;
+  height: 38px;
+  font-size: 19px;
+  border-width: 2px;
+  opacity: 0.6;
+}
+.meter {
+  height: 10px;
+  border-radius: 99px;
+  border: 2px solid var(--ink);
+  background: var(--paper-2);
+  overflow: hidden;
+  width: 100%;
+}
+.meter i {
+  display: block;
+  height: 100%;
+  background: var(--ring);
+  border-radius: 99px;
+}
+.bw-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 14px;
+}
+.bw-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  text-align: center;
+  padding: 14px 10px 12px;
+  border-radius: 16px;
+  background: var(--paper);
+  border: 2px dashed color-mix(in srgb, var(--ink) 18%, transparent);
+}
+.bw-tile.got {
+  background: color-mix(in srgb, var(--ring) 14%, white);
+  border: 2px solid color-mix(in srgb, var(--ring) 70%, var(--ink));
+}
+.bw-tile b {
+  font-size: 16px;
+}
+.bw-tile:not(.got) b {
+  color: var(--ink-soft);
+}
+.bw-tile small {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+.bw-tile .when {
+  color: #a86a00;
+  font-weight: 700;
+}
+.bw-tile .meter {
+  margin-top: auto;
+  height: 8px;
+}
+.bw-tile .left {
+  font-weight: 700;
+}
+
+@media (max-width: 860px) {
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .two {
+    grid-template-columns: 1fr;
+  }
+  .bhero {
+    grid-template-columns: auto 1fr;
+  }
+  .soon {
+    grid-column: 1 / -1;
+    padding-left: 0;
+    border-left: none;
+  }
+}
+.ptop .btn {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .ptop .muted {
+    display: none;
+  }
+  .pcard2 > header {
+    flex-wrap: wrap;
   }
 }
