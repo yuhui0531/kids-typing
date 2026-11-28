@@ -1379,13 +1379,10 @@ input.name {
 }
 .ptop {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 14px;
   max-width: 1040px;
   width: 100%;
-  align-self: center;
-}
-.ptop .btn {
   align-self: center;
 }
 .pgrid {
@@ -1395,7 +1392,7 @@ input.name {
   max-width: 1040px;
   width: 100%;
   align-self: center;
-  align-items: start;
+  align-items: stretch;
   animation: rise 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
 }
 @keyframes rise {
@@ -1425,7 +1422,7 @@ input.name {
   font-size: 24px;
   flex: 1;
 }
-.badge {
+.pbadge {
   width: 44px;
   height: 44px;
   border-radius: 14px;
@@ -1434,13 +1431,13 @@ input.name {
   place-items: center;
   flex: none;
 }
-.badge.sea {
+.pbadge.c-sea {
   background: var(--sea);
 }
-.badge.sun {
+.pbadge.c-sun {
   background: var(--ring);
 }
-.badge.green {
+.pbadge.c-green {
   background: color-mix(in srgb, var(--middle) 55%, white);
 }
 .pill {
@@ -1492,23 +1489,23 @@ input.name {
   color: var(--ink-soft);
   letter-spacing: 1px;
 }
-.tip {
+.ptip {
   font-size: 15px;
   line-height: 1.6;
   color: var(--ink-soft);
 }
-.tip.ok {
+.ptip.ok {
   color: var(--good);
   font-weight: 700;
 }
-.tip.bad {
+.ptip.bad {
   color: var(--bad);
   font-weight: 700;
 }
-.tip.warn {
+.ptip.warn {
   color: #a86a00;
 }
-.pcard2 .row {
+.prow {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1517,9 +1514,9 @@ input.name {
 
 /* 同步码：6 颗小键帽 */
 .code {
-  display: flex;
-  gap: 7px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
   user-select: all;
 }
 .code .key {
@@ -1527,8 +1524,7 @@ input.name {
   font-size: 17px;
   font-weight: 700;
   letter-spacing: 1px;
-  padding: 6px 7px 5px;
-  min-width: 54px;
+  padding: 6px 0 5px;
   text-align: center;
   background: var(--paper);
   border: 2px solid var(--ink);
@@ -1679,7 +1675,7 @@ button.ibtn.cap:active {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 10px 6px;
+  padding: 10px 0;
   border-top: 2px dashed color-mix(in srgb, var(--ink) 15%, transparent);
 }
 .person svg:first-child {
@@ -1744,7 +1740,7 @@ button.ibtn.cap:active {
 /* PIN */
 .pinbox {
   align-self: center;
-  margin-top: 4vh;
+  margin: auto 0;
   width: min(420px, 100%);
   padding: 30px 28px 26px;
   display: flex;
@@ -1754,7 +1750,7 @@ button.ibtn.cap:active {
   text-align: center;
   animation: rise 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
 }
-.pinbox .badge {
+.pinbox .pbadge {
   width: 64px;
   height: 64px;
   border-radius: 20px;
@@ -1792,5 +1788,8 @@ input.pin:focus {
   }
   .person {
     flex-wrap: wrap;
+  }
+  .code {
+    grid-template-columns: repeat(3, 1fr);
   }
 }

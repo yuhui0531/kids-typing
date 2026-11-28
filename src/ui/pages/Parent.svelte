@@ -131,16 +131,18 @@
 </script>
 
 <section class="screen on" id="parent">
-  <header class="ptop">
-    <button
-      class="cap btn small"
-      onclick={() => (app.route = app.profile ? { name: 'map' } : { name: 'profiles' })}
-    >
-      <Icon name="back" size={18} /> 返回
-    </button>
-    <div class="h2">家长区</div>
-    <span class="muted">孩子的数据都在这里</span>
-  </header>
+  {#if unlocked}
+    <header class="ptop">
+      <button
+        class="cap btn small"
+        onclick={() => (app.route = app.profile ? { name: 'map' } : { name: 'profiles' })}
+      >
+        <Icon name="back" size={18} /> 返回
+      </button>
+      <div class="h2">家长区</div>
+      <span class="muted">孩子的数据都在这里</span>
+    </header>
+  {/if}
 
   {#if !unlocked}
     {#if hasPin !== null}
@@ -151,7 +153,8 @@
           void submitPin();
         }}
       >
-        <span class="badge sun"><Icon name="lock" size={30} /></span>
+        <span class="pbadge c-sun"><Icon name="lock" size={30} /></span>
+        <div class="muted">家长区</div>
         <div class="h2">{hasPin ? '请输入家长 PIN' : '设一个 4 位家长 PIN'}</div>
         <div class="muted">{hasPin ? '只有家长知道' : '以后进家长区都要用它，别让孩子看到'}</div>
         <input
@@ -175,6 +178,13 @@
         {/if}
         <button class="cap btn primary">确定</button>
         {#if msg}<div class="err-msg">{msg}</div>{/if}
+        <button
+          type="button"
+          class="link"
+          onclick={() => (app.route = app.profile ? { name: 'map' } : { name: 'profiles' })}
+        >
+          <Icon name="back" size={16} /> 返回
+        </button>
       </form>
     {/if}
   {:else}
@@ -182,7 +192,7 @@
       <!-- 云同步 -->
       <section class="cap pcard2 sync-card">
         <header>
-          <span class="badge sea"><Icon name="cloud" /></span>
+          <span class="pbadge c-sea"><Icon name="cloud" /></span>
           <div class="ttl">云同步</div>
           {#if app.syncCode}
             <span
@@ -235,15 +245,15 @@
             {/each}
           </div>
           {#if copyTip}
-            <div class="tip" class:ok={copied}>{copyTip}</div>
+            <div class="ptip" class:ok={copied}>{copyTip}</div>
           {:else if app.syncState === 'error'}
-            <div class="tip bad">{app.syncError}</div>
+            <div class="ptip bad">{app.syncError}</div>
           {:else}
-            <div class="tip">
+            <div class="ptip">
               在别的设备上粘贴这个码，两边的数据就会合在一起。它相当于密码，别给外人。
             </div>
           {/if}
-          <div class="row">
+          <div class="prow">
             <button class="cap btn small" onclick={() => app.syncNow()}>
               <Icon name="sync" size={18} /> 立即同步
             </button>
@@ -267,7 +277,7 @@
             {/if}
           </div>
         {:else}
-          <div class="tip">
+          <div class="ptip">
             开启后，每节课结束都会把数据存到云端；换设备、清了浏览器也能找回来。
           </div>
           <button class="cap btn primary big" onclick={() => app.enableSync()}>
@@ -296,7 +306,7 @@
       <!-- 备份 -->
       <section class="cap pcard2">
         <header>
-          <span class="badge sun"><Icon name="box" /></span>
+          <span class="pbadge c-sun"><Icon name="box" /></span>
           <div class="ttl">备份文件</div>
           <span
             class="pill"
@@ -306,8 +316,8 @@
             {daysAgo === null ? '从没导出过' : daysAgo === 0 ? '今天导出过' : `${daysAgo} 天前导出`}
           </span>
         </header>
-        <div class="tip">把全部数据存成一个文件，放在电脑或网盘里，万一出事可以导回来。</div>
-        <div class="row">
+        <div class="ptip">把全部数据存成一个文件，放在电脑或网盘里，万一出事可以导回来。</div>
+        <div class="prow">
           <button
             class="cap btn small"
             onclick={() => download(`kids-typing-备份-${stamp()}.json`)}
@@ -327,21 +337,23 @@
           <div class="confirm2">
             导入会{app.syncCode ? '和云端合并' : '替换现在的全部数据'}（文件里有 {pendingImport
               .profiles.length} 个档案）。确定吗？
-            <div class="row">
+            <div class="prow">
               <button class="cap btn small" onclick={() => (pendingImport = null)}>取消</button>
               <button class="cap btn small danger" onclick={doImport}>确定导入</button>
             </div>
           </div>
         {/if}
         {#if app.persistDenied}
-          <div class="tip warn">浏览器没有同意持久保存，数据可能被清理，请开云同步或定期导出。</div>
+          <div class="ptip warn">
+            浏览器没有同意持久保存，数据可能被清理，请开云同步或定期导出。
+          </div>
         {/if}
       </section>
 
       <!-- 档案 -->
       <section class="cap pcard2 people">
         <header>
-          <span class="badge green"><Icon name="users" /></span>
+          <span class="pbadge c-green"><Icon name="users" /></span>
           <div class="ttl">孩子的档案</div>
           <span class="pill">{app.profiles.length} 个</span>
         </header>
@@ -381,7 +393,7 @@
             {/if}
           </div>
         {:else}
-          <div class="tip">还没有档案</div>
+          <div class="ptip">还没有档案</div>
         {/each}
       </section>
     </div>
