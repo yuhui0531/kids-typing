@@ -10,7 +10,8 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "test": "vitest run"
+    "test": "vitest run && node scripts/fonts.mjs --check",
+    "fonts": "node scripts/fonts.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -30,6 +31,9 @@
     "vitest": "^4.1.12"
   },
   "dependencies": {
+    "@fontsource/andika": "^5.3.0",
+    "@fontsource/baloo-2": "^5.3.0",
+    "@fontsource/zcool-kuaile": "^5.3.0",
     "idb": "^8.0.4"
   }
 }
