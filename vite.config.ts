@@ -1,11 +1,30 @@
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { VitePWA } from 'vite-plugin-pwa';
 
 declare const process: { env: Record<string, string | undefined> };
 
 // GitHub Pages 部署在 /<仓库名>/ 下；用 BASE 环境变量覆盖
 export default defineConfig({
   base: process.env.BASE ?? '/kids-typing/',
-  plugins: [svelte()],
+  plugins: [
+    svelte(),
+    VitePWA({
+      // 静默更新：新版本下次打开时生效，不弹窗
+      registerType: 'autoUpdate',
+      injectRegister: 'auto',
+      includeAssets: ['icon.svg'],
+      manifest: {
+        name: '小八打字岛',
+        short_name: '小八打字',
+        lang: 'zh-CN',
+        display: 'standalone',
+        background_color: '#FFF7E8',
+        theme_color: '#FFF7E8',
+        icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+      },
+      workbox: { globPatterns: ['**/*.{js,css,html,svg,woff2}'] },
+    }),
+  ],
   test: { include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'] },
 });
