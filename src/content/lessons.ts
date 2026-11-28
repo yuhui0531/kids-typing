@@ -121,7 +121,7 @@ function buildText(def: Def, focus: string[], learned: string[], seed: number): 
   };
   // 开头：新键单键 + 往返（小考不给）
   if (def.kind !== 'quiz' && def.newKeys)
-    for (const k of focus) add(k.repeat(3)) && add(roundTrips([k])[0]!);
+    for (const k of focus) add(`${k.repeat(3)} ${roundTrips([k])[0]}`);
   // 主体：每两个词插一个往返练习；学过标点后偶尔带上
   for (let i = 0; len < TEXT_TARGET; i++) {
     let w = next();
