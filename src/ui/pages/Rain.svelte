@@ -1,4 +1,5 @@
-<!-- 字母雨：只出已学过的键；漏掉 3 个结束，每局最长 3 分钟；连玩 2 局后提示去上课 -->
+<!-- 字母雨：只出已学过的键；每消 10 个升一关，越往后掉得越快、越密；按错或漏掉都少一颗心，
+     心没了结束；每局最长 3 分钟；连玩 2 局后提示去上课 -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { attachKeyboard, type KeyInput } from '../../input/keyboard';
@@ -7,7 +8,8 @@
   import Mascot from '../components/Mascot.svelte';
 
   const MAX_MS = 3 * 60000;
-  const LIVES = 3;
+  const LIVES = 5;
+  const PER_LEVEL = 10;
   // 字母都显示成大写，所以只出小写字母（大写字母和小写会分不清）
   const keys = app.learnedKeys.filter((k) => k !== ' ' && !/[A-Z]/.test(k));
 
@@ -24,6 +26,7 @@
   let phase = $state<'ready' | 'run' | 'paused' | 'over'>('ready');
   let elapsed = $state(0);
   let cheer = $state(0);
+  let banner = $state('');
   let field = $state<HTMLDivElement>();
   let nextId = 0;
   let spawnIn = 0;
@@ -31,9 +34,15 @@
   let raf = 0;
   const startedAt = Date.now();
 
-  // 速度随时间慢慢加快
-  const speed = () => 50 + elapsed / 1500; // px/s
-  const spawnEvery = () => Math.max(550, 1500 - elapsed / 120);
+  // 难度随关数上升：第 1 关 50 px/s、1.5 秒一个；每关快 20 px/s、间隔少 130 ms
+  const level = $derived(Math.floor(score / PER_LEVEL) + 1);
+  const speed = () => 50 + 20 * (level - 1); // px/s
+  const spawnEvery = () => Math.max(400, 1500 - 130 * (level - 1));
+
+  function lose() {
+    missed++;
+    beep('bad');
+  }
 
   function frame(t: number) {
     if (phase !== 'run') return;
@@ -55,8 +64,7 @@
     for (const d of drops) if (!d.pop) d.y += v;
     const fallen = drops.filter((d) => !d.pop && d.y > h - 40);
     if (fallen.length) {
-      missed += fallen.length;
-      beep('bad');
+      fallen.forEach(lose);
       drops = drops.filter((d) => !fallen.includes(d));
     }
     if (missed >= LIVES || elapsed >= MAX_MS) return void end();
@@ -94,11 +102,19 @@
     }
     if (phase !== 'run') return;
     const hit = drops.filter((d) => !d.pop && d.ch === i.key).sort((a, b) => b.y - a.y)[0];
-    if (!hit) return beep('bad');
+    if (!hit) {
+      lose(); // 按了雨里没有的键
+      if (missed >= LIVES) void end();
+      return;
+    }
     hit.pop = true;
     score++;
     beep('pop');
-    if (score % 10 === 0) cheer++;
+    if (score % PER_LEVEL === 0) {
+      cheer++;
+      banner = `第 ${level} 关！`;
+      setTimeout(() => banner === `第 ${level} 关！` && (banner = ''), 1200);
+    }
     setTimeout(() => (drops = drops.filter((d) => d !== hit && d.id !== hit.id)), 200);
   }
 
@@ -124,6 +140,7 @@
     </button>
     <div class="title">🌧 字母雨</div>
     <div class="spacer"></div>
+    <div class="acc">第 {level} 关</div>
     <div class="acc">得分 {score}</div>
     <div class="acc">
       {'❤️'.repeat(Math.max(0, LIVES - missed))}{'🤍'.repeat(Math.min(LIVES, missed))}
@@ -140,6 +157,7 @@
         {d.ch.toUpperCase()}
       </div>
     {/each}
+    {#if banner}<div class="h1 levelup">{banner}</div>{/if}
   </div>
 </section>
 
@@ -147,7 +165,7 @@
   <div class="veil on">
     <div class="cap sheet">
       <div class="h2">字母雨</div>
-      <div class="big">字母掉下来，按对就消掉<br />漏掉 3 个就结束</div>
+      <div class="big">字母掉下来，按对就消掉<br />按错或漏掉，都会少一颗心</div>
       <div class="big">准备好了按 <span class="kbd" style="padding:2px 40px">空格</span></div>
     </div>
   </div>
@@ -162,7 +180,7 @@
   <div class="veil on">
     <div class="cap sheet">
       <Mascot {cheer} size={100} />
-      <div class="h2">消掉了 {score} 个字母！</div>
+      <div class="h2">到了第 {level} 关，消掉了 {score} 个字母！</div>
       {#if app.gamesInRow >= 2}
         <div class="big">玩得真开心，去上一节课吧？</div>
       {/if}

@@ -1136,6 +1136,12 @@ input.name {
   box-shadow: 0 5px 0 var(--ink);
   will-change: transform;
 }
+.levelup {
+  position: absolute;
+  inset: 40% 0 auto;
+  text-align: center;
+  pointer-events: none;
+}
 .drop.pop {
   opacity: 0;
   transition: opacity 0.2s;
