@@ -20,6 +20,12 @@ export interface Profile {
     animations: boolean;
     /** 家长区开关：每个键都马上提示，不按熟练度减弱 */
     alwaysHint?: boolean;
+    /** 家长区：练习时双手自动演示指法（默认开） */
+    handDemo?: boolean;
+    /** 演示速度（默认 slow） */
+    demoSpeed?: 'slow' | 'mid' | 'fast';
+    /** 双手不透明度 0.4~1（默认 0.75） */
+    handOpacity?: number;
   };
   /** 各种游戏的最好成绩（按玩法 id） */
   games?: Record<string, { level: number; score: number }>;

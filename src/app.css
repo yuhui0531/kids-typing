@@ -291,6 +291,8 @@ button.cap:active,
   border-radius: 28px;
   position: relative;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
   background: var(--sea);
   background-image: repeating-radial-gradient(
     circle at 30% 120%,
@@ -300,12 +302,14 @@ button.cap:active,
   );
 }
 .isles {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 18px;
-  padding: 34px 30px 110px;
+  /* 上面给「前面的岛」按钮留位，下面给岛的上下错位和白圈留位 */
+  padding: 58px 30px 36px;
   align-items: center;
 }
 .sea .turn {
@@ -335,6 +339,8 @@ button.cap:active,
   align-items: center;
   padding: 20px 0 14px;
   transition: transform 0.2s;
+  /* 课的圆按岛的高度缩放，矮窗口里不挤在一起 */
+  container-type: size;
 }
 .isle:nth-child(2) {
   border-radius: 56% 44% 60% 40% / 44% 56% 44% 56%;
@@ -430,14 +436,16 @@ button.cap:active,
 }
 .node {
   position: absolute;
-  width: 62px;
-  height: 62px;
+  width: clamp(40px, 13.5cqh, 62px);
+  height: clamp(40px, 13.5cqh, 62px);
   border-radius: 50%;
   display: grid;
   place-items: center;
   font-family: var(--f-num);
   font-weight: 800;
-  font-size: 19px;
+  font-size: clamp(12px, 4cqh, 19px);
+  white-space: nowrap;
+  letter-spacing: -0.5px;
   transform: translate(-50%, -50%);
   background: var(--card);
   border: var(--bw) solid var(--ink);
@@ -450,9 +458,9 @@ button.cap:active,
 .node.cur {
   background: var(--ring);
   animation: beat 1.4s ease-in-out infinite;
-  width: 76px;
-  height: 76px;
-  font-size: 22px;
+  width: clamp(50px, 16.5cqh, 76px);
+  height: clamp(50px, 16.5cqh, 76px);
+  font-size: clamp(16px, 4.8cqh, 22px);
   z-index: 2;
 }
 @keyframes beat {
@@ -484,46 +492,24 @@ button.cap:active,
   border-radius: 10px;
   border: 2px solid var(--ink);
 }
-/* 提示牌在当前课上方；课是左右两列错开的，不会压到相邻的课 */
-.node .go {
-  position: absolute;
-  bottom: calc(100% + 10px);
-  left: 50%;
-  translate: -50% 0;
-  background: var(--ink);
-  color: #fff;
-  font: 700 15px var(--f-body);
-  padding: 4px 10px;
-  border-radius: 12px;
-  white-space: nowrap;
-}
-.node .go::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 100%;
-  margin-left: -6px;
-  border: 6px solid transparent;
-  border-bottom: 0;
-  border-top-color: var(--ink);
-}
 .dock {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 22px;
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 18px;
+  gap: 14px 18px;
+  padding: 0 16px 20px;
 }
 .dock .btn {
   font-size: 21px;
-  padding: 14px 24px;
+  padding: 10px 24px;
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
 }
 .dock .hint {
   font-size: 14px;
   font-weight: 400;
-  display: block;
   opacity: 0.85;
 }
 
@@ -701,8 +687,8 @@ button.cap:active,
   font-family: var(--f-type);
   font-size: 21px;
   font-weight: 700;
+  /* transform 不做过渡：下压量由双手逐帧写入，要与指尖同帧。 */
   transition:
-    transform 0.07s,
     box-shadow 0.07s,
     background 0.12s;
 }
@@ -742,23 +728,42 @@ button.cap:active,
   background: var(--ink);
   opacity: 0.55;
 }
+/* 目标键靠颜色、描边和光环醒目，不上浮、不提层级：双手永远在键帽上面。 */
 .k.target {
-  background: var(--c);
-  color: #fff;
-  transform: translateY(-5px);
+  background: color-mix(in srgb, var(--c) 80%, #fff);
+  color: var(--ink);
+  /* 深色字 + 白色描边：被半透明的手盖住时仍然看得清 */
+  -webkit-text-stroke: 4px #fff;
+  paint-order: stroke fill;
   box-shadow:
-    0 9px 0 color-mix(in srgb, var(--c) 60%, var(--ink)),
-    0 0 0 5px color-mix(in srgb, var(--c) 35%, transparent);
-  z-index: 1;
+    0 4px 0 color-mix(in srgb, var(--c) 60%, var(--ink)),
+    0 0 0 3px var(--ink),
+    0 0 0 8px color-mix(in srgb, var(--c) 45%, transparent);
+}
+/* --press（0~1）由双手动画逐帧写入，指尖接触的同一帧开始下压。 */
+.k {
+  transform: translateY(calc(var(--press, 0) * 4px));
 }
 .k.hit {
+  background: color-mix(in srgb, var(--good) 45%, #fff);
+}
+.kb:not(:has(.hands)) .k.hit {
   transform: translateY(3px);
   box-shadow: 0 1px 0 var(--ink);
 }
 .k.wrong {
   background: var(--bad);
   color: #fff;
-  animation: shake 0.28s;
+  /* 横向抖动用独立的 translate，不覆盖下压用的 transform。 */
+  animation: key-shake 0.28s;
+}
+@keyframes key-shake {
+  25% {
+    translate: -5px 0;
+  }
+  75% {
+    translate: 5px 0;
+  }
 }
 .legend {
   display: flex;
@@ -785,6 +790,21 @@ button.cap:active,
   --row-step: calc(var(--kh) + var(--key-gap));
   padding-bottom: calc(2 * var(--row-step));
   isolation: isolate;
+  position: relative;
+}
+/* 演示中：键盘左上角的小标签，和真实按键的反馈区分开。 */
+.kb-wrap > .demo-tag {
+  position: absolute;
+  top: -34px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 3px 14px;
+  font-size: 16px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--thumb) 35%, #fff);
+  animation: in 0.2s both;
+  pointer-events: none;
+  z-index: 6;
 }
 .kb-wrap .kb {
   width: min(1240px, 100%);
@@ -808,9 +828,6 @@ button.cap:active,
 .kb-wrap .home-row {
   display: grid;
 }
-.kb-wrap .k.target:not([data-code='Space']) {
-  z-index: 3;
-}
 
 /* ---------- 双手 ---------- */
 .hands {
@@ -821,7 +838,7 @@ button.cap:active,
 }
 .hands svg {
   position: absolute;
-  z-index: 2;
+  z-index: 5;
   grid-row: 1;
   top: 68%;
   /* 四列加上两侧各半个间距，绘图区恰好覆盖四个完整键距。 */
@@ -880,27 +897,62 @@ button.cap:active,
 .hands .fg {
   --finger-fill: var(--skin);
 }
+/* 负责的手指用它的分区色（与键帽同色），轮廓加粗。 */
 .hands .fg.soft {
-  --finger-fill: color-mix(in srgb, var(--hint-gold) 28%, var(--skin));
+  --finger-fill: color-mix(in srgb, var(--zone) 35%, var(--skin));
 }
 .hands .fg.on,
 .hands .fg.striking {
-  --finger-fill: color-mix(in srgb, var(--hint-gold) 74%, var(--skin));
+  --finger-fill: color-mix(in srgb, var(--zone) 80%, var(--skin));
 }
-.hands .fg.on {
-  animation: tap 0.75s ease-in-out infinite;
+.hands .fg.on .finger-line,
+.hands .fg.striking .finger-line {
+  stroke-width: 4px;
 }
 .hands .tap-rays {
-  stroke: var(--hint-gold);
+  stroke: var(--ink);
   stroke-width: 2.8;
+  animation: rays 0.9s ease-in-out infinite;
 }
-@keyframes tap {
+/* 提示动画只改透明度和整体平移，不改变手指形状。 */
+@keyframes rays {
   50% {
-    transform: skewX(-1deg) scaleY(0.965);
+    opacity: 0.2;
   }
 }
 .hands.home .fg.homekey {
-  animation: tap 0.45s ease-in-out;
+  animation: home-bump 0.45s ease-in-out;
+}
+@keyframes home-bump {
+  50% {
+    translate: 0 4px;
+  }
+}
+.hands .see-through {
+  animation: fade-in 0.2s ease-out both;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.hands .guide {
+  fill: none;
+  stroke: color-mix(in srgb, var(--zone) 75%, var(--ink));
+  stroke-width: 3px;
+  stroke-linecap: round;
+  stroke-dasharray: 2 7;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.8;
+  animation: fade-in 0.3s ease-out both;
+}
+.hands.demo .guide {
+  animation: guide-flow 0.6s linear infinite;
+}
+@keyframes guide-flow {
+  to {
+    stroke-dashoffset: -9;
+  }
 }
 
 /* ---------- 浮层 ---------- */
@@ -1140,17 +1192,8 @@ button.cap:active,
     padding: 14px 16px;
   }
   .isles {
-    padding: 24px 16px 104px;
+    padding: 56px 16px 32px;
     gap: 10px;
-  }
-  .node {
-    width: 52px;
-    height: 52px;
-    font-size: 16px;
-  }
-  .node.cur {
-    width: 64px;
-    height: 64px;
   }
   .line {
     font-size: 50px;
@@ -1160,6 +1203,21 @@ button.cap:active,
   }
   .kb-wrap .k {
     font-size: 18px;
+  }
+}
+/* 矮窗口：岛上省出高度给课 */
+@media (max-height: 700px) {
+  .isles {
+    padding-top: 50px;
+  }
+  .isle .name {
+    font-size: 18px;
+  }
+  .isle .sub {
+    display: none;
+  }
+  .nodes {
+    margin-top: 6px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1274,6 +1332,8 @@ input.name {
   flex: 1;
   position: relative;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
   background: var(--sea);
   border-radius: 28px;
 }
@@ -1819,6 +1879,36 @@ button.ibtn.cap:active {
 .person svg:first-child {
   flex: none;
 }
+.person {
+  flex-wrap: wrap;
+}
+.hand-prefs {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 22px;
+  padding-left: 66px;
+  font-size: 15px;
+  color: var(--ink-soft);
+}
+.hand-prefs > label:not(.switch) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.hand-prefs select {
+  font: inherit;
+  color: var(--ink);
+  padding: 2px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  background: var(--card);
+}
+.hand-prefs input[type='range'] {
+  accent-color: var(--middle);
+  width: 120px;
+}
 .who2 {
   flex: 1;
   display: flex;
@@ -2200,5 +2290,65 @@ input.pin:focus {
   }
   .pcard2 > header {
     flex-wrap: wrap;
+  }
+}
+
+/* 手机横屏等矮屏：练习页压缩上半部分，让整块键盘和双手留在一屏内。 */
+@media (max-height: 520px) {
+  #practice {
+    padding-top: 6px;
+    gap: 2px;
+  }
+  .pbar .title {
+    font-size: 18px;
+  }
+  .tog {
+    width: 34px;
+    height: 34px;
+  }
+  .stage {
+    min-height: 0;
+    gap: 10px;
+  }
+  .stage .mascot {
+    display: none;
+  }
+  #practice > * {
+    flex-shrink: 0;
+  }
+  .stage .bubble {
+    font-size: 15px;
+    padding: 3px 12px;
+  }
+  .stage .bubble b {
+    font-size: 17px;
+  }
+  .stage .bubble::before {
+    display: none;
+  }
+  .line {
+    font-size: 28px;
+  }
+  .next-page {
+    display: none;
+  }
+  .kb-wrap {
+    --kh: clamp(26px, 7.4vh, 46px);
+    --kp: 8px;
+    --key-gap: 4px;
+    margin-top: 22px;
+    padding-bottom: calc(1.2 * var(--row-step));
+  }
+  .kb-wrap .k {
+    font-size: 15px;
+    border-radius: 8px;
+    border-width: 2px;
+  }
+  .kb-wrap .k.mod {
+    font-size: 10px;
+  }
+  .kb-wrap > .demo-tag {
+    top: -26px;
+    font-size: 13px;
   }
 }

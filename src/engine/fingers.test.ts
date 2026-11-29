@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { bottomRow, fingerFor, keyFor } from './fingers';
+import { rows } from './layout';
+import { bottomRow, fingerFor, keyFor, SPACE_THUMB } from './fingers';
 
 describe('fingers', () => {
   it('基准键手指', () => {
     expect(fingerFor('KeyF')).toEqual({ hand: 'L', kind: 'index' });
     expect(fingerFor('KeyJ')).toEqual({ hand: 'R', kind: 'index' });
     expect(fingerFor('Semicolon')).toEqual({ hand: 'R', kind: 'pinky' });
-    expect(fingerFor('Space')).toEqual({ hand: 'L', kind: 'thumb' });
+    expect(fingerFor('Space')).toEqual({ hand: SPACE_THUMB, kind: 'thumb' });
+    expect(SPACE_THUMB).toBe('R');
     expect(fingerFor('KeyB')).toEqual({ hand: 'L', kind: 'index' });
     expect(fingerFor('Slash')).toEqual({ hand: 'R', kind: 'pinky' });
   });
@@ -29,5 +31,32 @@ describe('fingers', () => {
   it('Win / mac 底排不同', () => {
     expect(bottomRow('win').map((k) => k.label)).toEqual(['Ctrl', 'Win', 'Alt', '', 'Alt', 'Ctrl']);
     expect(bottomRow('mac').map((k) => k.label)).toEqual(['⌃', '⌥', '⌘', '', '⌘', '⌥']);
+  });
+
+  it.each(['win', 'mac'] as const)('%s 键盘上每个 data-code 都有手指', (platform) => {
+    for (const code of rows(platform)
+      .flat()
+      .map((k) => k.code)) {
+      const f = fingerFor(code);
+      expect(f, code).toBeDefined();
+      if (/^(Control|Shift)Left$|^(Tab|CapsLock|Backquote)$/.test(code))
+        expect(f).toEqual({ hand: 'L', kind: 'pinky' });
+      if (/^(Control|Shift)Right$|^(Enter|Backspace|Backslash|Minus|Equal)$/.test(code))
+        expect(f).toEqual({ hand: 'R', kind: 'pinky' });
+    }
+  });
+
+  it('每个可输入字符：Shift 由目标键的另一只手按', () => {
+    const typeable = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i));
+    for (const ch of typeable) {
+      const t = keyFor(ch);
+      expect(t, ch).toBeDefined();
+      const hand = fingerFor(t!.code)!.hand;
+      const needsShift = /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(ch);
+      expect(!!t!.shift, ch).toBe(needsShift);
+      if (t!.shift) {
+        expect(fingerFor(t!.shift), ch).toEqual({ hand: hand === 'L' ? 'R' : 'L', kind: 'pinky' });
+      }
+    }
   });
 });

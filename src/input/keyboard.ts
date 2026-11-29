@@ -53,7 +53,12 @@ function capsOn(e: Pick<KeyboardEvent, 'getModifierState'>): boolean {
 /** 挂到 window 上；返回卸载函数 */
 export function attachKeyboard(
   onInput: (i: KeyInput) => void,
-  opts: { capsMatters?: boolean; onPhysicalKey?: (code: string) => void } = {},
+  opts: {
+    capsMatters?: boolean;
+    onPhysicalKey?: (code: string) => void;
+    /** 只用于双手动画（松开 Shift），不参与计分 */
+    onPhysicalKeyUp?: (code: string) => void;
+  } = {},
 ): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (shouldPreventDefault(e)) e.preventDefault();
@@ -62,6 +67,7 @@ export function attachKeyboard(
     if (!e.repeat && i?.type !== 'ime' && i?.type !== 'layout') opts.onPhysicalKey?.(e.code);
     if (i) onInput(i);
   };
+  const onKeyUp = (e: KeyboardEvent) => opts.onPhysicalKeyUp?.(e.code);
   const onBlur = () => onInput({ type: 'pause', reason: 'blur' });
   const onVis = () => {
     if (document.visibilityState === 'hidden') onInput({ type: 'pause', reason: 'hidden' });
@@ -70,11 +76,13 @@ export function attachKeyboard(
     if (!document.fullscreenElement) onInput({ type: 'pause', reason: 'fullscreen' });
   };
   window.addEventListener('keydown', onKey);
+  window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
   document.addEventListener('visibilitychange', onVis);
   document.addEventListener('fullscreenchange', onFs);
   return () => {
     window.removeEventListener('keydown', onKey);
+    window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', onBlur);
     document.removeEventListener('visibilitychange', onVis);
     document.removeEventListener('fullscreenchange', onFs);

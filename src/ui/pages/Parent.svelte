@@ -6,6 +6,7 @@
   import { copyText, pasteText } from '../clipboard';
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
+  import { HAND_OPACITY } from '../components/Hands.svelte';
 
   const repo = app.repo!;
   let hasPin = $state<boolean | null>(null);
@@ -368,7 +369,7 @@
               <input
                 type="checkbox"
                 checked={p.settings.alwaysHint ?? false}
-                onchange={(e) => app.setAlwaysHint(p.id, e.currentTarget.checked)}
+                onchange={(e) => app.setSettings(p.id, { alwaysHint: e.currentTarget.checked })}
               />
               <span class="track"><span class="knob"></span></span>
               总是马上提示
@@ -391,6 +392,43 @@
                 <Icon name="trash" />
               </button>
             {/if}
+            <div class="hand-prefs">
+              <label class="switch" title="孩子停下来时，屏幕上的小手自动示范该用哪根手指">
+                <input
+                  type="checkbox"
+                  checked={p.settings.handDemo ?? true}
+                  onchange={(e) => app.setSettings(p.id, { handDemo: e.currentTarget.checked })}
+                />
+                <span class="track"><span class="knob"></span></span>
+                小手示范指法
+              </label>
+              <label>
+                示范速度
+                <select
+                  value={p.settings.demoSpeed ?? 'slow'}
+                  onchange={(e) =>
+                    app.setSettings(p.id, {
+                      demoSpeed: e.currentTarget.value as 'slow' | 'mid' | 'fast',
+                    })}
+                >
+                  <option value="slow">慢</option>
+                  <option value="mid">中</option>
+                  <option value="fast">快</option>
+                </select>
+              </label>
+              <label>
+                小手透明度
+                <input
+                  type="range"
+                  min="0.4"
+                  max="1"
+                  step="0.05"
+                  value={p.settings.handOpacity ?? HAND_OPACITY}
+                  onchange={(e) =>
+                    app.setSettings(p.id, { handOpacity: Number(e.currentTarget.value) })}
+                />
+              </label>
+            </div>
           </div>
         {:else}
           <div class="ptip">还没有档案</div>

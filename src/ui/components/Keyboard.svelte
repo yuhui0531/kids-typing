@@ -1,50 +1,7 @@
 <!-- 虚拟键盘：手指分色、F/J 凸点、目标高亮；传 heat 时兼作热力图 -->
 <script lang="ts" module>
-  import { bottomRow, fingerFor, type Platform } from '../../engine/fingers';
-
-  interface KeyDef {
-    code: string;
-    label: string;
-    w: number;
-    mod?: boolean;
-  }
-  const ch = (chars: string, codes: string[]): KeyDef[] =>
-    [...chars].map((c, i) => ({ code: codes[i]!, label: c.toUpperCase(), w: 1 }));
-  const L = (s: string) => [...s].map((c) => 'Key' + c.toUpperCase());
-
-  export function rows(platform: Platform): KeyDef[][] {
-    return [
-      [
-        ...ch('`1234567890-=', [
-          'Backquote',
-          ...[...'1234567890'].map((d) => 'Digit' + d),
-          'Minus',
-          'Equal',
-        ]),
-        { code: 'Backspace', label: '⌫', w: 2, mod: true },
-      ],
-      [
-        { code: 'Tab', label: 'Tab', w: 1.5, mod: true },
-        ...ch('qwertyuiop[]', [...L('qwertyuiop'), 'BracketLeft', 'BracketRight']),
-        { code: 'Backslash', label: '\\', w: 1.5 },
-      ],
-      [
-        { code: 'CapsLock', label: 'Caps', w: 1.8, mod: true },
-        ...ch("asdfghjkl;'", [...L('asdfghjkl'), 'Semicolon', 'Quote']),
-        { code: 'Enter', label: '回车', w: 2.2, mod: true },
-      ],
-      [
-        { code: 'ShiftLeft', label: 'Shift', w: 2.4, mod: true },
-        ...ch('zxcvbnm,./', [...L('zxcvbnm'), 'Comma', 'Period', 'Slash']),
-        { code: 'ShiftRight', label: 'Shift', w: 2.6, mod: true },
-      ],
-      bottomRow(platform).map((k) =>
-        k.code === 'Space'
-          ? { code: 'Space', label: '空格', w: 6.4 }
-          : { ...k, w: k.label.length > 1 ? 1.3 : 1.1, mod: true },
-      ),
-    ];
-  }
+  import { fingerFor, type Platform } from '../../engine/fingers';
+  import { rows } from '../../engine/layout';
 
   export function fingerAttr(code: string): string {
     if (/^(Control|Alt|Meta)/.test(code)) return '';

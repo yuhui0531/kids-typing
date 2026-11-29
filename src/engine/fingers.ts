@@ -44,8 +44,11 @@ const COLUMNS: [Finger, string[]][] = [
 
 const FINGER_BY_CODE = new Map<string, Finger>();
 for (const [finger, codes] of COLUMNS) for (const c of codes) FINGER_BY_CODE.set(c, finger);
+/** 空格统一由这只手的拇指演示和提示。 */
+export const SPACE_THUMB: Hand = 'R';
 // 底排的 Alt/Meta/空格都交给拇指
-for (const c of ['Space', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'])
+FINGER_BY_CODE.set('Space', F(SPACE_THUMB, 'thumb'));
+for (const c of ['AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'])
   FINGER_BY_CODE.set(c, F(c.endsWith('Right') ? 'R' : 'L', 'thumb'));
 
 export function fingerFor(code: string): Finger | undefined {

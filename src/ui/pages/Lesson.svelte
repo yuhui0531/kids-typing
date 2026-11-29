@@ -1,6 +1,7 @@
 <!-- 练习页（课程和加练共用）。布局见 design.md 3.6。 -->
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { SvelteSet } from 'svelte/reactivity';
   import { fingerFor, keyFor, type Finger } from '../../engine/fingers';
   import { hintLevel, MASTERY, shouldHighlight } from '../../engine/mastery';
@@ -10,7 +11,8 @@
   import { LESSONS } from '../../content/lessons';
   import { app, isMac, REST_AFTER_MS, type Route } from '../state.svelte';
   import Keyboard from '../components/Keyboard.svelte';
-  import Hands from '../components/Hands.svelte';
+  import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
+  import { DEMO_DELAY_MS, DEMO_REPEAT_MS } from '../../engine/fingerReach';
   import TextLine from '../components/TextLine.svelte';
   import StatsBar from '../components/StatsBar.svelte';
   import Mascot from '../components/Mascot.svelte';
@@ -46,6 +48,9 @@
   let errN = $state(0);
   let flash = $state<{ code: string; ok: boolean; n: number }>();
   let handGuide: ReturnType<typeof Hands> | undefined;
+  let demoing = $state(false);
+  /** 最近一次真实按键（含被忽略的键），演示只在孩子停下来时播放 */
+  let lastKeyAt = $state(performance.now());
   let cheer = $state(0);
   let comboPop = $state(0);
   let home = $state(false);
@@ -76,6 +81,28 @@
     const t = setTimeout(() => (now = performance.now()), left + 5);
     return () => clearTimeout(t);
   });
+  // 教学演示：只调用双手，不碰 session，不计数不计分。
+  const settings = $derived(app.profile?.settings);
+  const demoOn = $derived((settings?.handDemo ?? true) && !prefersReducedMotion.current);
+  $effect(() => {
+    void v;
+    const idleSince = lastKeyAt; // 每次真实按键都重新计时
+    if (phase !== 'run' || !demoOn || !target || (level === 'weak' && !highlight)) return;
+    const { code, shift } = target;
+    const speed = settings?.demoSpeed ?? 'slow';
+    const play = () => {
+      handGuide?.demo(code, shift, speed);
+      timer = setTimeout(play, DEMO_REPEAT_MS);
+    };
+    let timer = setTimeout(play, Math.max(0, DEMO_DELAY_MS - (performance.now() - idleSince)));
+    return () => {
+      clearTimeout(timer);
+      handGuide?.cancelDemo();
+    };
+  });
+  const handTargets = $derived(
+    target && (highlight || demoing) ? [target.code, ...(target.shift ? [target.shift] : [])] : [],
+  );
   const accuracy = $derived(cursor === 0 ? null : (cursor - missed.size) / cursor);
   const seconds = $derived(after(v, Math.floor(session.activeMs(now) / 1000)));
 
@@ -125,6 +152,7 @@
   function pause(to: Phase) {
     if (phase !== 'run' && phase !== 'ready') return;
     session.pause(performance.now());
+    handGuide?.releaseAll();
     phase = to;
     if (to === 'paused' || to === 'rest') void flush();
   }
@@ -217,7 +245,14 @@
       onPhysicalKey: (code) => {
         if (phase === 'run' || (phase === 'ready' && code === 'Space')) handGuide?.press(code);
       },
+      onPhysicalKeyUp: (code) => handGuide?.release(code),
     });
+    // 任何按键（包括输入法、长按重复）都立刻打断演示。
+    const onAnyKey = () => {
+      lastKeyAt = performance.now();
+      handGuide?.cancelDemo();
+    };
+    window.addEventListener('keydown', onAnyKey, true);
     const tick = setInterval(() => (now = performance.now()), 200);
     const onHide = () => void flush();
     window.addEventListener('pagehide', onHide);
@@ -225,6 +260,7 @@
       detach();
       clearInterval(tick);
       window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('keydown', onAnyKey, true);
     };
   });
 
@@ -279,15 +315,19 @@
     {/key}
   </div>
   <div class="kb-wrap">
+    {#if demoing}<div class="cap demo-tag">看小手示范 👀</div>{/if}
     <Keyboard
       {platform}
-      target={highlight ? target?.code : undefined}
-      shift={highlight ? target?.shift : undefined}
+      target={highlight || demoing ? target?.code : undefined}
+      shift={highlight || demoing ? target?.shift : undefined}
       {flash}
     >
       {#snippet hands()}
         <Hands
           bind:this={handGuide}
+          bind:demoing
+          targets={handTargets}
+          opacity={settings?.handOpacity ?? HAND_OPACITY}
           finger={highlight ? finger : undefined}
           soft={!highlight && level === 'medium' ? finger : undefined}
           {home}

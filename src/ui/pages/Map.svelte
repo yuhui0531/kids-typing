@@ -17,7 +17,7 @@
   const pages = Math.ceil(ISLES.length / PER_PAGE);
   /** n 课在岛上的位置（%）：左右交替的之字形，从上到下铺满整座岛 */
   const spots = (n: number) =>
-    Array.from({ length: n }, (_, j) => [j % 2 ? 70 : 30, n > 1 ? 22 + (j * 68) / (n - 1) : 50]);
+    Array.from({ length: n }, (_, j) => [j % 2 ? 70 : 30, n > 1 ? 14 + (j * 76) / (n - 1) : 50]);
 
   const now = Date.now();
   const goal = $derived(today(app.sessions, now));
@@ -133,7 +133,6 @@
                   <span class="st">{'★'.repeat(p.stars)}{'☆'.repeat(3 - p.stars)}</span>
                 {/if}
                 {#if p?.provisional}<span class="redo">待回炉</span>{/if}
-                {#if isCur}<span class="go">点我或按空格</span>{/if}
               </button>
             {/each}
           </div>
@@ -156,7 +155,7 @@
         </button>
       {/if}
       <button class="cap btn primary" onclick={() => startLesson(cur.id)}>
-        ▶ 继续上课<span class="hint">{cur.id} · {cur.title}</span>
+        ▶ 继续上课<span class="hint">{cur.id} · {cur.title} · 按空格</span>
       </button>
       {#if app.learnedKeys.length > 1}
         <button

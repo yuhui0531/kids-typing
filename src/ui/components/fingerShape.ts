@@ -1,4 +1,4 @@
-import type { Point } from '../../engine/fingerReach';
+import type { FingerPose, Point } from '../../engine/fingerReach';
 
 interface FingerPaths {
   contour: string;
@@ -15,36 +15,24 @@ function points(path: string) {
   }));
 }
 
+/** 指尖肉垫（含指甲）的长度：这一段只做刚体旋转，不伸缩。 */
+const PAD = 20;
+
 export function prepareFingerShape(paths: FingerPaths, tip: Point) {
   const outline = points(paths.contour);
   const start = outline[0]!;
   const end = outline[outline.length - 1]!;
   const base = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
   const axis = { x: tip.x - base.x, y: tip.y - base.y };
-  const length = Math.hypot(axis.x, axis.y);
-  const fx = axis.x / length;
-  const fy = axis.y / length;
   const fromBase = (x: number, y: number) =>
     (x - start.x) * (end.y - start.y) - (y - start.y) * (end.x - start.x);
   const span = fromBase(tip.x, tip.y);
-  const pad = 20;
 
   function prepare(path: string) {
     const controls = points(path).map(({ command, x, y }) => {
-      // 以指尖为原点，将控制点分解到手指的纵轴和横轴上。指根的两个连接点固定。
-      const along = (x - tip.x) * fx + (y - tip.y) * fy;
-      const across = (y - tip.y) * fx - (x - tip.x) * fy;
+      // 指根的两个连接点固定，越靠近指尖越完整地跟随指骨转动。
       const t = Math.max(0, Math.min(1, fromBase(x, y) / (0.5 * span)));
-      const joint = Math.max(0, Math.min(1, (along + length) / (length - pad)));
-      return {
-        command,
-        x,
-        y,
-        along,
-        across,
-        hinge: t * t * (3 - 2 * t),
-        arch: 4 * joint * (1 - joint),
-      };
+      return { command, x, y, hinge: t * t * (3 - 2 * t) };
     });
     return { controls, close: path.endsWith('Z') ? 'Z' : '' };
   }
@@ -55,26 +43,38 @@ export function prepareFingerShape(paths: FingerPaths, tip: Point) {
     contour: paths.contour,
     shade: paths.shade,
     fold: paths.fold,
-    padTransform: undefined,
+    padTransform: undefined as string | undefined,
+    tip,
   };
 
-  function poseAt(offset: Point) {
-    if (!offset.x && !offset.y) return rest;
-    const x = tip.x + offset.x;
-    const y = tip.y + offset.y;
-    const reach = Math.hypot(x - base.x, y - base.y);
-    const dx = reach ? (x - base.x) / reach : fx;
-    const dy = reach ? (y - base.y) / reach : fy;
-    const stretch = Math.max(0.08, (reach - pad) / (length - pad));
-    const bend = Math.min(20, Math.max(0, offset.y) * 0.26);
+  /** 在等比空间（x 乘 aspect）里绕指根转 angle，指节段按 scale 伸屈，指尖肉垫和指甲保持刚体。 */
+  function poseAt({ angle, scale }: FingerPose, aspect: number) {
+    if (!angle && scale === 1) return rest;
+    const a = aspect;
+    const ax = axis.x * a;
+    const ay = axis.y;
+    const length = Math.hypot(ax, ay);
+    const fx = ax / length;
+    const fy = ay / length;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const dx = fx * cos - fy * sin;
+    const dy = fx * sin + fy * cos;
+    const tx = base.x * a + dx * length * scale;
+    const ty = base.y + dy * length * scale;
+    const stretch = (length * scale - PAD) / (length - PAD);
+
     function draw({ controls, close }: ReturnType<typeof prepare>) {
       return (
         controls
           .map((p) => {
-            // 指节沿轴伸缩，收指时拱起。指腹只旋转，不拉长指甲。
-            const along = p.along < -pad ? -pad + (p.along + pad) * stretch : p.along;
-            const px = x + along * dx - p.across * dy;
-            const py = y + along * dy + p.across * dx - bend * p.arch;
+            const rx = p.x * a - tip.x * a;
+            const ry = p.y - tip.y;
+            const along = rx * fx + ry * fy;
+            const across = ry * fx - rx * fy;
+            const k = along < -PAD ? -PAD + (along + PAD) * stretch : along;
+            const px = (tx + k * dx - across * dy) / a;
+            const py = ty + k * dy + across * dx;
             return (
               p.command +
               (p.x + (px - p.x) * p.hinge).toFixed(2) +
@@ -85,12 +85,13 @@ export function prepareFingerShape(paths: FingerPaths, tip: Point) {
           .join(' ') + close
       );
     }
-    const angle = (Math.atan2(fx * dy - fy * dx, fx * dx + fy * dy) * 180) / Math.PI;
+    const deg = (angle * 180) / Math.PI;
     return {
       contour: draw(contour),
       shade: draw(shade),
       fold: draw(fold),
-      padTransform: `translate(${x} ${y}) rotate(${angle}) translate(${-tip.x} ${-tip.y})`,
+      padTransform: `scale(${1 / a} 1) translate(${tx} ${ty}) rotate(${deg}) translate(${-tip.x * a} ${-tip.y}) scale(${a} 1)`,
+      tip: { x: tx / a, y: ty },
     };
   }
   return { axis, poseAt };

@@ -236,11 +236,12 @@ class AppState {
     return fresh;
   }
 
-  async setAlwaysHint(id: string, on: boolean) {
+  /** 家长区改某个档案的设置（提示、双手演示等）。 */
+  async setSettings(id: string, patch: Partial<Profile['settings']>) {
     const t = Date.now();
     for (const p of [this.profile, ...this.profiles])
       if (p?.id === id) {
-        p.settings.alwaysHint = on;
+        Object.assign(p.settings, patch);
         p.editedAt = t;
       }
     const p = this.profiles.find((x) => x.id === id);
