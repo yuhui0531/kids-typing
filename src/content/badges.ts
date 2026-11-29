@@ -78,7 +78,7 @@ export function bestWeekDays(s: BadgeInput): number {
 const minutes = (s: BadgeInput) => practice(s).reduce((m, x) => m + x.durationMs, 0) / 60000;
 const has = (b: boolean) => (b ? 1 : 0);
 
-const ISLE_ICONS = ['🌱', '🏠', '⛰️', '🌊', '🔠', '🔢', '❓', '📖', '🀄', '🔤', '🏮'];
+export const ISLE_ICONS = ['🌱', '🏠', '⛰️', '🌊', '🔠', '🔢', '❓', '📖', '🀄', '🔤', '🏮'];
 
 export const BADGES: readonly Badge[] = [
   {

@@ -618,9 +618,16 @@ button.cap:active,
     opacity: 0.25;
   }
 }
+/* 空格画成开口向上的小槽（␣），和句点 . 区分开 */
 .ch.sp::before {
-  content: '·';
-  opacity: 0.5;
+  content: '';
+  display: inline-block;
+  width: 0.42em;
+  height: 0.18em;
+  border: 0.07em solid currentColor;
+  border-top: 0;
+  border-radius: 0 0 0.1em 0.1em;
+  opacity: 0.6;
 }
 .ch.err {
   animation: shake 0.28s;
@@ -2038,8 +2045,13 @@ input.pin:focus {
 /* ---------- 我的进步 ---------- */
 .stats {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 18px;
+}
+@media (max-width: 1300px) {
+  .stats {
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
 .stat {
   display: grid;
@@ -2065,6 +2077,12 @@ input.pin:focus {
   color: var(--ink-soft);
   font-weight: 600;
 }
+.stat b i.up {
+  color: var(--good);
+}
+.stat b i.down {
+  color: var(--bad);
+}
 .stat small {
   font-size: 14px;
   color: var(--ink-soft);
@@ -2078,6 +2096,253 @@ input.pin:focus {
 .two .bars {
   flex: 1;
   min-height: 170px;
+}
+/* 窄屏上键盘比卡片宽时在卡片里横向滚动，不撑破页面 */
+#progress .pcard2 {
+  min-width: 0;
+  overflow-x: auto;
+}
+/* 速度和准确率：蓝线是速度，淡绿柱是准确率 */
+.tchart {
+  position: relative;
+  flex: 1;
+  min-height: 190px;
+  border-bottom: 2px solid var(--ink);
+}
+.tchart svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.tchart polyline {
+  fill: none;
+  stroke: var(--index);
+  stroke-width: 4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.tchart .accbar {
+  position: absolute;
+  bottom: 0;
+  width: 1.6%;
+  translate: -50% 0;
+  border-radius: 6px 6px 0 0;
+  background: color-mix(in srgb, var(--middle) 20%, transparent);
+}
+.tchart i {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--card);
+  border: 3px solid var(--index);
+}
+.tchart span {
+  position: absolute;
+  translate: -50% calc(-100% - 12px);
+  font: 800 16px var(--f-num);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  font-size: 14px;
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.legend i {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 2px solid var(--ink);
+}
+.legend .lspeed {
+  height: 4px;
+  border: 0;
+  background: var(--index);
+}
+.legend .lacc {
+  background: color-mix(in srgb, var(--middle) 28%, white);
+}
+/* 手指：分区色和键盘一致 */
+.z-pinky {
+  background: var(--pinky);
+}
+.z-ring {
+  background: var(--ring);
+}
+.z-middle {
+  background: var(--middle);
+}
+.z-index {
+  background: var(--index);
+}
+.z-thumb {
+  background: var(--thumb);
+}
+.fingers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  justify-content: space-around;
+}
+.fingers > div {
+  display: grid;
+  grid-template-columns: 6.2em 1fr 3em 3.6em;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  border-radius: 10px;
+  padding: 2px 6px;
+}
+.fingers > div.weak {
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+}
+.fname {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.fname i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+}
+.fbar,
+.ibar {
+  height: 14px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper);
+  overflow: hidden;
+}
+.fbar b,
+.ibar b {
+  display: block;
+  height: 100%;
+  border-right: 2px solid var(--ink);
+}
+.fval {
+  font: 800 16px var(--f-num);
+  text-align: right;
+}
+.fms {
+  font-size: 13px;
+  text-align: right;
+}
+/* 小岛：两列，每行 图标 名字 星星条 星数 */
+.islelist {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 22px;
+}
+.islelist > div {
+  display: grid;
+  grid-template-columns: 1.6em 4.6em 1fr 4.2em;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+.islelist > div.none {
+  opacity: 0.45;
+}
+.iicon {
+  font-size: 20px;
+}
+.ibar b {
+  background: var(--ring);
+}
+.islelist > div.done .ibar b {
+  background: var(--middle);
+}
+.istar {
+  font: 800 15px var(--f-num);
+  color: #c98a00;
+  text-align: right;
+}
+.istar i {
+  font-style: normal;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+/* 练习日历：一行一周，从周一排起 */
+.cal {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+.cal em {
+  font-style: normal;
+  font-size: 13px;
+  color: var(--ink-soft);
+  text-align: center;
+}
+.cal i,
+.callegend i {
+  aspect-ratio: 1;
+  max-height: 34px;
+  border-radius: 8px;
+  background: var(--paper-2);
+  border: 2px solid color-mix(in srgb, var(--ink) 20%, transparent);
+  justify-self: center;
+  width: 100%;
+  max-width: 34px;
+}
+.cal i.future {
+  background: none;
+  border-style: dashed;
+}
+.cal i.today {
+  border-color: var(--ink);
+}
+.cal .l1,
+.callegend .l1 {
+  background: color-mix(in srgb, var(--middle) 30%, white);
+}
+.cal .l2,
+.callegend .l2 {
+  background: color-mix(in srgb, var(--middle) 55%, white);
+}
+.cal .l3,
+.callegend .l3 {
+  background: color-mix(in srgb, var(--middle) 80%, white);
+}
+.cal .l4,
+.callegend .l4 {
+  background: var(--good);
+}
+.callegend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-size: 13px;
+}
+.callegend i {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+}
+.split {
+  display: flex;
+  height: 18px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--paper);
+}
+.split b + b {
+  border-left: 2px solid var(--ink);
 }
 .weeksum {
   display: grid;
@@ -2290,6 +2555,12 @@ input.pin:focus {
   }
   .pcard2 > header {
     flex-wrap: wrap;
+  }
+  .islelist {
+    grid-template-columns: 1fr;
+  }
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 

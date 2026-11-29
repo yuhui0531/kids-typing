@@ -1,9 +1,11 @@
-<!-- 我的进步：上面 4 个大数字；下面左边键盘热力图 + 弱键提示，右边本周每天练习时长 + 今天的目标。Esc 回地图 -->
+<!-- 我的进步：上面 6 个大数字；然后 键盘热力图 | 本周练习；速度和准确率 | 十根手指；小岛进度 | 练习日历和时间分配。Esc 回地图 -->
 <script lang="ts">
   import { keyFor } from '../../engine/fingers';
   import { GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
   import { isCleared } from '../../engine/progress';
-  import { LESSONS } from '../../content/lessons';
+  import { ISLES, LESSONS } from '../../content/lessons';
+  import { ISLE_ICONS } from '../../content/badges';
+  import { avgAccuracy, calendar, fingerStats, minutesByKind, streak } from '../../engine/stats';
   import { app, isMac } from '../state.svelte';
   import Keyboard from '../components/Keyboard.svelte';
   import Icon from '../components/Icon.svelte';
@@ -38,11 +40,17 @@
   const week = $derived(weekMinutes(app.sessions, Date.now()));
   const todayIdx = (new Date().getDay() + 6) % 7;
   const maxMin = $derived(Math.max(15, ...week));
-  const lessonSessions = $derived(app.sessions.filter((s) => s.kind === 'lesson' && s.complete));
-  const avgAcc = $derived(
-    lessonSessions.length
-      ? lessonSessions.reduce((a, s) => a + s.accuracy, 0) / lessonSessions.length
-      : null,
+  const guides = new Set(LESSONS.filter((l) => l.kind === 'guide').map((l) => l.id));
+  /** 完成的课，不算 U0 引导课 */
+  const lessonSessions = $derived(
+    app.sessions.filter((s) => s.kind === 'lesson' && s.complete && !guides.has(s.refId)),
+  );
+  const now = Date.now();
+  const D14 = 14 * 86400000;
+  const avgAcc = $derived(avgAccuracy(lessonSessions, now - D14, now + 1));
+  const prevAcc = $derived(avgAccuracy(lessonSessions, now - 2 * D14, now - D14));
+  const accDelta = $derived(
+    avgAcc !== null && prevAcc !== null ? Math.round((avgAcc - prevAcc) * 100) : null,
   );
   const real = LESSONS.filter((l) => l.kind !== 'guide');
   const cleared = $derived(real.filter((l) => isCleared(app.progress[l.id])).length);
@@ -54,6 +62,49 @@
   const weekTotal = $derived(Math.round(week.reduce((a, m) => a + m, 0)));
   const weekDays = $derived(week.filter((m) => m >= 1).length);
   const todayGoal = $derived(today(app.sessions, Date.now()));
+  const kinds = $derived(minutesByKind(app.sessions));
+  const totalMin = $derived(Math.round(kinds.lesson + kinds.drill + kinds.game));
+  const fmtMin = (m: number) =>
+    m >= 60 ? `${Math.floor(m / 60)}<i> 小时 </i>${m % 60}<i> 分</i>` : `${m}<i> 分钟</i>`;
+  const days = $derived(streak(app.sessions, now));
+  const cal = $derived(calendar(app.sessions, now));
+  const calLevel = (m: number | null) =>
+    m === null ? 'future' : m <= 0 ? '' : m < 5 ? 'l1' : m < 10 ? 'l2' : m < 20 ? 'l3' : 'l4';
+  const fingers = $derived(fingerStats(app.keyStats));
+  const ranked = $derived(
+    fingers.filter((f) => f.n >= 20).sort((a, b) => b.accuracy! - a.accuracy!),
+  );
+  const isles = $derived(
+    ISLES.map((isle, u) => {
+      const ls = real.filter((l) => l.unit === u);
+      return {
+        ...isle,
+        icon: ISLE_ICONS[u] ?? '🏝️',
+        total: ls.length,
+        cleared: ls.filter((l) => isCleared(app.progress[l.id])).length,
+        stars: ls.reduce((n, l) => n + (app.progress[l.id]?.stars ?? 0), 0),
+      };
+    }).filter((i) => i.total),
+  );
+  /** 速度变化：最近 20 节完成的键盘课（中文课的速度单位不一样，不放一起） */
+  const imeIds = new Set(LESSONS.filter((l) => l.ime).map((l) => l.id));
+  const trend = $derived(
+    lessonSessions
+      .filter((s) => s.wpm > 0 && !imeIds.has(s.refId))
+      .sort((a, b) => a.startedAt - b.startedAt)
+      .slice(-20),
+  );
+  const trendPts = $derived.by(() => {
+    const top = Math.max(10, ...trend.map((s) => s.wpm)) * 1.2;
+    const n = trend.length;
+    return trend.map((s, i) => ({
+      x: n > 1 ? 3 + (i * 94) / (n - 1) : 50,
+      y: 92 - (s.wpm / top) * 84,
+      acc: s.accuracy,
+      wpm: Math.round(s.wpm),
+      title: `${s.refId} · ${Math.round(s.wpm)} 词/分钟 · 准确率 ${Math.round(s.accuracy * 100)}%`,
+    }));
+  });
 </script>
 
 <svelte:window
@@ -75,7 +126,7 @@
     <div class="stats">
       <div class="cap stat">
         <span class="si">⭐</span>
-        <b>{stars}</b>
+        <b>{stars}<i> / {real.length * 3}</i></b>
         <small>拿到的星星</small>
       </div>
       <div class="cap stat">
@@ -84,8 +135,25 @@
         <small>节课通关</small>
       </div>
       <div class="cap stat">
+        <span class="si">⏱️</span>
+        <!-- eslint-disable-next-line svelte/no-at-html-tags -- 只有数字和固定的单位 -->
+        <b>{@html fmtMin(totalMin)}</b>
+        <small>一共练了多久</small>
+      </div>
+      <div class="cap stat">
+        <span class="si">🔥</span>
+        <b>{days}<i> 天</i></b>
+        <small>{days ? '连续练习，别断哦' : '今天练一练就开始连续'}</small>
+      </div>
+      <div class="cap stat">
         <span class="si">🎯</span>
-        <b>{avgAcc === null ? '—' : `${Math.round(avgAcc * 100)}%`}</b>
+        <b>
+          {avgAcc === null ? '—' : `${Math.round(avgAcc * 100)}%`}{#if accDelta}<i
+              class={accDelta > 0 ? 'up' : 'down'}
+            >
+              {accDelta > 0 ? ' ↑' : ' ↓'}{Math.abs(accDelta)}
+            </i>{/if}
+        </b>
         <small>最近两周准确率</small>
       </div>
       <div class="cap stat">
@@ -142,6 +210,129 @@
               <small>今天还差几分钟</small>
             {/if}
           </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="two">
+      <section class="cap pcard2">
+        <header>
+          <span class="pbadge c-green"><Icon name="sparkle" /></span>
+          <div class="ttl">我变快了吗？</div>
+          {#if trendPts.length > 1}
+            {@const first = trendPts[0]!.wpm}
+            {@const last = trendPts.at(-1)!.wpm}
+            <span class="pill" class:ok={last > first}>第一节 {first} → 最近 {last} 词/分钟</span>
+          {/if}
+        </header>
+        {#if trendPts.length > 1}
+          <div class="tchart">
+            {#each trendPts as p, i (i)}
+              <b class="accbar" style:left="{p.x}%" style:height="{p.acc * 100}%"></b>
+            {/each}
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              <polyline points={trendPts.map((p) => `${p.x},${p.y}`).join(' ')} />
+            </svg>
+            {#each trendPts as p, i (i)}
+              <i style:left="{p.x}%" style:top="{p.y}%" title={p.title}></i>
+            {/each}
+            {#each [trendPts[0]!, trendPts.at(-1)!] as p, i (i)}
+              <span style:left="{p.x}%" style:top="{p.y}%">{p.wpm}</span>
+            {/each}
+          </div>
+          <div class="legend">
+            <span><i class="lspeed"></i>速度（词/分钟）</span>
+            <span><i class="lacc"></i>准确率</span>
+            <span class="muted">最近 {trendPts.length} 节课，鼠标放到点上看详情</span>
+          </div>
+        {:else}
+          <div class="ptip">再上几节课，这里会画出你的速度一节比一节快</div>
+        {/if}
+      </section>
+
+      <section class="cap pcard2">
+        <header>
+          <span class="pbadge c-sea">🖐️</span>
+          <div class="ttl">哪根手指最棒？</div>
+          {#if ranked.length > 1}
+            <span class="pill ok">最稳：{ranked[0]!.name}</span>
+          {/if}
+        </header>
+        <div class="fingers">
+          {#each fingers as f (f.name)}
+            <div class:weak={ranked.length > 1 && f === ranked.at(-1)}>
+              <span class="fname"><i class="z-{f.kind}"></i>{f.name}</span>
+              <span class="fbar">
+                <b class="z-{f.kind}" style:width="{(f.accuracy ?? 0) * 100}%"></b>
+              </span>
+              <span class="fval">
+                {f.accuracy === null ? '—' : `${Math.round(f.accuracy * 100)}%`}
+              </span>
+              <span class="fms muted">{f.ms === null ? '' : `${(f.ms / 1000).toFixed(1)} 秒`}</span>
+            </div>
+          {/each}
+        </div>
+        <small class="muted">准确率和每个键的平均反应时间，按最近的练习算</small>
+      </section>
+    </div>
+
+    <div class="two">
+      <section class="cap pcard2">
+        <header>
+          <span class="pbadge c-sun">🏝️</span>
+          <div class="ttl">每座小岛的星星</div>
+          <span class="pill">
+            {isles.filter((i) => i.cleared === i.total).length} / {isles.length} 座岛全通关
+          </span>
+        </header>
+        <div class="islelist">
+          {#each isles as isle (isle.name)}
+            <div class:done={isle.cleared === isle.total} class:none={!isle.cleared}>
+              <span class="iicon">{isle.icon}</span>
+              <span class="iname">{isle.name}</span>
+              <span class="ibar">
+                <b style:width="{(isle.stars / (isle.total * 3)) * 100}%"></b>
+              </span>
+              <span class="istar">★ {isle.stars}<i>/{isle.total * 3}</i></span>
+            </div>
+          {/each}
+        </div>
+      </section>
+
+      <section class="cap pcard2">
+        <header>
+          <span class="pbadge c-green"><Icon name="chart" /></span>
+          <div class="ttl">练习日历</div>
+          <span class="pill" class:ok={days >= 3}>🔥 连续 {days} 天</span>
+        </header>
+        <div class="cal">
+          {#each DAYS as d (d)}<em>{d}</em>{/each}
+          {#each cal as c (c.day)}
+            <i
+              class={calLevel(c.minutes)}
+              class:today={c.today}
+              title={c.minutes === null
+                ? ''
+                : `${new Date(c.day).getMonth() + 1}月${new Date(c.day).getDate()}日 · ${Math.round(c.minutes)} 分钟`}
+            ></i>
+          {/each}
+        </div>
+        <div class="callegend muted">
+          少<i></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i>多
+        </div>
+        <div class="split">
+          {#each [['上课', kinds.lesson, 'var(--index)'], ['加练', kinds.drill, 'var(--ring)'], ['游戏', kinds.game, 'var(--pinky)']] as const as [name, m, color] (name)}
+            {#if m >= 0.5}<b
+                style:flex={m}
+                style:background={color}
+                title="{name} {Math.round(m)} 分钟"
+              ></b>{/if}
+          {/each}
+        </div>
+        <div class="legend">
+          <span><i style:background="var(--index)"></i>上课 {Math.round(kinds.lesson)} 分</span>
+          <span><i style:background="var(--ring)"></i>加练 {Math.round(kinds.drill)} 分</span>
+          <span><i style:background="var(--pinky)"></i>游戏 {Math.round(kinds.game)} 分</span>
         </div>
       </section>
     </div>
