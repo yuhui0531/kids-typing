@@ -20,9 +20,10 @@ export function prepareFingerShape(paths: FingerPaths, tip: Point) {
   const start = outline[0]!;
   const end = outline[outline.length - 1]!;
   const base = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
-  const length = Math.hypot(tip.x - base.x, tip.y - base.y);
-  const fx = (tip.x - base.x) / length;
-  const fy = (tip.y - base.y) / length;
+  const axis = { x: tip.x - base.x, y: tip.y - base.y };
+  const length = Math.hypot(axis.x, axis.y);
+  const fx = axis.x / length;
+  const fy = axis.y / length;
   const fromBase = (x: number, y: number) =>
     (x - start.x) * (end.y - start.y) - (y - start.y) * (end.x - start.x);
   const span = fromBase(tip.x, tip.y);
@@ -57,7 +58,7 @@ export function prepareFingerShape(paths: FingerPaths, tip: Point) {
     padTransform: undefined,
   };
 
-  return (offset: Point) => {
+  function poseAt(offset: Point) {
     if (!offset.x && !offset.y) return rest;
     const x = tip.x + offset.x;
     const y = tip.y + offset.y;
@@ -91,5 +92,6 @@ export function prepareFingerShape(paths: FingerPaths, tip: Point) {
       fold: draw(fold),
       padTransform: `translate(${x} ${y}) rotate(${angle}) translate(${-tip.x} ${-tip.y})`,
     };
-  };
+  }
+  return { axis, poseAt };
 }

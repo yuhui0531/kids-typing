@@ -5,9 +5,11 @@
   import type { Finger, FingerKind, Hand } from '../../engine/fingers';
   import {
     fingerReach,
+    handPose,
     HAND_WIDTH,
     HAND_HEIGHT,
     REST,
+    REST_TOUCH,
     REST_TIP,
     STROKE_MS,
     strokePosition,
@@ -100,12 +102,20 @@
   const matches = (hint: Finger | undefined, hand: Hand, kind: FingerKind) =>
     hint?.kind === kind && (kind === 'thumb' || hint.hand === hand);
 
-  const cuff = 'M-88 325 L-44 231 Q-37 212 -22 212 C14 212 64 233 87 261 Q99 277 109 325Z';
+  const cuff =
+    'M-153 465 L-88 325 L-44 231 Q-37 212 -22 212 C14 212 64 233 87 261 Q99 277 109 325 L138 465Z';
 
-  const artwork = fingers.map((f) => ({ ...f, poseAt: prepareFingerShape(f, REST_TIP[f.kind]) }));
+  const artwork = fingers.map((f) => ({ ...f, ...prepareFingerShape(f, REST_TIP[f.kind]) }));
+  const axes = new Map(artwork.map((f) => [f.kind, f.axis]));
+  const hands = ['L', 'R'] as const;
   let root: HTMLDivElement;
   const reaches = new SvelteMap<string, FingerReach>();
-  const strokes = new SvelteMap<string, FingerStroke>();
+  const strokes = {
+    L: new SvelteMap<FingerKind, FingerStroke>(),
+    R: new SvelteMap<FingerKind, FingerStroke>(),
+  };
+  const atRest = $derived(!strokes.L.size && !strokes.R.size);
+  let aspect = $state({ L: 1, R: 1 });
   let frame = 0;
   let time = $state(0);
 
@@ -119,6 +129,10 @@
     const right = root.querySelector<SVGSVGElement>('svg[data-hand="R"]')!;
     function measure() {
       const frames = { L: left.getBoundingClientRect(), R: right.getBoundingClientRect() };
+      for (const hand of hands) {
+        const { width, height } = frames[hand];
+        if (width && height) aspect[hand] = width / HAND_WIDTH / (height / HAND_HEIGHT);
+      }
       reaches.clear();
       for (const { row, keys } of rows) {
         const origin = row.getBoundingClientRect();
@@ -150,21 +164,23 @@
 
   function advance(now: number) {
     time = now;
-    for (const [id, stroke] of strokes) {
-      if (now - stroke.start >= STROKE_MS) strokes.delete(id);
+    for (const hand of hands) {
+      for (const [kind, stroke] of strokes[hand]) {
+        if (now - stroke.start >= STROKE_MS) strokes[hand].delete(kind);
+      }
     }
-    frame = strokes.size ? requestAnimationFrame(advance) : 0;
+    frame = atRest ? 0 : requestAnimationFrame(advance);
   }
 
   export function press(code: string) {
     const reach = reaches.get(code);
     if (!reach) return;
-    const id = reach.hand + reach.kind;
-    const previous = strokes.get(id);
+    const hand = strokes[reach.hand];
+    const previous = hand.get(reach.kind);
     const now = performance.now();
-    strokes.set(id, {
+    hand.set(reach.kind, {
       start: now,
-      from: previous ? strokePosition(previous, now) : REST,
+      from: previous ? strokePosition(previous, now) : REST_TOUCH,
       to: reach.offset,
     });
     time = now;
@@ -172,31 +188,46 @@
   }
 
   export function whenHome() {
-    if (!strokes.size || prefersReducedMotion.current) return;
-    const lastPress = Math.max(...Array.from(strokes.values(), (stroke) => stroke.start));
+    if (atRest || prefersReducedMotion.current) return;
+    const lastPress = Math.max(
+      ...hands.flatMap((hand) => Array.from(strokes[hand].values(), (s) => s.start)),
+    );
     return new Promise<void>((resolve) =>
       setTimeout(resolve, lastPress + STROKE_MS - performance.now()),
     );
   }
 </script>
 
-<div bind:this={root} class="hands" class:home={home && !strokes.size} aria-hidden="true">
-  {#each ['L', 'R'] as const as hand (hand)}
+<div bind:this={root} class="hands" class:home={home && atRest} aria-hidden="true">
+  {#each hands as hand (hand)}
     {@const prefix = id + hand}
+    {@const pose =
+      strokes[hand].size && !prefersReducedMotion.current
+        ? handPose(strokes[hand], time, axes, aspect[hand])
+        : undefined}
+    {@const mirror = hand === 'R' ? 'translate(240 0) scale(-1 1)' : ''}
     <svg data-hand={hand} viewBox="0 0 {HAND_WIDTH} {HAND_HEIGHT}" preserveAspectRatio="none">
       <defs>
         <linearGradient id="{prefix}-back" x1="0" y1="0" x2=".35" y2="1">
           <stop offset=".46" stop-color="var(--skin)" />
           <stop offset="1" stop-color="#ffd2b1" />
         </linearGradient>
-        <linearGradient id="{prefix}-wool" x1="0" y1="0" x2="1" y2=".45">
+        <linearGradient
+          id="{prefix}-wool"
+          gradientUnits="userSpaceOnUse"
+          gradientTransform="translate(-88 212) scale(197 113)"
+          x1="0"
+          y1="0"
+          x2="1"
+          y2=".45"
+        >
           <stop stop-color="#344264" />
           <stop offset=".33" stop-color="#53658c" />
           <stop offset="1" stop-color="#404e75" />
         </linearGradient>
         <clipPath id="{prefix}-cuff"><path d={cuff} /></clipPath>
       </defs>
-      <g transform={hand === 'R' ? 'translate(240 0) scale(-1 1)' : undefined}>
+      <g transform="{mirror} translate({pose?.palm.x ?? 0} {pose?.palm.y ?? 0})">
         <!-- 手背两侧一直延伸到袖内；指缝的留白由上层手指的曲线勾出。 -->
         <path
           fill="url(#{prefix}-back)"
@@ -212,16 +243,15 @@
         />
 
         {#each artwork as f (f.kind)}
-          {@const stroke = strokes.get(hand + f.kind)}
-          {@const offset =
-            stroke && !prefersReducedMotion.current ? strokePosition(stroke, time) : REST}
-          {@const pose = f.poseAt(offset)}
-          {@const hint = !strokes.size && matches(finger, hand, f.kind)}
+          {@const stroke = strokes[hand].get(f.kind)}
+          {@const offset = pose?.fingers[f.kind] ?? REST}
+          {@const shape = f.poseAt(offset)}
+          {@const hint = atRest && matches(finger, hand, f.kind)}
           <g
             class="fg"
             class:on={hint}
             class:striking={!!stroke}
-            class:soft={!strokes.size && matches(soft, hand, f.kind)}
+            class:soft={atRest && matches(soft, hand, f.kind)}
             class:homekey={f.kind === 'index'}
             style:transform-origin="0px {f.pivot}px"
           >
@@ -238,15 +268,15 @@
                 <stop offset="1" stop-color="var(--skin)" />
               </linearGradient>
             </defs>
-            <path d={pose.contour} fill="url(#{prefix}-{f.kind})" />
-            <path class="skin-shade" d={pose.shade} />
-            <path class="nail" d={f.nail} transform={pose.padTransform} />
-            <path class="fold" d={pose.fold} />
-            <path class="hand-line" d={pose.contour} />
+            <path d={shape.contour} fill="url(#{prefix}-{f.kind})" />
+            <path class="skin-shade" d={shape.shade} />
+            <path class="nail" d={f.nail} transform={shape.padTransform} />
+            <path class="fold" d={shape.fold} />
+            <path class="hand-line" d={shape.contour} />
             {#if hint || stroke}
               <path
                 class="tap-rays"
-                transform="{pose.padTransform ?? ''} translate({f.tip[0]} {f.tip[1]})"
+                transform="{shape.padTransform ?? ''} translate({f.tip[0]} {f.tip[1]})"
                 d="M-4 -5 l-2 -4 M2 -6 l1 -6 M8 -3 l4 -3"
               />
             {/if}
@@ -264,7 +294,7 @@
           <path class="cuff-edge" d="M-43 238 Q-36 213 -22 215 Q25 219 62 243" />
           <path
             class="rib"
-            d="M-24 210 Q-42 252 -72 326 M-5 213 Q-23 254 -50 326 M14 218 Q-2 259 -27 326 M33 224 Q19 263 -4 326 M51 232 Q39 267 20 326 M68 241 Q59 275 44 326 M83 254 Q79 278 69 326 M96 273 L92 326"
+            d="M-24 210 Q-42 252 -72 326 L-129 466 M-5 213 Q-23 254 -50 326 L-103 466 M14 218 Q-2 259 -27 326 L-79 466 M33 224 Q19 263 -4 326 L-55 466 M51 232 Q39 267 20 326 L-25 466 M68 241 Q59 275 44 326 L3 466 M83 254 Q79 278 69 326 L40 466 M96 273 L81 466"
           />
         </g>
         <path class="hand-line" d={cuff} />

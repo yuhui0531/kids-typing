@@ -808,7 +808,7 @@ button.cap:active,
 .kb-wrap .home-row {
   display: grid;
 }
-.kb-wrap .k.target {
+.kb-wrap .k.target:not([data-code='Space']) {
   z-index: 3;
 }
 
