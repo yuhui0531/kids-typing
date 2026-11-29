@@ -1,10 +1,10 @@
 // 「我的进步」页的统计：都从练习记录和按键统计实时算出来。
 import type { KeyStat } from './adaptive';
 import { fingerFor, keyFor, type FingerKind, type Hand } from './fingers';
-import { weekStart, type SessionLite } from './goal';
+import { weekMinutes, weekStart, type SessionLite } from './goal';
 
 const DAY = 86400000;
-const dayStart = (ts: number) => {
+export const dayStart = (ts: number) => {
   const d = new Date(ts);
   d.setHours(0, 0, 0, 0);
   return d.getTime();
@@ -93,4 +93,33 @@ export function avgAccuracy(
     (s) => s.kind === 'lesson' && s.complete && s.startedAt >= from && s.startedAt < to,
   );
   return xs.length ? xs.reduce((a, s) => a + s.accuracy, 0) / xs.length : null;
+}
+
+/** 家长区「这周练得怎样」：一个孩子一份周报 */
+export function weekReport(
+  sessions: readonly (SessionLite & { accuracy: number; refId: string })[],
+  keyStats: Readonly<Record<string, KeyStat>>,
+  cleared: number,
+  guides: ReadonlySet<string>,
+  now: number,
+) {
+  const week = weekMinutes(sessions, now);
+  const lessons = sessions.filter((s) => !guides.has(s.refId));
+  const last = Math.max(0, ...sessions.filter(played).map((s) => s.startedAt));
+  const weak = Object.entries(keyStats)
+    .filter(([k, s]) => k !== ' ' && s.n >= 10 && s.emaErr > 0.05)
+    .sort((a, b) => b[1].emaErr - a[1].emaErr)
+    .slice(0, 3)
+    .map(([k]) => k);
+  return {
+    week,
+    minutes: week.reduce((a, m) => a + m, 0),
+    days: week.filter((m) => m > 0).length,
+    streak: streak(sessions, now),
+    lastAt: last || null,
+    onlyGames: !last && sessions.some((s) => s.durationMs > 0),
+    accuracy: avgAccuracy(lessons, now - 14 * DAY, now + 1),
+    cleared,
+    weak,
+  };
 }

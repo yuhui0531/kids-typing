@@ -1614,8 +1614,101 @@ input.name {
   font-size: 17px;
   cursor: default;
 }
-.pcard2.people {
+.pcard2.people,
+.pcard2.weekly {
   grid-column: 1 / -1;
+}
+.pbadge.c-rose {
+  background: color-mix(in srgb, var(--pinky) 45%, white);
+}
+/* 家长区周报：每个孩子一行；窄屏时竖着排 */
+.reports {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.report {
+  display: grid;
+  grid-template-columns: 13em minmax(220px, 300px) minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 18px 28px;
+  padding: 16px 20px;
+  border-radius: 18px;
+  background: var(--paper-2);
+}
+@media (max-width: 1100px) {
+  .report {
+    grid-template-columns: 1fr;
+  }
+}
+.rhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.rhead b {
+  flex: 1 1 5em;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+}
+.rbars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 8px;
+  height: 80px;
+}
+.rday {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.rday i {
+  width: 100%;
+  min-height: 4px;
+  border-radius: 6px 6px 3px 3px;
+  background: color-mix(in srgb, var(--index) 45%, white);
+}
+.rday.met i {
+  background: var(--middle);
+}
+.rday.today span {
+  color: var(--ink);
+  font-weight: 800;
+}
+.rnums {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+  margin: 0;
+}
+.rnums dt {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.rnums dd {
+  margin: 0;
+  font-family: var(--f-num);
+  font-size: 24px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.rnums small {
+  font-size: 13px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+.radvice {
+  font-size: 15px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--paper);
+  border: 2px dashed color-mix(in srgb, var(--ink) 18%, transparent);
 }
 .pcard2 > header {
   display: flex;

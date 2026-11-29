@@ -7,6 +7,12 @@
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
   import { HAND_OPACITY } from '../components/Hands.svelte';
+  import { GOAL_MINUTES } from '../../engine/goal';
+  import { isCleared } from '../../engine/progress';
+  import { dayStart, weekReport } from '../../engine/stats';
+  import type { KeyStat } from '../../engine/adaptive';
+  import type { SessionRec } from '../../store/db';
+  import { LESSONS } from '../../content/lessons';
 
   const repo = app.repo!;
   let hasPin = $state<boolean | null>(null);
@@ -24,6 +30,59 @@
   const daysAgo = $derived(
     lastExportAt === undefined ? null : Math.floor((Date.now() - lastExportAt) / 86400000),
   );
+
+  // ---- 这周练得怎样：每个孩子一份周报 ----
+  const DAYS = ['一', '二', '三', '四', '五', '六', '日'];
+  const guides = new Set(LESSONS.filter((l) => l.kind === 'guide').map((l) => l.id));
+  const real = LESSONS.filter((l) => l.kind !== 'guide');
+  type Report = ReturnType<typeof weekReport>;
+  type Raw = { ss: SessionRec[]; ks: Record<string, KeyStat>; cleared: number };
+  let raw = $state<Record<string, Raw>>({});
+  // 页面开着跨过 0 点时，"今天"跟着变
+  let now = $state(Date.now());
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 60000);
+    return () => clearInterval(t);
+  });
+  $effect(() => {
+    if (!unlocked) return;
+    let stale = false;
+    for (const p of app.profiles)
+      void Promise.all([
+        repo.listSessions(p.id),
+        repo.getKeyStats(p.id),
+        repo.getProgress(p.id),
+      ]).then(([ss, ks, pr]) => {
+        if (stale) return;
+        raw[p.id] = { ss, ks, cleared: real.filter((l) => isCleared(pr[l.id])).length };
+      });
+    return () => (stale = true);
+  });
+  const reports = $derived(
+    Object.fromEntries(
+      Object.entries(raw).map(([id, r]) => [id, weekReport(r.ss, r.ks, r.cleared, guides, now)]),
+    ) as Record<string, Report>,
+  );
+  const todayIdx = $derived((new Date(now).getDay() + 6) % 7);
+  /** 离上次练习过了几天；没练过为 null */
+  const daysSince = (t: number | null) =>
+    t ? Math.round((dayStart(now) - dayStart(t)) / 86400000) : null;
+  function lastText(t: number | null) {
+    const d = daysSince(t);
+    return d === null ? '还没练过' : d === 0 ? '今天练过' : d === 1 ? '昨天练过' : `${d} 天没练了`;
+  }
+  /** 给家长的一句话建议 */
+  function advice(r: Report) {
+    if (!r.lastAt)
+      return r.onlyGames
+        ? '只玩过游戏，还没上过课，陪孩子从第一节课开始吧。'
+        : '还没开始，陪孩子做完第一节引导课吧。';
+    if (r.days === 0) return '这周还没练，每天 10 分钟就够，慢慢来。';
+    if (r.weak.length)
+      return `${r.weak.map((k) => k.toUpperCase()).join('、')} 常按错，可以让孩子去「加练」专门练一练。`;
+    if (r.days >= 5) return '这周很坚持，记得夸夸孩子！';
+    return `这周练了 ${r.days} 天，争取每天练一会儿，${GOAL_MINUTES} 分钟就够。`;
+  }
 
   async function submitPin() {
     if (!/^\d{4}$/.test(pin)) return (msg = '请输入 4 位数字');
@@ -434,6 +493,75 @@
           <div class="ptip">还没有档案</div>
         {/each}
       </section>
+
+      <!-- 周报 -->
+      {#if app.profiles.length}
+        <section class="cap pcard2 weekly">
+          <header>
+            <span class="pbadge c-rose"><Icon name="chart" /></span>
+            <div class="ttl">这周练得怎样</div>
+            <span class="pill">每天目标 {GOAL_MINUTES} 分钟</span>
+          </header>
+          <div class="reports">
+            {#each app.profiles as p (p.id)}
+              {@const r = reports[p.id]}
+              <div class="report">
+                <div class="rhead">
+                  <Avatar name={p.avatar} size={40} />
+                  <b>{p.name ?? '（没起名）'}</b>
+                  {#if r}
+                    <span class="pill" class:ok={(daysSince(r.lastAt) ?? 9) <= 1}>
+                      {lastText(r.lastAt)}
+                    </span>
+                  {/if}
+                </div>
+                {#if r}
+                  <div class="rbars" aria-label="本周每天练习分钟数">
+                    {#each r.week as m, i (i)}
+                      <div class="rday" class:today={i === todayIdx} class:met={m >= GOAL_MINUTES}>
+                        <i
+                          style:height="{Math.min(100, (m / (GOAL_MINUTES * 2)) * 100)}%"
+                          title="{Math.round(m)} 分钟"
+                        ></i>
+                        <span>{DAYS[i]}</span>
+                      </div>
+                    {/each}
+                  </div>
+                  <dl class="rnums">
+                    <div>
+                      <dt>本周</dt>
+                      <dd>{Math.round(r.minutes)}<small> 分钟</small></dd>
+                    </div>
+                    <div>
+                      <dt>练了</dt>
+                      <dd>{r.days}<small> 天</small></dd>
+                    </div>
+                    <div>
+                      <dt>连续</dt>
+                      <dd>{r.streak}<small> 天</small></dd>
+                    </div>
+                    <div>
+                      <dt>准确率</dt>
+                      <dd>
+                        {r.accuracy === null ? '—' : Math.round(r.accuracy * 100)}<small>
+                          {r.accuracy === null ? '' : '%'}
+                        </small>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>通关</dt>
+                      <dd>{r.cleared}<small> / {real.length}</small></dd>
+                    </div>
+                  </dl>
+                  <div class="radvice">{advice(r)}</div>
+                {:else}
+                  <div class="ptip">读取中…</div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        </section>
+      {/if}
     </div>
     {#if msg}<div class="err-msg">{msg}</div>{/if}
   {/if}
