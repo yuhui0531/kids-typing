@@ -37,15 +37,20 @@
     if (best) out.push({ key: best[0], text: '最熟练 👍', bg: '#D6F2E2' });
     return out;
   });
-  const week = $derived(weekMinutes(app.sessions, Date.now()));
-  const todayIdx = (new Date().getDay() + 6) % 7;
+  // 页面一直开着跨过 0 点时，"今天"和各个时间窗口跟着更新
+  let now = $state(Date.now());
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 60000);
+    return () => clearInterval(t);
+  });
+  const week = $derived(weekMinutes(app.sessions, now));
+  const todayIdx = $derived((new Date(now).getDay() + 6) % 7);
   const maxMin = $derived(Math.max(15, ...week));
   const guides = new Set(LESSONS.filter((l) => l.kind === 'guide').map((l) => l.id));
   /** 完成的课，不算 U0 引导课 */
   const lessonSessions = $derived(
     app.sessions.filter((s) => s.kind === 'lesson' && s.complete && !guides.has(s.refId)),
   );
-  const now = Date.now();
   const D14 = 14 * 86400000;
   const avgAcc = $derived(avgAccuracy(lessonSessions, now - D14, now + 1));
   const prevAcc = $derived(avgAccuracy(lessonSessions, now - 2 * D14, now - D14));
@@ -61,7 +66,7 @@
   );
   const weekTotal = $derived(Math.round(week.reduce((a, m) => a + m, 0)));
   const weekDays = $derived(week.filter((m) => m >= 1).length);
-  const todayGoal = $derived(today(app.sessions, Date.now()));
+  const todayGoal = $derived(today(app.sessions, now));
   const kinds = $derived(minutesByKind(app.sessions));
   const totalMin = $derived(Math.round(kinds.lesson + kinds.drill + kinds.game));
   const fmtMin = (m: number) =>
