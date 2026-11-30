@@ -1,6 +1,8 @@
 // 勋章墙：根据课程进度、练习记录和游戏成绩算出该得的勋章。纯逻辑，拿到就永久保存在档案里。
 
 import { isCleared, type LessonProgress } from '../engine/progress';
+import { isEffective } from '../engine/metrics';
+import { DAY, dayStart, weekStart } from '../engine/time';
 import { GAMES } from './games';
 import { ISLES, LESSONS } from './lessons';
 
@@ -12,6 +14,7 @@ export interface BadgeSession {
   maxCombo: number;
   wpm: number;
   refId: string;
+  targetChars: number;
 }
 
 export interface BadgeInput {
@@ -35,12 +38,8 @@ export interface Badge {
   value: (s: BadgeInput) => number;
 }
 
-const day = (ts: number) => {
-  const d = new Date(ts);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
-const practice = (s: BadgeInput) => s.sessions.filter((x) => x.kind !== 'game' && x.durationMs > 0);
+/** 和进步页同一口径：有效练习（UTC+8 自然日） */
+const practice = (s: BadgeInput) => s.sessions.filter(isEffective);
 /** U0 引导课不算"一节课" */
 const GUIDES = new Set(LESSONS.filter((l) => l.kind === 'guide').map((l) => l.id));
 const doneLessons = (s: BadgeInput) =>
@@ -50,13 +49,11 @@ const totalStars = (s: BadgeInput) =>
 
 /** 最长连续练习天数 */
 export function longestStreak(s: BadgeInput): number {
-  const days = [...new Set(practice(s).map((x) => day(x.startedAt)))].sort((a, b) => a - b);
+  const days = [...new Set(practice(s).map((x) => dayStart(x.startedAt)))].sort((a, b) => a - b);
   let best = 0;
   let run = 0;
   for (let i = 0; i < days.length; i++) {
-    // 夏令时也按"隔一天"算：差 20–28 小时
-    const gap = i ? days[i]! - days[i - 1]! : 0;
-    run = i && gap > 20 * 3600000 && gap < 28 * 3600000 ? run + 1 : 1;
+    run = i && days[i]! - days[i - 1]! === DAY ? run + 1 : 1;
     best = Math.max(best, run);
   }
   return best;
@@ -66,11 +63,8 @@ export function longestStreak(s: BadgeInput): number {
 export function bestWeekDays(s: BadgeInput): number {
   const weeks = new Map<number, Set<number>>();
   for (const x of practice(s)) {
-    const d = new Date(day(x.startedAt));
-    const monday = new Date(d);
-    monday.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-    const k = monday.getTime();
-    weeks.set(k, (weeks.get(k) ?? new Set()).add(d.getTime()));
+    const k = weekStart(x.startedAt);
+    weeks.set(k, (weeks.get(k) ?? new Set()).add(dayStart(x.startedAt)));
   }
   return Math.max(0, ...[...weeks.values()].map((w) => w.size));
 }

@@ -1,26 +1,21 @@
 // 「我的进步」页的统计：都从练习记录和按键统计实时算出来。
 import type { KeyStat } from './adaptive';
 import { fingerFor, keyFor, type FingerKind, type Hand } from './fingers';
-import { weekMinutes, weekStart, type SessionLite } from './goal';
+import { weekMinutes, type SessionLite } from './goal';
+import { accuracy, inRange, isEffective as played, wpm, type RecLite } from './metrics';
+import { DAY, dayStart, weekStart } from './time';
 
-const DAY = 86400000;
-export const dayStart = (ts: number) => {
-  const d = new Date(ts);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
-/** 和本周目标、勋章同一口径：游戏不算练习 */
-const played = (s: SessionLite) => s.kind !== 'game' && s.durationMs > 0;
+export { dayStart };
 
 /** 连续练习了几天：今天还没练就从昨天往前数 */
 export function streak(sessions: readonly SessionLite[], now: number): number {
   const days = new Set(sessions.filter(played).map((s) => dayStart(s.startedAt)));
   let d = dayStart(now);
-  if (!days.has(d)) d = dayStart(d - DAY / 2);
+  if (!days.has(d)) d -= DAY;
   let n = 0;
   while (days.has(d)) {
     n++;
-    d = dayStart(d - DAY / 2);
+    d -= DAY;
   }
   return n;
 }
@@ -30,7 +25,7 @@ export function calendar(sessions: readonly SessionLite[], now: number, weeks = 
   const first = weekStart(now) - (weeks - 1) * 7 * DAY;
   const t = dayStart(now);
   const cells = Array.from({ length: weeks * 7 }, (_, i) => {
-    const day = dayStart(first + i * DAY + DAY / 2);
+    const day = first + i * DAY;
     return { day, minutes: day > t ? null : 0, today: day === t };
   });
   const index = new Map(cells.map((c, i) => [c.day, i]));
@@ -42,10 +37,10 @@ export function calendar(sessions: readonly SessionLite[], now: number, weeks = 
   return cells;
 }
 
-/** 上课、加练、游戏各练了几分钟 */
+/** 上课、加练（只算有效练习）、游戏各练了几分钟 */
 export function minutesByKind(sessions: readonly SessionLite[]) {
   const out = { lesson: 0, drill: 0, game: 0 };
-  for (const s of sessions) out[s.kind] += s.durationMs / 60000;
+  for (const s of sessions) if (s.kind === 'game' || played(s)) out[s.kind] += s.durationMs / 60000;
   return out;
 }
 
@@ -83,29 +78,16 @@ export function fingerStats(keyStats: Readonly<Record<string, KeyStat>>) {
   }));
 }
 
-/** 一段时间里完成的课的平均准确率；没有课时为 null */
-export function avgAccuracy(
-  sessions: readonly (SessionLite & { accuracy: number })[],
-  from: number,
-  to: number,
-): number | null {
-  const xs = sessions.filter(
-    (s) => s.kind === 'lesson' && s.complete && s.startedAt >= from && s.startedAt < to,
-  );
-  return xs.length ? xs.reduce((a, s) => a + s.accuracy, 0) / xs.length : null;
-}
-
 /** 家长区「这周练得怎样」：一个孩子一份周报 */
 export function weekReport(
-  sessions: readonly (SessionLite & { accuracy: number; refId: string })[],
+  sessions: readonly RecLite[],
   keyStats: Readonly<Record<string, KeyStat>>,
-  cleared: number,
-  guides: ReadonlySet<string>,
+  opened: number,
   now: number,
 ) {
   const week = weekMinutes(sessions, now);
-  const lessons = sessions.filter((s) => !guides.has(s.refId));
   const last = Math.max(0, ...sessions.filter(played).map((s) => s.startedAt));
+  const w0 = weekStart(now);
   const weak = Object.entries(keyStats)
     .filter(([k, s]) => k !== ' ' && s.n >= 10 && s.emaErr > 0.05)
     .sort((a, b) => b[1].emaErr - a[1].emaErr)
@@ -118,8 +100,11 @@ export function weekReport(
     streak: streak(sessions, now),
     lastAt: last || null,
     onlyGames: !last && sessions.some((s) => s.durationMs > 0),
-    accuracy: avgAccuracy(lessons, now - 14 * DAY, now + 1),
-    cleared,
+    /** 近 14 天准确率（和进步页同一口径） */
+    accuracy: accuracy(inRange(sessions, now - 14 * DAY, now + 1)),
+    /** 本周速度 */
+    wpm: wpm(inRange(sessions, w0, w0 + 7 * DAY)),
+    opened,
     weak,
   };
 }

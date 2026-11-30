@@ -1,11 +1,12 @@
-// IndexedDB 封装（design.md 3.5）：库名 kids-typing，版本 1。
+// IndexedDB 封装（design.md 3.5）：本机模式库名 kids-typing；登录的家庭各用一个 kids-typing-f-<familyId>（family-design 1.5）。
 
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { KeyStat } from '../engine/adaptive';
 import type { LessonProgress } from '../engine/progress';
 
 export const DB_NAME = 'kids-typing';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
+export const familyDbName = (familyId: string) => `${DB_NAME}-f-${familyId}`;
 
 export interface Profile {
   id: string;
@@ -31,6 +32,10 @@ export interface Profile {
   games?: Record<string, { level: number; score: number }>;
   /** 得到的勋章：id → 得到的时间 */
   badges?: Record<string, number>;
+  /** 家庭模式：参加家庭排行、加入平台的时间、孩子改音效的时间 */
+  inBoard?: boolean;
+  joinedAt?: number;
+  soundAt?: number;
 }
 
 export interface ProgressRec extends LessonProgress {
@@ -54,6 +59,21 @@ export interface SessionRec {
   wpm: number;
   maxCombo: number;
   perKey: Record<string, { n: number; err: number; medianMs?: number }>;
+  /** 家庭模式：练习的唯一 id 和版本号（每次覆盖 +1） */
+  clientId?: string;
+  ver?: number;
+  /** 整节课的中位反应时间（小考星级要用） */
+  medianMs?: number | null;
+  /** 服务端标的可疑记录 */
+  suspicious?: boolean;
+}
+
+/** 待上传：一条练习记录的最新版本（含逐字符观测，服务端用它算熟练度） */
+export interface OutboxRec {
+  clientId: string;
+  memberId: string;
+  ver: number;
+  rec: Record<string, unknown>;
 }
 
 export interface KeyStatRec extends KeyStat {
@@ -80,12 +100,25 @@ export interface Meta {
   lastSyncAt?: number;
   /** 删除过的档案 id，同步时告诉别的设备也删掉 */
   deletedProfiles?: string[];
+  /** 本机 PIN 输错计数：5 次锁 15 分钟 */
+  pinFails?: { n: number; until: number };
+  /** 本机模式库：当前登录的家庭（离线打开时用） */
+  currentFamily?: { id: string; name: string; account: string };
+  /** 家庭库：增量下载游标、上次选的成员、要上传状态（勋章、游戏、音效）的成员 */
+  pullCursor?: number;
+  lastMemberId?: string;
+  dirtyMembers?: string[];
 }
 
 interface Schema extends DBSchema {
   profiles: { key: string; value: Profile };
   progress: { key: [string, string]; value: ProgressRec };
-  sessions: { key: number; value: SessionRec; indexes: { byProfile: [string, number] } };
+  sessions: {
+    key: number;
+    value: SessionRec;
+    indexes: { byProfile: [string, number]; byClient: string };
+  };
+  outbox: { key: string; value: OutboxRec };
   keyStats: { key: [string, string]; value: KeyStatRec };
   meta: { key: string; value: Meta[keyof Meta] };
 }
@@ -99,9 +132,9 @@ export interface DbEvents {
   onStale?: () => void;
 }
 
-export async function openDb(ev: DbEvents = {}): Promise<DB> {
-  const db = await openDB<Schema>(DB_NAME, DB_VERSION, {
-    upgrade(db, oldVersion) {
+export async function openDb(ev: DbEvents = {}, name = DB_NAME): Promise<DB> {
+  const db = await openDB<Schema>(name, DB_VERSION, {
+    upgrade(db, oldVersion, _v, tx) {
       if (oldVersion < 1) {
         db.createObjectStore('profiles', { keyPath: 'id' });
         db.createObjectStore('progress', { keyPath: ['profileId', 'lessonId'] });
@@ -111,6 +144,10 @@ export async function openDb(ev: DbEvents = {}): Promise<DB> {
         );
         db.createObjectStore('keyStats', { keyPath: ['profileId', 'key'] });
         db.createObjectStore('meta');
+      }
+      if (oldVersion < 2) {
+        db.createObjectStore('outbox', { keyPath: 'clientId' });
+        tx.objectStore('sessions').createIndex('byClient', 'clientId');
       }
     },
     blocked: () => ev.onBlocked?.(),
@@ -122,6 +159,9 @@ export async function openDb(ev: DbEvents = {}): Promise<DB> {
   await db.put('meta', DB_VERSION, 'schemaVersion');
   return db;
 }
+
+/** 删除一个家庭的本机库（家庭被删除时） */
+export const dropFamilyDb = (familyId: string) => deleteDB(familyDbName(familyId));
 
 /** 申请持久存储；返回是否获准 */
 export async function requestPersist(db: DB): Promise<boolean> {

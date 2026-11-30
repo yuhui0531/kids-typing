@@ -3,7 +3,7 @@ import { BADGES, bestWeekDays, earnedBadges, longestStreak, type BadgeInput } fr
 import type { LessonProgress } from '../engine/progress';
 
 const DAY = 86400000;
-const mon = new Date(2026, 10, 2, 18).getTime(); // 2026-11-02 周一傍晚
+const mon = Date.UTC(2026, 10, 2, 10); // 2026-11-02 周一傍晚（UTC+8）
 const lesson = (startedAt: number, extra: Partial<BadgeInput['sessions'][number]> = {}) => ({
   kind: 'lesson' as const,
   startedAt,
@@ -12,6 +12,7 @@ const lesson = (startedAt: number, extra: Partial<BadgeInput['sessions'][number]
   maxCombo: 10,
   wpm: 8,
   refId: '1-1',
+  targetChars: 100,
   ...extra,
 });
 const passed = (stars: number): LessonProgress => ({

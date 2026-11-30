@@ -10,6 +10,7 @@
   import { GOAL_MINUTES } from '../../engine/goal';
   import { isCleared } from '../../engine/progress';
   import { dayStart, weekReport } from '../../engine/stats';
+  import { weekday } from '../../engine/time';
   import type { KeyStat } from '../../engine/adaptive';
   import type { SessionRec } from '../../store/db';
   import { LESSONS } from '../../content/lessons';
@@ -33,10 +34,9 @@
 
   // ---- 这周练得怎样：每个孩子一份周报 ----
   const DAYS = ['一', '二', '三', '四', '五', '六', '日'];
-  const guides = new Set(LESSONS.filter((l) => l.kind === 'guide').map((l) => l.id));
   const real = LESSONS.filter((l) => l.kind !== 'guide');
   type Report = ReturnType<typeof weekReport>;
-  type Raw = { ss: SessionRec[]; ks: Record<string, KeyStat>; cleared: number };
+  type Raw = { ss: SessionRec[]; ks: Record<string, KeyStat>; opened: number };
   let raw = $state<Record<string, Raw>>({});
   // 页面开着跨过 0 点时，"今天"跟着变
   let now = $state(Date.now());
@@ -54,16 +54,16 @@
         repo.getProgress(p.id),
       ]).then(([ss, ks, pr]) => {
         if (stale) return;
-        raw[p.id] = { ss, ks, cleared: real.filter((l) => isCleared(pr[l.id])).length };
+        raw[p.id] = { ss, ks, opened: real.filter((l) => isCleared(pr[l.id])).length };
       });
     return () => (stale = true);
   });
   const reports = $derived(
     Object.fromEntries(
-      Object.entries(raw).map(([id, r]) => [id, weekReport(r.ss, r.ks, r.cleared, guides, now)]),
+      Object.entries(raw).map(([id, r]) => [id, weekReport(r.ss, r.ks, r.opened, now)]),
     ) as Record<string, Report>,
   );
-  const todayIdx = $derived((new Date(now).getDay() + 6) % 7);
+  const todayIdx = $derived(weekday(now));
   /** 离上次练习过了几天；没练过为 null */
   const daysSince = (t: number | null) =>
     t ? Math.round((dayStart(now) - dayStart(t)) / 86400000) : null;
@@ -549,11 +549,25 @@
                       </dd>
                     </div>
                     <div>
-                      <dt>通关</dt>
-                      <dd>{r.cleared}<small> / {real.length}</small></dd>
+                      <dt>速度</dt>
+                      <dd>
+                        {r.wpm === null ? '—' : Math.round(r.wpm)}<small>
+                          {r.wpm === null ? '' : ' 词/分'}
+                        </small>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>已打通</dt>
+                      <dd>{r.opened}<small> / {real.length}</small></dd>
                     </div>
                   </dl>
                   <div class="radvice">{advice(r)}</div>
+                  <button
+                    class="cap btn small"
+                    onclick={() => (app.route = { name: 'progress', memberId: p.id })}
+                  >
+                    <Icon name="chart" size={18} /> 看详细进步
+                  </button>
                 {:else}
                   <div class="ptip">读取中…</div>
                 {/if}

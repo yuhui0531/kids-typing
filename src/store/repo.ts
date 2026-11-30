@@ -2,7 +2,7 @@
 
 import type { KeyStat } from '../engine/adaptive';
 import type { LessonProgress } from '../engine/progress';
-import type { DB, Meta, Profile, ProgressRec, SessionRec, KeyStatRec } from './db';
+import type { DB, Meta, OutboxRec, Profile, ProgressRec, SessionRec, KeyStatRec } from './db';
 
 export const SNAPSHOT_KEEP = 3;
 const EXPORT_APP = 'kids-typing';
@@ -26,7 +26,7 @@ export class TooNewError extends Error {
 }
 
 export class Repo {
-  constructor(private db: DB) {}
+  constructor(readonly db: DB) {}
 
   // ---- 档案 ----
   listProfiles(): Promise<Profile[]> {
@@ -113,10 +113,13 @@ export class Repo {
       session?: SessionRec;
       lesson?: { id: string; progress: LessonProgress };
       keyStats?: Record<string, KeyStat>;
+      /** 家庭模式：记录和上传任务在同一个事务里写 */
+      outbox?: OutboxRec;
     },
   ): Promise<number | undefined> {
-    const tx = this.db.transaction(['sessions', 'progress', 'keyStats'], 'readwrite');
+    const tx = this.db.transaction(['sessions', 'progress', 'keyStats', 'outbox'], 'readwrite');
     const ops: Promise<unknown>[] = [];
+    if (r.outbox) ops.push(tx.objectStore('outbox').put(r.outbox));
     const sid = r.session ? tx.objectStore('sessions').put(r.session) : undefined;
     if (sid) ops.push(sid);
     if (r.lesson)
@@ -127,6 +130,95 @@ export class Repo {
       ops.push(tx.objectStore('keyStats').put({ ...s, profileId, key }));
     await Promise.all([...ops, tx.done]);
     return sid && (await sid);
+  }
+
+  // ---- 家庭模式：上传队列和下载结果 ----
+  listOutbox(): Promise<OutboxRec[]> {
+    return this.db.getAll('outbox');
+  }
+
+  /** 服务端确认了：只删版本不比确认的新的（上传途中又存了新版本就留着） */
+  async ackOutbox(acks: readonly { clientId: string; ver: number }[]): Promise<void> {
+    const tx = this.db.transaction('outbox', 'readwrite');
+    for (const a of acks) {
+      const cur = await tx.store.get(a.clientId);
+      if (cur && cur.ver <= a.ver) await tx.store.delete(a.clientId);
+    }
+    await tx.done;
+  }
+
+  /**
+   * 写入下载结果（一个事务）。服务端是唯一可信源：成员、进度、熟练度、记录都以它为准；
+   * 但还有记录没上传完的成员，先不覆盖进度和熟练度（等上传后的下一次下载）。
+   */
+  async applyPull(p: {
+    members: Profile[];
+    progress: ProgressRec[];
+    keyStats: KeyStatRec[];
+    records: (Omit<SessionRec, 'profileId' | 'perKey'> & { memberId: string })[];
+    deleted: string[];
+    cursor: number;
+  }): Promise<void> {
+    const stores = ['profiles', 'progress', 'keyStats', 'sessions', 'outbox', 'meta'] as const;
+    const tx = this.db.transaction(stores, 'readwrite');
+    const pending = new Set((await tx.objectStore('outbox').getAll()).map((o) => o.memberId));
+    for (const m of p.members) {
+      const cur = await tx.objectStore('profiles').get(m.id);
+      // 本机还没上传的勋章和游戏成绩：合在一起，不丢
+      const games = { ...cur?.games, ...m.games };
+      for (const [k, g] of Object.entries(cur?.games ?? {}))
+        if (!m.games?.[k] || g.score > m.games[k]!.score) games[k] = g;
+      const badges = { ...cur?.badges, ...m.badges };
+      for (const [k, t] of Object.entries(cur?.badges ?? {}))
+        badges[k] = Math.min(t, badges[k] ?? t);
+      const localSound = (cur?.soundAt ?? 0) > (m.soundAt ?? 0);
+      await tx.objectStore('profiles').put({
+        ...m,
+        games,
+        badges,
+        settings: { ...m.settings, ...(localSound && { sound: cur!.settings.sound }) },
+        ...(localSound && { soundAt: cur!.soundAt }),
+      });
+    }
+    for (const x of p.progress)
+      if (!pending.has(x.profileId)) await tx.objectStore('progress').put(x);
+    for (const x of p.keyStats)
+      if (!pending.has(x.profileId)) await tx.objectStore('keyStats').put(x);
+    const byClient = tx.objectStore('sessions').index('byClient');
+    for (const { memberId, ...r } of p.records) {
+      const cur = await byClient.get(r.clientId!);
+      if (cur && (cur.ver ?? 0) > (r.ver ?? 0)) continue;
+      await tx.objectStore('sessions').put({
+        ...r,
+        ...(cur?.id !== undefined && { id: cur.id }),
+        profileId: memberId,
+        perKey: cur?.perKey ?? {},
+      });
+    }
+    await tx.objectStore('meta').put(p.cursor, 'pullCursor');
+    await tx.done;
+    for (const id of p.deleted) await this.dropProfile(id);
+  }
+
+  /** 删掉一个成员在本机的全部数据（家庭模式：服务端已删除） */
+  async dropProfile(id: string): Promise<void> {
+    const stores = ['profiles', 'progress', 'keyStats', 'sessions', 'outbox'] as const;
+    const tx = this.db.transaction(stores, 'readwrite');
+    const range = IDBKeyRange.bound([id, ''], [id, '￿']);
+    await tx.objectStore('profiles').delete(id);
+    await tx.objectStore('progress').delete(range);
+    await tx.objectStore('keyStats').delete(range);
+    let c = await tx
+      .objectStore('sessions')
+      .index('byProfile')
+      .openCursor(IDBKeyRange.bound([id, -Infinity], [id, Infinity]));
+    while (c) {
+      await c.delete();
+      c = await c.continue();
+    }
+    for (const o of await tx.objectStore('outbox').getAll())
+      if (o.memberId === id) await tx.objectStore('outbox').delete(o.clientId);
+    await tx.done;
   }
 
   // ---- meta ----

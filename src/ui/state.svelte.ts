@@ -11,7 +11,23 @@ import {
 import { IME_THREE_STAR_CPM, stars as starsFor, threeStarWpm } from '../engine/scoring';
 import type { KeyObservation, SessionSummary } from '../engine/session';
 import { LESSONS, type Lesson } from '../content/lessons';
-import { openDb, requestPersist, type Profile, type SessionRec } from '../store/db';
+import {
+  dropFamilyDb,
+  familyDbName,
+  openDb,
+  requestPersist,
+  type Profile,
+  type SessionRec,
+} from '../store/db';
+import {
+  ApiError,
+  PLATFORM,
+  api,
+  setFamilyHeader,
+  syncFamily,
+  uploadShape,
+  type FamilyInfo,
+} from '../store/family';
 import { newCode, SyncDeferred, syncOnce } from '../store/sync';
 import { Repo } from '../store/repo';
 import { setSound } from '../audio/sound';
@@ -25,8 +41,12 @@ export type Route =
   /** 加练：rescueFor = 连续失败后的兜底加练 */
   | { name: 'drill'; text: string; weak: string[]; rescueFor?: string }
   | { name: 'result'; result: LessonResult }
-  | { name: 'progress' }
+  /** memberId：家长从周报点进来看某个成员（只读，返回家长区） */
+  | { name: 'progress'; memberId?: string }
   | { name: 'parent' }
+  | { name: 'board' }
+  /** 家庭账户：登录、注册、恢复码重置、必须改密码 */
+  | { name: 'account'; mode?: 'login' | 'register' | 'recover' | 'change' }
   | { name: 'games' }
   | { name: 'badges' }
   | { name: 'rain'; mode: string };
@@ -52,6 +72,13 @@ const plain = <T>(x: T): T => $state.snapshot(x) as T;
 
 class AppState {
   repo: Repo | null = null;
+  /** 本机模式的库（kids-typing）：迁移来源，也记着当前登录的家庭 */
+  localRepo: Repo | null = null;
+  /** 登录的家庭；null = 本机模式 */
+  family = $state<FamilyInfo | null>(null);
+  /** 家长 PIN 状态（服务端会话上）到什么时候 */
+  pinUntil = $state(0);
+  private abort = new AbortController();
   ready = $state(false);
   error = $state('');
   dbBlocked = $state(false);
@@ -77,31 +104,156 @@ class AppState {
   /** 同步进行中又有新改动：这次完了再来一次 */
   private syncAgain = false;
 
+  private dbEvents = {
+    onBlocked: () => (this.dbBlocked = true),
+    onStale: () => (this.stale = true),
+  };
+
   async init() {
     try {
-      const db = await openDb({
-        onBlocked: () => (this.dbBlocked = true),
-        onStale: () => (this.stale = true),
-      });
+      const db = await openDb(this.dbEvents);
       this.dbBlocked = false;
-      this.repo = new Repo(db);
+      this.localRepo = new Repo(db);
       this.persistDenied = !(await requestPersist(db).catch(() => false));
-      this.profiles = await this.repo.listProfiles();
-      this.syncCode = await this.repo.getMeta('syncCode');
-      this.lastSyncAt = await this.repo.getMeta('lastSyncAt');
+      const fam = PLATFORM ? await this.localRepo.getMeta('currentFamily') : undefined;
+      if (fam) await this.openFamily(fam);
+      else await this.openLocal();
       this.ready = true;
-      if (this.syncCode) void this.syncNow();
+      if (fam) void this.checkSession();
+      else if (this.syncCode) void this.syncNow();
       window.addEventListener('online', () => this.requestSync());
     } catch (e) {
       this.error = String(e);
     }
   }
 
+  // ---------- 本机模式 / 家庭模式切换（family-design 1.5） ----------
+
+  /** 清空内存里的数据，取消正在进行的请求 */
+  private resetMemory() {
+    this.abort.abort();
+    this.abort = new AbortController();
+    clearTimeout(this.syncTimer);
+    this.profile = null;
+    this.profiles = [];
+    this.progress = {};
+    this.keyStats = {};
+    this.sessions = [];
+    this.pinUntil = 0;
+    this.syncState = 'idle';
+    this.syncError = '';
+    this.route = { name: 'profiles' };
+  }
+
+  private async openLocal() {
+    if (this.repo && this.repo !== this.localRepo) this.repo.db.close();
+    this.resetMemory();
+    this.family = null;
+    setFamilyHeader(undefined);
+    this.repo = this.localRepo;
+    this.profiles = await this.repo!.listProfiles();
+    this.syncCode = await this.repo!.getMeta('syncCode');
+    this.lastSyncAt = await this.repo!.getMeta('lastSyncAt');
+  }
+
+  private async openFamily(fam: FamilyInfo) {
+    if (this.repo && this.repo !== this.localRepo) this.repo.db.close();
+    this.resetMemory();
+    this.family = fam;
+    setFamilyHeader(fam.id);
+    this.syncCode = undefined;
+    this.repo = new Repo(await openDb(this.dbEvents, familyDbName(fam.id)));
+    this.profiles = await this.repo.listProfiles();
+    this.lastSyncAt = await this.repo.getMeta('lastSyncAt');
+    // 记着上次选的成员、这个成员还在：直接进地图
+    const last = await this.repo.getMeta('lastMemberId');
+    const p = this.profiles.find((x) => x.id === last);
+    if (p) await this.selectProfile(p);
+  }
+
+  /** 登录或注册成功 */
+  async enterFamily(fam: FamilyInfo, pinUntil = 0) {
+    await this.localRepo!.setMeta('currentFamily', fam);
+    await this.openFamily(fam);
+    this.pinUntil = pinUntil;
+    await this.syncNow();
+  }
+
+  /** 退出：本机库保留（没上传的记录等下次登录再传） */
+  async logout() {
+    await api('POST', '/api/auth/logout').catch(() => {});
+    await this.localRepo!.setMeta('currentFamily', undefined);
+    await this.openLocal();
+  }
+
+  /** 家庭已被删除（410）：清掉这个家庭在本机的库 */
+  async wipeFamily() {
+    const id = this.family?.id;
+    await this.localRepo!.setMeta('currentFamily', undefined);
+    await this.openLocal();
+    if (id) await dropFamilyDb(id).catch(() => {});
+  }
+
+  /** 启动时确认会话还有效 */
+  async checkSession() {
+    try {
+      const me = await api<{ family: FamilyInfo; mustChangePassword: boolean; pinUntil: number }>(
+        'GET',
+        '/api/me',
+      );
+      this.family = me.family;
+      this.pinUntil = me.pinUntil;
+      await this.localRepo!.setMeta('currentFamily', me.family);
+      if (me.mustChangePassword) this.route = { name: 'account', mode: 'change' };
+      else void this.syncNow();
+    } catch (e) {
+      await this.onApiError(e);
+    }
+  }
+
+  /** 401 回登录页（本机数据留着）；410 清库；409 别的标签页换了家庭 */
+  async onApiError(e: unknown): Promise<boolean> {
+    if (!(e instanceof ApiError)) return false;
+    if (e.status === 401 && e.code !== 'wrong account or password') {
+      this.route = { name: 'account', mode: 'login' };
+      return true;
+    }
+    if (e.status === 410) {
+      await this.wipeFamily();
+      return true;
+    }
+    if (e.status === 409 && e.code === 'family changed') {
+      location.reload();
+      return true;
+    }
+    if (e.status === 403 && e.code === 'must change password') {
+      this.route = { name: 'account', mode: 'change' };
+      return true;
+    }
+    return false;
+  }
+
+  /** 家长 PIN（家庭模式：服务端验证，10 分钟有效） */
+  get pinOk() {
+    return this.pinUntil > Date.now();
+  }
+  async verifyPin(pin: string) {
+    const r = await api<{ pinUntil: number }>('POST', '/api/pin/verify', { pin });
+    this.pinUntil = r.pinUntil;
+  }
+
+  /** 记一下：这个成员的勋章 / 游戏 / 音效要上传 */
+  private async markDirty(id: string) {
+    if (!this.family) return;
+    const d = (await this.repo!.getMeta('dirtyMembers')) ?? [];
+    if (!d.includes(id)) await this.repo!.setMeta('dirtyMembers', [...d, id]);
+  }
+
   // ---------- 云同步 ----------
 
   /** 结算后调用：稍等一下再同步，把连着的几次改动并成一次 */
   requestSync(delay = 1500) {
-    if (!this.syncCode) return;
+    if (!this.syncCode && !this.family) return;
     clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => void this.syncNow(), delay);
   }
@@ -112,6 +264,7 @@ class AppState {
   }
 
   async syncNow(): Promise<void> {
+    if (this.family) return this.syncFamilyNow();
     if (!this.syncCode || !this.repo) return;
     if (this.busy) return this.requestSync(10000);
     if (this.syncing) {
@@ -153,6 +306,42 @@ class AppState {
     }
   }
 
+  private async syncFamilyNow(): Promise<void> {
+    if (!this.repo || !this.family) return;
+    if (this.busy) return this.requestSync(10000);
+    if (this.syncing) {
+      this.syncAgain = true;
+      return this.syncing;
+    }
+    const repo = this.repo;
+    const signal = this.abort.signal;
+    this.syncState = 'syncing';
+    this.syncing = (async () => {
+      try {
+        await syncFamily(repo, signal);
+        if (repo !== this.repo) return; // 中途换了家庭
+        this.lastSyncAt = Date.now();
+        await repo.setMeta('lastSyncAt', this.lastSyncAt);
+        this.syncState = 'ok';
+        this.syncError = '';
+        await this.afterDataReplaced();
+      } catch (e) {
+        if (signal.aborted || repo !== this.repo) return;
+        if (await this.onApiError(e)) return;
+        this.syncState = 'error';
+        this.syncError = navigator.onLine ? String((e as Error).message ?? e) : '没有网络';
+        this.requestSync(60000);
+      } finally {
+        this.syncing = null;
+      }
+    })();
+    await this.syncing;
+    if (this.syncAgain) {
+      this.syncAgain = false;
+      this.requestSync(0);
+    }
+  }
+
   /** 本机数据被整体替换后（同步或导入），刷新界面上的档案和进度 */
   async afterDataReplaced() {
     this.profiles = await this.repo!.listProfiles();
@@ -183,7 +372,10 @@ class AppState {
   }
 
   async createProfile(avatar: string, name?: string) {
-    const p = await this.repo!.createProfile(avatar, name);
+    const p = this.family
+      ? await api<Profile>('POST', '/api/members', { avatar, nickname: name })
+      : await this.repo!.createProfile(avatar, name);
+    if (this.family) await this.repo!.updateProfile(p);
     this.profiles = [...this.profiles, p];
     this.requestSync();
     await this.selectProfile(p);
@@ -192,6 +384,7 @@ class AppState {
 
   async selectProfile(p: Profile) {
     this.profile = p;
+    if (this.family) await this.repo!.setMeta('lastMemberId', p.id);
     setSound(p.settings.sound);
     await this.reload();
     await this.checkBadges(); // 补发以前就该得的勋章（不弹提示）
@@ -212,9 +405,12 @@ class AppState {
   async setSoundOn(on: boolean) {
     if (!this.profile) return;
     this.profile.settings.sound = on;
-    this.profile.editedAt = Date.now();
+    if (this.family) this.profile.soundAt = Date.now();
+    else this.profile.editedAt = Date.now();
     setSound(on);
     await this.repo!.updateProfile(plain(this.profile));
+    await this.markDirty(this.profile.id);
+    this.requestSync();
   }
 
   /** 算一遍勋章，新得的存进档案；返回新得的 */
@@ -233,11 +429,14 @@ class AppState {
     for (const p of [profile, ...this.profiles])
       if (p.id === profile.id) p.badges = { ...p.badges, ...add };
     await this.repo.updateProfile(plain(profile));
+    await this.markDirty(profile.id);
     return fresh;
   }
 
   /** 家长区改某个档案的设置（提示、双手演示等）。 */
   async setSettings(id: string, patch: Partial<Profile['settings']>) {
+    // 家庭模式：先改服务端（要 PIN、要联网），成功了再改本机
+    if (this.family) await api('PATCH', `/api/members/${id}`, { settings: patch });
     const t = Date.now();
     for (const p of [this.profile, ...this.profiles])
       if (p?.id === id) {
@@ -267,7 +466,14 @@ class AppState {
     const stats = applyObservations(plain(this.keyStats), opts.newObs, now);
     const changed = Object.fromEntries(opts.newObs.map((o) => [o.key, stats[o.key]!]));
     const s = opts.summary;
+    // 同一节课的每次保存：同一个 clientId，版本 +1
+    const prev = opts.sessionId ? this.sessions.find((x) => x.id === opts.sessionId) : undefined;
+    const clientId = prev?.clientId ?? crypto.randomUUID();
+    const ver = (prev?.ver ?? 0) + 1;
     const rec: SessionRec = {
+      clientId,
+      ver,
+      medianMs: s.medianMs ?? null,
       ...(opts.sessionId ? { id: opts.sessionId } : {}),
       profileId: this.profile.id,
       kind: opts.kind,
@@ -288,6 +494,14 @@ class AppState {
       session: rec,
       lesson: opts.lesson,
       keyStats: changed,
+      ...(this.family && {
+        outbox: {
+          clientId,
+          memberId: this.profile.id,
+          ver,
+          rec: uploadShape({ ...rec, clientId, ver }, s.observations),
+        },
+      }),
     });
     this.keyStats = stats;
     rec.id = id;
@@ -384,8 +598,12 @@ class AppState {
       for (const p of [this.profile, ...this.profiles])
         if (p.id === this.profile.id) p.games = { ...p.games, [mode]: { level, score } };
       await this.repo.updateProfile(plain(this.profile));
+      await this.markDirty(this.profile.id);
     }
+    const clientId = crypto.randomUUID();
     const rec: SessionRec = {
+      clientId,
+      ver: 1,
       profileId: this.profile.id,
       kind: 'game',
       refId: `rain:${mode}`,
@@ -401,7 +619,17 @@ class AppState {
       maxCombo: 0,
       perKey: {},
     };
-    rec.id = await this.repo.saveResult(this.profile.id, { session: rec });
+    rec.id = await this.repo.saveResult(this.profile.id, {
+      session: rec,
+      ...(this.family && {
+        outbox: {
+          clientId,
+          memberId: this.profile.id,
+          ver: 1,
+          rec: uploadShape({ ...rec, clientId, ver: 1 }, []),
+        },
+      }),
+    });
     this.sessions = [...this.sessions, rec];
     const badges = await this.checkBadges();
     this.requestSync();

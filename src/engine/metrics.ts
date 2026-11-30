@@ -27,11 +27,14 @@ export const unitOf = (refId: string) => {
 };
 export const GUIDE_UNIT = 0;
 export const IME_UNIT = 10;
-const isGuide = (r: RecLite) => r.kind === 'lesson' && unitOf(r.refId) === GUIDE_UNIT;
+const isGuide = (r: EffLite) => r.kind === 'lesson' && unitOf(r.refId) === GUIDE_UNIT;
 const isIme = (r: RecLite) => r.kind === 'lesson' && unitOf(r.refId) === IME_UNIT;
 
+/** 判断有效练习只需要这几个字段 */
+export type EffLite = Pick<RecLite, 'kind' | 'refId' | 'durationMs' | 'complete' | 'targetChars'>;
+
 /** 有效练习：上课或加练，不是引导课，有内容，完成了或练满 30 秒 */
-export const isEffective = (r: RecLite) =>
+export const isEffective = (r: EffLite) =>
   (r.kind === 'lesson' || r.kind === 'drill') &&
   !isGuide(r) &&
   r.targetChars > 0 &&
@@ -88,7 +91,11 @@ export function gameTotals(rs: readonly RecLite[]) {
 }
 
 /** 有有效练习的日子（dayIndex 集合），区间 [from, to) */
-export function activeDays(rs: readonly RecLite[], from = -Infinity, to = Infinity) {
+export function activeDays(
+  rs: readonly (EffLite & { startedAt: number })[],
+  from = -Infinity,
+  to = Infinity,
+) {
   return new Set(
     rs
       .filter((r) => isEffective(r) && r.startedAt >= from && r.startedAt < to)

@@ -1,0 +1,152 @@
+// 家庭平台：同源 /api 接口调用，以及"上传队列 → 下载增量"的一次同步（family-design 3.2、4.1）。
+
+import type { KeyStatRec, Profile, ProgressRec, SessionRec } from './db';
+import type { Repo } from './repo';
+
+export interface FamilyInfo {
+  id: string;
+  name: string;
+  account: string;
+}
+
+/** 新网址（BASE=/）才有平台接口；GitHub Pages 旧站上没有 */
+export const PLATFORM = import.meta.env.BASE_URL === '/';
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    readonly body: Record<string, unknown> = {},
+  ) {
+    super(code);
+  }
+}
+
+/** 当前家庭 id：带在请求头里，另一个标签页换了家庭时服务端返回 409 */
+let familyHeader: string | undefined;
+export const setFamilyHeader = (id: string | undefined) => (familyHeader = id);
+
+export async function api<T = Record<string, unknown>>(
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    signal,
+    headers: {
+      ...(method !== 'GET' && { 'content-type': 'application/json' }),
+      ...(familyHeader && { 'x-family-id': familyHeader }),
+    },
+    body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+  });
+  const text = await res.text();
+  let data: Record<string, unknown>;
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    throw new ApiError(res.status, 'bad response');
+  }
+  if (!res.ok) throw new ApiError(res.status, String(data.error ?? res.status), data);
+  return data as T;
+}
+
+/** 给孩子和家长看的一句话 */
+export function errorText(e: unknown): string {
+  if (!(e instanceof ApiError))
+    return navigator.onLine ? '出错了，请稍后再试' : '没有网络，联网后再试';
+  const map: Record<string, string> = {
+    'wrong account or password': '账号或密码不对',
+    'wrong account or code': '账号或恢复码不对',
+    'wrong password': '密码不对',
+    'wrong pin': 'PIN 不对',
+    'pin required': '请先输入家长 PIN',
+    locked: '输错太多次，过一会儿再试',
+    'account taken': '这个账号已经有人用了',
+    'too many members': '一个家庭最多 8 个人',
+    'too many registrations': '今天注册太多次了，明天再试',
+    'name mismatch': '家庭名称不对',
+    disabled: '这个家庭已被停用，请联系管理员',
+    'bad input': '填写的内容不对',
+    'code not found': '没找到这个同步码的数据',
+    'claimed by another family': '这个同步码已经被别的家庭用过了',
+    'must change password': '请先改密码',
+  };
+  return map[e.code] ?? (e.status >= 500 ? '服务器出错了，请稍后再试' : '出错了：' + e.code);
+}
+
+interface PullResult {
+  cursor: number;
+  members: Profile[];
+  progress: ProgressRec[];
+  keyStats: KeyStatRec[];
+  records: (Omit<SessionRec, 'profileId' | 'perKey'> & { memberId: string })[];
+  deleted: string[];
+}
+
+const BATCH = 20;
+
+/**
+ * 一次同步：先上传队列（每批 20 条），再按游标下载增量写进本家庭的库。
+ * 返回服务端说已删除的成员（本机已清掉）。
+ */
+export async function syncFamily(repo: Repo, signal?: AbortSignal): Promise<{ gone: string[] }> {
+  const gone = new Set<string>();
+  const queue = await repo.listOutbox();
+  for (let i = 0; i < queue.length; i += BATCH) {
+    const batch = queue.slice(i, i + BATCH);
+    const r = await api<{
+      accepted: { clientId: string; ver: number }[];
+      dropped: { clientId: string; reason: string }[];
+      gone: string[];
+    }>('POST', '/api/sync', { records: batch.map((o) => o.rec) }, signal);
+    // 被服务端拒绝的记录不会再被接受：清掉，免得一直重传
+    const verOf = new Map(batch.map((o) => [o.clientId, o.ver]));
+    await repo.ackOutbox([
+      ...r.accepted,
+      ...r.dropped.map((d) => ({ clientId: d.clientId, ver: verOf.get(d.clientId) ?? 0 })),
+    ]);
+    for (const id of r.gone) gone.add(id);
+  }
+  const dirty = (await repo.getMeta('dirtyMembers')) ?? [];
+  if (dirty.length) {
+    const profiles = await repo.listProfiles();
+    const members = profiles
+      .filter((p) => dirty.includes(p.id))
+      .map((p) => ({
+        id: p.id,
+        games: p.games ?? {},
+        badges: p.badges ?? {},
+        sound: p.settings.sound,
+        soundAt: p.soundAt ?? 0,
+      }));
+    const r = await api<{ gone: string[] }>('POST', '/api/sync', { members }, signal);
+    for (const id of r.gone) gone.add(id);
+    const now = (await repo.getMeta('dirtyMembers')) ?? [];
+    await repo.setMeta(
+      'dirtyMembers',
+      now.filter((id) => !dirty.includes(id)),
+    );
+  }
+  for (const id of gone) await repo.dropProfile(id);
+  const since = (await repo.getMeta('pullCursor')) ?? 0;
+  const p = await api<PullResult>('GET', `/api/pull?since=${since}`, undefined, signal);
+  await repo.applyPull(p);
+  return { gone: [...gone, ...p.deleted] };
+}
+
+/** 记录要上传的形状（观测压成数组） */
+export function uploadShape(
+  rec: SessionRec & { clientId: string; ver: number },
+  obs: readonly { key: string; err: boolean; ms?: number; confusions: readonly string[] }[],
+) {
+  const { id: _id, profileId, suspicious: _s, ...rest } = rec;
+  return {
+    ...rest,
+    memberId: profileId,
+    medianMs: rec.medianMs ?? null,
+    obs: obs.map((o) => [o.key, o.err ? 1 : 0, o.ms ?? null, [...o.confusions]]),
+  };
+}

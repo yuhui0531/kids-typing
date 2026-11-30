@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { avgAccuracy, calendar, fingerStats, minutesByKind, streak, weekReport } from './stats';
+import { calendar, fingerStats, minutesByKind, streak, weekReport } from './stats';
+import { weekday } from './time';
 
-const at = (y: number, m: number, d: number, h = 10) => new Date(y, m - 1, d, h).getTime();
+const at = (y: number, m: number, d: number, h = 10) => Date.UTC(y, m - 1, d, h - 8); // UTC+8;
 const s = (ts: number, min = 5, kind: 'lesson' | 'drill' | 'game' = 'lesson', accuracy = 0.9) => ({
   kind,
+  refId: kind === 'game' ? 'rain:letters' : '1-1',
   startedAt: ts,
   durationMs: min * 60000,
   complete: true,
   accuracy,
+  targetChars: 100,
+  firstTryCorrect: Math.round(accuracy * 100),
+  extraErrors: 0,
+  wpm: 10,
+  cpm: 50,
 });
 
 describe('stats', () => {
@@ -23,18 +30,19 @@ describe('stats', () => {
   it('日历：从周一排起，今天以后为 null，分钟数落在对的格子', () => {
     const cells = calendar([s(at(2026, 11, 26, 8), 12), s(at(2026, 10, 1), 9)], now, 2);
     expect(cells).toHaveLength(14);
-    expect(new Date(cells[0]!.day).getDay()).toBe(1);
+    expect(weekday(cells[0]!.day)).toBe(0);
     expect(cells[10]!.minutes).toBe(12);
     expect(cells[11]!.minutes).toBeNull();
     expect(cells.reduce((a, c) => a + (c.minutes ?? 0), 0)).toBe(12);
   });
 
-  it('分类分钟数、平均准确率', () => {
-    expect(minutesByKind([s(now, 3), s(now, 4, 'game')])).toEqual({ lesson: 3, drill: 0, game: 4 });
-    expect(avgAccuracy([s(now, 1, 'lesson', 0.8), s(now, 1, 'lesson', 1)], 0, now + 1)).toBeCloseTo(
-      0.9,
-    );
-    expect(avgAccuracy([s(now)], now + 1, now + 2)).toBeNull();
+  it('分类分钟数：上课加练只算有效练习', () => {
+    expect(minutesByKind([s(now, 3), s(now, 4, 'game'), s(now, 0.4, 'drill')])).toEqual({
+      lesson: 3,
+      drill: 0.4,
+      game: 4,
+    });
+    expect(minutesByKind([{ ...s(now, 0.4, 'drill'), complete: false }]).drill).toBe(0);
   });
 
   it('手指统计按练习次数加权', () => {
@@ -53,7 +61,7 @@ describe('stats', () => {
     expect(f.find((x) => x.name === '右小指')!.accuracy).toBeNull();
   });
 
-  it('周报：引导课不算准确率，弱键按错误率排、练得太少不算', () => {
+  it('周报：引导课不算练习，弱键按错误率排、练得太少不算', () => {
     const k = (emaErr: number, n: number) => ({
       emaErr,
       emaMs: 500,
@@ -63,19 +71,19 @@ describe('stats', () => {
     });
     const r = weekReport(
       [
-        { ...s(at(2026, 11, 26, 8), 6, 'lesson', 0.5), refId: 'U0-1' },
+        { ...s(at(2026, 11, 26, 8), 6, 'lesson', 0.5), refId: '0-2' },
         { ...s(at(2026, 11, 24), 4, 'lesson', 0.9), refId: '1-1' },
-        { ...s(at(2026, 11, 25), 9, 'game'), refId: 'rain' },
+        { ...s(at(2026, 11, 25), 9, 'game') },
       ],
       { a: k(0.1, 30), s: k(0.3, 20), d: k(0.5, 3), f: k(0.02, 50) },
       3,
-      new Set(['U0-1']),
       now,
     );
-    expect(r.minutes).toBe(10);
-    expect(r.days).toBe(2);
+    expect(r.minutes).toBe(4);
+    expect(r.days).toBe(1);
     expect(r.accuracy).toBeCloseTo(0.9);
+    expect(r.wpm).toBe(10);
     expect(r.weak).toEqual(['s', 'a']);
-    expect(r.lastAt).toBe(at(2026, 11, 26, 8));
+    expect(r.lastAt).toBe(at(2026, 11, 24));
   });
 });

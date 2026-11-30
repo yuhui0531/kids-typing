@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { daysPracticed, today, weekMinutes, weekStart, type SessionLite } from './goal';
 
-const at = (y: number, m: number, d: number, h = 10) => new Date(y, m - 1, d, h).getTime();
+const at = (y: number, m: number, d: number, h = 10) => Date.UTC(y, m - 1, d, h - 8); // UTC+8;
 const s = (
   startedAt: number,
   min: number,
@@ -9,6 +9,8 @@ const s = (
   complete = true,
 ) => ({
   kind,
+  refId: kind === 'game' ? 'rain:letters' : '1-1',
+  targetChars: 100,
   startedAt,
   durationMs: min * 60000,
   complete,
@@ -17,7 +19,7 @@ const s = (
 describe('goal', () => {
   const now = at(2026, 11, 26, 20); // 周四
   it('周一为一周开始', () => {
-    expect(new Date(weekStart(now)).getDate()).toBe(23);
+    expect(weekStart(now)).toBe(at(2026, 11, 23, 0));
   });
   it('完成 1 节课即达成', () => {
     expect(today([s(at(2026, 11, 26), 3)], now).met).toBe(true);

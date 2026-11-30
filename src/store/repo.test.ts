@@ -135,14 +135,14 @@ describe('Repo', () => {
   });
 
   it('schema：版本号写入 meta', async () => {
-    expect(await repo.getMeta('schemaVersion')).toBe(1);
+    expect(await repo.getMeta('schemaVersion')).toBe(2);
   });
 
   it('别的连接要升级时，本连接关闭并通知', async () => {
     let stale = false;
     await openDb({ onStale: () => (stale = true) });
     const { openDB } = await import('idb');
-    const up = await openDB('kids-typing', 2);
+    const up = await openDB('kids-typing', 3);
     expect(stale).toBe(true);
     up.close();
   });
