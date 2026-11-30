@@ -27,6 +27,8 @@ const NOT_IME = `NOT (r.kind = 'lesson' AND r.ref_id LIKE '10-%')`;
 const dayOf = (col) => `CAST((${col} + ${H8}) / ${DAY} AS INTEGER)`;
 /** 家庭集合：截至期末已注册、当前没有禁用 */
 const FAMSET = `f.status = 'active' AND f.created_at < $end`;
+/** 同一个家庭集合，用在记录上：排除少数不在集合里的家庭，比逐行 JOIN 快（能只走覆盖索引） */
+const RECSET = `r.family_id NOT IN (SELECT id FROM families WHERE status != 'active' OR created_at >= $end)`;
 
 /** 自定义范围：from/to 为 'YYYY-MM-DD'（含 to 这一天），最长 366 天 */
 export function parseRange(url, now) {
@@ -157,6 +159,7 @@ export function adminRoutes({
   // ---------- Dashboard ----------
   const rangeOr400 = (url) => parseRange(url, now()) ?? fail(400, 'bad range');
 
+  const dashCache = new Map();
   function dashboard({ from, end, asOf }) {
     const p = { $from: from, $end: end };
     const one = (sql, params = p) => q(sql).get(params);
@@ -169,8 +172,8 @@ export function adminRoutes({
       `SELECT COUNT(*) n FROM families f WHERE ${FAMSET} AND f.created_at >= $from`,
     ).n;
     const famActive = one(
-      `SELECT COUNT(DISTINCT r.family_id) n FROM records r JOIN families f ON f.id = r.family_id
-       WHERE ${FAMSET} AND ${EFF} AND r.started_at >= $from AND r.started_at < $end`,
+      `SELECT COUNT(DISTINCT r.family_id) n FROM records r
+       WHERE ${RECSET} AND ${EFF} AND r.started_at >= $from AND r.started_at < $end`,
     ).n;
     const MEMSET = `m.joined_at < $end AND m.family_id IN (SELECT f.id FROM families f WHERE ${FAMSET})`;
     const memTotal = one(`SELECT COUNT(*) n FROM members m WHERE ${MEMSET}`).n;
@@ -179,23 +182,23 @@ export function adminRoutes({
     ).n;
     const activeIn = (a, b) =>
       one(
-        `SELECT COUNT(DISTINCT r.member_id) n FROM records r JOIN families f ON f.id = r.family_id
-         WHERE ${FAMSET} AND ${EFF} AND r.started_at >= $a AND r.started_at < $b`,
+        `SELECT COUNT(DISTINCT r.member_id) n FROM records r
+         WHERE ${RECSET} AND ${EFF} AND r.started_at >= $a AND r.started_at < $b`,
         { $end: end, $a: a, $b: Math.min(b, end) },
       ).n;
     const memActive = activeIn(from, end);
     const practice = (a, cond) =>
       one(
-        `SELECT COUNT(*) n, COALESCE(SUM(r.duration_ms), 0) ms FROM records r JOIN families f ON f.id = r.family_id
-         WHERE ${FAMSET} AND ${cond} AND r.started_at >= $a AND r.started_at < $end`,
+        `SELECT COUNT(*) n, COALESCE(SUM(r.duration_ms), 0) ms FROM records r
+         WHERE ${RECSET} AND ${cond} AND r.started_at >= $a AND r.started_at < $end`,
         { $end: end, $a: a },
       );
     const learn = one(
       `SELECT SUM(r.first_try_correct) ftc, SUM(r.target_chars) tc,
         SUM(CASE WHEN ${NOT_IME} THEN r.wpm * r.target_chars END) wn,
         SUM(CASE WHEN ${NOT_IME} THEN r.target_chars END) wd
-       FROM records r JOIN families f ON f.id = r.family_id
-       WHERE ${FAMSET} AND ${SAMPLE} AND r.started_at >= $from AND r.started_at < $end`,
+       FROM records r
+       WHERE ${RECSET} AND ${SAMPLE} AND r.started_at >= $from AND r.started_at < $end`,
     );
     // 单元达标：截至期末，该单元全部正课的 firstPassedAt 都早于期末
     const passed = all(
@@ -277,16 +280,16 @@ export function adminRoutes({
       active: series(
         all(
           `SELECT ${dayOf('r.started_at')} d, COUNT(DISTINCT r.family_id) families, COUNT(DISTINCT r.member_id) members
-           FROM records r JOIN families f ON f.id = r.family_id
-           WHERE ${FAMSET} AND ${EFF} AND r.started_at >= $from AND r.started_at < $end GROUP BY d`,
+           FROM records r
+           WHERE ${RECSET} AND ${EFF} AND r.started_at >= $from AND r.started_at < $end GROUP BY d`,
         ),
         ['families', 'members'],
       ),
       practice: series(
         all(
           `SELECT ${dayOf('r.started_at')} d, COUNT(*) n, COUNT(DISTINCT r.member_id) members, SUM(r.duration_ms) ms
-           FROM records r JOIN families f ON f.id = r.family_id
-           WHERE ${FAMSET} AND ${EFF} AND r.started_at >= $from AND r.started_at < $end GROUP BY d`,
+           FROM records r
+           WHERE ${RECSET} AND ${EFF} AND r.started_at >= $from AND r.started_at < $end GROUP BY d`,
         ),
         ['n', 'members', 'ms'],
       ),
@@ -294,8 +297,8 @@ export function adminRoutes({
         all(
           `SELECT ${dayOf('r.started_at')} d, 1.0 * SUM(r.first_try_correct) / SUM(r.target_chars) accuracy,
              SUM(CASE WHEN ${NOT_IME} THEN r.wpm * r.target_chars END) / SUM(CASE WHEN ${NOT_IME} THEN r.target_chars END) wpm
-           FROM records r JOIN families f ON f.id = r.family_id
-           WHERE ${FAMSET} AND ${SAMPLE} AND r.started_at >= $from AND r.started_at < $end GROUP BY d`,
+           FROM records r
+           WHERE ${RECSET} AND ${SAMPLE} AND r.started_at >= $from AND r.started_at < $end GROUP BY d`,
         ),
         ['accuracy', 'wpm'],
       ).map((r) => ({ ...r, accuracy: r.accuracy || null, wpm: r.wpm || null })),
@@ -322,7 +325,15 @@ export function adminRoutes({
 
   route('GET', '/api/admin/dashboard', ({ req, url }) => {
     auth(req);
-    return { body: dashboard(rangeOr400(url)) };
+    const range = rangeOr400(url);
+    // ponytail: 60 秒结果缓存。50 万条时首次约 1 秒；要更快就加按天的汇总表
+    const key = `${range.from}|${range.end}`;
+    const hit = dashCache.get(key);
+    if (hit && hit.at > now() - 60000) return { body: hit.body };
+    const body = dashboard(range);
+    if (dashCache.size > 50) dashCache.clear();
+    dashCache.set(key, { at: now(), body });
+    return { body };
   });
 
   // 下钻：卡片和列表用同一个家庭集合、时间范围、有效规则和截至时间
