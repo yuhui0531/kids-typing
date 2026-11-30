@@ -7,3 +7,4 @@ playwright-report
 .claude/
 dist-server
 data
+dist-admin
