@@ -17,7 +17,8 @@ cd "$(dirname "$0")/.."
 npm run build:admin
 npm run build:server
 
-ssh "$TARGET" "mkdir -p $DIR/app $DIR/data $DIR/db $DIR/caddy $DIR/backups && rm -rf $DIR/admin.new && mkdir -p $DIR/admin.new"
+# 先把新镜像拉好、旧 Caddyfile 留一份（回滚用），再动正在跑的服务
+ssh "$TARGET" "set -e; docker pull -q $NODE_IMAGE >/dev/null; mkdir -p $DIR/app $DIR/data $DIR/db $DIR/caddy $DIR/backups; [ -f $DIR/app/Caddyfile.old ] || cp $DIR/app/Caddyfile $DIR/app/Caddyfile.old; rm -rf $DIR/admin.new; mkdir -p $DIR/admin.new"
 scp -qr dist-admin/. "$TARGET:$DIR/admin.new/"
 scp -q dist-server/server.mjs deploy/backup.mjs deploy/Caddyfile "$TARGET:$DIR/app/"
 ssh "$TARGET" sh -s <<REMOTE
@@ -43,5 +44,9 @@ cat > /etc/cron.d/kids-typing-sync <<'CRON'
 30 3 * * * root docker exec kt-sync node /app/backup.mjs /data/kids-typing.db /backups >/dev/null
 35 3 * * * root tar czf $DIR/backups/data-\$(date +\%F).tgz -C $DIR data && find $DIR/backups -name 'data-*.tgz' -mtime +14 -delete
 CRON
+# 健康检查：接口起来了、旧数据目录能读
+sleep 3
+docker exec kt-sync wget -qO- http://localhost:8787/api/health
+docker logs kt-sync 2>&1 | tail -5
 echo deployed
 REMOTE
