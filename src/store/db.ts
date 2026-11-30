@@ -104,6 +104,8 @@ export interface Meta {
   pinFails?: { n: number; until: number };
   /** 本机模式库：当前登录的家庭（离线打开时用） */
   currentFamily?: { id: string; name: string; account: string };
+  /** 家庭登录令牌（接口在另一台服务器上，不能用 Cookie） */
+  familyToken?: string;
   /** 家庭库：增量下载游标、上次选的成员、要上传状态（勋章、游戏、音效）的成员 */
   pullCursor?: number;
   lastMemberId?: string;

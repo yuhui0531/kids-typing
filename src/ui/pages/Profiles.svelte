@@ -5,7 +5,7 @@
   import { app } from '../state.svelte';
   import { normalizeCode } from '../../store/sync';
   import { pasteText } from '../clipboard';
-  import { errorText, PLATFORM } from '../../store/family';
+  import { errorText } from '../../store/family';
   import Avatar from '../components/Avatar.svelte';
   import Mascot from '../components/Mascot.svelte';
 
@@ -122,7 +122,7 @@
       </button>
     {/if}
   {/if}
-  {#if PLATFORM && !app.family}
+  {#if !app.family}
     <button class="cap btn small" onclick={() => (app.route = { name: 'account', mode: 'login' })}>
       👪 登录家庭账户（多台设备一起用）
     </button>

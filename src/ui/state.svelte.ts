@@ -21,7 +21,7 @@ import {
 } from '../store/db';
 import {
   ApiError,
-  PLATFORM,
+  setToken,
   api,
   setFamilyHeader,
   syncFamily,
@@ -115,7 +115,8 @@ class AppState {
       this.dbBlocked = false;
       this.localRepo = new Repo(db);
       this.persistDenied = !(await requestPersist(db).catch(() => false));
-      const fam = PLATFORM ? await this.localRepo.getMeta('currentFamily') : undefined;
+      const fam = await this.localRepo.getMeta('currentFamily');
+      setToken(await this.localRepo.getMeta('familyToken'));
       if (fam) await this.openFamily(fam);
       else await this.openLocal();
       this.ready = true;
@@ -172,7 +173,8 @@ class AppState {
   }
 
   /** 登录或注册成功 */
-  async enterFamily(fam: FamilyInfo, pinUntil = 0) {
+  async enterFamily(fam: FamilyInfo, pinUntil = 0, token?: string) {
+    if (token) await this.setFamilyToken(token);
     await this.localRepo!.setMeta('currentFamily', fam);
     await this.openFamily(fam);
     this.pinUntil = pinUntil;
@@ -180,14 +182,22 @@ class AppState {
   }
 
   /** 注册刚成功：先记下这个家庭，注册流程中途关掉页面，下次打开也能接着设 PIN */
-  async rememberFamily(fam: FamilyInfo) {
+  async rememberFamily(fam: FamilyInfo, token: string) {
+    await this.setFamilyToken(token);
     setFamilyHeader(fam.id);
     await this.localRepo!.setMeta('currentFamily', fam);
+  }
+
+  /** 登录、注册、改密码以后服务端给的新令牌 */
+  async setFamilyToken(t: string | undefined) {
+    setToken(t);
+    await this.localRepo!.setMeta('familyToken', t);
   }
 
   /** 退出：本机库保留（没上传的记录等下次登录再传） */
   async logout() {
     await api('POST', '/api/auth/logout').catch(() => {});
+    await this.setFamilyToken(undefined);
     await this.localRepo!.setMeta('currentFamily', undefined);
     await this.openLocal();
   }
@@ -195,6 +205,7 @@ class AppState {
   /** 家庭已被删除（410）：清掉这个家庭在本机的库 */
   async wipeFamily() {
     const id = this.family?.id;
+    await this.setFamilyToken(undefined);
     await this.localRepo!.setMeta('currentFamily', undefined);
     await this.openLocal();
     if (id) await dropFamilyDb(id).catch(() => {});

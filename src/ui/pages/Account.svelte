@@ -52,7 +52,7 @@
   const submit = () =>
     run(async () => {
       if (mode === 'login') {
-        const r = await api<{ family: FamilyInfo; mustChangePassword: boolean }>(
+        const r = await api<{ family: FamilyInfo; mustChangePassword: boolean; token: string }>(
           'POST',
           '/api/auth/login',
           { account, password },
@@ -60,22 +60,23 @@
         if (r.mustChangePassword) {
           // 先在这页改密码，改好了再进家庭（进家庭会换页面，填的内容会丢）
           fam = r.family;
+          await app.setFamilyToken(r.token);
           oldPassword = password;
           password = password2 = '';
           mode = 'change';
           return;
         }
-        await app.enterFamily(r.family);
+        await app.enterFamily(r.family, 0, r.token);
       } else if (mode === 'register') {
         if (!samePw(password)) return;
-        const r = await api<{ family: FamilyInfo; recoveryCode: string }>(
+        const r = await api<{ family: FamilyInfo; recoveryCode: string; token: string }>(
           'POST',
           '/api/auth/register',
           { familyName, account, password },
         );
         fam = r.family;
         recovery = r.recoveryCode;
-        await app.rememberFamily(r.family);
+        await app.rememberFamily(r.family, r.token);
         step = 'pin';
       } else if (mode === 'recover') {
         if (!samePw(password)) return;
@@ -94,7 +95,11 @@
         void app.syncNow();
       } else {
         if (!samePw(password)) return;
-        await api('POST', '/api/auth/password', { old: oldPassword, new: password });
+        const r = await api<{ token: string }>('POST', '/api/auth/password', {
+          old: oldPassword,
+          new: password,
+        });
+        await app.setFamilyToken(r.token);
         if (fam) return void (await app.enterFamily(fam));
         app.route = { name: 'profiles' };
         await app.checkSession();

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openDb } from './db.mjs';
 import { createApp } from './app.mjs';
 import { initAdmin } from './admin.mjs';
-import { createHandler as legacyHandler } from './sync.mjs';
+import { DEFAULT_ORIGINS, createHandler as legacyHandler } from './sync.mjs';
 import { sha256 } from './security.mjs';
 
 /** 从备份恢复后，重放墓碑日志：删掉的成员和家庭不能复活 */
@@ -48,17 +48,24 @@ export async function start(env = process.env) {
   if (fixed) console.log(`重放墓碑：清掉 ${fixed} 行`);
   await initAdmin(db, env);
   const claimed = db.prepare('SELECT 1 FROM legacy_claims WHERE code_hash = ?');
+  const origins = env.ALLOW_ORIGINS?.split(',').map((s) => s.trim()) ?? DEFAULT_ORIGINS;
   const legacy = env.LEGACY_SYNC_DIR
     ? (() => {
         const handler = legacyHandler({
           dataDir: env.LEGACY_SYNC_DIR,
-          origins: env.ALLOW_ORIGINS?.split(',').map((s) => s.trim()),
+          origins,
           isClaimed: (code) => !!claimed.get(sha256(code)),
         });
         return { dir: env.LEGACY_SYNC_DIR, handler, serial: handler.serial };
       })()
     : null;
-  const app = createApp({ db, dataDir, legacy, maxFamilies: Number(env.MAX_FAMILIES ?? 10000) });
+  const app = createApp({
+    db,
+    dataDir,
+    legacy,
+    origins,
+    maxFamilies: Number(env.MAX_FAMILIES ?? 10000),
+  });
   // 每小时清理过期会话和限流计数
   setInterval(() => {
     db.prepare('DELETE FROM logins WHERE expires_at < ?').run(Date.now());

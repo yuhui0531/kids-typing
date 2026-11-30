@@ -6,14 +6,12 @@ import { tx } from './db.mjs';
 import {
   LIMITS,
   clientIp,
-  cookie,
   csrfOk,
   hashSecret,
   limiter,
   newCode,
   newToken,
   normCode,
-  parseCookies,
   sha256,
   verifySecret,
 } from './security.mjs';
@@ -137,6 +135,8 @@ export function createApp({
   legacy = null,
   maxFamilies = 10000,
   log = console.log,
+  /** 允许跨站调用家庭接口的网站（孩子端在 GitHub Pages 上，接口在另一台服务器） */
+  origins = [],
 }) {
   const lim = limiter(db, now);
   let last = 0;
@@ -158,13 +158,14 @@ export function createApp({
     q(
       'INSERT INTO logins (token_hash, family_id, created_at, expires_at, pin_until) VALUES (?,?,?,?,?)',
     ).run(sha256(token), familyId, now(), now() + SESSION_MS, pinUntil);
-    return cookie('kt_f', token, '/api', SESSION_MS / 1000);
+    return token;
   }
-  const clearCookie = cookie('kt_f', '', '/api', 0);
+  /** 家庭会话用请求头里的令牌，不用 Cookie：孩子端和接口不同源，跨站 Cookie 在 Safari 上会被拦 */
+  const bearer = (req) => /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
 
   /** 取得家庭会话；没有 → 401；家庭已删除 → 410 */
   function familyAuth(req, { allowMustChange = false } = {}) {
-    const token = parseCookies(req.headers.cookie).kt_f;
+    const token = bearer(req);
     if (!token) fail(401, 'login required');
     const h = sha256(token);
     const login = q('SELECT * FROM logins WHERE token_hash = ?').get(h);
@@ -406,8 +407,7 @@ export function createApp({
     }
     return {
       status: 201,
-      body: { family: { id, name, account }, recoveryCode: recovery },
-      cookie: startSession(id),
+      body: { family: { id, name, account }, recoveryCode: recovery, token: startSession(id) },
     };
   });
 
@@ -438,15 +438,15 @@ export function createApp({
       body: {
         family: { id: fam.id, name: fam.name, account: fam.account },
         mustChangePassword: !!fam.must_change_pw,
+        token: startSession(fam.id),
       },
-      cookie: startSession(fam.id),
     };
   });
 
   route('POST', '/api/auth/logout', ({ req }) => {
-    const token = parseCookies(req.headers.cookie).kt_f;
+    const token = bearer(req);
     if (token) q('DELETE FROM logins WHERE token_hash = ?').run(sha256(token));
-    return { status: 204, cookie: clearCookie };
+    return { status: 204 };
   });
 
   route('GET', '/api/me', ({ req }) => {
@@ -475,7 +475,7 @@ export function createApp({
       ).run(h, now(), ctx.fam.id);
       q('DELETE FROM logins WHERE family_id = ?').run(ctx.fam.id);
     });
-    return { status: 204, cookie: startSession(ctx.fam.id, ctx.login.pin_until) };
+    return { body: { token: startSession(ctx.fam.id, ctx.login.pin_until) } };
   });
 
   route('POST', '/api/auth/recover', async ({ body, ip }) => {
@@ -568,7 +568,7 @@ export function createApp({
     );
     if (!ok) fail(403, 'wrong password');
     deleteFamily(ctx.fam.id, { type: 'family', id: ctx.fam.id });
-    return { status: 204, cookie: clearCookie };
+    return { status: 204 };
   });
 
   // ---------- 成员 ----------
@@ -873,6 +873,10 @@ export function createApp({
     exportMember,
   });
 
+  const corsOk = (o) => origins.includes(o) || /^http:\/\/localhost(:\d+)?$/.test(o);
+  const jsonOk = (req) =>
+    req.method === 'GET' || /^application\/json\b/i.test(req.headers['content-type'] ?? '');
+
   // ---------- 入口 ----------
   return async (req, res) => {
     const send = (status, body, extraHeaders = {}) => {
@@ -892,10 +896,25 @@ export function createApp({
         return legacy.handler(req, res);
       }
       if (!url.pathname.startsWith('/api/')) return send(404, { error: 'not found' });
-      if (url.pathname === '/api/health') return send(200, { ok: true });
-      if (!csrfOk(req)) return send(403, { error: 'bad origin' });
-      const ip = clientIp(req);
       const isAdmin = url.pathname.startsWith('/api/admin/');
+      // 家庭接口允许孩子端所在的网站跨站调用（只带令牌，不带 Cookie）
+      const origin = req.headers.origin;
+      if (!isAdmin && origin && corsOk(origin)) {
+        res.setHeader('access-control-allow-origin', origin);
+        res.setHeader('vary', 'Origin');
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, {
+            'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE',
+            'access-control-allow-headers': 'content-type, authorization, x-family-id',
+            'access-control-max-age': '86400',
+          });
+          return res.end();
+        }
+      }
+      if (url.pathname === '/api/health') return send(200, { ok: true });
+      // 后台用 Cookie，要防跨站请求；家庭接口用令牌，只要求 JSON（跨站必须先预检）
+      if (isAdmin ? !csrfOk(req) : !jsonOk(req)) return send(403, { error: 'bad origin' });
+      const ip = clientIp(req);
       const table = isAdmin ? admin.routes : routes;
       let methodMismatch = false;
       for (const r of table) {
@@ -917,10 +936,8 @@ export function createApp({
     } catch (e) {
       if (e instanceof HttpError) {
         const headers = {};
-        if (e.extra?.clear)
-          headers['set-cookie'] = req.url?.startsWith('/api/admin/')
-            ? admin.clearCookie
-            : clearCookie;
+        if (e.extra?.clear && req.url?.startsWith('/api/admin/'))
+          headers['set-cookie'] = admin.clearCookie;
         const { clear: _c, ...extra } = e.extra ?? {};
         return send(e.status, { error: e.message, ...extra }, headers);
       }

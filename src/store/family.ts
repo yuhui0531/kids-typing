@@ -2,6 +2,7 @@
 
 import type { KeyStatRec, Profile, ProgressRec, SessionRec } from './db';
 import type { Repo } from './repo';
+import { SYNC_URL } from './sync';
 
 export interface FamilyInfo {
   id: string;
@@ -9,8 +10,8 @@ export interface FamilyInfo {
   account: string;
 }
 
-/** 新网址（BASE=/）才有平台接口；GitHub Pages 旧站上没有 */
-export const PLATFORM = import.meta.env.BASE_URL === '/';
+/** 接口地址：孩子端在 GitHub Pages 上，接口在云同步那台服务器；开发时走 Vite 代理 */
+const API_BASE: string = import.meta.env.DEV ? '' : SYNC_URL;
 
 export class ApiError extends Error {
   constructor(
@@ -25,6 +26,9 @@ export class ApiError extends Error {
 /** 当前家庭 id：带在请求头里，另一个标签页换了家庭时服务端返回 409 */
 let familyHeader: string | undefined;
 export const setFamilyHeader = (id: string | undefined) => (familyHeader = id);
+/** 家庭登录令牌：放在请求头里 */
+let token: string | undefined;
+export const setToken = (t: string | undefined) => (token = t);
 
 export async function api<T = Record<string, unknown>>(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -32,13 +36,15 @@ export async function api<T = Record<string, unknown>>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetch(API_BASE + path, {
     method,
-    credentials: 'same-origin',
+    credentials: 'omit',
+    cache: 'no-store',
     signal,
     headers: {
       ...(method !== 'GET' && { 'content-type': 'application/json' }),
       ...(familyHeader && { 'x-family-id': familyHeader }),
+      ...(token && { authorization: `Bearer ${token}` }),
     },
     body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
   });

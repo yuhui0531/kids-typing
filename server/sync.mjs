@@ -22,7 +22,7 @@ const NEW_PER_DAY = 5;
 const MAX_INFLIGHT = 2;
 const CODE_RE = /^[A-Z2-9]{20,64}$/;
 
-const DEFAULT_ORIGINS = ['https://yuhui0531.github.io'];
+export const DEFAULT_ORIGINS = ['https://yuhui0531.github.io'];
 
 /**
  * isClaimed(code)：这个码已被新平台的某个家庭认领（搬家后旧接口对它返回 410）。

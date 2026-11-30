@@ -31,6 +31,7 @@ beforeAll(async () => {
     now: () => T,
     dataDir: dir,
     legacy: { dir: legacyDir, handler: lh, serial: lh.serial },
+    origins: ['https://yuhui0531.github.io'],
     log: (...a) => errors.push(a.join(' ')),
   });
   server = createServer(app);
@@ -45,9 +46,10 @@ afterAll(async () => {
 });
 beforeEach(() => db.exec('DELETE FROM limits'));
 
-/** 一个"设备"：自己的 Cookie */
+/** 一个"设备"：家庭令牌（请求头）+ 后台 Cookie */
 function client() {
   const jar = {};
+  let token;
   const call = async (method, path, body, headers = {}) => {
     const res = await fetch(base + path, {
       method,
@@ -57,6 +59,7 @@ function client() {
         cookie: Object.entries(jar)
           .map(([k, v]) => `${k}=${v}`)
           .join('; '),
+        ...(token && { authorization: `Bearer ${token}` }),
         ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -68,7 +71,9 @@ function client() {
       else delete jar[k];
     }
     const text = await res.text();
-    return { status: res.status, body: text ? JSON.parse(text) : undefined };
+    const out = text ? JSON.parse(text) : undefined;
+    if (typeof out?.token === 'string') token = out.token;
+    return { status: res.status, body: out, headers: res.headers };
   };
   return { call, jar };
 }
@@ -134,7 +139,7 @@ describe('账户', () => {
     ).toBe(403);
     expect(
       (await f.c.call('POST', '/api/auth/password', { old: 'password1', new: 'password2' })).status,
-    ).toBe(204);
+    ).toBe(200);
     expect((await other.call('GET', '/api/me')).status).toBe(401);
     expect((await f.c.call('GET', '/api/me')).status).toBe(200);
     expect((await f.c.call('POST', '/api/auth/logout', {})).status).toBe(204);
@@ -190,22 +195,38 @@ describe('账户', () => {
     ).toBe(200);
   });
 
-  it('CSRF：不是 JSON 或跨来源一律 403', async () => {
-    const c = client();
+  it('家庭接口：只认令牌、必须 JSON；只给孩子端的网站开跨站', async () => {
     const r1 = await fetch(base + '/api/auth/login', {
       method: 'POST',
-      headers: { origin: base, 'content-type': 'text/plain' },
+      headers: { 'content-type': 'text/plain' },
       body: '{}',
     });
     expect(r1.status).toBe(403);
-    const r2 = await c.call('POST', '/api/auth/login', {}, { origin: 'https://evil.example' });
-    expect(r2.status).toBe(403);
-    const r3 = await fetch(base + '/api/auth/login', {
+    const pages = 'https://yuhui0531.github.io';
+    const pre = await fetch(base + '/api/sync', {
+      method: 'OPTIONS',
+      headers: { origin: pages, 'access-control-request-method': 'POST' },
+    });
+    expect(pre.status).toBe(204);
+    expect(pre.headers.get('access-control-allow-origin')).toBe(pages);
+    expect(pre.headers.get('access-control-allow-headers')).toContain('authorization');
+    const f = await family();
+    const ok = await f.c.call('GET', '/api/me', undefined, { origin: pages });
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('access-control-allow-origin')).toBe(pages);
+    const evil = await f.c.call('GET', '/api/me', undefined, { origin: 'https://evil.example' });
+    expect(evil.headers.get('access-control-allow-origin')).toBeNull();
+    // 不带令牌（哪怕带着 Cookie）不算登录
+    const anon = await fetch(base + '/api/me', { headers: { cookie: 'kt_f=whatever' } });
+    expect(anon.status).toBe(401);
+    // 后台仍然只认同源
+    const adm = await fetch(base + '/api/admin/login', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { origin: pages, 'content-type': 'application/json' },
       body: '{}',
     });
-    expect(r3.status).toBe(403);
+    expect(adm.status).toBe(403);
+    expect(adm.headers.get('access-control-allow-origin')).toBeNull();
   });
 });
 
@@ -621,7 +642,7 @@ describe('管理员', () => {
     ).toBe(401);
     expect(
       (await c.call('POST', '/api/auth/password', { old: temp, new: 'mine-again1' })).status,
-    ).toBe(204);
+    ).toBe(200);
     expect((await c.call('GET', '/api/pull')).status).toBe(200);
     const log = (await adm.call('GET', '/api/admin/audit')).body.rows.map((r) => r.action);
     expect(log).toEqual(

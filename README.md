@@ -15,15 +15,15 @@ npm run dev
 
 打开 <http://localhost:5173/kids-typing/>。同一局域网内的平板，用终端打印出来的 Network 地址访问。
 
-### 带家庭平台一起跑
+### 带家庭账户和管理后台一起跑
 
 ```bash
-npm run server                # 构建并启动服务端（:8787，数据在 ./data）
-BASE=/ npm run dev            # 孩子端，/api 和 /v1 由开发代理转到 :8787
-npm run dev:admin             # 管理后台（:5174/admin/）
+npm run server        # 构建并启动接口服务（:8787，数据在 ./data）
+npm run dev           # 孩子端，/api 和 /v1 由开发代理转到 :8787
+npm run dev:admin     # 管理后台（:5174/admin/）
 ```
 
-家庭平台功能只在 `BASE=/`（新网址）的构建里出现；GitHub Pages 旧站上没有。第一次要管理员账号时，启动服务端前设置 `ADMIN_USER` 和 `ADMIN_INITIAL_PASSWORD`（只在库里还没有管理员时用一次）。
+第一次要管理员账号时，启动接口服务前设置 `ADMIN_USER` 和 `ADMIN_INITIAL_PASSWORD`（只在库里还没有管理员时用一次）。
 
 ## 测试
 
@@ -36,19 +36,12 @@ npm run e2e         # Playwright 冒烟测试（首次运行先执行 npx playwr
 
 改了界面上的中文以后，运行 `npm run fonts`，重新生成字体子集。手工测试清单见 [docs/manual-test.md](docs/manual-test.md)。
 
-## 部署（家庭平台）
+## 部署
 
-```bash
-deploy/deploy.sh root@<服务器> <域名> [旧同步服务的 IP]
-```
+孩子端仍然发布在 GitHub Pages（`https://yuhui0531.github.io/kids-typing/`），网址不变，本机数据也还在。家庭账户的接口和管理后台在云同步那台服务器上（`https://8.137.110.203`），孩子端跨站调用接口，登录凭证是放在请求头里的令牌（不用 Cookie）。
 
-本机构建孩子端、后台和服务端，传到服务器 `/opt/kids-typing/`，用 Docker 跑 Node 24 + Caddy（[deploy/Caddyfile](deploy/Caddyfile)：`/` 孩子端、`/admin/` 后台、`/api` 和 `/v1` 接口）。每天 3:30 用 `VACUUM INTO` 备份，保留 14 天。旧同步服务的数据目录挂进来，迁移窗口内旧站的 `/v1` 继续能用。管理员初始账号写在服务器的 `/opt/kids-typing/app/admin.env`（不进仓库）。
-
-## 部署（GitHub Pages 旧站）
-
-1. 进入仓库的 Settings → Pages，把 Source 选为 **GitHub Actions**。
-2. 在 Actions 里手动运行 [deploy.yml](.github/workflows/deploy.yml)，发布到 `https://<用户名>.github.io/<仓库名>/`。push 不再自动部署；检查和测试由 [ci.yml](.github/workflows/ci.yml) 跑。
-3. 发“搬家”最后一版：运行时填 `moved_to` = 新网址，旧站顶部会显示搬家说明。
+- **孩子端**：仓库 Settings → Pages 的 Source 选 **GitHub Actions**；每次推送到 `main`，[deploy.yml](.github/workflows/deploy.yml) 先跑检查和测试，通过后发布。
+- **接口和管理后台**：`deploy/deploy.sh root@8.137.110.203 8.137.110.203`。本机构建服务端和后台，传到服务器 `/opt/kids-typing-sync/`，用 Docker 跑 Node 24 + Caddy（[deploy/Caddyfile](deploy/Caddyfile)：`/api` 家庭接口、`/v1` 旧同步接口、`/admin/` 管理后台）。旧同步数据原地保留，`/v1` 照常可用。每天 3:30 备份（SQLite 用 `VACUUM INTO`），保留 14 天。管理员初始账号写在服务器的 `/opt/kids-typing-sync/app/admin.env`（不进仓库）。
 
 构建时的路径前缀默认是 `/kids-typing/`，可以用环境变量 `BASE` 覆盖。workflow 会自动把它设为仓库名。
 
