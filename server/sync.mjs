@@ -25,10 +25,16 @@ const CODE_RE = /^[A-Z2-9]{20,64}$/;
 const DEFAULT_ORIGINS = ['https://yuhui0531.github.io'];
 
 /**
- * @param {{ dataDir: string, origins?: string[], now?: () => number }} opts
- * @returns {import('node:http').RequestListener}
+ * isClaimed(code)：这个码已被新平台的某个家庭认领（搬家后旧接口对它返回 410）。
+ * 返回的 handler 带 serial(code, fn)：新平台认领同步码时和这里的写入用同一把锁。
+ * @param {{ dataDir: string, origins?: string[], now?: () => number, isClaimed?: (code: string) => boolean }} opts
  */
-export function createHandler({ dataDir, origins = DEFAULT_ORIGINS, now = Date.now }) {
+export function createHandler({
+  dataDir,
+  origins = DEFAULT_ORIGINS,
+  now = Date.now,
+  isClaimed = () => false,
+}) {
   const hits = new Map(); // ip → { t, n }
   const created = new Map(); // ip → { day, n }
   let inflight = 0;
@@ -94,7 +100,7 @@ export function createHandler({ dataDir, origins = DEFAULT_ORIGINS, now = Date.n
     });
   }
 
-  return async (req, res) => {
+  const handler = async (req, res) => {
     const origin = req.headers.origin;
     const send = (status, body) => {
       const h = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -128,6 +134,7 @@ export function createHandler({ dataDir, origins = DEFAULT_ORIGINS, now = Date.n
 
       const code = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
       if (!CODE_RE.test(code)) return send(401, { error: 'bad code' });
+      if (isClaimed(code)) return send(410, { error: 'moved', message: '已经搬家到新网址' });
 
       if (req.method === 'GET') return send(200, await load(code));
 
@@ -145,6 +152,7 @@ export function createHandler({ dataDir, origins = DEFAULT_ORIGINS, now = Date.n
           return send(400, { error: 'bad body' });
         if (body.data.app !== 'kids-typing') return send(400, { error: 'not kids-typing data' });
         return await serial(code, async () => {
+          if (isClaimed(code)) return send(410, { error: 'moved', message: '已经搬家到新网址' });
           const cur = await load(code);
           if (cur.rev !== body.baseRev) return send(409, cur);
           if (cur.rev === 0) {
@@ -168,10 +176,13 @@ export function createHandler({ dataDir, origins = DEFAULT_ORIGINS, now = Date.n
       return send(500, { error: 'server error' });
     }
   };
+  handler.serial = serial;
+  return handler;
 }
 
 // 直接运行时启动服务
-if (import.meta.url === `file://${process.argv[1]}`) {
+// 打包进新服务后 import.meta.url 会等于入口，所以按文件名判断
+if (process.argv[1]?.endsWith('/sync.mjs')) {
   const dataDir = process.env.DATA_DIR ?? './data';
   await mkdir(dataDir, { recursive: true });
   const origins = process.env.ALLOW_ORIGINS?.split(',').map((s) => s.trim());

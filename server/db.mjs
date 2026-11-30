@@ -1,0 +1,104 @@
+// SQLite（node:sqlite，Node 24+）。表结构见 docs/family-design.md 第 2 节。
+import { DatabaseSync } from 'node:sqlite';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS families (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, account TEXT NOT NULL UNIQUE,
+  pw_hash TEXT NOT NULL, pin_hash TEXT, recovery_hash TEXT,
+  status TEXT NOT NULL DEFAULT 'active', must_change_pw INTEGER NOT NULL DEFAULT 0,
+  temp_until INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS families_created ON families(created_at);
+CREATE TABLE IF NOT EXISTS logins (
+  token_hash TEXT PRIMARY KEY, family_id TEXT NOT NULL, created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL, pin_until INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS logins_family ON logins(family_id);
+CREATE TABLE IF NOT EXISTS members (
+  id TEXT PRIMARY KEY, family_id TEXT NOT NULL, nickname TEXT, avatar TEXT NOT NULL,
+  settings_json TEXT NOT NULL, games_json TEXT NOT NULL DEFAULT '{}', badges_json TEXT NOT NULL DEFAULT '{}',
+  in_board INTEGER NOT NULL DEFAULT 1, sound_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, joined_at INTEGER NOT NULL,
+  edited_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS members_family ON members(family_id, updated_at);
+CREATE INDEX IF NOT EXISTS members_joined ON members(joined_at);
+CREATE TABLE IF NOT EXISTS records (
+  member_id TEXT NOT NULL, client_id TEXT NOT NULL, family_id TEXT NOT NULL, ver INTEGER NOT NULL,
+  kind TEXT NOT NULL, ref_id TEXT NOT NULL, started_at INTEGER NOT NULL, duration_ms REAL NOT NULL,
+  complete INTEGER NOT NULL, target_chars INTEGER NOT NULL, first_try_correct INTEGER NOT NULL,
+  extra_errors INTEGER NOT NULL, accuracy REAL NOT NULL, cpm REAL NOT NULL, wpm REAL NOT NULL,
+  median_ms REAL, max_combo INTEGER NOT NULL, suspicious INTEGER NOT NULL DEFAULT 0,
+  applied INTEGER NOT NULL DEFAULT 0, legacy_key TEXT, received_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (member_id, client_id)
+);
+CREATE INDEX IF NOT EXISTS records_member_time ON records(member_id, started_at);
+CREATE INDEX IF NOT EXISTS records_time ON records(started_at);
+CREATE INDEX IF NOT EXISTS records_family_time ON records(family_id, started_at);
+CREATE INDEX IF NOT EXISTS records_family_updated ON records(family_id, updated_at);
+CREATE INDEX IF NOT EXISTS records_suspicious ON records(family_id) WHERE suspicious = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS records_legacy ON records(member_id, legacy_key) WHERE legacy_key IS NOT NULL;
+CREATE TABLE IF NOT EXISTS record_keys (
+  member_id TEXT NOT NULL, client_id TEXT NOT NULL, per_key_json TEXT NOT NULL,
+  PRIMARY KEY (member_id, client_id)
+);
+CREATE TABLE IF NOT EXISTS progress (
+  member_id TEXT NOT NULL, lesson_id TEXT NOT NULL, data_json TEXT NOT NULL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY (member_id, lesson_id)
+);
+CREATE TABLE IF NOT EXISTS key_stats (
+  member_id TEXT NOT NULL, key TEXT NOT NULL, stat_json TEXT NOT NULL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY (member_id, key)
+);
+CREATE TABLE IF NOT EXISTS member_aliases (
+  family_id TEXT NOT NULL, old_id TEXT NOT NULL, member_id TEXT NOT NULL,
+  PRIMARY KEY (family_id, old_id)
+);
+CREATE TABLE IF NOT EXISTS legacy_claims (
+  code_hash TEXT PRIMARY KEY, family_id TEXT NOT NULL, rev INTEGER NOT NULL,
+  claimed_at INTEGER NOT NULL, result_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admins (
+  id TEXT PRIMARY KEY, user TEXT NOT NULL UNIQUE, pw_hash TEXT NOT NULL,
+  must_change_pw INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admin_logins (
+  token_hash TEXT PRIMARY KEY, admin_id TEXT NOT NULL, expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS deleted_members (
+  family_id TEXT NOT NULL, member_id TEXT NOT NULL, deleted_at INTEGER NOT NULL,
+  PRIMARY KEY (family_id, member_id)
+);
+CREATE INDEX IF NOT EXISTS deleted_members_family ON deleted_members(family_id, deleted_at);
+CREATE TABLE IF NOT EXISTS deleted_families (family_id TEXT PRIMARY KEY, deleted_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS limits (
+  scope TEXT NOT NULL, key TEXT NOT NULL, fails INTEGER NOT NULL, window_start INTEGER NOT NULL,
+  locked_until INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (scope, key)
+);
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor_type TEXT NOT NULL,
+  actor_id TEXT, action TEXT NOT NULL, target_type TEXT, target_id TEXT, reason TEXT
+);
+CREATE INDEX IF NOT EXISTS audit_at ON audit(at);
+`;
+
+/** 打开（或新建）数据库；path 为 ':memory:' 时用内存库（测试） */
+export function openDb(path) {
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+  db.exec(SCHEMA);
+  return db;
+}
+
+/** 在一个事务里执行 fn；出错回滚并抛出 */
+export function tx(db, fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const out = fn();
+    db.exec('COMMIT');
+    return out;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}

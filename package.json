@@ -12,7 +12,9 @@
     "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run && node scripts/fonts.mjs --check",
     "fonts": "node scripts/fonts.mjs",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "build:server": "vite build -c vite.server.config.ts",
+    "server": "npm run build:server && node dist-server/server.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -37,5 +39,8 @@
     "@fontsource/baloo-2": "^5.3.0",
     "@fontsource/zcool-kuaile": "^5.3.0",
     "idb": "^8.0.4"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

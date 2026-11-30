@@ -1,0 +1,930 @@
+// 家庭平台 API（同源 /api/*）。接口与权限见 docs/family-design.md 第 3、4 节。
+import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { tx } from './db.mjs';
+import {
+  LIMITS,
+  clientIp,
+  cookie,
+  csrfOk,
+  hashSecret,
+  limiter,
+  newCode,
+  newToken,
+  normCode,
+  parseCookies,
+  sha256,
+  verifySecret,
+} from './security.mjs';
+import { applyRecord, checkRecord } from './records.mjs';
+import { leaderboard } from '../src/engine/metrics';
+import { parseYmd, weekStart } from '../src/engine/time';
+import { GAMES } from '../src/content/games';
+import { adminRoutes } from './admin.mjs';
+import { importDoc, legacyDoc, previewDoc } from './migrate.mjs';
+
+const DAY = 86400000;
+export const SESSION_MS = 30 * DAY;
+export const PIN_MS = 10 * 60000;
+export const MAX_MEMBERS = 8;
+const MAX_BODY = 6 * 1024 * 1024;
+const OVERLAP_SLACK = 60000;
+const GAME_IDS = new Set(GAMES.map((g) => g.id));
+
+export class HttpError extends Error {
+  constructor(status, error, extra) {
+    super(error);
+    this.status = status;
+    this.extra = extra;
+  }
+}
+const fail = (status, error, extra) => {
+  throw new HttpError(status, error, extra);
+};
+
+async function readJson(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > MAX_BODY) fail(413, 'too large');
+    chunks.push(c);
+  }
+  if (!size) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return fail(400, 'bad json');
+  }
+}
+
+// ---------- 输入校验 ----------
+const str = (x, min, max) =>
+  typeof x === 'string' && x.trim().length >= min && x.trim().length <= max;
+const ACCOUNT_RE = /^[a-z0-9_.-]{3,32}$/;
+const PIN_RE = /^\d{4}$/;
+const normAccount = (s) =>
+  String(s ?? '')
+    .trim()
+    .toLowerCase();
+const okPassword = (p) => typeof p === 'string' && p.length >= 8 && p.length <= 128;
+const okAvatar = (a) => typeof a === 'string' && /^[a-z0-9_-]{1,32}$/i.test(a);
+const okNick = (n) => n === undefined || n === null || str(n, 0, 20);
+
+const SETTINGS = {
+  sound: (v) => typeof v === 'boolean',
+  voice: (v) => typeof v === 'boolean',
+  animations: (v) => typeof v === 'boolean',
+  alwaysHint: (v) => typeof v === 'boolean',
+  handDemo: (v) => typeof v === 'boolean',
+  demoSpeed: (v) => ['slow', 'mid', 'fast'].includes(v),
+  handOpacity: (v) => typeof v === 'number' && v >= 0.4 && v <= 1,
+};
+function checkSettings(s) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(s)) {
+    if (!SETTINGS[k]?.(v)) return null;
+    out[k] = v;
+  }
+  return out;
+}
+export const DEFAULT_SETTINGS = { sound: true, voice: true, animations: true };
+
+// ---------- 行 → 接口形状 ----------
+export const memberOut = (m) => ({
+  id: m.id,
+  ...(m.nickname && { name: m.nickname }),
+  avatar: m.avatar,
+  createdAt: m.created_at,
+  joinedAt: m.joined_at,
+  editedAt: m.edited_at,
+  settings: JSON.parse(m.settings_json),
+  games: JSON.parse(m.games_json),
+  badges: JSON.parse(m.badges_json),
+  inBoard: !!m.in_board,
+  soundAt: m.sound_at,
+});
+export const recordOut = (r) => ({
+  memberId: r.member_id,
+  clientId: r.client_id,
+  ver: r.ver,
+  kind: r.kind,
+  refId: r.ref_id,
+  startedAt: r.started_at,
+  durationMs: r.duration_ms,
+  complete: !!r.complete,
+  targetChars: r.target_chars,
+  firstTryCorrect: r.first_try_correct,
+  extraErrors: r.extra_errors,
+  accuracy: r.accuracy,
+  cpm: r.cpm,
+  wpm: r.wpm,
+  maxCombo: r.max_combo,
+  medianMs: r.median_ms,
+  suspicious: !!r.suspicious,
+});
+
+/**
+ * @param {{ db: import('node:sqlite').DatabaseSync, now?: () => number, dataDir?: string,
+ *   legacy?: { dir: string, handler: Function } | null, maxFamilies?: number, log?: Function }} opts
+ */
+export function createApp({
+  db,
+  now = Date.now,
+  dataDir,
+  legacy = null,
+  maxFamilies = 10000,
+  log = console.log,
+}) {
+  const lim = limiter(db, now);
+  let last = 0;
+  /** 单调递增的写入时间，供增量下载游标用 */
+  const clock = () => (last = Math.max(now(), last + 1));
+
+  const q = (sql) => db.prepare(sql);
+  const audit = (actorType, actorId, action, targetType, targetId, reason = null) =>
+    q(
+      'INSERT INTO audit (at, actor_type, actor_id, action, target_type, target_id, reason) VALUES (?,?,?,?,?,?,?)',
+    ).run(now(), actorType, actorId ?? null, action, targetType ?? null, targetId ?? null, reason);
+  const tomb = (entry) => {
+    if (dataDir) appendFileSync(join(dataDir, 'tombstones.log'), JSON.stringify(entry) + '\n');
+  };
+
+  // ---------- 会话 ----------
+  function startSession(familyId, pinUntil = 0) {
+    const token = newToken();
+    q(
+      'INSERT INTO logins (token_hash, family_id, created_at, expires_at, pin_until) VALUES (?,?,?,?,?)',
+    ).run(sha256(token), familyId, now(), now() + SESSION_MS, pinUntil);
+    return cookie('kt_f', token, '/api', SESSION_MS / 1000);
+  }
+  const clearCookie = cookie('kt_f', '', '/api', 0);
+
+  /** 取得家庭会话；没有 → 401；家庭已删除 → 410 */
+  function familyAuth(req, { allowMustChange = false } = {}) {
+    const token = parseCookies(req.headers.cookie).kt_f;
+    if (!token) fail(401, 'login required');
+    const h = sha256(token);
+    const login = q('SELECT * FROM logins WHERE token_hash = ?').get(h);
+    if (!login || login.expires_at <= now()) fail(401, 'login required', { clear: true });
+    const fam = q('SELECT * FROM families WHERE id = ?').get(login.family_id);
+    if (!fam) {
+      q('DELETE FROM logins WHERE token_hash = ?').run(h);
+      fail(410, 'family deleted', { clear: true });
+    }
+    if (fam.status !== 'active') {
+      q('DELETE FROM logins WHERE family_id = ?').run(fam.id);
+      fail(401, 'disabled', { clear: true });
+    }
+    if (fam.must_change_pw && !allowMustChange) fail(403, 'must change password');
+    // 同一浏览器另一个标签页换了家庭：旧页面带着旧家庭 id，拒绝，让它重新加载
+    const want = req.headers['x-family-id'];
+    if (want && want !== fam.id) fail(409, 'family changed');
+    // 每次使用顺延 30 天
+    q('UPDATE logins SET expires_at = ? WHERE token_hash = ?').run(now() + SESSION_MS, h);
+    return { login, fam, tokenHash: h };
+  }
+  function needPin(ctx) {
+    if (ctx.login.pin_until <= now()) fail(403, 'pin required');
+  }
+  /** 本家庭的成员；跨家庭或不存在一律 404 */
+  function ownMember(ctx, id) {
+    const m = q('SELECT * FROM members WHERE id = ? AND family_id = ?').get(String(id), ctx.fam.id);
+    if (!m) fail(404, 'not found');
+    return m;
+  }
+
+  // ---------- 限流包装 ----------
+  async function guarded(scope, keys, limits, check) {
+    const until = lim.lockedUntil(scope, keys);
+    if (until) fail(429, 'locked', { lockedUntil: until });
+    const ok = await check();
+    if (ok) lim.reset(scope, keys);
+    else {
+      lim.fail(scope, keys, limits);
+      const until2 = lim.lockedUntil(scope, keys);
+      if (until2) fail(429, 'locked', { lockedUntil: until2 });
+    }
+    return ok;
+  }
+
+  // ---------- 删除 ----------
+  function purgeMember(id) {
+    for (const t of ['records', 'record_keys', 'progress', 'key_stats'])
+      q(`DELETE FROM ${t} WHERE member_id = ?`).run(id);
+    q('DELETE FROM members WHERE id = ?').run(id);
+  }
+  function deleteMember(familyId, memberId, actor) {
+    // 先写墓碑日志再删库：崩溃时宁可多删，不让数据复活
+    tomb({ t: 'member', familyId, memberId, at: now() });
+    tx(db, () => {
+      purgeMember(memberId);
+      q(
+        'INSERT OR REPLACE INTO deleted_members (family_id, member_id, deleted_at) VALUES (?,?,?)',
+      ).run(familyId, memberId, clock());
+      audit(actor.type, actor.id, 'member.delete', 'member', memberId);
+    });
+  }
+  function deleteFamily(familyId, actor, reason = null) {
+    tomb({ t: 'family', familyId, at: now() });
+    tx(db, () => {
+      for (const m of q('SELECT id FROM members WHERE family_id = ?').all(familyId))
+        purgeMember(m.id);
+      q('DELETE FROM deleted_members WHERE family_id = ?').run(familyId);
+      q('DELETE FROM member_aliases WHERE family_id = ?').run(familyId);
+      q('DELETE FROM families WHERE id = ?').run(familyId);
+      q('INSERT OR REPLACE INTO deleted_families (family_id, deleted_at) VALUES (?,?)').run(
+        familyId,
+        now(),
+      );
+      audit(actor.type, actor.id, 'family.delete', 'family', familyId, reason);
+    });
+  }
+
+  // ---------- 记录写入 ----------
+  const getProgress = q('SELECT data_json FROM progress WHERE member_id = ? AND lesson_id = ?');
+  const putProgress = q(
+    'INSERT OR REPLACE INTO progress (member_id, lesson_id, data_json, updated_at) VALUES (?,?,?,?)',
+  );
+  const getKey = q('SELECT stat_json FROM key_stats WHERE member_id = ? AND key = ?');
+  const putKey = q(
+    'INSERT OR REPLACE INTO key_stats (member_id, key, stat_json, updated_at) VALUES (?,?,?,?)',
+  );
+  const getRec = q(
+    'SELECT ver, applied, complete FROM records WHERE member_id = ? AND client_id = ?',
+  );
+
+  /** 写一条已校验的记录（upsert，只接受更高版本）；返回 'accepted' | 'stale' */
+  function storeRecord(familyId, memberId, c, { legacyKey = null, applied = null } = {}) {
+    const cur = getRec.get(memberId, c.rec.clientId);
+    // 已经结算过的记录不再接受未完成的版本
+    if (cur && (cur.ver >= c.rec.ver || (cur.complete && !c.rec.complete))) return 'stale';
+    const r = c.rec;
+    const t = clock();
+    // 可疑记录不更新 progress / keyStats
+    const willApply = applied === null ? !cur?.applied && r.complete && !c.suspicious : false;
+    q(
+      `INSERT INTO records (member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms,
+        complete, target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, median_ms, max_combo,
+        suspicious, applied, legacy_key, received_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(member_id, client_id) DO UPDATE SET ver=excluded.ver, started_at=excluded.started_at,
+        duration_ms=excluded.duration_ms, complete=excluded.complete, target_chars=excluded.target_chars,
+        first_try_correct=excluded.first_try_correct, extra_errors=excluded.extra_errors,
+        accuracy=excluded.accuracy, cpm=excluded.cpm, wpm=excluded.wpm, median_ms=excluded.median_ms,
+        max_combo=excluded.max_combo, suspicious=excluded.suspicious,
+        applied=max(records.applied, excluded.applied), updated_at=excluded.updated_at`,
+    ).run(
+      memberId,
+      r.clientId,
+      familyId,
+      r.ver,
+      r.kind,
+      r.refId,
+      r.startedAt,
+      r.durationMs,
+      r.complete ? 1 : 0,
+      r.targetChars,
+      r.firstTryCorrect,
+      r.extraErrors,
+      r.accuracy,
+      r.cpm,
+      r.wpm,
+      r.medianMs,
+      r.maxCombo,
+      c.suspicious ? 1 : 0,
+      willApply || applied ? 1 : 0,
+      legacyKey,
+      t,
+      t,
+    );
+    // obs 只用来算 keyStats，不落库
+    q('INSERT OR REPLACE INTO record_keys (member_id, client_id, per_key_json) VALUES (?,?,?)').run(
+      memberId,
+      r.clientId,
+      JSON.stringify(c.perKey),
+    );
+    if (willApply) {
+      const out = applyRecord(
+        r,
+        c.obs,
+        (lid) => {
+          const row = getProgress.get(memberId, lid);
+          return row ? JSON.parse(row.data_json) : undefined;
+        },
+        (k) => {
+          const row = getKey.get(memberId, k);
+          return row ? JSON.parse(row.stat_json) : undefined;
+        },
+        now(),
+      );
+      if (out.lesson) putProgress.run(memberId, out.lesson[0], JSON.stringify(out.lesson[1]), t);
+      for (const [k, s] of Object.entries(out.keyStats ?? {}))
+        putKey.run(memberId, k, JSON.stringify(s), t);
+    }
+    return 'accepted';
+  }
+
+  function overlaps(memberId, r) {
+    return !!q(
+      `SELECT 1 FROM records WHERE member_id = ? AND client_id != ? AND legacy_key IS NULL
+        AND started_at < ? AND started_at + duration_ms > ? LIMIT 1`,
+    ).get(
+      memberId,
+      r.clientId,
+      r.startedAt + r.durationMs - OVERLAP_SLACK,
+      r.startedAt + OVERLAP_SLACK,
+    );
+  }
+
+  /** 成员上的游戏最好成绩、勋章、音效开关 */
+  function mergeMemberState(m, s) {
+    const games = JSON.parse(m.games_json);
+    if (s.games && typeof s.games === 'object')
+      for (const [k, g] of Object.entries(s.games)) {
+        if (!GAME_IDS.has(k) || !Number.isInteger(g?.score) || !Number.isInteger(g?.level))
+          continue;
+        if (g.score < 0 || g.score > 100000 || g.level < 0 || g.level > 1000) continue;
+        const cur = games[k];
+        if (!cur || g.score > cur.score || (g.score === cur.score && g.level > cur.level))
+          games[k] = { level: g.level, score: g.score };
+      }
+    const badges = JSON.parse(m.badges_json);
+    if (s.badges && typeof s.badges === 'object')
+      for (const [k, t] of Object.entries(s.badges)) {
+        if (k.length > 40 || !Number.isInteger(t) || t < 0 || t > now() + 300000) continue;
+        badges[k] = Math.min(t, badges[k] ?? t);
+      }
+    // 音效开关孩子自己改，单独一个时间戳，不和家长设置互相覆盖
+    const settings = JSON.parse(m.settings_json);
+    let soundAt = m.sound_at;
+    if (typeof s.sound === 'boolean' && Number.isInteger(s.soundAt) && s.soundAt > m.sound_at) {
+      settings.sound = s.sound;
+      soundAt = Math.min(s.soundAt, now());
+    }
+    const gj = JSON.stringify(games);
+    const bj = JSON.stringify(badges);
+    const sj = JSON.stringify(settings);
+    if (gj !== m.games_json || bj !== m.badges_json || sj !== m.settings_json)
+      q(
+        'UPDATE members SET games_json=?, badges_json=?, settings_json=?, sound_at=?, updated_at=? WHERE id=?',
+      ).run(gj, bj, sj, soundAt, clock(), m.id);
+  }
+
+  // ---------- 路由 ----------
+  const routes = [];
+  const route = (method, pattern, fn) =>
+    routes.push({
+      method,
+      re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'),
+      fn,
+    });
+
+  route('POST', '/api/auth/register', async ({ body, ip }) => {
+    const name = String(body.familyName ?? '').trim();
+    const account = normAccount(body.account);
+    if (!str(name, 1, 30) || !ACCOUNT_RE.test(account) || !okPassword(body.password))
+      fail(400, 'bad input');
+    if (q('SELECT COUNT(*) n FROM families').get().n >= maxFamilies) fail(507, 'server full');
+    if (q('SELECT 1 FROM families WHERE account = ?').get(account)) fail(409, 'account taken');
+    if (!lim.take('reg', ip, 5, DAY)) fail(429, 'too many registrations');
+    const recovery = newCode();
+    const [pw, rec] = await Promise.all([
+      hashSecret(body.password),
+      hashSecret(normCode(recovery)),
+    ]);
+    const id = randomUUID();
+    const t = now();
+    try {
+      q(
+        'INSERT INTO families (id, name, account, pw_hash, recovery_hash, created_at, updated_at) VALUES (?,?,?,?,?,?,?)',
+      ).run(id, name, account, pw, rec, t, t);
+    } catch {
+      fail(409, 'account taken');
+    }
+    return {
+      status: 201,
+      body: { family: { id, name, account }, recoveryCode: recovery },
+      cookie: startSession(id),
+    };
+  });
+
+  async function checkPassword(account, password, ip) {
+    let fam;
+    const ok = await guarded(
+      'login',
+      [`a:${account}`, `ip:${ip}|${account}`],
+      LIMITS.family,
+      async () => {
+        fam = q('SELECT * FROM families WHERE account = ?').get(account);
+        let good = await verifySecret(String(password ?? ''), fam?.pw_hash);
+        if (good && fam.temp_until !== null && fam.temp_until <= now()) good = false;
+        return good;
+      },
+    );
+    return ok ? fam : null;
+  }
+
+  route('POST', '/api/auth/login', async ({ body, ip }) => {
+    const account = normAccount(body.account);
+    const fam = await checkPassword(account, body.password, ip);
+    if (!fam) fail(401, 'wrong account or password');
+    if (fam.status !== 'active') fail(403, 'disabled');
+    // 临时密码只能用一次：登录后立刻作废（必须马上改密码）
+    if (fam.temp_until !== null) q('UPDATE families SET temp_until = 0 WHERE id = ?').run(fam.id);
+    return {
+      body: {
+        family: { id: fam.id, name: fam.name, account: fam.account },
+        mustChangePassword: !!fam.must_change_pw,
+      },
+      cookie: startSession(fam.id),
+    };
+  });
+
+  route('POST', '/api/auth/logout', ({ req }) => {
+    const token = parseCookies(req.headers.cookie).kt_f;
+    if (token) q('DELETE FROM logins WHERE token_hash = ?').run(sha256(token));
+    return { status: 204, cookie: clearCookie };
+  });
+
+  route('GET', '/api/me', ({ req }) => {
+    const { fam, login } = familyAuth(req, { allowMustChange: true });
+    return {
+      body: {
+        family: { id: fam.id, name: fam.name, account: fam.account },
+        mustChangePassword: !!fam.must_change_pw,
+        pinSet: !!fam.pin_hash,
+        pinUntil: login.pin_until > now() ? login.pin_until : 0,
+      },
+    };
+  });
+
+  route('POST', '/api/auth/password', async ({ req, body }) => {
+    const ctx = familyAuth(req, { allowMustChange: true });
+    if (!okPassword(body.new)) fail(400, 'bad input');
+    const ok = await guarded('login', [`a:${ctx.fam.account}`], LIMITS.family, () =>
+      verifySecret(String(body.old ?? ''), ctx.fam.pw_hash),
+    );
+    if (!ok) fail(403, 'wrong password');
+    const h = await hashSecret(body.new);
+    tx(db, () => {
+      q(
+        'UPDATE families SET pw_hash=?, must_change_pw=0, temp_until=NULL, updated_at=? WHERE id=?',
+      ).run(h, now(), ctx.fam.id);
+      q('DELETE FROM logins WHERE family_id = ?').run(ctx.fam.id);
+    });
+    return { status: 204, cookie: startSession(ctx.fam.id, ctx.login.pin_until) };
+  });
+
+  route('POST', '/api/auth/recover', async ({ body, ip }) => {
+    const account = normAccount(body.account);
+    if (!okPassword(body.newPassword)) fail(400, 'bad input');
+    let fam;
+    const ok = await guarded(
+      'recover',
+      [`a:${account}`, `ip:${ip}|${account}`],
+      LIMITS.family,
+      async () => {
+        fam = q('SELECT * FROM families WHERE account = ?').get(account);
+        return verifySecret(normCode(body.recoveryCode), fam?.recovery_hash);
+      },
+    );
+    if (!ok) fail(401, 'wrong account or code');
+    const recovery = newCode();
+    const [pw, rec] = await Promise.all([
+      hashSecret(body.newPassword),
+      hashSecret(normCode(recovery)),
+    ]);
+    tx(db, () => {
+      q(
+        'UPDATE families SET pw_hash=?, recovery_hash=?, must_change_pw=0, temp_until=NULL, updated_at=? WHERE id=?',
+      ).run(pw, rec, now(), fam.id);
+      q('DELETE FROM logins WHERE family_id = ?').run(fam.id);
+      audit('family', fam.id, 'family.recover', 'family', fam.id);
+    });
+    return { body: { recoveryCode: recovery } };
+  });
+
+  route('POST', '/api/recovery-code', async ({ req }) => {
+    const ctx = familyAuth(req);
+    needPin(ctx);
+    const recovery = newCode();
+    q('UPDATE families SET recovery_hash=?, updated_at=? WHERE id=?').run(
+      await hashSecret(normCode(recovery)),
+      now(),
+      ctx.fam.id,
+    );
+    return { body: { recoveryCode: recovery } };
+  });
+
+  // 设置或重置 PIN 都要登录密码（防止孩子在长期会话上抢先设 PIN）
+  route('PUT', '/api/pin', async ({ req, body, ip }) => {
+    const ctx = familyAuth(req);
+    if (!PIN_RE.test(String(body.pin ?? ''))) fail(400, 'bad pin');
+    {
+      const ok = await guarded(
+        'login',
+        [`a:${ctx.fam.account}`, `ip:${ip}|${ctx.fam.account}`],
+        LIMITS.family,
+        () => verifySecret(String(body.password ?? ''), ctx.fam.pw_hash),
+      );
+      if (!ok) fail(403, 'wrong password');
+    }
+    q('UPDATE families SET pin_hash=?, updated_at=? WHERE id=?').run(
+      await hashSecret(body.pin),
+      now(),
+      ctx.fam.id,
+    );
+    lim.reset('pin', [ctx.fam.id]);
+    q('UPDATE logins SET pin_until = 0 WHERE family_id = ?').run(ctx.fam.id);
+    const until = now() + PIN_MS;
+    q('UPDATE logins SET pin_until=? WHERE token_hash=?').run(until, ctx.tokenHash);
+    return { body: { pinUntil: until } };
+  });
+
+  route('POST', '/api/pin/verify', async ({ req, body }) => {
+    const ctx = familyAuth(req);
+    if (!ctx.fam.pin_hash) fail(409, 'pin not set');
+    const ok = await guarded('pin', [ctx.fam.id], LIMITS.family, () =>
+      verifySecret(String(body.pin ?? ''), ctx.fam.pin_hash),
+    );
+    if (!ok) fail(403, 'wrong pin');
+    const until = now() + PIN_MS;
+    q('UPDATE logins SET pin_until=? WHERE token_hash=?').run(until, ctx.tokenHash);
+    return { body: { pinUntil: until } };
+  });
+
+  route('DELETE', '/api/family', async ({ req, body, ip }) => {
+    const ctx = familyAuth(req);
+    needPin(ctx);
+    if (String(body.confirmName ?? '').trim() !== ctx.fam.name) fail(400, 'name mismatch');
+    const ok = await guarded(
+      'login',
+      [`a:${ctx.fam.account}`, `ip:${ip}|${ctx.fam.account}`],
+      LIMITS.family,
+      () => verifySecret(String(body.password ?? ''), ctx.fam.pw_hash),
+    );
+    if (!ok) fail(403, 'wrong password');
+    deleteFamily(ctx.fam.id, { type: 'family', id: ctx.fam.id });
+    return { status: 204, cookie: clearCookie };
+  });
+
+  // ---------- 成员 ----------
+  route('POST', '/api/members', ({ req, body }) => {
+    const ctx = familyAuth(req);
+    needPin(ctx);
+    if (!okAvatar(body.avatar) || !okNick(body.nickname)) fail(400, 'bad input');
+    if (q('SELECT COUNT(*) n FROM members WHERE family_id = ?').get(ctx.fam.id).n >= MAX_MEMBERS)
+      fail(409, 'too many members');
+    const id = randomUUID();
+    const t = clock();
+    q(
+      `INSERT INTO members (id, family_id, nickname, avatar, settings_json, created_at, joined_at, edited_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      id,
+      ctx.fam.id,
+      body.nickname?.trim() || null,
+      body.avatar,
+      JSON.stringify(DEFAULT_SETTINGS),
+      t,
+      t,
+      t,
+      t,
+    );
+    return { status: 201, body: memberOut(q('SELECT * FROM members WHERE id = ?').get(id)) };
+  });
+
+  route('PATCH', '/api/members/:id', ({ req, body, params }) => {
+    const ctx = familyAuth(req);
+    needPin(ctx);
+    const m = ownMember(ctx, params.id);
+    if (body.avatar !== undefined && !okAvatar(body.avatar)) fail(400, 'bad input');
+    if (!okNick(body.nickname)) fail(400, 'bad input');
+    const patch = body.settings === undefined ? {} : checkSettings(body.settings);
+    if (!patch) fail(400, 'bad settings');
+    if (body.inBoard !== undefined && typeof body.inBoard !== 'boolean') fail(400, 'bad input');
+    const t = clock();
+    q(
+      'UPDATE members SET nickname=?, avatar=?, settings_json=?, in_board=?, edited_at=?, updated_at=? WHERE id=?',
+    ).run(
+      body.nickname === undefined ? m.nickname : body.nickname?.trim() || null,
+      body.avatar ?? m.avatar,
+      JSON.stringify({ ...JSON.parse(m.settings_json), ...patch }),
+      body.inBoard === undefined ? m.in_board : body.inBoard ? 1 : 0,
+      now(),
+      t,
+      m.id,
+    );
+    return { body: memberOut(q('SELECT * FROM members WHERE id = ?').get(m.id)) };
+  });
+
+  route('DELETE', '/api/members/:id', ({ req, params }) => {
+    const ctx = familyAuth(req);
+    needPin(ctx);
+    const m = ownMember(ctx, params.id);
+    deleteMember(ctx.fam.id, m.id, { type: 'family', id: ctx.fam.id });
+    return { status: 204 };
+  });
+
+  route('GET', '/api/members/:id/export', ({ req, params }) => {
+    const ctx = familyAuth(req);
+    needPin(ctx);
+    const m = ownMember(ctx, params.id);
+    return { body: exportMember(m) };
+  });
+
+  function exportMember(m) {
+    const mo = memberOut(m);
+    const keys = new Map(
+      q('SELECT client_id, per_key_json FROM record_keys WHERE member_id = ?')
+        .all(m.id)
+        .map((r) => [r.client_id, JSON.parse(r.per_key_json)]),
+    );
+    return {
+      app: 'kids-typing',
+      version: 1,
+      exportedAt: now(),
+      profiles: [
+        {
+          id: mo.id,
+          ...(mo.name && { name: mo.name }),
+          avatar: mo.avatar,
+          createdAt: mo.createdAt,
+          editedAt: mo.editedAt,
+          settings: mo.settings,
+          games: mo.games,
+          badges: mo.badges,
+        },
+      ],
+      progress: q('SELECT lesson_id, data_json FROM progress WHERE member_id = ?')
+        .all(m.id)
+        .map((r) => ({ ...JSON.parse(r.data_json), profileId: m.id, lessonId: r.lesson_id })),
+      keyStats: q('SELECT key, stat_json FROM key_stats WHERE member_id = ?')
+        .all(m.id)
+        .map((r) => ({ ...JSON.parse(r.stat_json), profileId: m.id, key: r.key })),
+      sessions: q('SELECT * FROM records WHERE member_id = ? ORDER BY started_at')
+        .all(m.id)
+        .map((r) => {
+          const {
+            memberId: _m,
+            clientId: _c,
+            ver: _v,
+            medianMs: _md,
+            suspicious: _s,
+            ...rest
+          } = recordOut(r);
+          return { ...rest, profileId: m.id, perKey: keys.get(r.client_id) ?? {} };
+        }),
+    };
+  }
+
+  // ---------- 上传 / 下载 ----------
+  route('POST', '/api/sync', ({ req, body }) => {
+    const ctx = familyAuth(req);
+    const records = Array.isArray(body.records) ? body.records : [];
+    const states = Array.isArray(body.members) ? body.members : [];
+    if (records.length > 100 || states.length > 20) fail(413, 'batch too large');
+    const fid = ctx.fam.id;
+    const members = new Map(
+      q('SELECT * FROM members WHERE family_id = ?')
+        .all(fid)
+        .map((m) => [m.id, m]),
+    );
+    const deleted = new Set(
+      q('SELECT member_id FROM deleted_members WHERE family_id = ?')
+        .all(fid)
+        .map((r) => r.member_id),
+    );
+    const gone = new Set();
+    const accepted = [];
+    const dropped = [];
+    // 频率：每个成员每小时最多接受 60 条新记录
+    const fresh = new Map();
+    for (const r of records) {
+      const mid = String(r?.memberId ?? '');
+      if (!members.has(mid) || getRec.get(mid, String(r.clientId ?? ''))) continue;
+      fresh.set(mid, (fresh.get(mid) ?? 0) + 1);
+    }
+    for (const [mid, n] of fresh) {
+      const recent = q(
+        'SELECT COUNT(*) n FROM records WHERE member_id = ? AND received_at > ?',
+      ).get(mid, now() - 3600000).n;
+      if (recent + n > 60) fail(429, 'too many records');
+    }
+    tx(db, () => {
+      for (const r of records) {
+        const mid = String(r?.memberId ?? '');
+        const m = members.get(mid);
+        if (!m) {
+          if (deleted.has(mid)) gone.add(mid);
+          else dropped.push({ memberId: mid, clientId: r?.clientId, reason: 'unknown member' });
+          continue;
+        }
+        const c = checkRecord(r, { now: now(), memberCreatedAt: m.created_at });
+        if (c.reason) {
+          dropped.push({ memberId: mid, clientId: r.clientId, reason: c.reason });
+          continue;
+        }
+        // startedAt 是进页时刻、durationMs 扣了暂停，区间只是近似：重叠只标可疑，不丢数据
+        if (overlaps(mid, c.rec)) c.suspicious = true;
+        storeRecord(fid, mid, c);
+        // 已存的版本更高也算确认：客户端可以清队列
+        accepted.push({ memberId: mid, clientId: c.rec.clientId, ver: c.rec.ver });
+      }
+      for (const s of states) {
+        const mid = String(s?.id ?? '');
+        const m = members.get(mid);
+        if (m) mergeMemberState(q('SELECT * FROM members WHERE id = ?').get(mid), s);
+        else if (deleted.has(mid)) gone.add(mid);
+      }
+    });
+    return { body: { accepted, dropped, gone: [...gone] } };
+  });
+
+  route('GET', '/api/pull', ({ req, url }) => {
+    const ctx = familyAuth(req);
+    const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
+    const fid = ctx.fam.id;
+    const cursor = clock();
+    const ids = q('SELECT id FROM members WHERE family_id = ?')
+      .all(fid)
+      .map((m) => m.id);
+    const inIds = `(${ids.map(() => '?').join(',') || "''"})`;
+    return {
+      body: {
+        cursor,
+        members: q('SELECT * FROM members WHERE family_id = ? AND updated_at > ?')
+          .all(fid, since)
+          .map(memberOut),
+        progress: q(`SELECT * FROM progress WHERE member_id IN ${inIds} AND updated_at > ?`)
+          .all(...ids, since)
+          .map((r) => ({
+            ...JSON.parse(r.data_json),
+            profileId: r.member_id,
+            lessonId: r.lesson_id,
+          })),
+        keyStats: q(`SELECT * FROM key_stats WHERE member_id IN ${inIds} AND updated_at > ?`)
+          .all(...ids, since)
+          .map((r) => ({ ...JSON.parse(r.stat_json), profileId: r.member_id, key: r.key })),
+        records: q('SELECT * FROM records WHERE family_id = ? AND updated_at > ?')
+          .all(fid, since)
+          .map(recordOut),
+        deleted: q('SELECT member_id FROM deleted_members WHERE family_id = ? AND deleted_at > ?')
+          .all(fid, since)
+          .map((r) => r.member_id),
+      },
+    };
+  });
+
+  route('GET', '/api/leaderboard', ({ req, url }) => {
+    const ctx = familyAuth(req);
+    const thisWeek = weekStart(now());
+    const p = url.searchParams.get('week');
+    const w = p ? parseYmd(p) : thisWeek;
+    if (w === null || weekStart(w) > thisWeek || weekStart(w) < thisWeek - 7 * 7 * DAY)
+      fail(400, 'bad week');
+    const from = weekStart(w);
+    const members = q('SELECT * FROM members WHERE family_id = ?')
+      .all(ctx.fam.id)
+      .map((m) => ({
+        id: m.id,
+        nickname: m.nickname ?? undefined,
+        avatar: m.avatar,
+        inBoard: !!m.in_board,
+      }));
+    const recs = q(
+      'SELECT * FROM records WHERE family_id = ? AND started_at >= ? AND started_at < ?',
+    )
+      .all(ctx.fam.id, from, from + 7 * DAY)
+      .map(recordOut);
+    return { body: leaderboard(members, recs, from) };
+  });
+
+  // ---------- 迁移 ----------
+  function runImport(ctx, doc, pick, claim) {
+    const result = importDoc(
+      { db, q, clock, now, storeRecord, checkRecord, maxMembers: MAX_MEMBERS },
+      ctx.fam.id,
+      doc,
+      pick,
+      claim,
+    );
+    audit(
+      'family',
+      ctx.fam.id,
+      claim ? 'migrate.sync-code' : 'migrate.import',
+      'family',
+      ctx.fam.id,
+    );
+    return result;
+  }
+
+  route('POST', '/api/migrate/import', ({ req, body }) => {
+    const ctx = familyAuth(req);
+    needPin(ctx);
+    if (body.preview) return { body: { profiles: previewDoc(body.doc) } };
+    return { body: runImport(ctx, body.doc, body.pick) };
+  });
+
+  const claimResult = (json) => {
+    const r = JSON.parse(json);
+    const members = Object.values(r.remap).flatMap((id) => {
+      const m = q('SELECT * FROM members WHERE id = ?').get(id);
+      return m ? [memberOut(m)] : [];
+    });
+    return { ...r, members };
+  };
+
+  route('POST', '/api/migrate/sync-code', async ({ req, body }) => {
+    const ctx = familyAuth(req);
+    needPin(ctx);
+    if (!legacy) fail(404, 'not found');
+    const code = String(body.code ?? '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    const codeHash = sha256(code);
+    // 和旧接口的写入串行：同一把按码的锁
+    return legacy.serial(code, async () => {
+      const claimed = q('SELECT * FROM legacy_claims WHERE code_hash = ?').get(codeHash);
+      if (claimed) {
+        if (claimed.family_id !== ctx.fam.id) fail(409, 'claimed by another family');
+        return { body: claimResult(claimed.result_json) };
+      }
+      const cur = await legacyDoc(legacy.dir, code);
+      if (!cur) fail(404, 'code not found');
+      if (body.preview) return { body: { profiles: previewDoc(cur.data) } };
+      const result = runImport(ctx, cur.data, body.pick, { codeHash, rev: cur.rev });
+      return { body: result };
+    });
+  });
+
+  const admin = adminRoutes({
+    db,
+    now,
+    fail,
+    audit,
+    deleteFamily,
+    memberOut,
+    recordOut,
+    exportMember,
+  });
+
+  // ---------- 入口 ----------
+  return async (req, res) => {
+    const send = (status, body, extraHeaders = {}) => {
+      const h = {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        ...extraHeaders,
+      };
+      res.writeHead(status, h);
+      res.end(body === undefined ? '' : JSON.stringify(body));
+    };
+    try {
+      const url = new URL(req.url ?? '/', 'http://x');
+      if (url.pathname.startsWith('/v1/')) {
+        if (!legacy) return send(404, { error: 'not found' });
+        return legacy.handler(req, res);
+      }
+      if (!url.pathname.startsWith('/api/')) return send(404, { error: 'not found' });
+      if (url.pathname === '/api/health') return send(200, { ok: true });
+      if (!csrfOk(req)) return send(403, { error: 'bad origin' });
+      const ip = clientIp(req);
+      const isAdmin = url.pathname.startsWith('/api/admin/');
+      const table = isAdmin ? admin.routes : routes;
+      let methodMismatch = false;
+      for (const r of table) {
+        const m = r.re.exec(url.pathname);
+        if (!m) continue;
+        if (r.method !== req.method) {
+          methodMismatch = true;
+          continue;
+        }
+        const body = req.method === 'GET' ? {} : await readJson(req);
+        if (typeof body !== 'object' || body === null || Array.isArray(body)) fail(400, 'bad body');
+        const out = await r.fn({ req, body, url, ip, params: m.groups ?? {} });
+        const headers = out.cookie ? { 'set-cookie': out.cookie } : {};
+        return send(out.status ?? 200, out.body, headers);
+      }
+      return send(methodMismatch ? 405 : 404, {
+        error: methodMismatch ? 'method not allowed' : 'not found',
+      });
+    } catch (e) {
+      if (e instanceof HttpError) {
+        const headers = {};
+        if (e.extra?.clear)
+          headers['set-cookie'] = req.url?.startsWith('/api/admin/')
+            ? admin.clearCookie
+            : clearCookie;
+        const { clear: _c, ...extra } = e.extra ?? {};
+        return send(e.status, { error: e.message, ...extra }, headers);
+      }
+      log('server error', e?.stack ?? e);
+      return send(500, { error: 'server error' });
+    }
+  };
+}

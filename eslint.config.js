@@ -4,7 +4,7 @@ import svelte from 'eslint-plugin-svelte';
 import globals from 'globals';
 
 export default ts.config(
-  { ignores: ['dist', 'node_modules', 'spike', 'design'] },
+  { ignores: ['dist', 'dist-server', 'dist-admin', 'node_modules', 'spike', 'design'] },
   js.configs.recommended,
   ...ts.configs.recommended,
   ...svelte.configs.recommended,

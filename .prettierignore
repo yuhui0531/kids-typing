@@ -1,5 +1,8 @@
 node_modules
 dist
+dist-server
+dist-admin
+data
 spike
 design
 package-lock.json

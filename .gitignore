@@ -5,3 +5,5 @@ dist/
 test-results
 playwright-report
 .claude/
+dist-server
+data
