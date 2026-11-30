@@ -129,6 +129,9 @@
       }
     });
 
+  /** 嵌在首页时，登录 / 注册用页签切换，标题就不用了 */
+  const tabs = $derived(embedded && step === 'form' && (mode === 'login' || mode === 'register'));
+
   function go(m: Mode) {
     mode = m;
     msg = '';
@@ -136,7 +139,7 @@
 </script>
 
 <section class={embedded ? 'acc embed' : 'acc screen on'} id={embedded ? undefined : 'account'}>
-  <div class="top">
+  <div class="top" class:gone={tabs}>
     {#if !embedded && mode !== 'change' && mode !== 'pin'}
       <button class="cap btn small" onclick={() => (app.route = { name: 'profiles' })}>
         <Icon name="back" size={18} /> 返回
@@ -173,6 +176,27 @@
         <button class="cap btn primary" disabled={busy}>我记好了</button>
       </div>
     {:else}
+      {#if tabs}
+        <div class="tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'login'}
+            onclick={() => go('login')}
+          >
+            登录
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'register'}
+            onclick={() => go('register')}
+          >
+            注册新家庭
+          </button>
+        </div>
+        <p class="hint">给家长用：登录后，几台设备一起记进度</p>
+      {/if}
       {#if mode === 'pin'}
         <p>加成员、改设置时要输入家长 PIN，别让孩子知道。设之前请输入登录密码。</p>
         <label>
@@ -232,7 +256,11 @@
       <button class="cap btn primary" disabled={busy}>
         {mode === 'login' ? '登录' : mode === 'register' ? '注册' : '确定'}
       </button>
-      {#if mode === 'login'}
+      {#if mode === 'login' && embedded}
+        <button type="button" class="link" onclick={() => go('recover')}>忘了密码？</button>
+      {:else if mode === 'register' && embedded}
+        <!-- 页签里已经有「登录」 -->
+      {:else if mode === 'login'}
         <div class="row">
           <button type="button" class="cap btn small" onclick={() => go('register')}>
             注册新家庭
@@ -250,7 +278,7 @@
     {#if msg}<div class="err-msg">{msg}</div>{/if}
   </form>
   {#if embedded && onskip && step === 'form' && mode !== 'change'}
-    <button class="cap btn small" onclick={onskip}>先不登录，在这台设备上练</button>
+    <button class="skip" onclick={onskip}>先不登录，在这台设备上练 →</button>
   {/if}
 </section>
 
@@ -263,6 +291,84 @@
   }
   .embed .top {
     justify-content: center;
+  }
+  .top.gone {
+    display: none;
+  }
+  .embed .card {
+    padding: 22px 28px 26px;
+    box-shadow: 0 10px 0 var(--ink);
+  }
+  .tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 5px;
+    gap: 5px;
+    background: var(--paper-2);
+    border: var(--bw) solid var(--ink);
+    border-radius: 14px;
+  }
+  .tabs button {
+    padding: 9px 0;
+    font-size: 18px;
+    font-weight: 700;
+    background: none;
+    border: 0;
+    border-radius: 9px;
+    color: var(--ink-soft);
+  }
+  .tabs [aria-selected='true'] {
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: 0 3px 0 var(--ink);
+  }
+  .hint {
+    margin-top: -4px;
+    font-size: 15px;
+    color: var(--ink-soft);
+    text-align: center;
+  }
+  .embed label {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ink-soft);
+  }
+  .embed input.name {
+    width: 100%;
+  }
+  .embed input.name:focus {
+    outline: none;
+    border-color: var(--index);
+    box-shadow: 0 4px 0 var(--index);
+  }
+  .embed .btn.primary {
+    justify-content: center;
+    margin-top: 4px;
+    font-size: 22px;
+  }
+  .link {
+    align-self: center;
+    background: none;
+    border: 0;
+    font-size: 15px;
+    color: var(--ink-soft);
+    text-decoration: underline dashed;
+    text-underline-offset: 4px;
+  }
+  .skip {
+    padding: 8px 14px;
+    background: none;
+    border: 0;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--ink);
+    text-decoration: underline wavy var(--ring);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 6px;
+  }
+  .skip:hover,
+  .link:hover {
+    color: var(--index);
   }
   .top {
     display: flex;
