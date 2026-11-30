@@ -90,7 +90,7 @@ function checkSettings(s) {
   }
   return out;
 }
-export const DEFAULT_SETTINGS = { sound: true, voice: true, animations: true };
+export const DEFAULT_SETTINGS = { sound: true, voice: false, animations: true };
 
 // ---------- 行 → 接口形状 ----------
 export const memberOut = (m) => ({

@@ -14,10 +14,14 @@
   import type { KeyStat } from '../../engine/adaptive';
   import type { SessionRec } from '../../store/db';
   import { LESSONS } from '../../content/lessons';
+  import { api, errorText } from '../../store/family';
+  import FamilyCards from '../components/FamilyCards.svelte';
 
   const repo = app.repo!;
   let hasPin = $state<boolean | null>(null);
-  let unlocked = $state(false);
+  let unlockedLocal = $state(false);
+  // 家庭模式：服务端 PIN，10 分钟有效
+  const unlocked = $derived(app.family ? app.pinOk : unlockedLocal);
   let pin = $state('');
   let pin2 = $state('');
   let msg = $state('');
@@ -84,16 +88,73 @@
     return `这周练了 ${r.days} 天，争取每天练一会儿，${GOAL_MINUTES} 分钟就够。`;
   }
 
+  const LOCK_N = 5;
+  const LOCK_MS = 15 * 60000;
   async function submitPin() {
     if (!/^\d{4}$/.test(pin)) return (msg = '请输入 4 位数字');
+    if (app.family) {
+      try {
+        await app.verifyPin(pin);
+        msg = '';
+      } catch (e) {
+        if (!(await app.onApiError(e))) msg = errorText(e);
+      }
+      pin = '';
+      return;
+    }
     if (!hasPin) {
       if (pin !== pin2) return (msg = '两次输入不一样');
       await repo.setPin(pin);
-      unlocked = true;
-    } else if (await repo.checkPin(pin)) unlocked = true;
-    else msg = 'PIN 不对';
+      unlockedLocal = true;
+    } else {
+      // 本机 PIN：连错 5 次锁 15 分钟
+      const f = (await repo.getMeta('pinFails')) ?? { n: 0, until: 0 };
+      if (f.until > Date.now()) {
+        pin = '';
+        return (msg = '输错太多次，过一会儿再试');
+      }
+      if (await repo.checkPin(pin)) {
+        unlockedLocal = true;
+        await repo.setMeta('pinFails', undefined);
+      } else {
+        const n = f.n + 1;
+        await repo.setMeta('pinFails', {
+          n: n >= LOCK_N ? 0 : n,
+          until: n >= LOCK_N ? Date.now() + LOCK_MS : 0,
+        });
+        msg = n >= LOCK_N ? '输错太多次，过一会儿再试' : 'PIN 不对';
+      }
+    }
     pin = pin2 = '';
-    if (unlocked) msg = '';
+    if (unlockedLocal) msg = '';
+  }
+
+  /** 家庭模式改成员：要 PIN、要联网 */
+  async function patchMember(id: string, body: { nickname?: string; inBoard?: boolean }) {
+    try {
+      const p = await api<import('../../store/db').Profile>('PATCH', `/api/members/${id}`, body);
+      await repo.updateProfile(p);
+      app.profiles = await repo.listProfiles();
+      if (app.profile?.id === id) app.profile = app.profiles.find((x) => x.id === id) ?? null;
+    } catch (e) {
+      if (!(await app.onApiError(e))) msg = errorText(e);
+    }
+  }
+  async function exportMember(id: string) {
+    try {
+      const data = await api('GET', `/api/members/${id}/export`);
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(data)], { type: 'application/json' }),
+      );
+      const a = Object.assign(document.createElement('a'), {
+        href: url,
+        download: `kids-typing-${id.slice(0, 8)}-${stamp()}.json`,
+      });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      if (!(await app.onApiError(e))) msg = errorText(e);
+    }
   }
 
   async function download(name: string) {
@@ -179,7 +240,15 @@
   async function doDelete(id: string) {
     // 删除前自动导出一份备份
     await download(`kids-typing-删除前备份-${stamp()}.json`);
-    await repo.deleteProfile(id);
+    if (app.family) {
+      try {
+        await api('DELETE', `/api/members/${id}`);
+      } catch (e) {
+        if (!(await app.onApiError(e))) msg = errorText(e);
+        return;
+      }
+      await repo.dropProfile(id);
+    } else await repo.deleteProfile(id);
     app.profiles = await repo.listProfiles();
     app.requestSync();
     confirmDelete = null;
@@ -205,7 +274,7 @@
   {/if}
 
   {#if !unlocked}
-    {#if hasPin !== null}
+    {#if hasPin !== null || app.family}
       <form
         class="cap pinbox"
         onsubmit={(e) => {
@@ -215,8 +284,10 @@
       >
         <span class="pbadge c-sun"><Icon name="lock" size={30} /></span>
         <div class="muted">家长区</div>
-        <div class="h2">{hasPin ? '请输入家长 PIN' : '设一个 4 位家长 PIN'}</div>
-        <div class="muted">{hasPin ? '只有家长知道' : '以后进家长区都要用它，别让孩子看到'}</div>
+        <div class="h2">{hasPin || app.family ? '请输入家长 PIN' : '设一个 4 位家长 PIN'}</div>
+        <div class="muted">
+          {hasPin || app.family ? '只有家长知道' : '以后进家长区都要用它，别让孩子看到'}
+        </div>
         <input
           class="cap pin"
           type="password"
@@ -226,7 +297,7 @@
           aria-label="PIN"
           bind:value={pin}
         />
-        {#if !hasPin}
+        {#if !hasPin && !app.family}
           <input
             class="cap pin"
             type="password"
@@ -249,119 +320,125 @@
     {/if}
   {:else}
     <div class="parent-grid">
-      <!-- 云同步 -->
-      <section class="cap pcard2 sync-card">
-        <header>
-          <span class="pbadge c-sea"><Icon name="cloud" /></span>
-          <div class="ttl">云同步</div>
-          {#if app.syncCode}
-            <span
-              class="pill"
-              class:ok={app.syncState !== 'error' && app.syncState !== 'syncing' && app.lastSyncAt}
-              class:bad={app.syncState === 'error'}
-              class:busy={app.syncState === 'syncing'}
-            >
-              {#if app.syncState === 'syncing'}
-                <Icon name="sync" size={16} /> 正在同步
-              {:else if app.syncState === 'error'}
-                同步失败
-              {:else if app.lastSyncAt}
-                <Icon name="check" size={16} /> {ago(app.lastSyncAt)}同步过
-              {:else}
-                还没同步过
-              {/if}
-            </span>
-          {:else}
-            <span class="pill">没开启</span>
-          {/if}
-        </header>
+      {#if app.family}
+        <FamilyCards />
+      {:else}
+        <!-- 云同步 -->
+        <section class="cap pcard2 sync-card">
+          <header>
+            <span class="pbadge c-sea"><Icon name="cloud" /></span>
+            <div class="ttl">云同步</div>
+            {#if app.syncCode}
+              <span
+                class="pill"
+                class:ok={app.syncState !== 'error' &&
+                  app.syncState !== 'syncing' &&
+                  app.lastSyncAt}
+                class:bad={app.syncState === 'error'}
+                class:busy={app.syncState === 'syncing'}
+              >
+                {#if app.syncState === 'syncing'}
+                  <Icon name="sync" size={16} /> 正在同步
+                {:else if app.syncState === 'error'}
+                  同步失败
+                {:else if app.lastSyncAt}
+                  <Icon name="check" size={16} /> {ago(app.lastSyncAt)}同步过
+                {:else}
+                  还没同步过
+                {/if}
+              </span>
+            {:else}
+              <span class="pill">没开启</span>
+            {/if}
+          </header>
 
-        {#if app.syncCode}
-          <div class="labelrow">
-            <div class="label">家庭同步码</div>
-            <div class="tools">
-              <button
-                class="cap ibtn"
-                title={showCode ? '隐藏' : '显示'}
-                aria-label={showCode ? '隐藏' : '显示'}
-                onclick={() => (showCode = !showCode)}
-              >
-                <Icon name={showCode ? 'eyeOff' : 'eye'} />
-              </button>
-              <button
-                class="cap ibtn copy"
-                class:done={copied}
-                title="复制"
-                aria-label="复制"
-                onclick={copyCode}
-              >
-                <Icon name={copied ? 'check' : 'copy'} />
-              </button>
+          {#if app.syncCode}
+            <div class="labelrow">
+              <div class="label">家庭同步码</div>
+              <div class="tools">
+                <button
+                  class="cap ibtn"
+                  title={showCode ? '隐藏' : '显示'}
+                  aria-label={showCode ? '隐藏' : '显示'}
+                  onclick={() => (showCode = !showCode)}
+                >
+                  <Icon name={showCode ? 'eyeOff' : 'eye'} />
+                </button>
+                <button
+                  class="cap ibtn copy"
+                  class:done={copied}
+                  title="复制"
+                  aria-label="复制"
+                  onclick={copyCode}
+                >
+                  <Icon name={copied ? 'check' : 'copy'} />
+                </button>
+              </div>
             </div>
-          </div>
-          <div class="code" class:hide={!showCode} aria-label="同步码">
-            {#each groups as g, i (i)}
-              <span class="key">{showCode ? g : '••••'}</span>
-            {/each}
-          </div>
-          {#if copyTip}
-            <div class="ptip" class:ok={copied}>{copyTip}</div>
-          {:else if app.syncState === 'error'}
-            <div class="ptip bad">{app.syncError}</div>
+            <div class="code" class:hide={!showCode} aria-label="同步码">
+              {#each groups as g, i (i)}
+                <span class="key">{showCode ? g : '••••'}</span>
+              {/each}
+            </div>
+            {#if copyTip}
+              <div class="ptip" class:ok={copied}>{copyTip}</div>
+            {:else if app.syncState === 'error'}
+              <div class="ptip bad">{app.syncError}</div>
+            {:else}
+              <div class="ptip">
+                在别的设备上粘贴这个码，两边的数据就会合在一起。它相当于密码，别给外人。
+              </div>
+            {/if}
+            <div class="prow">
+              <button class="cap btn small" onclick={() => app.syncNow()}>
+                <Icon name="sync" size={18} /> 立即同步
+              </button>
+              <div class="spacer"></div>
+              {#if confirmOff}
+                <span class="muted">关掉后这台设备不再同步</span>
+                <button class="cap btn small" onclick={() => (confirmOff = false)}>取消</button>
+                <button
+                  class="cap btn small danger"
+                  onclick={async () => {
+                    confirmOff = false;
+                    await app.setSyncCode(undefined);
+                  }}
+                >
+                  确定关闭
+                </button>
+              {:else}
+                <button class="link" onclick={() => (confirmOff = true)}>
+                  <Icon name="off" size={16} /> 关闭同步
+                </button>
+              {/if}
+            </div>
           {:else}
             <div class="ptip">
-              在别的设备上粘贴这个码，两边的数据就会合在一起。它相当于密码，别给外人。
+              开启后，每节课结束都会把数据存到云端；换设备、清了浏览器也能找回来。
+            </div>
+            <button class="cap btn primary big" onclick={() => app.enableSync()}>
+              <Icon name="cloud" /> 开启云同步
+            </button>
+            <div class="or"><span>已经在别的设备上开过？</span></div>
+            <div class="joinrow">
+              <div class="cap codefield">
+                <input
+                  placeholder="粘贴同步码"
+                  aria-label="同步码"
+                  bind:value={codeInput}
+                  onkeydown={(e) => e.key === 'Enter' && void joinCode()}
+                />
+                <button class="ibtn flat" title="粘贴" aria-label="粘贴" onclick={pasteCode}>
+                  <Icon name="paste" />
+                </button>
+              </div>
+              <button class="cap btn small" onclick={joinCode}>
+                <Icon name="link" size={18} /> 连接
+              </button>
             </div>
           {/if}
-          <div class="prow">
-            <button class="cap btn small" onclick={() => app.syncNow()}>
-              <Icon name="sync" size={18} /> 立即同步
-            </button>
-            <div class="spacer"></div>
-            {#if confirmOff}
-              <span class="muted">关掉后这台设备不再同步</span>
-              <button class="cap btn small" onclick={() => (confirmOff = false)}>取消</button>
-              <button
-                class="cap btn small danger"
-                onclick={async () => {
-                  confirmOff = false;
-                  await app.setSyncCode(undefined);
-                }}
-              >
-                确定关闭
-              </button>
-            {:else}
-              <button class="link" onclick={() => (confirmOff = true)}>
-                <Icon name="off" size={16} /> 关闭同步
-              </button>
-            {/if}
-          </div>
-        {:else}
-          <div class="ptip">
-            开启后，每节课结束都会把数据存到云端；换设备、清了浏览器也能找回来。
-          </div>
-          <button class="cap btn primary big" onclick={() => app.enableSync()}>
-            <Icon name="cloud" /> 开启云同步
-          </button>
-          <div class="or"><span>已经在别的设备上开过？</span></div>
-          <div class="joinrow">
-            <div class="cap codefield">
-              <input
-                placeholder="粘贴同步码"
-                aria-label="同步码"
-                bind:value={codeInput}
-                onkeydown={(e) => e.key === 'Enter' && void joinCode()}
-              />
-              <button class="ibtn flat" title="粘贴" aria-label="粘贴" onclick={pasteCode}>
-                <Icon name="paste" />
-              </button>
-            </div>
-            <button class="cap btn small" onclick={joinCode}>
-              <Icon name="link" size={18} /> 连接
-            </button>
-          </div>
-        {/if}
-      </section>
+        </section>
+      {/if}
 
       <!-- 备份 -->
       <section class="cap pcard2">
@@ -384,14 +461,16 @@
           >
             <Icon name="download" size={18} /> 导出
           </button>
-          <label class="cap btn small">
-            <Icon name="upload" size={18} /> 导入<input
-              type="file"
-              accept="application/json,.json"
-              hidden
-              onchange={pickImport}
-            />
-          </label>
+          {#if !app.family}
+            <label class="cap btn small">
+              <Icon name="upload" size={18} /> 导入<input
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onchange={pickImport}
+              />
+            </label>
+          {/if}
         </div>
         {#if pendingImport}
           <div class="confirm2">
@@ -403,7 +482,7 @@
             </div>
           </div>
         {/if}
-        {#if app.persistDenied}
+        {#if app.persistDenied && !app.family}
           <div class="ptip warn">
             浏览器没有同意持久保存，数据可能被清理，请开云同步或定期导出。
           </div>
@@ -421,7 +500,17 @@
           <div class="person">
             <Avatar name={p.avatar} size={52} />
             <div class="who2">
-              <b>{p.name ?? '（没起名）'}</b>
+              {#if app.family}
+                <input
+                  class="cap nick"
+                  maxlength="8"
+                  placeholder="（没起名）"
+                  value={p.name ?? ''}
+                  onchange={(e) => patchMember(p.id, { nickname: e.currentTarget.value.trim() })}
+                />
+              {:else}
+                <b>{p.name ?? '（没起名）'}</b>
+              {/if}
               <span class="muted">{new Date(p.createdAt).toLocaleDateString()} 加入</span>
             </div>
             <label class="switch" title="每个键都马上亮起提示，不按熟练度减弱">
@@ -433,6 +522,25 @@
               <span class="track"><span class="knob"></span></span>
               总是马上提示
             </label>
+            {#if app.family}
+              <label class="switch" title="关掉后不出现在本周排行里">
+                <input
+                  type="checkbox"
+                  checked={p.inBoard ?? true}
+                  onchange={(e) => patchMember(p.id, { inBoard: e.currentTarget.checked })}
+                />
+                <span class="track"><span class="knob"></span></span>
+                参加排行
+              </label>
+              <button
+                class="cap ibtn"
+                title="导出这个孩子"
+                aria-label="导出"
+                onclick={() => exportMember(p.id)}
+              >
+                <Icon name="download" />
+              </button>
+            {/if}
             {#if confirmDelete === p.id}
               <div class="confirm2 inline">
                 删除前会自动导出备份
@@ -580,3 +688,20 @@
     {#if msg}<div class="err-msg">{msg}</div>{/if}
   {/if}
 </section>
+
+<style>
+  .nick {
+    font: inherit;
+    font-weight: 700;
+    border: 2px solid transparent;
+    border-radius: 10px;
+    padding: 2px 6px;
+    background: transparent;
+    width: 9em;
+  }
+  .nick:hover,
+  .nick:focus {
+    border-color: #e6dccb;
+    background: #fff;
+  }
+</style>

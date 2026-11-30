@@ -53,7 +53,13 @@
 
 <section class="screen on" id="map">
   <header class="top pagecol">
-    <button class="cap me" onclick={() => (app.route = { name: 'profiles' })}>
+    <button
+      class="cap me"
+      onclick={() => {
+        app.requestSync(0);
+        app.route = { name: 'profiles' };
+      }}
+    >
       <Avatar name={app.profile!.avatar} size={46} />{app.profile!.name ?? ''}
     </button>
     <div class="cap goal">
@@ -72,6 +78,11 @@
       <Icon name="medal" size={20} /> 勋章 {Object.keys(app.profile?.badges ?? {})
         .length}/{BADGES.length}
     </button>
+    {#if app.family || app.profiles.length > 1}
+      <button class="cap btn small" onclick={() => (app.route = { name: 'board' })}>
+        <Icon name="medal" size={20} /> 本周排行
+      </button>
+    {/if}
     <button class="cap btn small" onclick={() => (app.route = { name: 'progress' })}>
       <Icon name="chart" size={20} /> 我的进步
     </button>

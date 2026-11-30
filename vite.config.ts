@@ -27,6 +27,12 @@ export default defineConfig({
     }),
   ],
   // 开发时把接口转给本机服务（npm run server）
-  server: { proxy: { '/api': 'http://localhost:8787', '/v1': 'http://localhost:8787' } },
+  // 保留浏览器的 Host：服务端 CSRF 要求 Origin 和 Host 一致（线上 Caddy 也是原样转发）
+  server: {
+    proxy: {
+      '/api': { target: 'http://localhost:8787', changeOrigin: false },
+      '/v1': { target: 'http://localhost:8787', changeOrigin: false },
+    },
+  },
   test: { include: ['src/**/*.test.ts', 'scripts/**/*.test.ts', 'server/**/*.test.mjs'] },
 });

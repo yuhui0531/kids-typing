@@ -5,12 +5,27 @@
   import { app } from '../state.svelte';
   import { normalizeCode } from '../../store/sync';
   import { pasteText } from '../clipboard';
+  import { errorText, PLATFORM } from '../../store/family';
   import Avatar from '../components/Avatar.svelte';
   import Mascot from '../components/Mascot.svelte';
 
   let adding = $state(app.profiles.length === 0);
   let avatar = $state('');
   let name = $state('');
+
+  // 家庭模式：加成员要家长 PIN（服务端验证）
+  let pin = $state('');
+  let addMsg = $state('');
+  async function start() {
+    unlockAudio();
+    addMsg = '';
+    try {
+      if (app.family && !app.pinOk) await app.verifyPin(pin);
+      await app.createProfile(avatar, name.trim() || undefined);
+    } catch (e) {
+      if (!(await app.onApiError(e))) addMsg = errorText(e);
+    }
+  }
 
   // 新设备：还没有档案时，可以直接输入同步码把别的设备上的数据拿过来（没数据，不用家长 PIN）
   let joining = $state(false);
@@ -57,17 +72,18 @@
       {#if app.profiles.length}
         <button class="cap btn" onclick={() => (adding = false)}>返回</button>
       {/if}
-      <button
-        class="cap btn primary"
-        disabled={!avatar}
-        onclick={() => {
-          unlockAudio();
-          void app.createProfile(avatar, name.trim() || undefined);
-        }}
-      >
-        开始 →
-      </button>
+      {#if app.family && !app.pinOk}
+        <input
+          class="cap name pin"
+          inputmode="numeric"
+          maxlength="4"
+          placeholder="家长 PIN"
+          bind:value={pin}
+        />
+      {/if}
+      <button class="cap btn primary" disabled={!avatar} onclick={start}> 开始 → </button>
     </div>
+    {#if addMsg}<div class="err-msg">{addMsg}</div>{/if}
   {:else}
     <div class="plist">
       {#each app.profiles as p (p.id)}
@@ -86,7 +102,7 @@
       </button>
     </div>
   {/if}
-  {#if !app.profiles.length}
+  {#if !app.profiles.length && !app.family}
     {#if joining}
       <div class="actions join">
         <input
@@ -105,6 +121,13 @@
         ☁ 在别的设备上用过？输入同步码，找回数据
       </button>
     {/if}
+  {/if}
+  {#if PLATFORM && !app.family}
+    <button class="cap btn small" onclick={() => (app.route = { name: 'account', mode: 'login' })}>
+      👪 登录家庭账户（多台设备一起用）
+    </button>
+  {:else if app.family}
+    <div class="muted">家庭：{app.family.name}</div>
   {/if}
   <button class="cap btn small parent-link" onclick={() => (app.route = { name: 'parent' })}>
     🔒 家长区（备份、云同步）

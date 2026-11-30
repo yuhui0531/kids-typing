@@ -1,6 +1,7 @@
 <!-- 勋章墙：上面一张总览（得到几枚 + 快要得到的三枚），下面按组一张卡片。
      得到的亮起来并写上日期；没得到的灰着，写怎么得，能计数的显示进度条。Esc 回地图 -->
 <script lang="ts">
+  import { monthDay } from '../../engine/time';
   import { BADGES, BADGE_GROUPS, type Badge, type BadgeGroup } from '../../content/badges';
   import { app } from '../state.svelte';
   import Icon from '../components/Icon.svelte';
@@ -23,8 +24,8 @@
   const got = $derived(app.profile?.badges ?? {});
   const count = $derived(BADGES.filter((b) => got[b.id]).length);
   const date = (t: number) => {
-    const d = new Date(t);
-    return `${d.getMonth() + 1}月${d.getDate()}日`;
+    const d = monthDay(t);
+    return `${d.month}月${d.day}日`;
   };
 
   // 计数类勋章显示进度：需要全部练习记录
