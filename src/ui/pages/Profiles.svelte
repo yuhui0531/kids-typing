@@ -8,6 +8,7 @@
   import { errorText } from '../../store/family';
   import Avatar from '../components/Avatar.svelte';
   import Mascot from '../components/Mascot.svelte';
+  import Icon from '../components/Icon.svelte';
   import Account from './Account.svelte';
 
   let adding = $state(app.profiles.length === 0);
@@ -57,7 +58,7 @@
   }
 </script>
 
-<section class="screen on" id="profiles" class:wl-on={loginFirst}>
+<section class="screen on" id="profiles">
   {#if loginFirst}
     <div class="wl">
       <div class="wl-hero">
@@ -74,106 +75,139 @@
       </div>
       <Account embedded onskip={() => (skipLogin = true)} />
     </div>
-    <svg class="wl-sea" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true">
-      <path
-        d="M0 50 Q 75 20 150 50 T 300 50 T 450 50 T 600 50 T 750 50 T 900 50 T 1050 50 T 1200 50 V120 H0 Z"
-      />
-    </svg>
   {:else}
-    <div class="who">
-      <Mascot />
-      <div>
-        <div class="h1">{adding ? '选一个头像' : '谁来练打字？'}</div>
-        <div class="muted" style="font-size:20px;margin-top:6px">
-          {adding ? '名字可以不写' : '点一下你的头像就开始'}
+    <div class="stage">
+      <div class="hello">
+        <div class="wl-pal">
+          <Mascot size={110} />
+          <span class="wl-sand"></span>
+        </div>
+        <div class="bubble">
+          <div class="say">{adding ? '选一个头像吧！' : '谁来练打字？'}</div>
+          <div class="sub">{adding ? '名字可以不写' : '点一下你的头像就开始'}</div>
         </div>
       </div>
-    </div>
-    {#if adding}
-      <div class="plist">
-        {#each Object.keys(AVATARS) as a (a)}
-          <button class="cap pcard" class:picked={avatar === a} onclick={() => (avatar = a)}>
-            <Avatar name={a} />
-          </button>
-        {/each}
-      </div>
-      <div class="actions">
-        <input class="cap name" placeholder="名字（可不填）" maxlength="8" bind:value={name} />
+
+      {#if adding}
+        <div class="kids">
+          {#each Object.keys(AVATARS) as a, i (a)}
+            <button
+              class="kid"
+              class:picked={avatar === a}
+              style:--bg={AVATARS[a]!.bg}
+              style:--d="{0.06 * i}s"
+              aria-pressed={avatar === a}
+              onclick={() => (avatar = a)}
+            >
+              <Avatar name={a} />
+              {#if avatar === a}
+                <span class="tag">{name.trim() || '我'}</span>
+                <span class="tick"><Icon name="check" size={20} /></span>
+              {/if}
+            </button>
+          {/each}
+        </div>
+        <div class="make">
+          <label>
+            名字（可不填）
+            <input class="cap name" maxlength="8" bind:value={name} />
+          </label>
+          {#if app.family && !app.pinOk}
+            <label>
+              家长 PIN
+              <input
+                class="cap name pin"
+                inputmode="numeric"
+                maxlength="4"
+                placeholder="····"
+                bind:value={pin}
+              />
+            </label>
+          {/if}
+          <button class="cap btn primary go" disabled={!avatar} onclick={start}>开始 →</button>
+        </div>
+        {#if addMsg}<div class="err-msg">{addMsg}</div>{/if}
         {#if app.profiles.length}
-          <button class="cap btn" onclick={() => (adding = false)}>返回</button>
+          <button class="quiet" onclick={() => (adding = false)}>← 回去选人</button>
         {/if}
-        {#if app.family && !app.pinOk}
-          <input
-            class="cap name pin"
-            inputmode="numeric"
-            maxlength="4"
-            placeholder="家长 PIN"
-            bind:value={pin}
-          />
-        {/if}
-        <button class="cap btn primary" disabled={!avatar} onclick={start}> 开始 → </button>
-      </div>
-      {#if addMsg}<div class="err-msg">{addMsg}</div>{/if}
-    {:else}
-      <div class="plist">
-        {#each app.profiles as p (p.id)}
-          <button
-            class="cap pcard"
-            onclick={() => {
-              unlockAudio();
-              void app.selectProfile(p);
-            }}
-          >
-            <Avatar name={p.avatar} />{p.name ?? ''}
-          </button>
-        {/each}
-        <button class="cap pcard add" onclick={() => (adding = true)}>
-          <span class="plus">+</span>新的小伙伴
-        </button>
-      </div>
-    {/if}
-    {#if !app.profiles.length && !app.family}
-      {#if joining}
-        <div class="actions join">
-          <input
-            class="cap name"
-            placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-            bind:value={code}
-            onkeydown={(e) => e.key === 'Enter' && void join()}
-          />
-          <button class="cap btn" onclick={paste}>📋 粘贴</button>
-          <button class="cap btn primary" onclick={join}>连接</button>
-          <button class="cap btn" onclick={() => (joining = false)}>取消</button>
-        </div>
-        {#if joinMsg}<div class="muted">{joinMsg}</div>{/if}
       {:else}
-        <button class="cap btn join-link" onclick={() => (joining = true)}>
-          ☁ 在别的设备上用过？输入同步码，找回数据
-        </button>
+        <div class="kids">
+          {#each app.profiles as p, i (p.id)}
+            <button
+              class="kid"
+              style:--bg={AVATARS[p.avatar]?.bg}
+              style:--d="{0.06 * i}s"
+              onclick={() => {
+                unlockAudio();
+                void app.selectProfile(p);
+              }}
+            >
+              <Avatar name={p.avatar} />
+              <span class="tag">{p.name ?? '小伙伴'}</span>
+            </button>
+          {/each}
+          <button
+            class="kid add"
+            style:--d="{0.06 * app.profiles.length}s"
+            onclick={() => (adding = true)}
+          >
+            <span class="plus">+</span>
+            <span class="tag">新的小伙伴</span>
+          </button>
+        </div>
       {/if}
-    {/if}
-    {#if !app.family}
-      <button class="cap fam-card" onclick={toLogin}>
-        <span class="fam-ic">👪</span>
-        <span>
-          <b>家长：登录家庭账户</b>
-          <span class="muted">多台设备共享进度，还有本周排行</span>
-        </span>
-      </button>
-    {:else}
-      <div class="muted">家庭：{app.family.name}</div>
-    {/if}
-    <button class="cap btn small parent-link" onclick={() => (app.route = { name: 'parent' })}>
-      🔒 家长区（备份、云同步）
-    </button>
-    {#if app.persistDenied}
-      <div class="muted note">浏览器可能会清理数据，请家长记得在家长区导出备份</div>
-    {/if}
+
+      {#if !app.profiles.length && !app.family}
+        {#if joining}
+          <div class="actions join">
+            <input
+              class="cap name"
+              placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+              bind:value={code}
+              onkeydown={(e) => e.key === 'Enter' && void join()}
+            />
+            <button class="cap btn" onclick={paste}>📋 粘贴</button>
+            <button class="cap btn primary" onclick={join}>连接</button>
+            <button class="cap btn" onclick={() => (joining = false)}>取消</button>
+          </div>
+          {#if joinMsg}<div class="muted">{joinMsg}</div>{/if}
+        {:else}
+          <button class="quiet" onclick={() => (joining = true)}>
+            <Icon name="cloud" size={18} /> 在别的设备上用过？输入同步码找回数据
+          </button>
+        {/if}
+      {/if}
+
+      <footer class="foot">
+        {#if !app.family}
+          <button class="cap fam-card" onclick={toLogin}>
+            <span class="fam-ic"><Icon name="users" size={26} /></span>
+            <span>
+              <b>家长：登录家庭账户</b>
+              <span class="muted">多台设备共享进度，还有本周排行</span>
+            </span>
+          </button>
+        {:else}
+          <span class="chip"><i></i>{app.family.name}</span>
+        {/if}
+        <button class="quiet" onclick={() => (app.route = { name: 'parent' })}>
+          <Icon name="lock" size={16} /> 家长区
+        </button>
+      </footer>
+      {#if app.persistDenied}
+        <div class="note">浏览器可能会清理数据，请家长记得在家长区导出备份</div>
+      {/if}
+    </div>
   {/if}
+  <svg class="wl-sea" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true">
+    <path
+      d="M0 50 Q 75 20 150 50 T 300 50 T 450 50 T 600 50 T 750 50 T 900 50 T 1050 50 T 1200 50 V120 H0 Z"
+    />
+  </svg>
 </section>
 
 <style>
-  #profiles.wl-on {
+  #profiles {
     overflow-y: auto;
     justify-content: flex-start;
   }
@@ -185,6 +219,7 @@
     align-items: center;
     gap: 72px;
     width: min(1000px, 100%);
+    flex-shrink: 0;
     margin-block: auto;
     padding: 24px 0 120px;
   }
@@ -264,6 +299,224 @@
     vector-effect: non-scaling-stroke;
     pointer-events: none;
   }
+  /* ---------- 有档案 / 选头像 ---------- */
+  .stage {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 30px;
+    width: min(1000px, 100%);
+    flex-shrink: 0;
+    margin-block: auto;
+    padding: 16px 0 110px;
+  }
+  .hello {
+    display: flex;
+    align-items: center;
+    gap: 34px;
+  }
+  .bubble {
+    position: relative;
+    padding: 16px 26px 14px;
+    background: var(--card);
+    border: var(--bw) solid var(--ink);
+    border-radius: 26px;
+    box-shadow: 0 6px 0 var(--ink);
+    rotate: -1.5deg;
+  }
+  .bubble::before {
+    content: '';
+    position: absolute;
+    left: -15px;
+    top: 50%;
+    width: 22px;
+    height: 22px;
+    background: var(--card);
+    border-left: var(--bw) solid var(--ink);
+    border-bottom: var(--bw) solid var(--ink);
+    transform: translateY(-50%) rotate(45deg);
+    border-radius: 0 0 0 5px;
+  }
+  .say {
+    font: 42px/1.15 var(--f-head);
+    letter-spacing: 2px;
+  }
+  .sub {
+    margin-top: 4px;
+    font-size: 18px;
+    color: var(--ink-soft);
+  }
+  .kids {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 26px;
+    padding-top: 6px;
+  }
+  .kid {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    width: 176px;
+    padding: 20px 12px 16px;
+    background: color-mix(in srgb, var(--bg, var(--paper-2)) 55%, var(--card));
+    border: var(--bw) solid var(--ink);
+    border-bottom-width: 10px;
+    border-radius: 24px;
+    rotate: -2deg;
+    transition:
+      rotate 0.18s,
+      translate 0.18s,
+      border-bottom-width 0.08s;
+    animation: drop 0.5s cubic-bezier(0.3, 1.5, 0.5, 1) var(--d) both;
+  }
+  .kid:nth-child(even) {
+    rotate: 2.5deg;
+  }
+  .kid > :global(svg) {
+    width: 112px;
+    height: 112px;
+  }
+  .kid:hover,
+  .kid.picked {
+    rotate: 0deg;
+    translate: 0 -6px;
+  }
+  .kid:active {
+    translate: 0 3px;
+    border-bottom-width: 5px;
+  }
+  .kid.picked {
+    outline: 5px solid var(--ring);
+    outline-offset: 3px;
+  }
+  .tag {
+    padding: 3px 14px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 19px;
+    font-weight: 700;
+    background: var(--card);
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+  }
+  .tick {
+    position: absolute;
+    top: -12px;
+    right: -12px;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    color: #fff;
+    background: var(--good);
+    border: var(--bw) solid var(--ink);
+    border-radius: 50%;
+  }
+  .kid.add {
+    background: transparent;
+    border-style: dashed;
+    border-bottom-width: var(--bw);
+    color: var(--ink-soft);
+  }
+  .kid.add .tag {
+    background: none;
+    border-color: transparent;
+  }
+  .plus {
+    display: grid;
+    place-items: center;
+    width: 112px;
+    height: 112px;
+    font: 60px/1 var(--f-num);
+    border: var(--bw) dashed var(--ink-soft);
+    border-radius: 50%;
+  }
+  .make {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-end;
+    gap: 16px;
+    padding: 16px 20px 20px;
+    background: var(--card);
+    border: var(--bw) solid var(--ink);
+    border-radius: 22px;
+    box-shadow: 0 8px 0 var(--ink);
+  }
+  .make label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ink-soft);
+  }
+  .make input.name {
+    height: 52px;
+  }
+  .make input.name:not(.pin) {
+    width: 230px;
+  }
+  .make input.pin {
+    width: 170px;
+    padding: 9px 0 9px 10px;
+    font-size: 22px;
+    letter-spacing: 10px;
+  }
+  .go {
+    min-width: 150px;
+    justify-content: center;
+  }
+  .quiet {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    background: none;
+    border: 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--ink-soft);
+  }
+  .quiet:hover {
+    color: var(--index);
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 18px;
+    margin-top: 6px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 16px;
+    font-weight: 700;
+    background: var(--card);
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+  }
+  .chip i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--good);
+  }
+  .note {
+    font-size: 14px;
+    color: var(--ink-soft);
+    text-align: center;
+  }
   @keyframes drop {
     from {
       opacity: 0;
@@ -310,6 +563,52 @@
     }
     .wl-sea {
       height: 56px;
+    }
+    .stage {
+      gap: 22px;
+      padding-bottom: 72px;
+    }
+    .hello :global(.mascot) {
+      width: 76px !important;
+      height: 76px !important;
+    }
+    .hello {
+      gap: 20px;
+    }
+    .hello .wl-sand {
+      width: 96px;
+    }
+    .bubble {
+      padding: 12px 18px 10px;
+    }
+    .say {
+      font-size: 24px;
+      white-space: nowrap;
+    }
+    .sub {
+      font-size: 15px;
+    }
+    .kids {
+      gap: 16px;
+    }
+    .kid {
+      width: 142px;
+      padding: 14px 8px 12px;
+    }
+    .kid > :global(svg),
+    .plus {
+      width: 84px !important;
+      height: 84px !important;
+    }
+    .make {
+      width: 100%;
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .make input.name:not(.pin),
+    .make input.pin,
+    .go {
+      width: 100%;
     }
   }
 </style>

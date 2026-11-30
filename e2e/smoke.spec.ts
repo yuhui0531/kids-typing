@@ -10,7 +10,7 @@ const press = async (page: Page, s: string) => {
 async function newProfileThrough11(page: Page) {
   await page.goto('./');
   await page.getByRole('button', { name: '先不登录，在这台设备上练' }).click();
-  await page.locator('.pcard').first().click();
+  await page.locator('.kid').first().click();
   await page.getByRole('button', { name: '开始 →' }).click();
 
   // U0：0-1 坐姿（按空格）→ 0-2 按 F J → 0-3 按空格
@@ -40,7 +40,7 @@ test('新建档案 → 完成 1-1 → 星级保存', async ({ page }) => {
   await expect(node).toContainText('★★★');
 
   await page.reload();
-  await page.locator('.pcard').first().click();
+  await page.locator('.kid').first().click();
   await expect(page.locator('.node', { hasText: '1-1' })).toContainText('★★★');
   await expect(page.locator('.node.cur')).toContainText('1-2');
 });
