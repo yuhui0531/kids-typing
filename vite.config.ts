@@ -26,5 +26,7 @@ export default defineConfig({
       workbox: { globPatterns: ['**/*.{js,css,html,svg,woff2}'] },
     }),
   ],
+  // 开发时把接口转给本机服务（npm run server）
+  server: { proxy: { '/api': 'http://localhost:8787', '/v1': 'http://localhost:8787' } },
   test: { include: ['src/**/*.test.ts', 'scripts/**/*.test.ts', 'server/**/*.test.mjs'] },
 });

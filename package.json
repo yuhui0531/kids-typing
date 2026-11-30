@@ -14,7 +14,9 @@
     "fonts": "node scripts/fonts.mjs",
     "e2e": "playwright test",
     "build:server": "vite build -c vite.server.config.ts",
-    "server": "npm run build:server && node dist-server/server.mjs"
+    "server": "npm run build:server && node dist-server/server.mjs",
+    "build:admin": "vite build -c vite.admin.config.ts",
+    "dev:admin": "vite -c vite.admin.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
