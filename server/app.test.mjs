@@ -351,6 +351,23 @@ describe('上传和下载', () => {
       ],
     });
     expect(s.body.dropped).toEqual([]);
+    // 游戏得分超过 5000 也要收（targetChars 是得分）
+    const g = await f.c.call('POST', '/api/sync', {
+      records: [
+        rec(f.member.id, {
+          kind: 'game',
+          refId: 'rain:letters',
+          targetChars: 6000,
+          firstTryCorrect: 6000,
+          accuracy: 1,
+          durationMs: 40 * 60000,
+          startedAt: T - 3 * 3600000,
+          perKey: {},
+          obs: [],
+        }),
+      ],
+    });
+    expect(g.body.dropped).toEqual([]);
     const p = (await f.c.call('GET', '/api/pull')).body.progress;
     expect(p.find((x) => x.lessonId === '0-1').firstPassedAt).toBeDefined();
   });
@@ -557,6 +574,8 @@ describe('迁移', () => {
       code: code.toLowerCase(),
     });
     expect(retry.body.remap).toEqual(first.body.remap);
+    const again = await winner.c.call('POST', '/api/migrate/sync-code', { code, preview: true });
+    expect(again.body).toEqual({ profiles: [], alreadyImported: true });
     expect(await legacyGet()).toBe(410);
   });
 });

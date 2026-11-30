@@ -79,7 +79,8 @@ export function checkRecord(r, { now, memberCreatedAt }) {
     r.startedAt < memberCreatedAt - 86400000 ||
     !num(r.durationMs, 0, 3 * H) ||
     typeof r.complete !== 'boolean' ||
-    !int(r.targetChars, 0, 5000) ||
+    // 游戏的 targetChars 是得分，上限和成员档案里的游戏成绩一致
+    !int(r.targetChars, 0, kind === 'game' ? 100000 : 5000) ||
     !int(r.firstTryCorrect, 0, r.targetChars) ||
     !int(r.extraErrors, 0, 100000) ||
     !num(r.accuracy, 0, 1) ||

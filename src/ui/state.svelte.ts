@@ -46,7 +46,7 @@ export type Route =
   | { name: 'parent' }
   | { name: 'board' }
   /** 家庭账户：登录、注册、恢复码重置、必须改密码 */
-  | { name: 'account'; mode?: 'login' | 'register' | 'recover' | 'change' }
+  | { name: 'account'; mode?: 'login' | 'register' | 'recover' | 'change' | 'pin' }
   | { name: 'games' }
   | { name: 'badges' }
   | { name: 'rain'; mode: string };
@@ -176,7 +176,13 @@ class AppState {
     await this.localRepo!.setMeta('currentFamily', fam);
     await this.openFamily(fam);
     this.pinUntil = pinUntil;
-    await this.syncNow();
+    await this.checkSession();
+  }
+
+  /** 注册刚成功：先记下这个家庭，注册流程中途关掉页面，下次打开也能接着设 PIN */
+  async rememberFamily(fam: FamilyInfo) {
+    setFamilyHeader(fam.id);
+    await this.localRepo!.setMeta('currentFamily', fam);
   }
 
   /** 退出：本机库保留（没上传的记录等下次登录再传） */
@@ -197,14 +203,19 @@ class AppState {
   /** 启动时确认会话还有效 */
   async checkSession() {
     try {
-      const me = await api<{ family: FamilyInfo; mustChangePassword: boolean; pinUntil: number }>(
-        'GET',
-        '/api/me',
-      );
+      const me = await api<{
+        family: FamilyInfo;
+        mustChangePassword: boolean;
+        pinSet: boolean;
+        pinUntil: number;
+      }>('GET', '/api/me');
+      // 会话已经是另一个家庭（别的标签页登录了别的家庭）：切过去
+      if (me.family.id !== this.family?.id) return this.enterFamily(me.family, me.pinUntil);
       this.family = me.family;
       this.pinUntil = me.pinUntil;
       await this.localRepo!.setMeta('currentFamily', me.family);
       if (me.mustChangePassword) this.route = { name: 'account', mode: 'change' };
+      else if (!me.pinSet) this.route = { name: 'account', mode: 'pin' };
       else void this.syncNow();
     } catch (e) {
       await this.onApiError(e);
@@ -223,9 +234,12 @@ class AppState {
       return true;
     }
     if (e.status === 409 && e.code === 'family changed') {
-      location.reload();
+      // 不带家庭头问一次服务端现在是哪个家庭，切过去（不能直接刷新：会一直循环）
+      setFamilyHeader(undefined);
+      await this.checkSession();
       return true;
     }
+    if (e.status === 403 && e.code === 'pin required') this.pinUntil = 0;
     if (e.status === 403 && e.code === 'must change password') {
       this.route = { name: 'account', mode: 'change' };
       return true;

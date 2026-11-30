@@ -62,7 +62,7 @@ export function errorText(e: unknown): string {
     'wrong account or code': '账号或恢复码不对',
     'wrong password': '密码不对',
     'wrong pin': 'PIN 不对',
-    'pin required': '请先输入家长 PIN',
+    'pin required': '请输入家长 PIN（10 分钟后要重新输入）',
     locked: '输错太多次，过一会儿再试',
     'account taken': '这个账号已经有人用了',
     'too many members': '一个家庭最多 8 个人',
@@ -73,6 +73,8 @@ export function errorText(e: unknown): string {
     'code not found': '没找到这个同步码的数据',
     'claimed by another family': '这个同步码已经被别的家庭用过了',
     'must change password': '请先改密码',
+    'pin not set': '还没设家长 PIN',
+    'too many records': '这一小时练得太多了，过会儿再同步',
   };
   return map[e.code] ?? (e.status >= 500 ? '服务器出错了，请稍后再试' : '出错了：' + e.code);
 }
@@ -101,7 +103,12 @@ export async function syncFamily(repo: Repo, signal?: AbortSignal): Promise<{ go
       accepted: { clientId: string; ver: number }[];
       dropped: { clientId: string; reason: string }[];
       gone: string[];
-    }>('POST', '/api/sync', { records: batch.map((o) => o.rec) }, signal);
+    }>('POST', '/api/sync', { records: batch.map((o) => o.rec) }, signal).catch((e) => {
+      // 某个成员这小时传太多：剩下的下次再传，下载照常
+      if (e instanceof ApiError && e.status === 429) return null;
+      throw e;
+    });
+    if (!r) break;
     // 被服务端拒绝的记录不会再被接受：清掉，免得一直重传
     const verOf = new Map(batch.map((o) => [o.clientId, o.ver]));
     await repo.ackOutbox([
@@ -112,6 +119,8 @@ export async function syncFamily(repo: Repo, signal?: AbortSignal): Promise<{ go
   }
   const dirty = (await repo.getMeta('dirtyMembers')) ?? [];
   if (dirty.length) {
+    // 先清标记再上传：上传期间又变脏的成员会重新标上，不会被误清；失败时补回
+    await repo.setMeta('dirtyMembers', []);
     const profiles = await repo.listProfiles();
     const members = profiles
       .filter((p) => dirty.includes(p.id))
@@ -122,13 +131,14 @@ export async function syncFamily(repo: Repo, signal?: AbortSignal): Promise<{ go
         sound: p.settings.sound,
         soundAt: p.soundAt ?? 0,
       }));
-    const r = await api<{ gone: string[] }>('POST', '/api/sync', { members }, signal);
-    for (const id of r.gone) gone.add(id);
-    const now = (await repo.getMeta('dirtyMembers')) ?? [];
-    await repo.setMeta(
-      'dirtyMembers',
-      now.filter((id) => !dirty.includes(id)),
-    );
+    try {
+      const r = await api<{ gone: string[] }>('POST', '/api/sync', { members }, signal);
+      for (const id of r.gone) gone.add(id);
+    } catch (e) {
+      const now = (await repo.getMeta('dirtyMembers')) ?? [];
+      await repo.setMeta('dirtyMembers', [...new Set([...now, ...dirty])]);
+      throw e;
+    }
   }
   for (const id of gone) await repo.dropProfile(id);
   const since = (await repo.getMeta('pullCursor')) ?? 0;

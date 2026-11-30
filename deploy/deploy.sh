@@ -7,7 +7,7 @@
 set -eu
 TARGET=${1:?ssh 目标，如 root@1.2.3.4}
 SITE=${2:?网站域名}
-LEGACY_HOST=${3:-legacy.invalid}
+LEGACY_HOST=${3:-}
 DIR=/opt/kids-typing
 LEGACY=/opt/kids-typing-sync/data
 NODE_IMAGE=node:24.22.0-alpine
@@ -22,7 +22,13 @@ ssh "$TARGET" "mkdir -p $DIR/site $DIR/admin $DIR/app $DIR/data $DIR/caddy $DIR/
 ssh "$TARGET" "rm -rf $DIR/site.new $DIR/admin.new && mkdir -p $DIR/site.new $DIR/admin.new"
 scp -qr dist/. "$TARGET:$DIR/site.new/"
 scp -qr dist-admin/. "$TARGET:$DIR/admin.new/"
-scp -q dist-server/server.mjs deploy/backup.mjs deploy/Caddyfile "$TARGET:$DIR/app/"
+# 没给旧 IP：去掉 Caddyfile 里旧接口的站点块
+CADDY=$(mktemp)
+if [ -n "$LEGACY_HOST" ]; then cp deploy/Caddyfile "$CADDY"
+else sed -e '/# legacy-begin/,/# legacy-end/d' -e '/# legacy$/d' deploy/Caddyfile > "$CADDY"; fi
+scp -q dist-server/server.mjs deploy/backup.mjs "$TARGET:$DIR/app/"
+scp -q "$CADDY" "$TARGET:$DIR/app/Caddyfile"
+rm -f "$CADDY"
 ssh "$TARGET" sh -s <<REMOTE
 set -eu
 rm -rf $DIR/site.old $DIR/admin.old

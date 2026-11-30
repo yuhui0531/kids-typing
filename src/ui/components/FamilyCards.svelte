@@ -59,11 +59,12 @@
   let codeInput = $state('');
 
   async function load(s: NonNullable<typeof source>) {
-    const r = await api<{ profiles: Preview[] }>(
+    const r = await api<{ profiles: Preview[]; alreadyImported?: boolean }>(
       'POST',
       s.kind === 'doc' ? '/api/migrate/import' : '/api/migrate/sync-code',
       s.kind === 'doc' ? { doc: s.doc, preview: true } : { code: s.code, preview: true },
     );
+    if (r.alreadyImported) return void (msg = '这个同步码已经搬过了');
     source = s;
     preview = r.profiles;
     pick = r.profiles.map((p) => p.id);

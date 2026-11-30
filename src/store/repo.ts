@@ -180,10 +180,14 @@ export class Repo {
         ...(localSound && { soundAt: cur!.soundAt }),
       });
     }
+    // 跳过了的进度：游标不前进，下次还会再拉到
+    let skipped = false;
     for (const x of p.progress)
-      if (!pending.has(x.profileId)) await tx.objectStore('progress').put(x);
+      if (pending.has(x.profileId)) skipped = true;
+      else await tx.objectStore('progress').put(x);
     for (const x of p.keyStats)
-      if (!pending.has(x.profileId)) await tx.objectStore('keyStats').put(x);
+      if (pending.has(x.profileId)) skipped = true;
+      else await tx.objectStore('keyStats').put(x);
     const byClient = tx.objectStore('sessions').index('byClient');
     for (const { memberId, ...r } of p.records) {
       const cur = await byClient.get(r.clientId!);
@@ -195,7 +199,7 @@ export class Repo {
         perKey: cur?.perKey ?? {},
       });
     }
-    await tx.objectStore('meta').put(p.cursor, 'pullCursor');
+    if (!skipped) await tx.objectStore('meta').put(p.cursor, 'pullCursor');
     await tx.done;
     for (const id of p.deleted) await this.dropProfile(id);
   }

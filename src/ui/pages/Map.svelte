@@ -60,7 +60,7 @@
         app.route = { name: 'profiles' };
       }}
     >
-      <Avatar name={app.profile!.avatar} size={46} />{app.profile!.name ?? ''}
+      <Avatar name={app.profile?.avatar ?? ''} size={46} />{app.profile?.name ?? ''}
     </button>
     <div class="cap goal">
       <GoalRing minutes={goal.minutes} goal={GOAL_MINUTES} met={goal.met} />

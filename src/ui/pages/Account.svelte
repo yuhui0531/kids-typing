@@ -5,7 +5,7 @@
   import { copyText } from '../clipboard';
   import Icon from '../components/Icon.svelte';
 
-  type Mode = 'login' | 'register' | 'recover' | 'change';
+  type Mode = 'login' | 'register' | 'recover' | 'change' | 'pin';
   let mode = $state<Mode>(app.route.name === 'account' ? (app.route.mode ?? 'login') : 'login');
   let familyName = $state('');
   let account = $state('');
@@ -27,6 +27,7 @@
     register: '注册家庭账户',
     recover: '用恢复码重置密码',
     change: '请先改一个新密码',
+    pin: '设一个家长 PIN',
   };
 
   async function run(fn: () => Promise<void>) {
@@ -57,11 +58,11 @@
           { account, password },
         );
         if (r.mustChangePassword) {
-          await app.enterFamily(r.family);
+          // 先在这页改密码，改好了再进家庭（进家庭会换页面，填的内容会丢）
+          fam = r.family;
           oldPassword = password;
           password = password2 = '';
           mode = 'change';
-          app.route = { name: 'account', mode: 'change' };
           return;
         }
         await app.enterFamily(r.family);
@@ -74,6 +75,7 @@
         );
         fam = r.family;
         recovery = r.recoveryCode;
+        await app.rememberFamily(r.family);
         step = 'pin';
       } else if (mode === 'recover') {
         if (!samePw(password)) return;
@@ -84,11 +86,18 @@
         });
         recovery = r.recoveryCode;
         step = 'code';
+      } else if (mode === 'pin') {
+        if (!/^\d{4}$/.test(pin)) return void (msg = 'PIN 是 4 位数字');
+        const r = await api<{ pinUntil: number }>('PUT', '/api/pin', { pin, password });
+        app.pinUntil = r.pinUntil;
+        app.route = { name: 'profiles' };
+        void app.syncNow();
       } else {
         if (!samePw(password)) return;
         await api('POST', '/api/auth/password', { old: oldPassword, new: password });
-        await app.checkSession();
+        if (fam) return void (await app.enterFamily(fam));
         app.route = { name: 'profiles' };
+        await app.checkSession();
       }
     });
 
@@ -120,7 +129,7 @@
 
 <section class="screen on" id="account">
   <div class="top">
-    {#if mode !== 'change'}
+    {#if mode !== 'change' && mode !== 'pin'}
       <button class="cap btn small" onclick={() => (app.route = { name: 'profiles' })}>
         <Icon name="back" size={18} /> 返回
       </button>
@@ -156,10 +165,23 @@
         <button class="cap btn primary" disabled={busy}>我记好了</button>
       </div>
     {:else}
+      {#if mode === 'pin'}
+        <p>加成员、改设置时要输入家长 PIN，别让孩子知道。设之前请输入登录密码。</p>
+        <label>
+          4 位家长 PIN
+          <input
+            class="cap name"
+            inputmode="numeric"
+            maxlength="4"
+            autocomplete="off"
+            bind:value={pin}
+          />
+        </label>
+      {/if}
       {#if mode === 'register'}
         <label>家庭名称<input class="cap name" maxlength="30" bind:value={familyName} /></label>
       {/if}
-      {#if mode !== 'change'}
+      {#if mode !== 'change' && mode !== 'pin'}
         <label>
           账号（字母、数字，3 位以上）
           <input class="cap name" autocomplete="username" bind:value={account} />
@@ -180,15 +202,15 @@
         </label>
       {/if}
       <label>
-        {mode === 'login' ? '密码' : '新密码（至少 8 位）'}
+        {mode === 'login' || mode === 'pin' ? '登录密码' : '新密码（至少 8 位）'}
         <input
           class="cap name"
           type="password"
-          autocomplete={mode === 'login' ? 'current-password' : 'new-password'}
+          autocomplete={mode === 'login' || mode === 'pin' ? 'current-password' : 'new-password'}
           bind:value={password}
         />
       </label>
-      {#if mode !== 'login'}
+      {#if mode !== 'login' && mode !== 'pin'}
         <label>
           再输一次
           <input
@@ -211,7 +233,7 @@
             忘了密码
           </button>
         </div>
-      {:else if mode !== 'change'}
+      {:else if mode !== 'change' && mode !== 'pin'}
         <button type="button" class="cap btn small" onclick={() => go('login')}>
           已有账户，去登录
         </button>

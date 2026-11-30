@@ -851,6 +851,7 @@ export function createApp({
       const claimed = q('SELECT * FROM legacy_claims WHERE code_hash = ?').get(codeHash);
       if (claimed) {
         if (claimed.family_id !== ctx.fam.id) fail(409, 'claimed by another family');
+        if (body.preview) return { body: { profiles: [], alreadyImported: true } };
         return { body: claimResult(claimed.result_json) };
       }
       const cur = await legacyDoc(legacy.dir, code);
