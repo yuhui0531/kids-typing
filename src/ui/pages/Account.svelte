@@ -5,6 +5,9 @@
   import { copyText } from '../clipboard';
   import Icon from '../components/Icon.svelte';
 
+  /** embedded：嵌在首页（新设备没登录时），不显示返回键，多一个「先不登录」 */
+  let { embedded = false, onskip }: { embedded?: boolean; onskip?: () => void } = $props();
+
   type Mode = 'login' | 'register' | 'recover' | 'change' | 'pin';
   let mode = $state<Mode>(app.route.name === 'account' ? (app.route.mode ?? 'login') : 'login');
   let familyName = $state('');
@@ -132,9 +135,9 @@
   }
 </script>
 
-<section class="screen on" id="account">
+<section class={embedded ? 'acc embed' : 'acc screen on'} id={embedded ? undefined : 'account'}>
   <div class="top">
-    {#if mode !== 'change' && mode !== 'pin'}
+    {#if !embedded && mode !== 'change' && mode !== 'pin'}
       <button class="cap btn small" onclick={() => (app.route = { name: 'profiles' })}>
         <Icon name="back" size={18} /> 返回
       </button>
@@ -246,12 +249,20 @@
     {/if}
     {#if msg}<div class="err-msg">{msg}</div>{/if}
   </form>
+  {#if embedded && onskip && step === 'form' && mode !== 'change'}
+    <button class="cap btn small" onclick={onskip}>先不登录，在这台设备上练</button>
+  {/if}
 </section>
 
 <style>
-  #account {
+  .acc {
+    display: flex;
+    flex-direction: column;
     align-items: center;
     gap: 18px;
+  }
+  .embed .top {
+    justify-content: center;
   }
   .top {
     display: flex;
@@ -265,6 +276,7 @@
     gap: 14px;
     width: min(440px, 100%);
     padding: 24px;
+    text-align: left;
   }
   label {
     display: flex;

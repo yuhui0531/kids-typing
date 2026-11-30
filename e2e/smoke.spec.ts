@@ -9,6 +9,7 @@ const press = async (page: Page, s: string) => {
 
 async function newProfileThrough11(page: Page) {
   await page.goto('./');
+  await page.getByRole('button', { name: '先不登录，在这台设备上练' }).click();
   await page.locator('.pcard').first().click();
   await page.getByRole('button', { name: '开始 →' }).click();
 
