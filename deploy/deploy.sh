@@ -11,7 +11,8 @@ set -eu
 TARGET=${1:?ssh 目标，如 root@8.137.110.203}
 HOST=${2:?对外的 IP 或域名}
 DIR=/opt/kids-typing-sync
-NODE_IMAGE=node:24.22.0-alpine
+# 不用 alpine：CentOS 7（内核 3.10）+ Docker 默认 seccomp 下，alpine 版 node:sqlite 打开库就报 disk I/O error
+NODE_IMAGE=node:24.22.0-slim
 cd "$(dirname "$0")/.."
 
 npm run build:admin
@@ -46,7 +47,7 @@ cat > /etc/cron.d/kids-typing-sync <<'CRON'
 CRON
 # 健康检查：接口起来了、旧数据目录能读
 sleep 3
-docker exec kt-sync wget -qO- http://localhost:8787/api/health
+docker exec kt-sync node -e 'fetch("http://localhost:8787/api/health").then(r => r.text()).then(console.log)'
 docker logs kt-sync 2>&1 | tail -5
 echo deployed
 REMOTE

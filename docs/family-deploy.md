@@ -8,7 +8,7 @@
 - 在跑的容器：`kt-caddy`（caddy:2.10-alpine）、`kt-sync`（node:22-alpine，旧同步服务）。
 - `/opt/kids-typing-sync/data`：旧同步数据 7 个文件，112K。每天 3:30 自动打包到 `backups/`。
 - 磁盘剩 11G，内存 1.7G（新服务限 384M）。
-- 配了国内镜像加速，`node:24.22.0-alpine` 能拉到。
+- 配了国内镜像加速，`node:24.22.0-slim` 能拉到（alpine 版在这台 CentOS 7 上打不开 SQLite，见下）。
 
 ## 部署前（你来做）
 
@@ -54,6 +54,12 @@ deploy/deploy.sh root@8.137.110.203 8.137.110.203
 ## 然后发布孩子端（需要你同意 push）
 
 把 `family-platform` 合并到 `main` 再 push，GitHub Actions 自动发布。**一定要在接口部署成功之后**，否则新版孩子端点「登录家庭账户」会连不上（不登录的本机模式不受影响）。
+
+## 2026-11-30 第一次部署失败记录
+
+- 用 `node:24.22.0-alpine` 启动后，SQLite 一打开库就报 `disk I/O error`，容器反复重启。已按下面的回滚步骤恢复旧服务，中断约 3 分钟，旧数据没受影响。
+- 原因：服务器是 CentOS 7（内核 3.10）+ Docker 24，Docker 默认的系统调用限制（seccomp）拦住了 alpine（musl）版 Node 用到的调用。放开限制或换成 Debian 版镜像都能正常工作。
+- 处理：改用 `node:24.22.0-slim`，不放开安全限制。
 
 ## 回滚
 
