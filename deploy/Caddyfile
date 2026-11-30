@@ -1,0 +1,57 @@
+# 家庭平台同源入口：孩子端 /、管理后台 /admin/、接口 /api、旧同步接口 /v1（迁移窗口内保留）
+{
+	admin off
+	# 用 IP 访问时浏览器不发 SNI，要告诉 Caddy 默认用哪张证书
+	default_sni {$LEGACY_HOST}
+}
+
+# 旧 GitHub Pages 站一直用 IP 访问同步接口：迁移窗口内只放行 /v1（IP 证书是 6 天的 shortlived，Caddy 自动续）
+{$LEGACY_HOST} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
+	header -Server
+	handle /v1/* {
+		reverse_proxy app:8787 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	respond 404
+}
+
+{$SITE_HOST} {
+	encode zstd gzip
+	header -Server
+
+	# X-Real-IP 一律用真实来源地址覆盖，客户端自己带的不算（服务端靠它限流）
+	handle /api/* {
+		reverse_proxy app:8787 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	handle /v1/* {
+		reverse_proxy app:8787 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	redir /admin /admin/
+	handle_path /admin/* {
+		root * /srv/admin
+		header Cache-Control "no-store"
+		try_files {path} /index.html
+		file_server
+	}
+
+	handle {
+		root * /srv/site
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header /sw.js Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

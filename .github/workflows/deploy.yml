@@ -1,10 +1,14 @@
-# 构建并部署到 GitHub Pages（仓库 Settings → Pages → Source 选 GitHub Actions）
+# 旧站（GitHub Pages）：只在手动触发时部署，免得 push 把新站构建覆盖到 Pages（family-design 1.10）。
+# 发"搬家"最后一版：触发时填 moved_to = 新网址。日常检查见 ci.yml。
 name: deploy
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      moved_to:
+        description: 新网址（填了就显示"我们搬家了"横幅）
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -22,7 +26,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run lint
@@ -36,6 +40,7 @@ jobs:
       - run: npm run build
         env:
           BASE: /${{ github.event.repository.name }}/
+          VITE_MOVED_TO: ${{ inputs.moved_to }}
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist

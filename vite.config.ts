@@ -23,7 +23,11 @@ export default defineConfig({
         theme_color: '#FFF7E8',
         icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,woff2}'] },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,woff2}'],
+        // 接口和管理后台不走离线页兜底（后台是另一份构建，不在预缓存里）
+        navigateFallbackDenylist: [/^\/api\//, /^\/v1\//, /^\/admin(\/|$)/],
+      },
     }),
   ],
   // 开发时把接口转给本机服务（npm run server）

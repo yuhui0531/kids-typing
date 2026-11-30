@@ -16,6 +16,9 @@
   import Board from './ui/pages/Board.svelte';
 
   onMount(() => void app.init());
+
+  /** 旧站最后一版：构建时设 VITE_MOVED_TO=<新网址>，顶部提示搬家（family-design 1.10） */
+  const MOVED_TO: string | undefined = import.meta.env.VITE_MOVED_TO || undefined;
 </script>
 
 {#if app.error}
@@ -33,6 +36,14 @@
     </button>
   </div>
 {:else if app.ready}
+  {#if MOVED_TO && ['profiles', 'map', 'parent'].includes(app.route.name)}
+    <div class="moved">
+      <b>我们搬家了！</b>
+      请家长：① 在这里的家长区开启云同步，复制同步码（或导出备份文件）；② 打开
+      <a href={MOVED_TO} target="_blank" rel="noopener">{MOVED_TO}</a>
+      注册家庭账户，在家长区「把以前的数据搬进来」。
+    </div>
+  {/if}
   {#key app.route}
     {@const r = app.route}
     {#if r.name === 'profiles'}<Profiles />
@@ -51,3 +62,21 @@
     {/if}
   {/key}
 {/if}
+
+<style>
+  .moved {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    padding: 10px 16px;
+    background: #fff3c4;
+    border-bottom: 2px solid #f0d77a;
+    font-size: 15px;
+    line-height: 1.5;
+    text-align: center;
+  }
+  .moved a {
+    font-weight: 700;
+    word-break: break-all;
+  }
+</style>
