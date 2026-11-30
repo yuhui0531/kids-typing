@@ -1,7 +1,7 @@
 // 统计口径（family-design 第 5 节）：孩子端、家长区、排行榜、后台、Dashboard 共用这一份。
 
 import { isCleared, type LessonProgress, type LessonRef } from './progress';
-import { DAY, dayIndex, weekStart } from './time';
+import { DAY, dayIndex, weekStart, weekday } from './time';
 
 export interface RecLite {
   kind: 'lesson' | 'drill' | 'game';
@@ -150,6 +150,12 @@ export interface BoardRow {
   rank: number | null;
   /** 还差几节课上榜；已上榜为 null */
   need: number | null;
+  /** 本周有效练习的分钟数（四舍五入） */
+  minutes?: number;
+  /** 本周有效练习打对的字数 */
+  chars?: number;
+  /** 周一到周日每天的有效练习节数 */
+  days?: number[];
 }
 
 function need(xs: readonly RecLite[]): number | null {
@@ -182,10 +188,23 @@ export function leaderboard(
   const mine = (id: string) => inRange(recs, from, to).filter((r) => r.memberId === id);
   const speed: BoardRow[] = [];
   const acc: BoardRow[] = [];
+  const effort: BoardRow[] = [];
   for (const m of members.filter((x) => x.inBoard)) {
     const rs = mine(m.id);
-    const base = { memberId: m.id, nickname: m.nickname, avatar: m.avatar, rank: null };
-    const count = rs.filter(isEffective).length;
+    const eff = rs.filter(isEffective);
+    const days = [0, 0, 0, 0, 0, 0, 0];
+    for (const r of eff) days[weekday(r.startedAt)]!++;
+    const base = {
+      memberId: m.id,
+      nickname: m.nickname,
+      avatar: m.avatar,
+      rank: null,
+      minutes: Math.round(eff.reduce((a, r) => a + r.durationMs, 0) / 60000),
+      chars: eff.reduce((a, r) => a + r.firstTryCorrect, 0),
+      days,
+    };
+    const count = eff.length;
+    effort.push({ ...base, count, need: null, value: count || null });
     const samples = rs.filter(isSample);
     // 两个榜同一个门槛；只练中文课的人没有 WPM，在速度榜上不排名
     const n = need(samples);
@@ -196,5 +215,7 @@ export function leaderboard(
     weekStart: from,
     speed: rankRows(speed, Math.round),
     accuracy: rankRows(acc, (v) => Math.round(v * 100)),
+    /** 勤奋榜：本周练了几节，不设门槛 */
+    effort: rankRows(effort, (v) => v),
   };
 }

@@ -139,4 +139,17 @@ describe('leaderboard', () => {
     expect(row.value).toBeNull();
     expect(row.need).toBe(3);
   });
+  it('勤奋榜不设门槛，并统计每天节数、时长、打对字数', () => {
+    const recs = [rec('a'), rec('a'), rec('c')];
+    const b = leaderboard(members, recs, monEarly);
+    expect(b.effort.map((x) => [x.memberId, x.rank, x.value])).toEqual([
+      ['a', 1, 2],
+      ['c', 2, 1],
+      ['b', null, null],
+    ]);
+    const a = b.effort[0]!;
+    expect(a.days![0]).toBe(2);
+    expect(a.chars).toBe(recs[0]!.firstTryCorrect * 2);
+    expect(a.minutes).toBe(Math.round((recs[0]!.durationMs * 2) / 60000));
+  });
 });

@@ -1,16 +1,25 @@
-<!-- 本周排行：速度榜和准确率榜（family-design 6）。家庭模式从服务端拿，本机模式用本机档案算 -->
+<!-- 本周排行：家庭总览 + 速度/准确率/勤奋三个榜 + 每人一周打卡（family-design 6）。家庭模式从服务端拿，本机模式用本机档案算 -->
 <script lang="ts">
   import { leaderboard, type BoardRow } from '../../engine/metrics';
-  import { DAY, monthDay, weekStart, ymd } from '../../engine/time';
+  import { DAY, monthDay, weekStart, weekday, ymd } from '../../engine/time';
   import { api, errorText } from '../../store/family';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
+  import Mascot from '../components/Mascot.svelte';
 
-  type Board = { weekStart: number; speed: BoardRow[]; accuracy: BoardRow[] };
+  type Board = {
+    weekStart: number;
+    speed: BoardRow[];
+    accuracy: BoardRow[];
+    /** 老服务端没有 */
+    effort?: BoardRow[];
+  };
   /** 0 = 本周，1 = 上周 */
   let back = $state(0);
   let board = $state<Board | null>(null);
+  /** 再往前一周，用来算进步；拿不到就不显示涨跌 */
+  let prev = $state<Board | null>(null);
   let msg = $state('');
   const week = $derived(weekStart(Date.now()) - back * 7 * DAY);
 
@@ -18,12 +27,16 @@
     const w = week;
     let live = true;
     board = null;
+    prev = null;
     msg = '';
     void load(w)
       .then((b) => live && (board = b))
       .catch(async (e) => {
         if (live && !(await app.onApiError(e))) msg = errorText(e);
       });
+    void load(w - 7 * DAY)
+      .then((b) => live && (prev = b))
+      .catch(() => {});
     return () => (live = false);
   });
 
@@ -50,94 +63,831 @@
     const b = monthDay(t + 6 * DAY);
     return `${a.month}月${a.day}日 – ${b.month}月${b.day}日`;
   };
+
+  const WEEK = ['一', '二', '三', '四', '五', '六', '日'];
+  const pct = (v: number) => Math.round(v * 100);
+  const sum = (rows: BoardRow[], k: 'count' | 'minutes' | 'chars') =>
+    rows.reduce((a, r) => a + (r[k] ?? 0), 0);
+  const find = (rows: BoardRow[] | undefined, id: string) => rows?.find((r) => r.memberId === id);
+  const isMe = (r: BoardRow) => r.memberId === app.profile?.id;
+
+  const boards = $derived(
+    board
+      ? [
+          {
+            t: '速度榜',
+            icon: '⚡',
+            color: 'c-sun',
+            hint: '每分钟打几个词',
+            unit: '词/分',
+            rows: board.speed,
+            fmt: (v: number) => `${Math.round(v)}`,
+          },
+          {
+            t: '准确率榜',
+            icon: '🎯',
+            color: 'c-green',
+            hint: '一次就打对的比例',
+            unit: '%',
+            rows: board.accuracy,
+            fmt: (v: number) => `${pct(v)}`,
+          },
+          ...(board.effort
+            ? [
+                {
+                  t: '勤奋榜',
+                  icon: '💪',
+                  color: 'c-red',
+                  hint: '这周练了几节课',
+                  unit: '节',
+                  rows: board.effort,
+                  fmt: (v: number) => `${v}`,
+                },
+              ]
+            : []),
+        ]
+      : [],
+  );
+
+  /** 全家合计和上一周比 */
+  const totals = $derived.by(() => {
+    if (!board) return [];
+    const rows = board.effort ?? board.speed;
+    const old = prev ? (prev.effort ?? prev.speed) : null;
+    const days = rows.length
+      ? rows[0]!.days?.map((_, i) => rows.some((r) => (r.days?.[i] ?? 0) > 0)).filter(Boolean)
+          .length
+      : 0;
+    const item = (
+      k: 'count' | 'minutes' | 'chars',
+      t: string,
+      unit: string,
+      icon: string,
+      color: string,
+    ) => ({
+      t,
+      unit,
+      icon,
+      color,
+      v: sum(rows, k),
+      d: old && old[0]?.[k] !== undefined ? sum(rows, k) - sum(old, k) : null,
+    });
+    return [
+      item('count', '一共练了', '节课', '📚', 'c-sea'),
+      item('minutes', '一起练了', '分钟', '⏱️', 'c-violet'),
+      item('chars', '打对了', '个字', '⌨️', 'c-green'),
+      { t: '有人练习', unit: '天', icon: '📅', color: 'c-sun', v: days ?? 0, d: null },
+    ];
+  });
+
+  /** 每个孩子一行：打卡、时长、速度准确率和上周比 */
+  const people = $derived(
+    board
+      ? (board.effort ?? board.speed).map((r) => {
+          const sp = find(board!.speed, r.memberId);
+          const ac = find(board!.accuracy, r.memberId);
+          const psp = find(prev?.speed, r.memberId)?.value ?? null;
+          const pac = find(prev?.accuracy, r.memberId)?.value ?? null;
+          return {
+            r,
+            speed: sp?.value ?? null,
+            acc: ac?.value ?? null,
+            dSpeed:
+              sp?.value != null && psp != null ? Math.round(sp.value) - Math.round(psp) : null,
+            dAcc: ac?.value != null && pac != null ? pct(ac.value) - pct(pac) : null,
+          };
+        })
+      : [],
+  );
+
+  /** 小八说的话 */
+  const say = $derived.by(() => {
+    if (!board) return '';
+    const fast = board.speed.find((r) => r.rank === 1);
+    const hard = board.effort?.find((r) => r.rank === 1);
+    const up = people.filter((p) => (p.dSpeed ?? 0) > 0).sort((a, b) => b.dSpeed! - a.dSpeed!)[0];
+    if (up) return `${up.r.nickname ?? '有人'}比上周快了 ${up.dSpeed} 词/分，进步真大！`;
+    if (fast)
+      return `${fast.nickname ?? ''}${back ? '上周' : '这周'}打得最快：${Math.round(fast.value!)} 词/分！`;
+    if (hard) return `${hard.nickname ?? ''}最勤快，已经练了 ${hard.value} 节课！`;
+    return back ? '上周大家都在休息呢。' : '这周还没人上榜，一起去练一节吧！';
+  });
+
+  const today = $derived(back ? 7 : weekday(Date.now()));
+  const sign = (d: number) => (d > 0 ? `↑${d}` : d < 0 ? `↓${-d}` : '持平');
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (app.route = { name: 'map' })} />
 
 <section class="screen on" id="board">
-  <div class="top">
+  <header class="ptop pagecol">
     <button class="cap btn small" onclick={() => (app.route = { name: 'map' })}>
       <Icon name="back" size={18} /> 地图
     </button>
     <div class="h2">{back ? '上周排行' : '本周排行'}</div>
     <span class="muted">{label(week)}</span>
-    <button class="cap btn small" onclick={() => (back = back ? 0 : 1)}>
-      {back ? '看本周' : '看上周'}
-    </button>
-  </div>
-  {#if msg}
-    <div class="err-msg">{msg}</div>
-  {:else if !board}
-    <div class="muted">读取中…</div>
-  {:else}
-    <div class="boards">
-      {#each [{ t: '速度榜', rows: board.speed, fmt: (v: number) => `${Math.round(v)} 词/分` }, { t: '准确率榜', rows: board.accuracy, fmt: (v: number) => `${Math.round(v * 100)}%` }] as b (b.t)}
-        <div class="cap card">
-          <div class="h3">{b.t}</div>
-          {#each b.rows as r (r.memberId)}
-            <div class="row" class:me={r.memberId === app.profile?.id}>
-              <span class="rank">{r.rank ?? '·'}</span>
-              <Avatar name={r.avatar} size={40} />
-              <b>{r.nickname ?? ''}</b>
-              <span class="val">
-                {r.value !== null
-                  ? b.fmt(r.value)
-                  : r.need
-                    ? `再练 ${r.need} 节上榜`
-                    : '还没有速度'}
-              </span>
+    <div class="seg" role="group" aria-label="选择周">
+      <button class:on={!back} onclick={() => (back = 0)}>本周</button>
+      <button class:on={!!back} onclick={() => (back = 1)}>上周</button>
+    </div>
+  </header>
+
+  <div class="pagecol stack">
+    {#if msg}
+      <div class="err-msg">{msg}</div>
+    {:else if !board}
+      <div class="muted">读取中…</div>
+    {:else}
+      <!-- 总览：小八播报 + 全家合计 -->
+      <section class="cap pcard2 hero">
+        <div class="talk">
+          <Mascot size={96} />
+          <div class="bubble">{say}</div>
+        </div>
+        <div class="sums">
+          {#each totals as t (t.t)}
+            <div class="sum">
+              <span class="pbadge emoji {t.color}">{t.icon}</span>
+              <div>
+                <small>{t.t}</small>
+                <div class="num">{t.v.toLocaleString()}<em>{t.unit}</em></div>
+                {#if t.d !== null}
+                  <small class="delta" class:up={t.d > 0} class:down={t.d < 0}>
+                    比上周 {sign(t.d)}
+                  </small>
+                {/if}
+              </div>
             </div>
-          {:else}
-            <div class="muted">还没有人参加</div>
           {/each}
         </div>
-      {/each}
-    </div>
-    <div class="muted">每周一 0 点重新开始。完成的课、打对的字够多才上榜。</div>
-  {/if}
+      </section>
+
+      <!-- 三个榜 -->
+      <div class="boards">
+        {#each boards as b (b.t)}
+          {@const ranked = b.rows.filter((r) => r.rank !== null)}
+          {@const waiting = b.rows.filter((r) => r.rank === null)}
+          {@const top = ranked.slice(0, 3)}
+          <section class="cap pcard2 bcard">
+            <header>
+              <span class="pbadge emoji {b.color}">{b.icon}</span>
+              <div class="ttl">{b.t}</div>
+              <span class="pill">{b.hint}</span>
+            </header>
+
+            {#if top.length}
+              <div class="podium">
+                {#each [top[1], top[0], top[2]] as r, i (r?.memberId ?? `empty${i}`)}
+                  {#if r}
+                    <div class="col p{Math.min(r.rank ?? 3, 3)}" class:me={isMe(r)}>
+                      <div class="who">
+                        {#if r.rank === 1}<span class="crown" aria-hidden="true">👑</span>{/if}
+                        <span class="ava">
+                          <Avatar name={r.avatar} size={r.rank === 1 ? 72 : 56} />
+                        </span>
+                        <b class="name">{r.nickname ?? ''}</b>
+                        <span class="score">{b.fmt(r.value!)}<small>{b.unit}</small></span>
+                      </div>
+                      <div class="step"><span>{r.rank}</span></div>
+                    </div>
+                  {:else}
+                    <div class="col ghost"></div>
+                  {/if}
+                {/each}
+              </div>
+            {:else}
+              <div class="empty">
+                <span class="emoji-big" aria-hidden="true">🏝️</span>
+                <b>领奖台还空着</b>
+                <span class="ptip">练完 3 节课就能站上去！</span>
+              </div>
+            {/if}
+
+            {#if ranked.length > 3}
+              <ol class="rest">
+                {#each ranked.slice(3) as r (r.memberId)}
+                  <li class:me={isMe(r)}>
+                    <span class="rk">{r.rank}</span>
+                    <Avatar name={r.avatar} size={36} />
+                    <b>{r.nickname ?? ''}</b>
+                    <span class="v">{b.fmt(r.value!)}<small>{b.unit}</small></span>
+                  </li>
+                {/each}
+              </ol>
+            {/if}
+
+            {#if waiting.length}
+              <div class="wait">
+                <div class="label">候场区</div>
+                {#each waiting as r (r.memberId)}
+                  {@const total = r.count + (r.need ?? 0)}
+                  <div class="wrow" class:me={isMe(r)}>
+                    <Avatar name={r.avatar} size={36} />
+                    <div class="wmain">
+                      <div class="wtop">
+                        <b>{r.nickname ?? ''}</b>
+                        <small>
+                          {r.need
+                            ? `再练 ${r.need} 节上榜`
+                            : r.count
+                              ? '只练了中文课'
+                              : '还没开始练'}
+                        </small>
+                      </div>
+                      {#if r.need}
+                        <div class="meter">
+                          <i style:width="{total ? (r.count / total) * 100 : 0}%"></i>
+                        </div>
+                      {/if}
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {:else if !b.rows.length}
+              <div class="muted">还没有人参加</div>
+            {/if}
+          </section>
+        {/each}
+      </div>
+
+      <!-- 每人一周打卡 -->
+      {#if people.length}
+        <section class="cap pcard2">
+          <header>
+            <span class="pbadge emoji c-sea">🗓️</span>
+            <div class="ttl">一周打卡</div>
+            <span class="pill">每天练了几节 · 和上周比</span>
+          </header>
+          <div class="grid" role="table">
+            <div class="gh" role="row">
+              <span role="columnheader">小伙伴</span>
+              <span class="days" role="columnheader">
+                {#each WEEK as d, i (d)}<i class:today={i === today}>{d}</i>{/each}
+              </span>
+              <span role="columnheader">时长</span>
+              <span role="columnheader">打对</span>
+              <span role="columnheader">速度</span>
+              <span role="columnheader">准确率</span>
+            </div>
+            {#each people as p (p.r.memberId)}
+              <div class="gr" class:me={isMe(p.r)} role="row">
+                <span class="pn" role="cell">
+                  <Avatar name={p.r.avatar} size={40} /><b>{p.r.nickname ?? ''}</b>
+                </span>
+                <span class="days" role="cell">
+                  {#each WEEK as d, i (d)}
+                    {@const n = p.r.days?.[i] ?? 0}
+                    <i
+                      class="dot"
+                      class:l1={n === 1}
+                      class:l2={n === 2}
+                      class:l3={n >= 3}
+                      class:future={i > today}
+                      class:today={i === today}
+                      title="周{d}：{n} 节"
+                    >
+                      {n || ''}
+                    </i>
+                  {/each}
+                </span>
+                <span class="m" role="cell" data-k="时长">
+                  {p.r.minutes ?? '–'}<small>分钟</small>
+                </span>
+                <span class="m" role="cell" data-k="打对">
+                  {p.r.chars?.toLocaleString() ?? '–'}<small>字</small>
+                </span>
+                <span class="m" role="cell" data-k="速度">
+                  {p.speed !== null ? Math.round(p.speed) : '–'}<small>词/分</small>
+                  {#if p.dSpeed !== null}<em class:up={p.dSpeed > 0} class:down={p.dSpeed < 0}>
+                      {sign(p.dSpeed)}
+                    </em>{/if}
+                </span>
+                <span class="m" role="cell" data-k="准确率">
+                  {p.acc !== null ? pct(p.acc) : '–'}<small>%</small>
+                  {#if p.dAcc !== null}<em class:up={p.dAcc > 0} class:down={p.dAcc < 0}>
+                      {sign(p.dAcc)}
+                    </em>{/if}
+                </span>
+              </div>
+            {/each}
+          </div>
+        </section>
+      {/if}
+
+      <p class="ptip foot">
+        🔁 每周一 0 点重新开始。速度榜和准确率榜要完成 3 节课、打够 300 个字才上榜；勤奋榜练了就算。
+      </p>
+    {/if}
+  </div>
 </section>
 
 <style>
   #board {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
+    overflow-y: auto;
+    gap: 22px;
+    padding-bottom: 40px;
   }
-  .top {
-    display: flex;
-    gap: 14px;
-    align-items: center;
+  #board .ptop {
     flex-wrap: wrap;
+  }
+  #board .ptop .h2 {
+    white-space: nowrap;
+  }
+  .seg {
+    margin-left: auto;
+    display: flex;
+    padding: 4px;
+    gap: 4px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 99px;
+    background: var(--card);
+    box-shadow: 0 4px 0 var(--ink);
+  }
+  .seg button {
+    white-space: nowrap;
+    border: 0;
+    background: none;
+    padding: 6px 16px;
+    border-radius: 99px;
+    font-weight: 700;
+    font-size: 16px;
+    color: var(--ink-soft);
+  }
+  .seg button.on {
+    background: var(--ink);
+    color: #fff;
   }
   .boards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-    gap: 18px;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: 24px;
+    align-items: stretch;
   }
-  .card {
-    padding: 18px;
+  .bcard {
+    gap: 20px;
+  }
+
+  /* 领奖台：2-1-3 摆放，台阶高度不同 */
+  .podium {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    align-items: end;
+    gap: 10px;
+    padding: 18px 8px 0;
+    border-radius: 16px;
+    background:
+      radial-gradient(
+        circle at 50% 30%,
+        color-mix(in srgb, var(--ring) 28%, transparent),
+        transparent 60%
+      ),
+      var(--paper);
+    border-bottom: var(--bw) solid var(--ink);
+    overflow: hidden;
+  }
+  .col {
     display: flex;
     flex-direction: column;
+    align-items: center;
     gap: 10px;
+    min-width: 0;
+    animation: pop 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
   }
-  .row {
+  .col.p1 {
+    animation-delay: 0.12s;
+  }
+  .col.p3 {
+    animation-delay: 0.24s;
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: translateY(24px);
+    }
+  }
+  .who {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    position: relative;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .crown {
+    font-size: 30px;
+    line-height: 1;
+    margin-bottom: -6px;
+    animation: bob 2.4s ease-in-out infinite;
+  }
+  @keyframes bob {
+    50% {
+      transform: translateY(-4px) rotate(-6deg);
+    }
+  }
+  .ava {
+    display: grid;
+    border-radius: 50%;
+    border: var(--bw) solid var(--ink);
+    background: var(--card);
+  }
+  .p1 .ava {
+    box-shadow: 0 0 0 5px var(--ring);
+  }
+  .name {
+    margin-top: 6px;
+    font-size: 17px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .score {
+    font-family: var(--f-num);
+    font-weight: 800;
+    font-size: 26px;
+    line-height: 1.1;
+  }
+  .p1 .score {
+    font-size: 34px;
+  }
+  .score small,
+  .v small {
+    font-family: var(--f-body);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink-soft);
+    margin-left: 3px;
+  }
+  .step {
+    width: 100%;
+    border: var(--bw) solid var(--ink);
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+    display: grid;
+    place-items: start center;
+    padding-top: 8px;
+    font-family: var(--f-num);
+    font-weight: 800;
+    font-size: 34px;
+    color: var(--ink);
+  }
+  .p1 .step {
+    height: 110px;
+    background: var(--ring);
+    font-size: 44px;
+  }
+  .p2 .step {
+    height: 78px;
+    background: var(--sea-2);
+  }
+  .p3 .step {
+    height: 56px;
+    background: color-mix(in srgb, var(--pinky) 60%, white);
+  }
+  .step span {
+    -webkit-text-stroke: 0;
+    text-shadow: 0 3px 0 color-mix(in srgb, white 60%, transparent);
+  }
+  .col.me .name::after {
+    content: '（我）';
+    color: var(--index);
+    font-size: 14px;
+  }
+
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 28px 12px;
+    border-radius: 16px;
+    background: var(--paper);
+    border: 2px dashed color-mix(in srgb, var(--ink) 22%, transparent);
+    font-size: 18px;
+  }
+  .emoji-big {
+    font-size: 44px;
+  }
+
+  .rest {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .rest li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 14px;
+    border-radius: 14px;
+    background: var(--paper);
+    font-size: 17px;
+  }
+  .rk {
+    width: 26px;
+    text-align: center;
+    font-family: var(--f-num);
+    font-weight: 800;
+    font-size: 22px;
+    color: var(--ink-soft);
+  }
+  .v {
+    margin-left: auto;
+    font-family: var(--f-num);
+    font-weight: 800;
+    font-size: 22px;
+  }
+  .rest li.me,
+  .wrow.me {
+    background: #fff3c4;
+  }
+
+  .wait {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .wait .label {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink-soft);
+    letter-spacing: 1px;
+  }
+  .wrow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 14px;
+    border-radius: 14px;
+    border: 2px dashed color-mix(in srgb, var(--ink) 18%, transparent);
+  }
+  .wmain {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .wtop {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 16px;
+  }
+  .wtop small {
+    color: var(--ink-soft);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .meter {
+    height: 8px;
+    border-radius: 99px;
+    background: var(--paper-2);
+    overflow: hidden;
+  }
+  .meter i {
+    display: block;
+    height: 100%;
+    border-radius: 99px;
+    background: var(--middle);
+    transition: width 0.5s;
+  }
+
+  /* 总览 */
+  .hero {
+    flex-direction: row;
+    align-items: center;
+    gap: 28px;
+    flex-wrap: wrap;
+    background:
+      radial-gradient(
+        circle at 8% 50%,
+        color-mix(in srgb, var(--sea) 70%, transparent),
+        transparent 40%
+      ),
+      var(--card);
+  }
+  .talk {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 360px;
+    min-width: 0;
+  }
+  .sums {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(140px, 1fr));
+    gap: 12px;
+    flex: 2 1 600px;
+  }
+  .sum {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: var(--paper);
+  }
+  .sum > div {
+    min-width: 0;
+  }
+  .sum small {
+    display: block;
+    color: var(--ink-soft);
+    font-weight: 700;
+    font-size: 13px;
+  }
+  .num {
+    white-space: nowrap;
+    font-family: var(--f-num);
+    font-weight: 800;
+    font-size: 30px;
+    line-height: 1.1;
+  }
+  .num em {
+    font-style: normal;
+    font-family: var(--f-body);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink-soft);
+    margin-left: 3px;
+  }
+  .delta.up,
+  .m em.up {
+    color: var(--good);
+  }
+  .delta.down,
+  .m em.down {
+    color: var(--bad);
+  }
+
+  /* 一周打卡 */
+  .grid {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .gh,
+  .gr {
+    display: grid;
+    grid-template-columns: minmax(150px, 1.3fr) auto repeat(4, minmax(90px, 1fr));
+    align-items: center;
+    gap: 16px;
+    padding: 8px 14px;
+    border-radius: 14px;
+  }
+  .gh {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink-soft);
+    padding-block: 0;
+  }
+  .gr {
+    background: var(--paper);
+  }
+  .gr.me {
+    background: #fff3c4;
+  }
+  .pn {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 6px 8px;
-    border-radius: 12px;
+    min-width: 0;
+    font-size: 17px;
   }
-  .row.me {
-    background: #fff3c4;
+  .pn b {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .rank {
-    width: 28px;
+  .days {
+    display: grid;
+    grid-template-columns: repeat(7, 34px);
+    gap: 6px;
+    justify-items: center;
+  }
+  .days i {
+    font-style: normal;
+  }
+  .gh .days i.today {
+    color: var(--index);
+  }
+  .dot {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    font-family: var(--f-num);
+    font-weight: 800;
+    font-size: 15px;
+    background: color-mix(in srgb, var(--ink) 7%, transparent);
+  }
+  .dot.l1 {
+    background: color-mix(in srgb, var(--middle) 40%, white);
+  }
+  .dot.l2 {
+    background: color-mix(in srgb, var(--middle) 70%, white);
+  }
+  .dot.l3 {
+    background: var(--middle);
+    color: #fff;
+  }
+  .dot.today {
+    outline: 2px solid var(--index);
+    outline-offset: 2px;
+  }
+  .dot.future {
+    background: none;
+    border: 2px dashed color-mix(in srgb, var(--ink) 15%, transparent);
+  }
+  .m {
+    font-family: var(--f-num);
     font-weight: 800;
     font-size: 22px;
-    text-align: center;
-  }
-  .val {
-    margin-left: auto;
     white-space: nowrap;
+  }
+  .m small {
+    font-family: var(--f-body);
+    font-size: 12px;
+    color: var(--ink-soft);
+    margin-left: 2px;
+  }
+  .m em {
+    font-style: normal;
+    font-family: var(--f-body);
+    font-size: 13px;
+    margin-left: 6px;
+    color: var(--ink-soft);
+  }
+  .foot {
+    text-align: center;
+    margin: 0;
+  }
+
+  @media (max-width: 1100px) {
+    .sums {
+      grid-template-columns: repeat(2, 1fr);
+    }
+    .gh {
+      display: none;
+    }
+    .gr {
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px 12px;
+    }
+    .pn,
+    .gr .days {
+      grid-column: 1 / -1;
+    }
+    .gr .days {
+      justify-content: start;
+    }
+    .m::before {
+      content: attr(data-k);
+      display: block;
+      font-family: var(--f-body);
+      font-size: 12px;
+      color: var(--ink-soft);
+    }
+  }
+  @media (max-width: 600px) {
+    .sums {
+      grid-template-columns: 1fr 1fr;
+      flex-basis: 100%;
+    }
+    .num {
+      font-size: 24px;
+    }
+    .gr {
+      grid-template-columns: 1fr 1fr;
+    }
+    .days {
+      grid-template-columns: repeat(7, 1fr);
+      width: 100%;
+    }
+    .dot {
+      width: 100%;
+      max-width: 34px;
+      aspect-ratio: 1;
+      height: auto;
+    }
+    .seg {
+      margin-left: 0;
+    }
+    .podium {
+      gap: 6px;
+      padding: 14px 4px 0;
+    }
+    .score {
+      font-size: 20px;
+    }
+    .p1 .score {
+      font-size: 26px;
+    }
   }
 </style>
