@@ -15,6 +15,13 @@
   // 新设备、没登录、没档案：首页直接是登录框；家长可以选「先不登录」
   let skipLogin = $state(false);
   const loginFirst = $derived(!app.family && !app.profiles.length && !skipLogin);
+  // 隐藏入口：长按小八 1 秒进家长区（家长区本身还要 PIN）
+  let pressTimer = 0;
+  const pressStart = () => {
+    clearTimeout(pressTimer);
+    pressTimer = window.setTimeout(() => (app.route = { name: 'parent' }), 1000);
+  };
+  const pressEnd = () => clearTimeout(pressTimer);
   function toLogin() {
     if (app.profiles.length) app.route = { name: 'account', mode: 'login' };
     else skipLogin = false;
@@ -78,10 +85,19 @@
   {:else}
     <div class="stage">
       <div class="hello">
-        <div class="wl-pal">
+        <button
+          class="wl-pal pal-btn"
+          tabindex="-1"
+          aria-label="小八"
+          onpointerdown={pressStart}
+          onpointerup={pressEnd}
+          onpointerleave={pressEnd}
+          onpointercancel={pressEnd}
+          oncontextmenu={(e) => e.preventDefault()}
+        >
           <Mascot size={110} />
           <span class="wl-sand"></span>
-        </div>
+        </button>
         <div class="bubble">
           <div class="say">{adding ? '选一个头像吧！' : '谁来练打字？'}</div>
           <div class="sub">{adding ? '名字可以不写' : '点一下你的头像就开始'}</div>
@@ -180,12 +196,8 @@
 
       <footer class="foot">
         {#if !app.family}
-          <button class="cap fam-card" onclick={toLogin}>
-            <span class="fam-ic"><Icon name="users" size={26} /></span>
-            <span>
-              <b>家长：登录家庭账户</b>
-              <span class="muted">多台设备共享进度，还有本周排行</span>
-            </span>
+          <button class="quiet" onclick={toLogin}>
+            <Icon name="users" size={16} /> 家长登录
           </button>
         {:else}
           <span class="chip"><i></i>{app.family.name}</span>
@@ -488,13 +500,26 @@
   .quiet:hover {
     color: var(--index);
   }
+  .pal-btn {
+    padding: 0;
+    background: none;
+    border: 0;
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
+  }
   .foot {
+    opacity: 0.55;
+    transition: opacity 0.2s;
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     align-items: center;
     gap: 18px;
     margin-top: 6px;
+  }
+  .foot:hover,
+  .foot:focus-within {
+    opacity: 1;
   }
   .chip {
     display: inline-flex;

@@ -1570,28 +1570,6 @@ input.name {
 .join-link {
   margin-top: 28px;
 }
-.fam-card {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 20px;
-  font: inherit;
-  font-size: 18px;
-  text-align: left;
-  cursor: pointer;
-  background: #e6f4ff;
-}
-.fam-card > span:last-child {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.fam-card .muted {
-  font-size: 15px;
-}
-.fam-ic {
-  font-size: 32px;
-}
 .join input {
   width: 380px;
   max-width: 80vw;
