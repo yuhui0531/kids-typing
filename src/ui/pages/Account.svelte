@@ -4,6 +4,7 @@
   import { api, errorText, type FamilyInfo } from '../../store/family';
   import { copyText } from '../clipboard';
   import Icon from '../components/Icon.svelte';
+  import Mascot from '../components/Mascot.svelte';
 
   /** embedded：嵌在首页（新设备没登录时），不显示返回键，多一个「先不登录」 */
   let { embedded = false, onskip }: { embedded?: boolean; onskip?: () => void } = $props();
@@ -129,8 +130,25 @@
       }
     });
 
-  /** 嵌在首页时，登录 / 注册用页签切换，标题就不用了 */
-  const tabs = $derived(embedded && step === 'form' && (mode === 'login' || mode === 'register'));
+  /** 登录 / 注册用页签切换，标题就不用了 */
+  const tabs = $derived(step === 'form' && (mode === 'login' || mode === 'register'));
+
+  /** 独立页左边的大字键帽和一句话 */
+  const HERO: Record<Mode | 'pin-step' | 'code', [string, string]> = {
+    login: ['家长登录', '登录后，几台设备一起记进度'],
+    register: ['新建家庭', '一个家庭账户，全家孩子都能用'],
+    recover: ['找回密码', '用注册时记下的恢复码重置'],
+    change: ['换新密码', '为了安全，先换一个新密码'],
+    pin: ['设个暗号', '加成员、改设置时要用，别让孩子知道'],
+    'pin-step': ['设个暗号', '加成员、改设置时要用，别让孩子知道'],
+    code: ['记恢复码', '忘了密码全靠它，只显示这一次'],
+  };
+  const hero = $derived(HERO[step === 'pin' ? 'pin-step' : step === 'code' ? 'code' : mode]);
+  const PERKS = [
+    ['☁️', '换设备，进度不丢'],
+    ['📊', '每周看看孩子进步'],
+    ['🏆', '全家一起比一比'],
+  ] as const;
 
   function go(m: Mode) {
     mode = m;
@@ -138,16 +156,7 @@
   }
 </script>
 
-<section class={embedded ? 'acc embed' : 'acc screen on'} id={embedded ? undefined : 'account'}>
-  <div class="top" class:gone={tabs}>
-    {#if !embedded && mode !== 'change' && mode !== 'pin'}
-      <button class="cap btn small" onclick={() => (app.route = { name: 'profiles' })}>
-        <Icon name="back" size={18} /> 返回
-      </button>
-    {/if}
-    <div class="h2">{TITLES[mode]}</div>
-  </div>
-
+{#snippet card()}
   <form
     class="cap card"
     onsubmit={(e) => {
@@ -195,7 +204,7 @@
             注册新家庭
           </button>
         </div>
-        <p class="hint">给家长用：登录后，几台设备一起记进度</p>
+        {#if embedded}<p class="hint">给家长用：登录后，几台设备一起记进度</p>{/if}
       {/if}
       {#if mode === 'pin'}
         <p>加成员、改设置时要输入家长 PIN，别让孩子知道。设之前请输入登录密码。</p>
@@ -256,23 +265,10 @@
       <button class="cap btn primary" disabled={busy}>
         {mode === 'login' ? '登录' : mode === 'register' ? '注册' : '确定'}
       </button>
-      {#if mode === 'login' && embedded}
+      {#if mode === 'login'}
         <button type="button" class="link" onclick={() => go('recover')}>忘了密码？</button>
-      {:else if mode === 'register' && embedded}
-        <!-- 页签里已经有「登录」 -->
-      {:else if mode === 'login'}
-        <div class="row">
-          <button type="button" class="cap btn small" onclick={() => go('register')}>
-            注册新家庭
-          </button>
-          <button type="button" class="cap btn small" onclick={() => go('recover')}>
-            忘了密码
-          </button>
-        </div>
-      {:else if mode !== 'change' && mode !== 'pin'}
-        <button type="button" class="cap btn small" onclick={() => go('login')}>
-          已有账户，去登录
-        </button>
+      {:else if mode === 'recover'}
+        <button type="button" class="link" onclick={() => go('login')}>想起来了，去登录</button>
       {/if}
     {/if}
     {#if msg}<div class="err-msg">{msg}</div>{/if}
@@ -280,7 +276,55 @@
   {#if embedded && onskip && step === 'form' && mode !== 'change'}
     <button class="skip" onclick={onskip}>先不登录，在这台设备上练 →</button>
   {/if}
-</section>
+{/snippet}
+
+{#if embedded}
+  <section class="acc embed">
+    <div class="top" class:gone={tabs}><div class="h2">{TITLES[mode]}</div></div>
+    {@render card()}
+  </section>
+{:else}
+  <section class="screen on acc-page" id="account">
+    {#if mode !== 'change' && mode !== 'pin' && step === 'form'}
+      <button class="cap btn small back" onclick={() => (app.route = { name: 'profiles' })}>
+        <Icon name="back" size={18} /> 返回
+      </button>
+    {/if}
+    <div class="wl">
+      <div class="wl-hero">
+        <div class="wl-pal">
+          <Mascot size={132} />
+          <span class="wl-sand"></span>
+          <span class="badge" aria-hidden="true">🔑</span>
+        </div>
+        {#key hero[0]}
+          <h1 class="wl-caps" aria-label={hero[0]}>
+            {#each hero[0].split('') as ch, i (i)}
+              <span class="wl-key" style:--d="{0.08 * i}s">{ch}</span>
+            {/each}
+          </h1>
+        {/key}
+        <p class="wl-tag">{hero[1]}</p>
+        {#if tabs}
+          <ul class="perks">
+            {#each PERKS as [icon, text], i (text)}
+              <li style:--d="{0.4 + 0.08 * i}s"><span>{icon}</span>{text}</li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+      <div class="side">
+        {#if !tabs && step === 'form'}<div class="h2 ttl">{TITLES[mode]}</div>{/if}
+        {@render card()}
+      </div>
+    </div>
+    <svg class="wl-sea" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true">
+      <path
+        d="M0 50 Q 75 20 150 50 T 300 50 T 450 50 T 600 50 T 750 50 T 900 50 T 1050 50 T 1200 50 V120 H0 Z"
+      />
+    </svg>
+  </section>
+{/if}
 
 <style>
   .acc {
@@ -295,7 +339,8 @@
   .top.gone {
     display: none;
   }
-  .embed .card {
+  .embed .card,
+  .acc-page .card {
     padding: 22px 28px 26px;
     box-shadow: 0 10px 0 var(--ink);
   }
@@ -328,20 +373,24 @@
     color: var(--ink-soft);
     text-align: center;
   }
-  .embed label {
+  .embed label,
+  .acc-page label {
     font-size: 15px;
     font-weight: 700;
     color: var(--ink-soft);
   }
-  .embed input.name {
+  .embed input.name,
+  .acc-page input.name {
     width: 100%;
   }
-  .embed input.name:focus {
+  .embed input.name:focus,
+  .acc-page input.name:focus {
     outline: none;
     border-color: var(--index);
     box-shadow: 0 4px 0 var(--index);
   }
-  .embed .btn.primary {
+  .embed .btn.primary,
+  .acc-page .btn.primary {
     justify-content: center;
     margin-top: 4px;
     font-size: 22px;
@@ -402,5 +451,117 @@
     letter-spacing: 1px;
     word-break: break-all;
     user-select: all;
+  }
+
+  /* ---------- 独立的家长登录页：和首页同一套小岛 ---------- */
+  .acc-page {
+    overflow-y: auto;
+    align-items: center;
+    justify-content: flex-start;
+    background:
+      radial-gradient(
+        circle at 18% 38%,
+        color-mix(in srgb, var(--sea) 55%, transparent),
+        transparent 32%
+      ),
+      radial-gradient(
+        circle at 82% 70%,
+        color-mix(in srgb, var(--ring) 22%, transparent),
+        transparent 30%
+      );
+  }
+  .acc-page .wl {
+    width: min(1120px, 100%);
+  }
+  .back {
+    position: absolute;
+    top: 20px;
+    left: 28px;
+    z-index: 2;
+  }
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    animation: rise 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) 0.15s both;
+  }
+  .ttl {
+    text-align: center;
+  }
+  .side .card {
+    width: 100%;
+  }
+  .badge {
+    position: absolute;
+    z-index: 2;
+    right: -8px;
+    top: 6px;
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    font-size: 24px;
+    background: var(--ring);
+    border: var(--bw) solid var(--ink);
+    border-radius: 50%;
+    box-shadow: 0 4px 0 var(--ink);
+    rotate: 12deg;
+    animation: jiggle 3.2s ease-in-out infinite;
+  }
+  @keyframes jiggle {
+    50% {
+      rotate: -8deg;
+    }
+  }
+  .perks {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  .perks li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px 6px 6px;
+    font-size: 15px;
+    white-space: nowrap;
+    font-weight: 700;
+    background: var(--card);
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+    animation: rise 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) var(--d) both;
+  }
+  .perks span {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--paper-2);
+  }
+  .code {
+    padding: 14px;
+    text-align: center;
+    border: 2px dashed var(--ink);
+    border-radius: 14px;
+    background: var(--paper);
+  }
+  @media (max-width: 860px) {
+    .back {
+      position: static;
+      align-self: flex-start;
+    }
+    .badge {
+      width: 34px;
+      height: 34px;
+      font-size: 18px;
+    }
+    .perks {
+      display: none;
+    }
   }
 </style>
