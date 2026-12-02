@@ -21,7 +21,9 @@
       ? '加练完成！'
       : res.needRescue
         ? '这课有点难，先练练弱键'
-        : ['差一点点，再来一次！', '过关啦！', '真厉害！', '太棒了，满分！'][res.stars]!;
+        : res.stars === 3 && s.accuracy >= 1
+          ? '太棒了，满分！'
+          : ['差一点点，再来一次！', '过关啦！', '真厉害！', '太棒了，三颗星！'][res.stars]!;
 
   function rescueDrill(): Route {
     const d = buildDrill(app.keyStats, lesson!.learned, materialFor(lesson!.learned), 60);

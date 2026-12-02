@@ -87,7 +87,7 @@ export const BADGES: readonly Badge[] = [
     id: 'first-3star',
     group: '学习',
     icon: '⭐',
-    title: '满分',
+    title: '三颗星',
     how: '第一次拿到三颗星',
     value: (s) =>
       has(LESSONS.some((l) => !GUIDES.has(l.id) && (s.progress[l.id]?.stars ?? 0) >= 3)),
@@ -114,7 +114,7 @@ export const BADGES: readonly Badge[] = [
     id: 'quiz-3star',
     group: '学习',
     icon: '🎓',
-    title: '小考满分',
+    title: '小考三星',
     how: '任意一次单元小考拿三颗星',
     value: (s) =>
       has(LESSONS.some((l) => l.kind === 'quiz' && (s.progress[l.id]?.stars ?? 0) >= 3)),
