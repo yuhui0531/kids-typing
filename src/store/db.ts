@@ -1,4 +1,4 @@
-// IndexedDB 封装（design.md 3.5）：本机模式库名 kids-typing；登录的家庭各用一个 kids-typing-f-<familyId>（family-design 1.5）。
+// IndexedDB 封装（design.md 3.5）：本机小库 kids-typing 只记当前家庭和令牌；登录的家庭各用一个 kids-typing-f-<familyId>（family-design 1.5）。
 
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { KeyStat } from '../engine/adaptive';
@@ -87,22 +87,13 @@ export interface Snapshot {
 }
 
 export interface Meta {
-  parentPinHash?: string;
   lastExportAt?: number;
   lastSnapshotAt?: number;
   persistGranted?: boolean;
   snapshots?: Snapshot[];
   schemaVersion?: number;
-  /** 云同步：家庭同步码（只存在本机） */
-  syncCode?: string;
-  /** 关闭同步前用的同步码：再开启时沿用 */
-  oldSyncCode?: string;
   lastSyncAt?: number;
-  /** 删除过的档案 id，同步时告诉别的设备也删掉 */
-  deletedProfiles?: string[];
-  /** 本机 PIN 输错计数：5 次锁 15 分钟 */
-  pinFails?: { n: number; until: number };
-  /** 本机模式库：当前登录的家庭（离线打开时用） */
+  /** 本机小库：当前登录的家庭（离线打开时用） */
   currentFamily?: { id: string; name: string; account: string };
   /** 家庭登录令牌（接口在另一台服务器上，不能用 Cookie） */
   familyToken?: string;

@@ -31,7 +31,6 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': { target: 'http://localhost:8787', changeOrigin: false },
-      '/v1': { target: 'http://localhost:8787', changeOrigin: false },
     },
   },
   test: { include: ['src/**/*.test.ts', 'scripts/**/*.test.ts', 'server/**/*.test.mjs'] },

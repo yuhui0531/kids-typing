@@ -19,7 +19,7 @@ npm run dev
 
 ```bash
 npm run server        # 构建并启动接口服务（:8787，数据在 ./data）
-npm run dev           # 孩子端，/api 和 /v1 由开发代理转到 :8787
+npm run dev           # 孩子端，/api 由开发代理转到 :8787
 npm run dev:admin     # 管理后台（:5174/admin/）
 ```
 
@@ -41,7 +41,7 @@ npm run e2e         # Playwright 冒烟测试（首次运行先执行 npx playwr
 孩子端仍然发布在 GitHub Pages（`https://yuhui0531.github.io/kids-typing/`），网址不变，本机数据也还在。家庭账户的接口和管理后台在云同步那台服务器上（`https://8.137.110.203`），孩子端跨站调用接口，登录凭证是放在请求头里的令牌（不用 Cookie）。
 
 - **孩子端**：仓库 Settings → Pages 的 Source 选 **GitHub Actions**；每次推送到 `main`，[deploy.yml](.github/workflows/deploy.yml) 先跑检查和测试，通过后发布。
-- **接口和管理后台**：`deploy/deploy.sh root@8.137.110.203 8.137.110.203`。本机构建服务端和后台，传到服务器 `/opt/kids-typing-sync/`，用 Docker 跑 Node 24 + Caddy（[deploy/Caddyfile](deploy/Caddyfile)：`/api` 家庭接口、`/v1` 旧同步接口、`/admin/` 管理后台）。旧同步数据原地保留，`/v1` 照常可用。每天 3:30 备份（SQLite 用 `VACUUM INTO`），保留 14 天。管理员初始账号写在服务器的 `/opt/kids-typing-sync/app/admin.env`（不进仓库）。
+- **接口和管理后台**：`deploy/deploy.sh root@8.137.110.203 8.137.110.203`。本机构建服务端和后台，传到服务器 `/opt/kids-typing-sync/`，用 Docker 跑 Node 24 + Caddy（[deploy/Caddyfile](deploy/Caddyfile)：`/api` 家庭接口、`/admin/` 管理后台）。每天 3:30 备份（SQLite 用 `VACUUM INTO`），保留 14 天。管理员初始账号写在服务器的 `/opt/kids-typing-sync/app/admin.env`（不进仓库）。
 
 构建时的路径前缀默认是 `/kids-typing/`，可以用环境变量 `BASE` 覆盖。workflow 会自动把它设为仓库名。
 

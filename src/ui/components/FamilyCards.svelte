@@ -1,11 +1,8 @@
-<!-- 家长区里家庭模式才有的两张卡：账户（密码、恢复码、PIN、退出、注销）和把旧数据搬进来 -->
+<!-- 家长区的家庭账户卡：同步状态、密码、恢复码、PIN、退出、注销 -->
 <script lang="ts">
   import { app } from '../state.svelte';
   import { api, errorText } from '../../store/family';
-  import { validateExport } from '../../store/repo';
-  import { normalizeCode } from '../../store/sync';
   import { copyText } from '../clipboard';
-  import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
 
   let msg = $state('');
@@ -49,52 +46,6 @@
     run(async () => {
       await api('DELETE', '/api/family', { confirmName, password });
       await app.wipeFamily();
-    });
-
-  // ---- 搬数据：本机档案 / 旧同步码 / 备份文件 → 预览 → 勾选 → 导入 ----
-  type Preview = { id: string; name?: string; avatar: string; sessions: number };
-  let source = $state<{ kind: 'doc'; doc: unknown } | { kind: 'code'; code: string } | null>(null);
-  let preview = $state<Preview[]>([]);
-  let pick = $state<string[]>([]);
-  let codeInput = $state('');
-
-  async function load(s: NonNullable<typeof source>) {
-    const r = await api<{ profiles: Preview[]; alreadyImported?: boolean }>(
-      'POST',
-      s.kind === 'doc' ? '/api/migrate/import' : '/api/migrate/sync-code',
-      s.kind === 'doc' ? { doc: s.doc, preview: true } : { code: s.code, preview: true },
-    );
-    if (r.alreadyImported) return void (msg = '这个同步码已经搬过了');
-    source = s;
-    preview = r.profiles;
-    pick = r.profiles.map((p) => p.id);
-    if (!preview.length) msg = '里面没有档案';
-  }
-  const fromLocal = () =>
-    run(async () => load({ kind: 'doc', doc: await app.localRepo!.exportAll() }));
-  const fromCode = () =>
-    run(async () => {
-      const c = normalizeCode(codeInput);
-      if (!c) return void (msg = '同步码不对：应该是 24 个字母或数字');
-      await load({ kind: 'code', code: c });
-    });
-  const fromFile = (e: Event) =>
-    run(async () => {
-      const f = (e.currentTarget as HTMLInputElement).files?.[0];
-      if (f) await load({ kind: 'doc', doc: validateExport(JSON.parse(await f.text())) });
-    });
-  const doImport = () =>
-    run(async () => {
-      const s = source!;
-      const r = await api<{ imported: { members: number; records: number } }>(
-        'POST',
-        s.kind === 'doc' ? '/api/migrate/import' : '/api/migrate/sync-code',
-        s.kind === 'doc' ? { doc: s.doc, pick } : { code: s.code, pick },
-      );
-      source = null;
-      preview = [];
-      await app.syncNow();
-      msg = `搬好了：${r.imported.members} 个新档案，${r.imported.records} 条练习记录`;
     });
 </script>
 
@@ -168,53 +119,6 @@
       <Icon name="trash" size={16} /> 注销家庭账户
     </button>
   {/if}
-</section>
-
-<section class="cap pcard2">
-  <header>
-    <span class="pbadge c-sun"><Icon name="upload" /></span>
-    <div class="ttl">把以前的数据搬进来</div>
-  </header>
-  <div class="ptip">可以搬这台设备上以前的档案、旧的同步码或备份文件。搬过的不会重复。</div>
-  {#if preview.length}
-    <div class="confirm2">
-      选要搬进来的档案：
-      {#each preview as p (p.id)}
-        <label class="pickrow">
-          <input type="checkbox" value={p.id} bind:group={pick} />
-          <Avatar name={p.avatar} size={32} />
-          {p.name ?? '（没起名）'} · {p.sessions} 次练习
-        </label>
-      {/each}
-      <div class="prow">
-        <button class="cap btn small" onclick={() => (preview = [])}>取消</button>
-        <button class="cap btn small primary" disabled={busy || !pick.length} onclick={doImport}>
-          搬进来
-        </button>
-      </div>
-    </div>
-  {:else}
-    <div class="prow">
-      <button class="cap btn small" disabled={busy || !online} onclick={fromLocal}>
-        这台设备上的档案
-      </button>
-      <label class="cap btn small">
-        备份文件<input
-          type="file"
-          accept="application/json,.json"
-          hidden
-          disabled={busy || !online}
-          onchange={fromFile}
-        />
-      </label>
-    </div>
-    <div class="prow">
-      <input class="cap" placeholder="旧同步码" bind:value={codeInput} />
-      <button class="cap btn small" disabled={busy || !online} onclick={fromCode}>
-        <Icon name="link" size={18} /> 读取
-      </button>
-    </div>
-  {/if}
   {#if msg}<div class="ptip">{msg}</div>{/if}
 </section>
 
@@ -223,11 +127,6 @@
     font-family: ui-monospace, monospace;
     user-select: all;
     word-break: break-all;
-  }
-  .pickrow {
-    display: flex;
-    align-items: center;
-    gap: 8px;
   }
   input.cap {
     padding: 8px 10px;

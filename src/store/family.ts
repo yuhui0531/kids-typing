@@ -2,7 +2,6 @@
 
 import type { KeyStatRec, Profile, ProgressRec, SessionRec } from './db';
 import type { Repo } from './repo';
-import { SYNC_URL } from './sync';
 
 export interface FamilyInfo {
   id: string;
@@ -10,8 +9,10 @@ export interface FamilyInfo {
   account: string;
 }
 
-/** 接口地址：孩子端在 GitHub Pages 上，接口在云同步那台服务器；开发时走 Vite 代理 */
-const API_BASE: string = import.meta.env.DEV ? '' : SYNC_URL;
+/** 接口地址：孩子端在 GitHub Pages 上，接口在另一台服务器；开发时走 Vite 代理 */
+const API_BASE: string = import.meta.env.DEV
+  ? ''
+  : (import.meta.env.VITE_SYNC_URL ?? 'https://8.137.110.203');
 
 export class ApiError extends Error {
   constructor(
@@ -76,8 +77,6 @@ export function errorText(e: unknown): string {
     'name mismatch': '家庭名称不对',
     disabled: '这个家庭已被停用，请联系管理员',
     'bad input': '填写的内容不对',
-    'code not found': '没找到这个同步码的数据',
-    'claimed by another family': '这个同步码已经被别的家庭用过了',
     'must change password': '请先改密码',
     'pin not set': '还没设家长 PIN',
     'too many records': '这一小时练得太多了，过会儿再同步',

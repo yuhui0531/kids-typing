@@ -3,8 +3,6 @@
   import { unlockAudio } from '../../audio/sound';
   import { AVATARS } from '../art';
   import { app } from '../state.svelte';
-  import { normalizeCode } from '../../store/sync';
-  import { pasteText } from '../clipboard';
   import { errorText } from '../../store/family';
   import Avatar from '../components/Avatar.svelte';
   import Mascot from '../components/Mascot.svelte';
@@ -12,9 +10,8 @@
   import Account from './Account.svelte';
 
   let adding = $state(app.profiles.length === 0);
-  // 新设备、没登录、没档案：首页直接是登录框；家长可以选「先不登录」
-  let skipLogin = $state(false);
-  const loginFirst = $derived(!app.family && !app.profiles.length && !skipLogin);
+  // 没登录：首页直接是登录框
+  const loginFirst = $derived(!app.family);
   // 隐藏入口：长按小八 1 秒进家长区（家长区本身还要 PIN）
   let pressTimer = 0;
   const pressStart = () => {
@@ -22,10 +19,6 @@
     pressTimer = window.setTimeout(() => (app.route = { name: 'parent' }), 1000);
   };
   const pressEnd = () => clearTimeout(pressTimer);
-  function toLogin() {
-    if (app.profiles.length) app.route = { name: 'account', mode: 'login' };
-    else skipLogin = false;
-  }
   let avatar = $state('');
   let name = $state('');
 
@@ -36,32 +29,11 @@
     unlockAudio();
     addMsg = '';
     try {
-      if (app.family && !app.pinOk) await app.verifyPin(pin);
+      if (!app.pinOk) await app.verifyPin(pin);
       await app.createProfile(avatar, name.trim() || undefined);
     } catch (e) {
       if (!(await app.onApiError(e))) addMsg = errorText(e);
     }
-  }
-
-  // 新设备：还没有档案时，可以直接输入同步码把别的设备上的数据拿过来（没数据，不用家长 PIN）
-  let joining = $state(false);
-  let code = $state('');
-  let joinMsg = $state('');
-  async function join() {
-    const c = normalizeCode(code);
-    if (!c) return (joinMsg = '同步码不对：应该是 24 个字母或数字');
-    joinMsg = '正在同步…';
-    await app.setSyncCode(c);
-    if (app.syncState === 'error') joinMsg = `同步失败：${app.syncError}`;
-    else if (!app.profiles.length) joinMsg = '同步成功，但这个同步码下还没有档案';
-    else adding = false;
-  }
-  async function paste() {
-    const t = await pasteText();
-    if (t === null)
-      return (joinMsg = '浏览器不让读剪贴板：请点输入框，按 Ctrl+V（平板上长按选“粘贴”）');
-    code = t.trim();
-    await join();
   }
 </script>
 
@@ -80,7 +52,7 @@
         </h1>
         <p class="wl-tag">小八打字岛 · 十根手指去探险</p>
       </div>
-      <Account embedded onskip={() => (skipLogin = true)} />
+      <Account embedded />
     </div>
   {:else}
     <div class="stage">
@@ -128,7 +100,7 @@
             名字（可不填）
             <input class="cap name" maxlength="8" bind:value={name} />
           </label>
-          {#if app.family && !app.pinOk}
+          {#if !app.pinOk}
             <label>
               家长 PIN
               <input
@@ -173,42 +145,12 @@
         </div>
       {/if}
 
-      {#if !app.profiles.length && !app.family}
-        {#if joining}
-          <div class="actions join">
-            <input
-              class="cap name"
-              placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-              bind:value={code}
-              onkeydown={(e) => e.key === 'Enter' && void join()}
-            />
-            <button class="cap btn" onclick={paste}>📋 粘贴</button>
-            <button class="cap btn primary" onclick={join}>连接</button>
-            <button class="cap btn" onclick={() => (joining = false)}>取消</button>
-          </div>
-          {#if joinMsg}<div class="muted">{joinMsg}</div>{/if}
-        {:else}
-          <button class="quiet" onclick={() => (joining = true)}>
-            <Icon name="cloud" size={18} /> 在别的设备上用过？输入同步码找回数据
-          </button>
-        {/if}
-      {/if}
-
       <footer class="foot">
-        {#if !app.family}
-          <button class="quiet" onclick={toLogin}>
-            <Icon name="users" size={16} /> 家长登录
-          </button>
-        {:else}
-          <span class="chip"><i></i>{app.family.name}</span>
-        {/if}
+        <span class="chip"><i></i>{app.family?.name}</span>
         <button class="quiet" onclick={() => (app.route = { name: 'parent' })}>
           <Icon name="lock" size={16} /> 家长区
         </button>
       </footer>
-      {#if app.persistDenied}
-        <div class="note">浏览器可能会清理数据，请家长记得在家长区导出备份</div>
-      {/if}
     </div>
   {/if}
   <svg class="wl-sea" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true">
@@ -448,11 +390,6 @@
     height: 10px;
     border-radius: 50%;
     background: var(--good);
-  }
-  .note {
-    font-size: 14px;
-    color: var(--ink-soft);
-    text-align: center;
   }
   @keyframes drop {
     from {

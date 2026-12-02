@@ -1567,13 +1567,6 @@ input.name {
   margin-top: 24px;
   opacity: 0.6;
 }
-.join-link {
-  margin-top: 28px;
-}
-.join input {
-  width: 380px;
-  max-width: 80vw;
-}
 
 /* ---------- 家长区：给家长的小工具箱（同一套键帽语言，更安静） ---------- */
 #parent,
@@ -1787,19 +1780,6 @@ input.name {
     transform: rotate(360deg);
   }
 }
-.labelrow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: -4px;
-}
-.pcard2 .label {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--ink-soft);
-  letter-spacing: 1px;
-}
 .ptip {
   font-size: 15px;
   line-height: 1.6;
@@ -1823,33 +1803,6 @@ input.name {
   flex-wrap: wrap;
 }
 
-/* 同步码：6 颗小键帽 */
-.code {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 8px;
-  user-select: all;
-}
-.code .key {
-  font-family: var(--f-type);
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  padding: 6px 0 5px;
-  text-align: center;
-  background: var(--paper);
-  border: 2px solid var(--ink);
-  border-radius: 10px;
-  box-shadow: 0 3px 0 var(--ink);
-}
-.code.hide .key {
-  color: color-mix(in srgb, var(--ink) 45%, transparent);
-  letter-spacing: 2px;
-}
-.tools {
-  display: flex;
-  gap: 8px;
-}
 .ibtn {
   width: 44px;
   height: 44px;
@@ -1862,16 +1815,6 @@ input.name {
 button.ibtn.cap:active {
   box-shadow: 0 1px 0 var(--ink);
   transform: translateY(3px);
-}
-.ibtn.copy {
-  background: var(--index);
-  color: #fff;
-}
-.ibtn.copy.done {
-  background: var(--good);
-}
-.ibtn.copy.done .icon {
-  animation: pop 0.3s ease;
 }
 @keyframes pop {
   50% {
@@ -2129,9 +2072,6 @@ input.pin:focus {
   }
   .person {
     flex-wrap: wrap;
-  }
-  .code {
-    grid-template-columns: repeat(3, 1fr);
   }
 }
 

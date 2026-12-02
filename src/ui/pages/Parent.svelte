@@ -1,9 +1,6 @@
-<!-- 家长区：4 位 PIN → 云同步 / 备份 / 档案。三张卡片，像一个给家长的小工具箱 -->
+<!-- 家长区：家长 PIN → 家庭账户 / 备份 / 档案。三张卡片，像一个给家长的小工具箱 -->
 <script lang="ts">
   import { app } from '../state.svelte';
-  import { validateExport, type ExportData } from '../../store/repo';
-  import { formatCode, normalizeCode, reviveDeleted } from '../../store/sync';
-  import { copyText, pasteText } from '../clipboard';
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
   import { HAND_OPACITY } from '../components/Hands.svelte';
@@ -18,18 +15,13 @@
   import FamilyCards from '../components/FamilyCards.svelte';
 
   const repo = app.repo!;
-  let hasPin = $state<boolean | null>(null);
-  let unlockedLocal = $state(false);
-  // 家庭模式：服务端 PIN，10 分钟有效
-  const unlocked = $derived(app.family ? app.pinOk : unlockedLocal);
+  // 服务端 PIN，10 分钟有效
+  const unlocked = $derived(app.pinOk);
   let pin = $state('');
-  let pin2 = $state('');
   let msg = $state('');
   let lastExportAt = $state<number | undefined>();
   let confirmDelete = $state<string | null>(null);
-  let pendingImport = $state<ExportData | null>(null);
 
-  void repo.hasPin().then((h) => (hasPin = h));
   void repo.getMeta('lastExportAt').then((t) => (lastExportAt = t));
 
   const daysAgo = $derived(
@@ -88,45 +80,15 @@
     return `这周练了 ${r.days} 天，争取每天练一会儿，${GOAL_MINUTES} 分钟就够。`;
   }
 
-  const LOCK_N = 5;
-  const LOCK_MS = 15 * 60000;
   async function submitPin() {
     if (!/^\d{4}$/.test(pin)) return (msg = '请输入 4 位数字');
-    if (app.family) {
-      try {
-        await app.verifyPin(pin);
-        msg = '';
-      } catch (e) {
-        if (!(await app.onApiError(e))) msg = errorText(e);
-      }
-      pin = '';
-      return;
+    try {
+      await app.verifyPin(pin);
+      msg = '';
+    } catch (e) {
+      if (!(await app.onApiError(e))) msg = errorText(e);
     }
-    if (!hasPin) {
-      if (pin !== pin2) return (msg = '两次输入不一样');
-      await repo.setPin(pin);
-      unlockedLocal = true;
-    } else {
-      // 本机 PIN：连错 5 次锁 15 分钟
-      const f = (await repo.getMeta('pinFails')) ?? { n: 0, until: 0 };
-      if (f.until > Date.now()) {
-        pin = '';
-        return (msg = '输错太多次，过一会儿再试');
-      }
-      if (await repo.checkPin(pin)) {
-        unlockedLocal = true;
-        await repo.setMeta('pinFails', undefined);
-      } else {
-        const n = f.n + 1;
-        await repo.setMeta('pinFails', {
-          n: n >= LOCK_N ? 0 : n,
-          until: n >= LOCK_N ? Date.now() + LOCK_MS : 0,
-        });
-        msg = n >= LOCK_N ? '输错太多次，过一会儿再试' : 'PIN 不对';
-      }
-    }
-    pin = pin2 = '';
-    if (unlockedLocal) msg = '';
+    pin = '';
   }
 
   /** 家庭模式改成员：要 PIN、要联网 */
@@ -169,86 +131,16 @@
   }
   const stamp = () => new Date().toISOString().slice(0, 10);
 
-  // ---- 云同步 ----
-  let codeInput = $state('');
-  let showCode = $state(false);
-  let confirmOff = $state(false);
-  let copyTip = $state('');
-  let copied = $state(false);
-  /** "3 分钟前"这种说法 */
-  function ago(t: number) {
-    const m = Math.floor((Date.now() - t) / 60000);
-    if (m < 1) return '刚刚';
-    if (m < 60) return `${m} 分钟前`;
-    if (m < 1440) return `${Math.floor(m / 60)} 小时前`;
-    return new Date(t).toLocaleDateString();
-  }
-  const groups = $derived(app.syncCode ? (formatCode(app.syncCode).split('-') as string[]) : []);
-  async function joinCode() {
-    const c = normalizeCode(codeInput);
-    if (!c) return (msg = '同步码不对：应该是 24 个字母或数字');
-    msg = '';
-    codeInput = '';
-    await app.setSyncCode(c);
-  }
-
-  async function copyCode() {
-    if (await copyText(formatCode(app.syncCode!))) {
-      copied = true;
-      copyTip = '已复制，发到另一台设备上粘贴就行';
-    } else {
-      showCode = true;
-      copyTip = '浏览器不让复制：请长按同步码手动复制';
-    }
-    setTimeout(() => {
-      copied = false;
-      copyTip = '';
-    }, 2500);
-  }
-
-  async function pasteCode() {
-    const t = await pasteText();
-    if (t === null)
-      return (msg = '浏览器不让读剪贴板：请点输入框，按 Ctrl+V（平板上长按选“粘贴”）');
-    codeInput = t.trim();
-    await joinCode();
-  }
-
-  async function pickImport(e: Event) {
-    const file = (e.currentTarget as HTMLInputElement).files?.[0];
-    if (!file) return;
-    try {
-      pendingImport = validateExport(JSON.parse(await file.text()));
-      msg = '';
-    } catch (err) {
-      msg = err instanceof Error ? err.message : '文件读不出来';
-    }
-  }
-
-  async function doImport() {
-    // 恢复被删掉的档案：换个新 id，免得同步时被墓碑再删一次
-    await repo.importAll(
-      reviveDeleted(pendingImport!, (await repo.getMeta('deletedProfiles')) ?? []),
-    );
-    pendingImport = null;
-    app.requestSync();
-    app.profiles = await repo.listProfiles();
-    app.profile = null;
-    app.route = { name: 'profiles' };
-  }
-
   async function doDelete(id: string) {
     // 删除前自动导出一份备份
     await download(`kids-typing-删除前备份-${stamp()}.json`);
-    if (app.family) {
-      try {
-        await api('DELETE', `/api/members/${id}`);
-      } catch (e) {
-        if (!(await app.onApiError(e))) msg = errorText(e);
-        return;
-      }
-      await repo.dropProfile(id);
-    } else await repo.deleteProfile(id);
+    try {
+      await api('DELETE', `/api/members/${id}`);
+    } catch (e) {
+      if (!(await app.onApiError(e))) msg = errorText(e);
+      return;
+    }
+    await repo.dropProfile(id);
     app.profiles = await repo.listProfiles();
     app.requestSync();
     confirmDelete = null;
@@ -274,171 +166,39 @@
   {/if}
 
   {#if !unlocked}
-    {#if hasPin !== null || app.family}
-      <form
-        class="cap pinbox"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void submitPin();
-        }}
+    <form
+      class="cap pinbox"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void submitPin();
+      }}
+    >
+      <span class="pbadge c-sun"><Icon name="lock" size={30} /></span>
+      <div class="muted">家长区</div>
+      <div class="h2">请输入家长 PIN</div>
+      <div class="muted">只有家长知道</div>
+      <input
+        class="cap pin"
+        type="password"
+        inputmode="numeric"
+        maxlength="4"
+        placeholder="••••"
+        aria-label="PIN"
+        bind:value={pin}
+      />
+      <button class="cap btn primary">确定</button>
+      {#if msg}<div class="err-msg">{msg}</div>{/if}
+      <button
+        type="button"
+        class="link"
+        onclick={() => (app.route = app.profile ? { name: 'map' } : { name: 'profiles' })}
       >
-        <span class="pbadge c-sun"><Icon name="lock" size={30} /></span>
-        <div class="muted">家长区</div>
-        <div class="h2">{hasPin || app.family ? '请输入家长 PIN' : '设一个 4 位家长 PIN'}</div>
-        <div class="muted">
-          {hasPin || app.family ? '只有家长知道' : '以后进家长区都要用它，别让孩子看到'}
-        </div>
-        <input
-          class="cap pin"
-          type="password"
-          inputmode="numeric"
-          maxlength="4"
-          placeholder="••••"
-          aria-label="PIN"
-          bind:value={pin}
-        />
-        {#if !hasPin && !app.family}
-          <input
-            class="cap pin"
-            type="password"
-            inputmode="numeric"
-            maxlength="4"
-            placeholder="再输一次"
-            bind:value={pin2}
-          />
-        {/if}
-        <button class="cap btn primary">确定</button>
-        {#if msg}<div class="err-msg">{msg}</div>{/if}
-        <button
-          type="button"
-          class="link"
-          onclick={() => (app.route = app.profile ? { name: 'map' } : { name: 'profiles' })}
-        >
-          <Icon name="back" size={16} /> 返回
-        </button>
-      </form>
-    {/if}
+        <Icon name="back" size={16} /> 返回
+      </button>
+    </form>
   {:else}
     <div class="parent-grid">
-      {#if app.family}
-        <FamilyCards />
-      {:else}
-        <!-- 云同步 -->
-        <section class="cap pcard2 sync-card">
-          <header>
-            <span class="pbadge c-sea"><Icon name="cloud" /></span>
-            <div class="ttl">云同步</div>
-            {#if app.syncCode}
-              <span
-                class="pill"
-                class:ok={app.syncState !== 'error' &&
-                  app.syncState !== 'syncing' &&
-                  app.lastSyncAt}
-                class:bad={app.syncState === 'error'}
-                class:busy={app.syncState === 'syncing'}
-              >
-                {#if app.syncState === 'syncing'}
-                  <Icon name="sync" size={16} /> 正在同步
-                {:else if app.syncState === 'error'}
-                  同步失败
-                {:else if app.lastSyncAt}
-                  <Icon name="check" size={16} /> {ago(app.lastSyncAt)}同步过
-                {:else}
-                  还没同步过
-                {/if}
-              </span>
-            {:else}
-              <span class="pill">没开启</span>
-            {/if}
-          </header>
-
-          {#if app.syncCode}
-            <div class="labelrow">
-              <div class="label">家庭同步码</div>
-              <div class="tools">
-                <button
-                  class="cap ibtn"
-                  title={showCode ? '隐藏' : '显示'}
-                  aria-label={showCode ? '隐藏' : '显示'}
-                  onclick={() => (showCode = !showCode)}
-                >
-                  <Icon name={showCode ? 'eyeOff' : 'eye'} />
-                </button>
-                <button
-                  class="cap ibtn copy"
-                  class:done={copied}
-                  title="复制"
-                  aria-label="复制"
-                  onclick={copyCode}
-                >
-                  <Icon name={copied ? 'check' : 'copy'} />
-                </button>
-              </div>
-            </div>
-            <div class="code" class:hide={!showCode} aria-label="同步码">
-              {#each groups as g, i (i)}
-                <span class="key">{showCode ? g : '••••'}</span>
-              {/each}
-            </div>
-            {#if copyTip}
-              <div class="ptip" class:ok={copied}>{copyTip}</div>
-            {:else if app.syncState === 'error'}
-              <div class="ptip bad">{app.syncError}</div>
-            {:else}
-              <div class="ptip">
-                在别的设备上粘贴这个码，两边的数据就会合在一起。它相当于密码，别给外人。
-              </div>
-            {/if}
-            <div class="prow">
-              <button class="cap btn small" onclick={() => app.syncNow()}>
-                <Icon name="sync" size={18} /> 立即同步
-              </button>
-              <div class="spacer"></div>
-              {#if confirmOff}
-                <span class="muted">关掉后这台设备不再同步</span>
-                <button class="cap btn small" onclick={() => (confirmOff = false)}>取消</button>
-                <button
-                  class="cap btn small danger"
-                  onclick={async () => {
-                    confirmOff = false;
-                    await app.setSyncCode(undefined);
-                  }}
-                >
-                  确定关闭
-                </button>
-              {:else}
-                <button class="link" onclick={() => (confirmOff = true)}>
-                  <Icon name="off" size={16} /> 关闭同步
-                </button>
-              {/if}
-            </div>
-          {:else}
-            <div class="ptip">
-              开启后，每节课结束都会把数据存到云端；换设备、清了浏览器也能找回来。
-            </div>
-            <button class="cap btn primary big" onclick={() => app.enableSync()}>
-              <Icon name="cloud" /> 开启云同步
-            </button>
-            <div class="or"><span>已经在别的设备上开过？</span></div>
-            <div class="joinrow">
-              <div class="cap codefield">
-                <input
-                  placeholder="粘贴同步码"
-                  aria-label="同步码"
-                  bind:value={codeInput}
-                  onkeydown={(e) => e.key === 'Enter' && void joinCode()}
-                />
-                <button class="ibtn flat" title="粘贴" aria-label="粘贴" onclick={pasteCode}>
-                  <Icon name="paste" />
-                </button>
-              </div>
-              <button class="cap btn small" onclick={joinCode}>
-                <Icon name="link" size={18} /> 连接
-              </button>
-            </div>
-          {/if}
-        </section>
-      {/if}
+      <FamilyCards />
 
       <!-- 备份 -->
       <section class="cap pcard2">
@@ -461,32 +221,7 @@
           >
             <Icon name="download" size={18} /> 导出
           </button>
-          {#if !app.family}
-            <label class="cap btn small">
-              <Icon name="upload" size={18} /> 导入<input
-                type="file"
-                accept="application/json,.json"
-                hidden
-                onchange={pickImport}
-              />
-            </label>
-          {/if}
         </div>
-        {#if pendingImport}
-          <div class="confirm2">
-            导入会{app.syncCode ? '和云端合并' : '替换现在的全部数据'}（文件里有 {pendingImport
-              .profiles.length} 个档案）。确定吗？
-            <div class="prow">
-              <button class="cap btn small" onclick={() => (pendingImport = null)}>取消</button>
-              <button class="cap btn small danger" onclick={doImport}>确定导入</button>
-            </div>
-          </div>
-        {/if}
-        {#if app.persistDenied && !app.family}
-          <div class="ptip warn">
-            浏览器没有同意持久保存，数据可能被清理，请开云同步或定期导出。
-          </div>
-        {/if}
       </section>
 
       <!-- 档案 -->
@@ -500,17 +235,13 @@
           <div class="person">
             <Avatar name={p.avatar} size={52} />
             <div class="who2">
-              {#if app.family}
-                <input
-                  class="cap nick"
-                  maxlength="8"
-                  placeholder="（没起名）"
-                  value={p.name ?? ''}
-                  onchange={(e) => patchMember(p.id, { nickname: e.currentTarget.value.trim() })}
-                />
-              {:else}
-                <b>{p.name ?? '（没起名）'}</b>
-              {/if}
+              <input
+                class="cap nick"
+                maxlength="8"
+                placeholder="（没起名）"
+                value={p.name ?? ''}
+                onchange={(e) => patchMember(p.id, { nickname: e.currentTarget.value.trim() })}
+              />
               <span class="muted">{new Date(p.createdAt).toLocaleDateString()} 加入</span>
             </div>
             <label class="switch" title="每个键都马上亮起提示，不按熟练度减弱">
@@ -522,25 +253,23 @@
               <span class="track"><span class="knob"></span></span>
               总是马上提示
             </label>
-            {#if app.family}
-              <label class="switch" title="关掉后不出现在本周排行里">
-                <input
-                  type="checkbox"
-                  checked={p.inBoard ?? true}
-                  onchange={(e) => patchMember(p.id, { inBoard: e.currentTarget.checked })}
-                />
-                <span class="track"><span class="knob"></span></span>
-                参加排行
-              </label>
-              <button
-                class="cap ibtn"
-                title="导出这个孩子"
-                aria-label="导出"
-                onclick={() => exportMember(p.id)}
-              >
-                <Icon name="download" />
-              </button>
-            {/if}
+            <label class="switch" title="关掉后不出现在本周排行里">
+              <input
+                type="checkbox"
+                checked={p.inBoard ?? true}
+                onchange={(e) => patchMember(p.id, { inBoard: e.currentTarget.checked })}
+              />
+              <span class="track"><span class="knob"></span></span>
+              参加排行
+            </label>
+            <button
+              class="cap ibtn"
+              title="导出这个孩子"
+              aria-label="导出"
+              onclick={() => exportMember(p.id)}
+            >
+              <Icon name="download" />
+            </button>
             {#if confirmDelete === p.id}
               <div class="confirm2 inline">
                 删除前会自动导出备份

@@ -20,7 +20,6 @@ import { leaderboard } from '../src/engine/metrics';
 import { parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 import { adminRoutes } from './admin.mjs';
-import { importDoc, legacyDoc, previewDoc } from './migrate.mjs';
 
 const DAY = 86400000;
 export const SESSION_MS = 30 * DAY;
@@ -126,13 +125,12 @@ export const recordOut = (r) => ({
 
 /**
  * @param {{ db: import('node:sqlite').DatabaseSync, now?: () => number, dataDir?: string,
- *   legacy?: { dir: string, handler: Function } | null, maxFamilies?: number, log?: Function }} opts
+ *   maxFamilies?: number, log?: Function, origins?: string[] }} opts
  */
 export function createApp({
   db,
   now = Date.now,
   dataDir,
-  legacy = null,
   maxFamilies = 10000,
   log = console.log,
   /** 允许跨站调用家庭接口的网站（孩子端在 GitHub Pages 上，接口在另一台服务器） */
@@ -258,14 +256,14 @@ export function createApp({
   );
 
   /** 写一条已校验的记录（upsert，只接受更高版本）；返回 'accepted' | 'stale' */
-  function storeRecord(familyId, memberId, c, { legacyKey = null, applied = null } = {}) {
+  function storeRecord(familyId, memberId, c) {
     const cur = getRec.get(memberId, c.rec.clientId);
     // 已经结算过的记录不再接受未完成的版本
     if (cur && (cur.ver >= c.rec.ver || (cur.complete && !c.rec.complete))) return 'stale';
     const r = c.rec;
     const t = clock();
     // 可疑记录不更新 progress / keyStats
-    const willApply = applied === null ? !cur?.applied && r.complete && !c.suspicious : false;
+    const willApply = !cur?.applied && r.complete && !c.suspicious;
     q(
       `INSERT INTO records (member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms,
         complete, target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, median_ms, max_combo,
@@ -296,8 +294,8 @@ export function createApp({
       r.medianMs,
       r.maxCombo,
       c.suspicious ? 1 : 0,
-      willApply || applied ? 1 : 0,
-      legacyKey,
+      willApply ? 1 : 0,
+      null,
       t,
       t,
     );
@@ -803,65 +801,6 @@ export function createApp({
     return { body: leaderboard(members, recs, from) };
   });
 
-  // ---------- 迁移 ----------
-  function runImport(ctx, doc, pick, claim) {
-    const result = importDoc(
-      { db, q, clock, now, storeRecord, checkRecord, maxMembers: MAX_MEMBERS },
-      ctx.fam.id,
-      doc,
-      pick,
-      claim,
-    );
-    audit(
-      'family',
-      ctx.fam.id,
-      claim ? 'migrate.sync-code' : 'migrate.import',
-      'family',
-      ctx.fam.id,
-    );
-    return result;
-  }
-
-  route('POST', '/api/migrate/import', ({ req, body }) => {
-    const ctx = familyAuth(req);
-    needPin(ctx);
-    if (body.preview) return { body: { profiles: previewDoc(body.doc) } };
-    return { body: runImport(ctx, body.doc, body.pick) };
-  });
-
-  const claimResult = (json) => {
-    const r = JSON.parse(json);
-    const members = Object.values(r.remap).flatMap((id) => {
-      const m = q('SELECT * FROM members WHERE id = ?').get(id);
-      return m ? [memberOut(m)] : [];
-    });
-    return { ...r, members };
-  };
-
-  route('POST', '/api/migrate/sync-code', async ({ req, body }) => {
-    const ctx = familyAuth(req);
-    needPin(ctx);
-    if (!legacy) fail(404, 'not found');
-    const code = String(body.code ?? '')
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '');
-    const codeHash = sha256(code);
-    // 和旧接口的写入串行：同一把按码的锁
-    return legacy.serial(code, async () => {
-      const claimed = q('SELECT * FROM legacy_claims WHERE code_hash = ?').get(codeHash);
-      if (claimed) {
-        if (claimed.family_id !== ctx.fam.id) fail(409, 'claimed by another family');
-        if (body.preview) return { body: { profiles: [], alreadyImported: true } };
-        return { body: claimResult(claimed.result_json) };
-      }
-      const cur = await legacyDoc(legacy.dir, code);
-      if (!cur) fail(404, 'code not found');
-      if (body.preview) return { body: { profiles: previewDoc(cur.data) } };
-      const result = runImport(ctx, cur.data, body.pick, { codeHash, rev: cur.rev });
-      return { body: result };
-    });
-  });
-
   const admin = adminRoutes({
     db,
     now,
@@ -891,10 +830,6 @@ export function createApp({
     };
     try {
       const url = new URL(req.url ?? '/', 'http://x');
-      if (url.pathname.startsWith('/v1/')) {
-        if (!legacy) return send(404, { error: 'not found' });
-        return legacy.handler(req, res);
-      }
       if (!url.pathname.startsWith('/api/')) return send(404, { error: 'not found' });
       const isAdmin = url.pathname.startsWith('/api/admin/');
       // 家庭接口允许孩子端所在的网站跨站调用（只带令牌，不带 Cookie）

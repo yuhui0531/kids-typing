@@ -1,13 +1,14 @@
-// 服务入口。环境变量：PORT（8787）、DATA_DIR（./data）、LEGACY_SYNC_DIR（旧同步数据目录，可选）、
-// ALLOW_ORIGINS（旧 /v1 接口的 CORS 来源）、MAX_FAMILIES、ADMIN_USER / ADMIN_INITIAL_PASSWORD（只在首次启动用）。
+// 服务入口。环境变量：PORT（8787）、DATA_DIR（./data）、ALLOW_ORIGINS（允许跨站调用家庭接口的网站，逗号分隔）、
+// MAX_FAMILIES、ADMIN_USER / ADMIN_INITIAL_PASSWORD（只在首次启动用）。
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDb } from './db.mjs';
 import { createApp } from './app.mjs';
 import { initAdmin } from './admin.mjs';
-import { DEFAULT_ORIGINS, createHandler as legacyHandler } from './sync.mjs';
-import { sha256 } from './security.mjs';
+
+/** 孩子端所在的网站 */
+const DEFAULT_ORIGINS = ['https://yuhui0531.github.io'];
 
 /** 从备份恢复后，重放墓碑日志：删掉的成员和家庭不能复活 */
 export function replayTombstones(db, dataDir) {
@@ -47,22 +48,10 @@ export async function start(env = process.env) {
   const fixed = replayTombstones(db, dataDir);
   if (fixed) console.log(`重放墓碑：清掉 ${fixed} 行`);
   await initAdmin(db, env);
-  const claimed = db.prepare('SELECT 1 FROM legacy_claims WHERE code_hash = ?');
   const origins = env.ALLOW_ORIGINS?.split(',').map((s) => s.trim()) ?? DEFAULT_ORIGINS;
-  const legacy = env.LEGACY_SYNC_DIR
-    ? (() => {
-        const handler = legacyHandler({
-          dataDir: env.LEGACY_SYNC_DIR,
-          origins,
-          isClaimed: (code) => !!claimed.get(sha256(code)),
-        });
-        return { dir: env.LEGACY_SYNC_DIR, handler, serial: handler.serial };
-      })()
-    : null;
   const app = createApp({
     db,
     dataDir,
-    legacy,
     origins,
     maxFamilies: Number(env.MAX_FAMILIES ?? 10000),
   });

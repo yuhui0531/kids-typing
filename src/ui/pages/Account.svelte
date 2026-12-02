@@ -6,8 +6,8 @@
   import Icon from '../components/Icon.svelte';
   import Mascot from '../components/Mascot.svelte';
 
-  /** embedded：嵌在首页（新设备没登录时），不显示返回键，多一个「先不登录」 */
-  let { embedded = false, onskip }: { embedded?: boolean; onskip?: () => void } = $props();
+  /** embedded：嵌在首页（没登录时），不显示返回键 */
+  let { embedded = false }: { embedded?: boolean } = $props();
 
   type Mode = 'login' | 'register' | 'recover' | 'change' | 'pin';
   let mode = $state<Mode>(app.route.name === 'account' ? (app.route.mode ?? 'login') : 'login');
@@ -273,9 +273,6 @@
     {/if}
     {#if msg}<div class="err-msg">{msg}</div>{/if}
   </form>
-  {#if embedded && onskip && step === 'form' && mode !== 'change'}
-    <button class="skip" onclick={onskip}>先不登录，在这台设备上练 →</button>
-  {/if}
 {/snippet}
 
 {#if embedded}
@@ -404,18 +401,6 @@
     text-decoration: underline dashed;
     text-underline-offset: 4px;
   }
-  .skip {
-    padding: 8px 14px;
-    background: none;
-    border: 0;
-    font-size: 17px;
-    font-weight: 700;
-    color: var(--ink);
-    text-decoration: underline wavy var(--ring);
-    text-decoration-thickness: 2px;
-    text-underline-offset: 6px;
-  }
-  .skip:hover,
   .link:hover {
     color: var(--index);
   }

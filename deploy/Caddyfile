@@ -1,4 +1,4 @@
-# 接口服务器的 HTTPS 入口（孩子端仍在 GitHub Pages 上）：/api 家庭接口、/v1 旧同步接口、/admin/ 管理后台。
+# 接口服务器的 HTTPS 入口（孩子端仍在 GitHub Pages 上）：/api 家庭接口、/admin/ 管理后台。
 # 没有域名，直接给 IP 申请 Let's Encrypt 证书（IP 证书是 6 天的 shortlived，Caddy 自动续）
 {
 	admin off
@@ -17,7 +17,7 @@
 	header -Server
 
 	# X-Real-IP 一律用真实来源地址覆盖，客户端自己带的不算（服务端靠它限流）
-	@api path /api/* /v1/*
+	@api path /api/*
 	handle @api {
 		reverse_proxy sync:8787 {
 			header_up X-Real-IP {remote_host}

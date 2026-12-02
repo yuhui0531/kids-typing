@@ -1,4 +1,4 @@
-// 冒烟测试：新建档案 → 走完 U0 → 完成 1-1 → 地图显示星级 → 刷新后数据仍在
+// 冒烟测试：注册家庭 → 新建档案 → 走完 U0 → 完成 1-1 → 地图显示星级 → 刷新后数据仍在
 import { expect, test, type Page } from '@playwright/test';
 import { LESSONS } from '../src/content/lessons';
 
@@ -9,7 +9,16 @@ const press = async (page: Page, s: string) => {
 
 async function newProfileThrough11(page: Page) {
   await page.goto('./');
-  await page.getByRole('button', { name: '先不登录，在这台设备上练' }).click();
+  // 注册一个新家庭 → 设 PIN → 记恢复码 → 进家庭，加第一个孩子
+  await page.getByRole('tab', { name: '注册新家庭' }).click();
+  await page.getByLabel('家庭名称').fill('测试家庭');
+  await page.getByLabel(/账号/).fill(`e2e${Date.now()}${Math.floor(Math.random() * 1000)}`);
+  await page.getByLabel(/新密码/).fill('e2e-password-1');
+  await page.getByLabel('再输一次').fill('e2e-password-1');
+  await page.getByRole('button', { name: '注册' }).click();
+  await page.getByPlaceholder('4 位数字').fill('1234');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '我记好了' }).click();
   await page.locator('.kid').first().click();
   await page.getByRole('button', { name: '开始 →' }).click();
 
@@ -39,8 +48,8 @@ test('新建档案 → 完成 1-1 → 星级保存', async ({ page }) => {
   const node = page.locator('.node', { hasText: '1-1' });
   await expect(node).toContainText('★★★');
 
+  // 刷新后直接回到上次选的孩子的地图
   await page.reload();
-  await page.locator('.kid').first().click();
   await expect(page.locator('.node', { hasText: '1-1' })).toContainText('★★★');
   await expect(page.locator('.node.cur')).toContainText('1-2');
 });

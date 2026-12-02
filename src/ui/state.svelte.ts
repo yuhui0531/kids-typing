@@ -28,7 +28,6 @@ import {
   uploadShape,
   type FamilyInfo,
 } from '../store/family';
-import { newCode, SyncDeferred, syncOnce } from '../store/sync';
 import { Repo } from '../store/repo';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
@@ -72,9 +71,9 @@ const plain = <T>(x: T): T => $state.snapshot(x) as T;
 
 class AppState {
   repo: Repo | null = null;
-  /** 本机模式的库（kids-typing）：迁移来源，也记着当前登录的家庭 */
+  /** 本机小库（kids-typing）：只记着当前登录的家庭和令牌 */
   localRepo: Repo | null = null;
-  /** 登录的家庭；null = 本机模式 */
+  /** 登录的家庭；null = 没登录（只能看登录页） */
   family = $state<FamilyInfo | null>(null);
   /** 家长 PIN 状态（服务端会话上）到什么时候 */
   pinUntil = $state(0);
@@ -83,7 +82,6 @@ class AppState {
   error = $state('');
   dbBlocked = $state(false);
   stale = $state(false);
-  persistDenied = $state(false);
   profiles = $state<Profile[]>([]);
   profile = $state<Profile | null>(null);
   progress = $state<Record<string, LessonProgress>>({});
@@ -95,7 +93,6 @@ class AppState {
   /** 距离上次休息累计练习的毫秒数 */
   practiceMs = 0;
   /** 云同步 */
-  syncCode = $state<string>();
   syncState = $state<'idle' | 'syncing' | 'ok' | 'error'>('idle');
   syncError = $state('');
   lastSyncAt = $state<number>();
@@ -114,21 +111,19 @@ class AppState {
       const db = await openDb(this.dbEvents);
       this.dbBlocked = false;
       this.localRepo = new Repo(db);
-      this.persistDenied = !(await requestPersist(db).catch(() => false));
+      void requestPersist(db).catch(() => false);
       const fam = await this.localRepo.getMeta('currentFamily');
       setToken(await this.localRepo.getMeta('familyToken'));
       if (fam) await this.openFamily(fam);
-      else await this.openLocal();
       this.ready = true;
       if (fam) void this.checkSession();
-      else if (this.syncCode) void this.syncNow();
       window.addEventListener('online', () => this.requestSync());
     } catch (e) {
       this.error = String(e);
     }
   }
 
-  // ---------- 本机模式 / 家庭模式切换（family-design 1.5） ----------
+  // ---------- 登录 / 退出 ----------
 
   /** 清空内存里的数据，取消正在进行的请求 */
   private resetMemory() {
@@ -146,23 +141,20 @@ class AppState {
     this.route = { name: 'profiles' };
   }
 
-  private async openLocal() {
-    if (this.repo && this.repo !== this.localRepo) this.repo.db.close();
+  /** 没登录：清空内存，回到首页的登录框 */
+  private signedOut() {
+    this.repo?.db.close();
+    this.repo = null;
     this.resetMemory();
     this.family = null;
     setFamilyHeader(undefined);
-    this.repo = this.localRepo;
-    this.profiles = await this.repo!.listProfiles();
-    this.syncCode = await this.repo!.getMeta('syncCode');
-    this.lastSyncAt = await this.repo!.getMeta('lastSyncAt');
   }
 
   private async openFamily(fam: FamilyInfo) {
-    if (this.repo && this.repo !== this.localRepo) this.repo.db.close();
+    this.repo?.db.close();
     this.resetMemory();
     this.family = fam;
     setFamilyHeader(fam.id);
-    this.syncCode = undefined;
     this.repo = new Repo(await openDb(this.dbEvents, familyDbName(fam.id)));
     this.profiles = await this.repo.listProfiles();
     this.lastSyncAt = await this.repo.getMeta('lastSyncAt');
@@ -199,7 +191,7 @@ class AppState {
     await api('POST', '/api/auth/logout').catch(() => {});
     await this.setFamilyToken(undefined);
     await this.localRepo!.setMeta('currentFamily', undefined);
-    await this.openLocal();
+    this.signedOut();
   }
 
   /** 家庭已被删除（410）：清掉这个家庭在本机的库 */
@@ -207,7 +199,7 @@ class AppState {
     const id = this.family?.id;
     await this.setFamilyToken(undefined);
     await this.localRepo!.setMeta('currentFamily', undefined);
-    await this.openLocal();
+    this.signedOut();
     if (id) await dropFamilyDb(id).catch(() => {});
   }
 
@@ -269,7 +261,6 @@ class AppState {
 
   /** 记一下：这个成员的勋章 / 游戏 / 音效要上传 */
   private async markDirty(id: string) {
-    if (!this.family) return;
     const d = (await this.repo!.getMeta('dirtyMembers')) ?? [];
     if (!d.includes(id)) await this.repo!.setMeta('dirtyMembers', [...d, id]);
   }
@@ -278,7 +269,7 @@ class AppState {
 
   /** 结算后调用：稍等一下再同步，把连着的几次改动并成一次 */
   requestSync(delay = 1500) {
-    if (!this.syncCode && !this.family) return;
+    if (!this.family) return;
     clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => void this.syncNow(), delay);
   }
@@ -289,49 +280,6 @@ class AppState {
   }
 
   async syncNow(): Promise<void> {
-    if (this.family) return this.syncFamilyNow();
-    if (!this.syncCode || !this.repo) return;
-    if (this.busy) return this.requestSync(10000);
-    if (this.syncing) {
-      this.syncAgain = true;
-      return this.syncing;
-    }
-    this.syncState = 'syncing';
-    const code = this.syncCode;
-    this.syncing = (async () => {
-      try {
-        await syncOnce(this.repo!, code, {
-          canWrite: () => !this.busy,
-          onChanged: () => this.afterDataReplaced(),
-        });
-        this.lastSyncAt = Date.now();
-        await this.repo!.setMeta('lastSyncAt', this.lastSyncAt);
-        this.syncState = 'ok';
-        this.syncError = '';
-      } catch (e) {
-        if (e instanceof SyncDeferred) {
-          this.syncState = 'idle';
-          this.requestSync(10000);
-          return;
-        }
-        this.syncState = 'error';
-        this.syncError = navigator.onLine
-          ? String((e as Error).message ?? e)
-          : '没有网络，联网后会自动同步';
-        this.requestSync(60000);
-      } finally {
-        this.syncing = null;
-      }
-    })();
-    await this.syncing;
-    // 同步期间有新改动，或者换了同步码：再同步一次
-    if (this.syncAgain || this.syncCode !== code) {
-      this.syncAgain = false;
-      this.requestSync(0);
-    }
-  }
-
-  private async syncFamilyNow(): Promise<void> {
     if (!this.repo || !this.family) return;
     if (this.busy) return this.requestSync(10000);
     if (this.syncing) {
@@ -381,26 +329,9 @@ class AppState {
     await this.reload();
   }
 
-  /** 开启 / 换一个同步码：本机数据和服务器上的合并 */
-  async setSyncCode(code: string | undefined) {
-    if (!code && this.syncCode) await this.repo!.setMeta('oldSyncCode', this.syncCode);
-    this.syncCode = code;
-    await this.repo!.setMeta('syncCode', code);
-    this.syncState = 'idle';
-    this.syncError = '';
-    if (code) await this.syncNow();
-  }
-
-  /** 开启云同步：以前用过的同步码接着用，没有才新生成 */
-  async enableSync() {
-    await this.setSyncCode((await this.repo!.getMeta('oldSyncCode')) ?? newCode());
-  }
-
   async createProfile(avatar: string, name?: string) {
-    const p = this.family
-      ? await api<Profile>('POST', '/api/members', { avatar, nickname: name })
-      : await this.repo!.createProfile(avatar, name);
-    if (this.family) await this.repo!.updateProfile(p);
+    const p = await api<Profile>('POST', '/api/members', { avatar, nickname: name });
+    await this.repo!.updateProfile(p);
     this.profiles = [...this.profiles, p];
     this.requestSync();
     await this.selectProfile(p);
@@ -409,7 +340,7 @@ class AppState {
 
   async selectProfile(p: Profile) {
     this.profile = p;
-    if (this.family) await this.repo!.setMeta('lastMemberId', p.id);
+    await this.repo!.setMeta('lastMemberId', p.id);
     setSound(p.settings.sound);
     await this.reload();
     await this.checkBadges(); // 补发以前就该得的勋章（不弹提示）
@@ -430,8 +361,7 @@ class AppState {
   async setSoundOn(on: boolean) {
     if (!this.profile) return;
     this.profile.settings.sound = on;
-    if (this.family) this.profile.soundAt = Date.now();
-    else this.profile.editedAt = Date.now();
+    this.profile.soundAt = Date.now();
     setSound(on);
     await this.repo!.updateProfile(plain(this.profile));
     await this.markDirty(this.profile.id);
@@ -460,8 +390,8 @@ class AppState {
 
   /** 家长区改某个档案的设置（提示、双手演示等）。 */
   async setSettings(id: string, patch: Partial<Profile['settings']>) {
-    // 家庭模式：先改服务端（要 PIN、要联网），成功了再改本机
-    if (this.family) await api('PATCH', `/api/members/${id}`, { settings: patch });
+    // 先改服务端（要 PIN、要联网），成功了再改本机
+    await api('PATCH', `/api/members/${id}`, { settings: patch });
     const t = Date.now();
     for (const p of [this.profile, ...this.profiles])
       if (p?.id === id) {
@@ -519,14 +449,12 @@ class AppState {
       session: rec,
       lesson: opts.lesson,
       keyStats: changed,
-      ...(this.family && {
-        outbox: {
-          clientId,
-          memberId: this.profile.id,
-          ver,
-          rec: uploadShape({ ...rec, clientId, ver }, s.observations),
-        },
-      }),
+      outbox: {
+        clientId,
+        memberId: this.profile.id,
+        ver,
+        rec: uploadShape({ ...rec, clientId, ver }, s.observations),
+      },
     });
     this.keyStats = stats;
     rec.id = id;
@@ -646,14 +574,12 @@ class AppState {
     };
     rec.id = await this.repo.saveResult(this.profile.id, {
       session: rec,
-      ...(this.family && {
-        outbox: {
-          clientId,
-          memberId: this.profile.id,
-          ver: 1,
-          rec: uploadShape({ ...rec, clientId, ver: 1 }, []),
-        },
-      }),
+      outbox: {
+        clientId,
+        memberId: this.profile.id,
+        ver: 1,
+        rec: uploadShape({ ...rec, clientId, ver: 1 }, []),
+      },
     });
     this.sessions = [...this.sessions, rec];
     const badges = await this.checkBadges();

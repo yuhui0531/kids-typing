@@ -1,36 +1,30 @@
-// 家庭平台 API 测试：认证、越权、PIN、上传下载、删除、迁移、管理员。需要 Node 24（node:sqlite）。
+// 家庭平台 API 测试：认证、越权、PIN、上传下载、删除、管理员。需要 Node 24（node:sqlite）。
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer } from 'node:http';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from './db.mjs';
 import { createApp } from './app.mjs';
 import { initAdmin } from './admin.mjs';
-import { createHandler as legacyHandler } from './sync.mjs';
 import { replayTombstones } from './main.mjs';
-import { sha256 } from './security.mjs';
 import { LESSONS } from '../src/content/lessons';
 
 const L = LESSONS.find((l) => l.id === '1-1').text.length;
 
 let T = Date.UTC(2026, 10, 30, 2); // 上海周一 10:00
-let dir, legacyDir, server, base, db;
+let dir, server, base, db;
 const errors = [];
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'kt-app-'));
-  legacyDir = await mkdtemp(join(tmpdir(), 'kt-legacy-'));
   db = openDb(':memory:');
   await initAdmin(db, { ADMIN_USER: 'root', ADMIN_INITIAL_PASSWORD: 'initial-pass-1' }, () => {});
-  const claimed = db.prepare('SELECT 1 FROM legacy_claims WHERE code_hash = ?');
-  const lh = legacyHandler({ dataDir: legacyDir, isClaimed: (c) => !!claimed.get(sha256(c)) });
   const app = createApp({
     db,
     now: () => T,
     dataDir: dir,
-    legacy: { dir: legacyDir, handler: lh, serial: lh.serial },
     origins: ['https://yuhui0531.github.io'],
     log: (...a) => errors.push(a.join(' ')),
   });
@@ -42,7 +36,6 @@ afterAll(async () => {
   expect(errors).toEqual([]);
   server.close();
   await rm(dir, { recursive: true, force: true });
-  await rm(legacyDir, { recursive: true, force: true });
 });
 beforeEach(() => db.exec('DELETE FROM limits'));
 
@@ -483,121 +476,6 @@ describe('排行榜', () => {
     expect((await f.c.call('GET', '/api/leaderboard?week=2026-10-01')).status).toBe(400);
     const last = (await f.c.call('GET', '/api/leaderboard?week=2026-11-23')).body;
     expect(last.speed.every((r) => r.rank === null)).toBe(true);
-  });
-});
-
-describe('迁移', () => {
-  const doc = (pid) => ({
-    app: 'kids-typing',
-    version: 1,
-    profiles: [
-      {
-        id: pid,
-        avatar: 'fox',
-        name: '旧档案',
-        createdAt: T - 90 * 86400000,
-        settings: { sound: false, voice: true, animations: true },
-      },
-      { id: 'gone-1', avatar: 'cat', createdAt: T - 90 * 86400000, settings: {} },
-    ],
-    progress: [
-      {
-        profileId: pid,
-        lessonId: '1-1',
-        stars: 2,
-        bestAccuracy: 0.9,
-        bestWpm: 15,
-        attempts: 4,
-        failStreak: 0,
-        provisional: false,
-        firstPassedAt: T - 80 * 86400000,
-      },
-    ],
-    keyStats: [
-      {
-        profileId: pid,
-        key: 'f',
-        emaErr: 0.1,
-        emaMs: 400,
-        n: 20,
-        confusions: {},
-        updatedAt: T - 80 * 86400000,
-      },
-    ],
-    sessions: [
-      {
-        profileId: pid,
-        kind: 'lesson',
-        refId: '1-1',
-        startedAt: T - 80 * 86400000,
-        durationMs: 60000,
-        complete: true,
-        targetChars: L,
-        firstTryCorrect: L,
-        extraErrors: 1,
-        accuracy: 1,
-        cpm: L,
-        wpm: L / 5,
-        maxCombo: 9,
-        perKey: {},
-      },
-    ],
-    deleted: ['gone-1'],
-  });
-
-  it('合并导入：映射新 id、去重、幂等、不覆盖新进度', async () => {
-    const f = await family();
-    const d = doc('old-1');
-    const pre = await f.c.call('POST', '/api/migrate/import', { doc: d, preview: true });
-    expect(pre.body.profiles.map((p) => p.id)).toEqual(['old-1']);
-    const r = await f.c.call('POST', '/api/migrate/import', { doc: d });
-    expect(r.status).toBe(200);
-    const mid = r.body.remap['old-1'];
-    expect(mid).not.toBe('old-1');
-    expect(r.body.imported).toEqual({ members: 1, records: 1, skipped: 0 });
-    const r2 = await f.c.call('POST', '/api/migrate/import', { doc: d });
-    expect(r2.body.imported).toEqual({ members: 0, records: 0, skipped: 0 });
-    expect(r2.body.remap['old-1']).toBe(mid);
-    const pull = (await f.c.call('GET', '/api/pull')).body;
-    expect(pull.progress.find((p) => p.profileId === mid).attempts).toBe(4);
-    expect(pull.members.find((m) => m.id === mid).createdAt).toBe(T - 90 * 86400000);
-  });
-
-  it('超过 8 人整批回滚', async () => {
-    const f = await family();
-    for (let i = 0; i < 7; i++) await f.c.call('POST', '/api/members', { avatar: 'cat' });
-    const r = await f.c.call('POST', '/api/migrate/import', { doc: doc('old-9') });
-    expect(r.status).toBe(409);
-    expect(db.prepare('SELECT COUNT(*) n FROM members WHERE family_id = ?').get(f.id).n).toBe(8);
-  });
-
-  it('同步码：只能被一个家庭认领，认领后旧接口返回 410，本家重试返回原结果', async () => {
-    const code = 'ABCDEFGHJKLMNPQRSTUV2345';
-    await writeFile(
-      join(legacyDir, createHash('sha256').update(code).digest('hex') + '.json'),
-      JSON.stringify({ rev: 3, data: doc('old-sync') }),
-    );
-    const a = await family();
-    const b = await family();
-    const legacyGet = () =>
-      fetch(base + '/v1/data', { headers: { authorization: `Bearer ${code}` } }).then(
-        (r) => r.status,
-      );
-    expect(await legacyGet()).toBe(200);
-    const [ra, rb] = await Promise.all([
-      a.c.call('POST', '/api/migrate/sync-code', { code }),
-      b.c.call('POST', '/api/migrate/sync-code', { code }),
-    ]);
-    expect([ra.status, rb.status].sort()).toEqual([200, 409]);
-    const winner = ra.status === 200 ? a : b;
-    const first = ra.status === 200 ? ra : rb;
-    const retry = await winner.c.call('POST', '/api/migrate/sync-code', {
-      code: code.toLowerCase(),
-    });
-    expect(retry.body.remap).toEqual(first.body.remap);
-    const again = await winner.c.call('POST', '/api/migrate/sync-code', { code, preview: true });
-    expect(again.body).toEqual({ profiles: [], alreadyImported: true });
-    expect(await legacyGet()).toBe(410);
   });
 });
 
