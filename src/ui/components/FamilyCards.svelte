@@ -4,6 +4,7 @@
   import { api, errorText } from '../../store/family';
   import { copyText } from '../clipboard';
   import Icon from './Icon.svelte';
+  import SyncChip from './SyncChip.svelte';
 
   let msg = $state('');
   let busy = $state(false);
@@ -53,16 +54,10 @@
   <header>
     <span class="pbadge c-sea"><Icon name="cloud" /></span>
     <div class="ttl">家庭账户</div>
-    <span class="pill" class:ok={app.syncState === 'ok'} class:bad={app.syncState === 'error'}>
-      {app.syncState === 'syncing'
-        ? '正在同步'
-        : app.syncState === 'error'
-          ? '同步失败'
-          : app.family!.account}
-    </span>
+    <SyncChip />
   </header>
   <div class="ptip">
-    {app.family!.name} · 每节课结束自动上传，别的设备登录同一个账户就能看到。
+    {app.family!.name}（{app.family!.account}）· 每次练完自动上传，别的设备登录同一个账户就能看到。
     {#if app.syncState === 'error'}<br />{app.syncError}{/if}
   </div>
   {#if !online}<div class="ptip warn">没有网络，下面的操作要联网才能用</div>{/if}

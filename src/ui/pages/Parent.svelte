@@ -40,8 +40,10 @@
     const t = setInterval(() => (now = Date.now()), 60000);
     return () => clearInterval(t);
   });
+  app.syncIfStale();
   $effect(() => {
     if (!unlocked) return;
+    void app.dataRev; // 同步拉到新数据时重读
     let stale = false;
     for (const p of app.profiles)
       void Promise.all([

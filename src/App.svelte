@@ -14,6 +14,7 @@
   import Badges from './ui/pages/Badges.svelte';
   import Account from './ui/pages/Account.svelte';
   import Board from './ui/pages/Board.svelte';
+  import Mascot from './ui/components/Mascot.svelte';
 
   onMount(() => void app.init());
 </script>
@@ -50,4 +51,40 @@
     {:else if r.name === 'rain'}<Rain mode={r.mode} />
     {/if}
   {/key}
+  {#if app.notice}
+    <div class="cap notice" role="status">
+      <Mascot cheer={1} size={56} />
+      {app.notice}
+    </div>
+  {/if}
 {/if}
+
+<style>
+  /* 小八播报：别的设备上的新成绩 */
+  .notice {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    z-index: 50;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: calc(100vw - 32px);
+    padding: 8px 18px 8px 10px;
+    font-weight: 700;
+    background: var(--card);
+    animation: rise 0.3s ease both;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 12px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .notice {
+      animation: none;
+    }
+  }
+</style>

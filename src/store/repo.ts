@@ -86,6 +86,11 @@ export class Repo {
     return this.db.getAll('outbox');
   }
 
+  /** 还没上传的练习条数 */
+  countOutbox(): Promise<number> {
+    return this.db.count('outbox');
+  }
+
   /** 服务端确认了：只删版本不比确认的新的（上传途中又存了新版本就留着） */
   async ackOutbox(acks: readonly { clientId: string; ver: number }[]): Promise<void> {
     const tx = this.db.transaction('outbox', 'readwrite');
@@ -99,6 +104,7 @@ export class Repo {
   /**
    * 写入下载结果（一个事务）。服务端是唯一可信源：成员、进度、熟练度、记录都以它为准；
    * 但还有记录没上传完的成员，先不覆盖进度和熟练度（等上传后的下一次下载）。
+   * 返回本机原来没有的、已完成的记录条数（按成员）：别的设备上刚练的。
    */
   async applyPull(p: {
     members: Profile[];
@@ -107,7 +113,7 @@ export class Repo {
     records: (Omit<SessionRec, 'profileId' | 'perKey'> & { memberId: string })[];
     deleted: string[];
     cursor: number;
-  }): Promise<void> {
+  }): Promise<Record<string, number>> {
     const stores = ['profiles', 'progress', 'keyStats', 'sessions', 'outbox', 'meta'] as const;
     const tx = this.db.transaction(stores, 'readwrite');
     const pending = new Set((await tx.objectStore('outbox').getAll()).map((o) => o.memberId));
@@ -138,9 +144,11 @@ export class Repo {
       if (pending.has(x.profileId)) skipped = true;
       else await tx.objectStore('keyStats').put(x);
     const byClient = tx.objectStore('sessions').index('byClient');
+    const fresh: Record<string, number> = {};
     for (const { memberId, ...r } of p.records) {
       const cur = await byClient.get(r.clientId!);
       if (cur && (cur.ver ?? 0) > (r.ver ?? 0)) continue;
+      if (r.complete && !cur?.complete) fresh[memberId] = (fresh[memberId] ?? 0) + 1;
       await tx.objectStore('sessions').put({
         ...r,
         ...(cur?.id !== undefined && { id: cur.id }),
@@ -151,6 +159,8 @@ export class Repo {
     if (!skipped) await tx.objectStore('meta').put(p.cursor, 'pullCursor');
     await tx.done;
     for (const id of p.deleted) await this.dropProfile(id);
+    for (const id of p.deleted) delete fresh[id];
+    return fresh;
   }
 
   /** 删掉一个成员在本机的全部数据（家庭模式：服务端已删除） */

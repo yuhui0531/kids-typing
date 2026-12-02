@@ -7,11 +7,16 @@
   import Avatar from '../components/Avatar.svelte';
   import Mascot from '../components/Mascot.svelte';
   import Icon from '../components/Icon.svelte';
+  import SyncChip from '../components/SyncChip.svelte';
   import Account from './Account.svelte';
 
-  let adding = $state(app.profiles.length === 0);
+  let wantAdd = $state(false);
+  // 还没有成员就直接选头像；新设备刚登录、正在拉别的设备上的成员时先别弹
+  const adding = $derived(wantAdd || (!app.profiles.length && app.syncState !== 'syncing'));
   // 没登录：首页直接是登录框
   const loginFirst = $derived(!app.family);
+  // 选人前先看看别的设备上有没有新成员、新成绩
+  app.syncIfStale();
   // 隐藏入口：长按小八 1 秒进家长区（家长区本身还要 PIN）
   let pressTimer = 0;
   const pressStart = () => {
@@ -116,7 +121,7 @@
         </div>
         {#if addMsg}<div class="err-msg">{addMsg}</div>{/if}
         {#if app.profiles.length}
-          <button class="quiet" onclick={() => (adding = false)}>← 回去选人</button>
+          <button class="quiet" onclick={() => (wantAdd = false)}>← 回去选人</button>
         {/if}
       {:else}
         <div class="kids">
@@ -137,7 +142,7 @@
           <button
             class="kid add"
             style:--d="{0.06 * app.profiles.length}s"
-            onclick={() => (adding = true)}
+            onclick={() => (wantAdd = true)}
           >
             <span class="plus">+</span>
             <span class="tag">新的小伙伴</span>
@@ -147,6 +152,7 @@
 
       <footer class="foot">
         <span class="chip"><i></i>{app.family?.name}</span>
+        <SyncChip />
         <button class="quiet" onclick={() => (app.route = { name: 'parent' })}>
           <Icon name="lock" size={16} /> 家长区
         </button>

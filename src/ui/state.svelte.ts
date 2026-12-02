@@ -24,6 +24,7 @@ import {
   setToken,
   api,
   setFamilyHeader,
+  pushOutbox,
   syncFamily,
   uploadShape,
   type FamilyInfo,
@@ -66,6 +67,12 @@ export interface LessonResult {
 
 export const isMac = /Mac|iPad|iPhone/.test(globalThis.navigator?.platform ?? '');
 export const REST_AFTER_MS = 15 * 60000;
+/** 回到前台、进页面时：上次同步超过 15 秒就再同步 */
+const SYNC_STALE_MS = 15000;
+/** 前台不练习时：每分钟拉一次别的设备的新数据 */
+const SYNC_POLL_MS = 60000;
+/** 同步失败后的重试间隔 */
+const SYNC_BACKOFF = [5000, 15000, 60000, 300000];
 
 const plain = <T>(x: T): T => $state.snapshot(x) as T;
 
@@ -95,11 +102,22 @@ class AppState {
   /** 云同步 */
   syncState = $state<'idle' | 'syncing' | 'ok' | 'error'>('idle');
   syncError = $state('');
+  /** 上次完整同步（上传 + 下载）成功的时间 */
   lastSyncAt = $state<number>();
+  /** 还没上传的练习条数 */
+  pending = $state(0);
+  online = $state(globalThis.navigator?.onLine ?? true);
+  /** 小八的一句播报（别的设备上的新成绩），几秒后自动消失 */
+  notice = $state('');
+  /** 同步写进了新数据：读本地库的页面跟着刷新 */
+  dataRev = $state(0);
   private syncTimer: ReturnType<typeof setTimeout> | undefined;
+  private noticeTimer: ReturnType<typeof setTimeout> | undefined;
   private syncing: Promise<void> | null = null;
-  /** 同步进行中又有新改动：这次完了再来一次 */
-  private syncAgain = false;
+  /** 同步进行中又被叫了一次：这次完了再来（'full' 优先） */
+  private queued: 'push' | 'full' | null = null;
+  /** 连续失败次数：重试间隔逐步拉长 */
+  private failures = 0;
 
   private dbEvents = {
     onBlocked: () => (this.dbBlocked = true),
@@ -117,7 +135,7 @@ class AppState {
       if (fam) await this.openFamily(fam);
       this.ready = true;
       if (fam) void this.checkSession();
-      window.addEventListener('online', () => this.requestSync());
+      this.watchSync();
     } catch (e) {
       this.error = String(e);
     }
@@ -138,6 +156,9 @@ class AppState {
     this.pinUntil = 0;
     this.syncState = 'idle';
     this.syncError = '';
+    this.pending = 0;
+    this.failures = 0;
+    this.notice = '';
     this.route = { name: 'profiles' };
   }
 
@@ -158,6 +179,7 @@ class AppState {
     this.repo = new Repo(await openDb(this.dbEvents, familyDbName(fam.id)));
     this.profiles = await this.repo.listProfiles();
     this.lastSyncAt = await this.repo.getMeta('lastSyncAt');
+    this.pending = await this.repo.countOutbox();
     // 记着上次选的成员、这个成员还在：直接进地图
     const last = await this.repo.getMeta('lastMemberId');
     const p = this.profiles.find((x) => x.id === last);
@@ -266,24 +288,55 @@ class AppState {
   }
 
   // ---------- 云同步 ----------
+  // 上传：练完马上传，练习中也传（只发请求、删已确认的队列项，不影响打字）。
+  // 下载：要整库写入，只在不练习时做——回到前台、进需要全家数据的页面、前台每分钟一次。
 
-  /** 结算后调用：稍等一下再同步，把连着的几次改动并成一次 */
+  /** 稍等一下再完整同步，把连着的几次改动并成一次 */
   requestSync(delay = 1500) {
     if (!this.family) return;
     clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => void this.syncNow(), delay);
   }
 
-  /** 正在打字或玩游戏时不同步（不在打字时做网络和整库写入），过一会儿再试 */
+  /** 上次完整同步已经超过 ms：马上同步一次 */
+  syncIfStale(ms = SYNC_STALE_MS) {
+    if (!this.lastSyncAt || Date.now() - this.lastSyncAt > ms) this.requestSync(0);
+  }
+
+  /** 正在打字或玩游戏：不下载（不在打字时做整库写入） */
   private get busy() {
     return ['lesson', 'drill', 'rain'].includes(this.route.name);
   }
 
-  async syncNow(): Promise<void> {
+  /** 启动后挂上自动同步：联网、回到前台、切到后台、前台定时 */
+  private watchSync() {
+    window.addEventListener('online', () => {
+      this.online = true;
+      this.failures = 0;
+      this.requestSync(0);
+    });
+    window.addEventListener('offline', () => (this.online = false));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.syncIfStale();
+      // 切到后台、锁屏、关页面：没传的马上补传
+      else if (this.pending) void this.syncNow('push');
+    });
+    setInterval(() => {
+      if (document.visibilityState === 'visible' && !this.busy) this.syncIfStale(SYNC_POLL_MS);
+    }, SYNC_POLL_MS / 4);
+  }
+
+  /** kind = 'push' 只上传；'full' 上传 + 下载（练习中自动降为只上传，稍后再下载） */
+  async syncNow(kind: 'push' | 'full' = 'full'): Promise<void> {
     if (!this.repo || !this.family) return;
-    if (this.busy) return this.requestSync(10000);
+    if (kind === 'full' && this.busy) {
+      kind = 'push';
+      this.requestSync(10000);
+    }
+    // 只上传又没有练习要传：不打扰界面（勋章、游戏成绩随下一次上传或完整同步走）
+    if (kind === 'push' && !this.pending) return;
     if (this.syncing) {
-      this.syncAgain = true;
+      if (this.queued !== 'full') this.queued = kind;
       return this.syncing;
     }
     const repo = this.repo;
@@ -291,34 +344,57 @@ class AppState {
     this.syncState = 'syncing';
     this.syncing = (async () => {
       try {
-        await syncFamily(repo, signal);
+        const r: { gone: string[]; fresh?: Record<string, number> } =
+          kind === 'full' ? await syncFamily(repo, signal) : await pushOutbox(repo, signal);
         if (repo !== this.repo) return; // 中途换了家庭
-        this.lastSyncAt = Date.now();
-        await repo.setMeta('lastSyncAt', this.lastSyncAt);
+        if (kind === 'full') {
+          this.lastSyncAt = Date.now();
+          await repo.setMeta('lastSyncAt', this.lastSyncAt);
+        }
         this.syncState = 'ok';
         this.syncError = '';
-        await this.afterDataReplaced();
+        this.failures = 0;
+        if (kind === 'full' || r.gone.length) await this.afterDataReplaced();
+        if (r.fresh) this.announce(r.fresh);
       } catch (e) {
         if (signal.aborted || repo !== this.repo) return;
         if (await this.onApiError(e)) return;
         this.syncState = 'error';
         this.syncError = navigator.onLine ? String((e as Error).message ?? e) : '没有网络';
-        this.requestSync(60000);
+        this.requestSync(SYNC_BACKOFF[Math.min(this.failures++, SYNC_BACKOFF.length - 1)]);
       } finally {
+        if (repo === this.repo) this.pending = await repo.countOutbox();
         this.syncing = null;
       }
     })();
     await this.syncing;
-    if (this.syncAgain) {
-      this.syncAgain = false;
-      this.requestSync(0);
-    }
+    const next = this.queued;
+    this.queued = null;
+    if (next) void this.syncNow(next);
+  }
+
+  /** 刚写进上传队列：更新待传条数；页面已切到后台（暂停、关页面时的保存）就马上传 */
+  private async afterQueued() {
+    this.pending = await this.repo!.countOutbox();
+    if (document.visibilityState === 'hidden') void this.syncNow('push');
+  }
+
+  /** 小八播报别的设备上的新成绩（练习中不打扰） */
+  private announce(fresh: Record<string, number>) {
+    const parts = Object.entries(fresh).flatMap(([id, n]) => {
+      const p = this.profiles.find((x) => x.id === id);
+      return p ? [`「${p.name ?? '小伙伴'}」${n} 次`] : [];
+    });
+    if (!parts.length || this.busy) return;
+    this.notice = `收到别的设备上的新练习：${parts.join('、')}`;
+    clearTimeout(this.noticeTimer);
+    this.noticeTimer = setTimeout(() => (this.notice = ''), 6000);
   }
 
   /** 本机数据被整体替换后（同步或导入），刷新界面上的档案和进度 */
   async afterDataReplaced() {
     this.profiles = await this.repo!.listProfiles();
-    if (!this.profile) return;
+    if (!this.profile) return void this.dataRev++;
     const p = this.profiles.find((x) => x.id === this.profile!.id);
     if (!p) {
       this.profile = null;
@@ -327,6 +403,7 @@ class AppState {
     }
     this.profile = p;
     await this.reload();
+    this.dataRev++;
   }
 
   async createProfile(avatar: string, name?: string) {
@@ -459,6 +536,7 @@ class AppState {
     this.keyStats = stats;
     rec.id = id;
     this.sessions = [...this.sessions.filter((x) => x.id !== id), rec];
+    await this.afterQueued();
     if (opts.lesson) this.progress = { ...this.progress, [opts.lesson.id]: opts.lesson.progress };
     return id;
   }
@@ -493,7 +571,7 @@ class AppState {
     await this.repo!.snapshot();
     this.gamesInRow = 0;
     const badges = await this.checkBadges();
-    this.requestSync();
+    this.requestSync(0); // 练完马上同步（练习中只上传）
     const { observations: _, ...rest } = summary;
     return {
       badges,
@@ -519,7 +597,7 @@ class AppState {
     await this.save({ ...base, kind: 'drill', refId: route.rescueFor ?? 'daily', summary, lesson });
     await this.repo!.snapshot();
     const badges = await this.checkBadges();
-    this.requestSync();
+    this.requestSync(0); // 练完马上同步（练习中只上传）
     const { observations: _, ...rest } = summary;
     return {
       badges,
@@ -582,8 +660,9 @@ class AppState {
       },
     });
     this.sessions = [...this.sessions, rec];
+    await this.afterQueued();
     const badges = await this.checkBadges();
-    this.requestSync();
+    this.requestSync(0); // 练完马上同步（练习中只上传）
     return { record, badges };
   }
 

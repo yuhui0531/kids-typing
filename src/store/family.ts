@@ -1,4 +1,4 @@
-// 家庭平台：同源 /api 接口调用，以及"上传队列 → 下载增量"的一次同步（family-design 3.2、4.1）。
+// 家庭平台：/api 接口调用，以及"上传队列 → 下载增量"的同步（family-design 3.2、4.1）。
 
 import type { KeyStatRec, Profile, ProgressRec, SessionRec } from './db';
 import type { Repo } from './repo';
@@ -96,10 +96,10 @@ interface PullResult {
 const BATCH = 20;
 
 /**
- * 一次同步：先上传队列（每批 20 条），再按游标下载增量写进本家庭的库。
+ * 只上传：队列里的练习记录（每批 20 条）和要上传状态的成员。练习中也可以调（只发请求、删已确认的队列项）。
  * 返回服务端说已删除的成员（本机已清掉）。
  */
-export async function syncFamily(repo: Repo, signal?: AbortSignal): Promise<{ gone: string[] }> {
+export async function pushOutbox(repo: Repo, signal?: AbortSignal): Promise<{ gone: string[] }> {
   const gone = new Set<string>();
   const queue = await repo.listOutbox();
   for (let i = 0; i < queue.length; i += BATCH) {
@@ -109,7 +109,7 @@ export async function syncFamily(repo: Repo, signal?: AbortSignal): Promise<{ go
       dropped: { clientId: string; reason: string }[];
       gone: string[];
     }>('POST', '/api/sync', { records: batch.map((o) => o.rec) }, signal).catch((e) => {
-      // 某个成员这小时传太多：剩下的下次再传，下载照常
+      // 某个成员这小时传太多：剩下的下次再传
       if (e instanceof ApiError && e.status === 429) return null;
       throw e;
     });
@@ -146,10 +146,22 @@ export async function syncFamily(repo: Repo, signal?: AbortSignal): Promise<{ go
     }
   }
   for (const id of gone) await repo.dropProfile(id);
+  return { gone: [...gone] };
+}
+
+/**
+ * 一次完整同步：先上传，再按游标下载增量写进本家庭的库。
+ * fresh：别的设备上新练完的记录条数（按成员）；第一次下载（换了新设备）不算。
+ */
+export async function syncFamily(
+  repo: Repo,
+  signal?: AbortSignal,
+): Promise<{ gone: string[]; fresh: Record<string, number> }> {
+  const { gone } = await pushOutbox(repo, signal);
   const since = (await repo.getMeta('pullCursor')) ?? 0;
   const p = await api<PullResult>('GET', `/api/pull?since=${since}`, undefined, signal);
-  await repo.applyPull(p);
-  return { gone: [...gone, ...p.deleted] };
+  const fresh = await repo.applyPull(p);
+  return { gone: [...gone, ...p.deleted], fresh: since ? fresh : {} };
 }
 
 /** 记录要上传的形状（观测压成数组） */

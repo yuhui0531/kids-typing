@@ -1,6 +1,6 @@
-<!-- 本周排行：家庭总览 + 速度/准确率/勤奋三个榜 + 每人一周打卡（family-design 6）。家庭模式从服务端拿，本机模式用本机档案算 -->
+<!-- 本周排行：家庭总览 + 速度/准确率/勤奋三个榜 + 每人一周打卡（family-design 6）。从服务端拿 -->
 <script lang="ts">
-  import { leaderboard, type BoardRow } from '../../engine/metrics';
+  import type { BoardRow } from '../../engine/metrics';
   import { DAY, monthDay, weekStart, weekday, ymd } from '../../engine/time';
   import { api, errorText } from '../../store/family';
   import { app } from '../state.svelte';
@@ -40,23 +40,7 @@
     return () => (live = false);
   });
 
-  async function load(w: number): Promise<Board> {
-    if (app.family) return api<Board>('GET', `/api/leaderboard?week=${ymd(w)}`);
-    const members = app.profiles.map((p) => ({
-      id: p.id,
-      nickname: p.name,
-      avatar: p.avatar,
-      inBoard: p.inBoard ?? true,
-    }));
-    const recs = (
-      await Promise.all(
-        app.profiles.map(async (p) =>
-          (await app.repo!.listSessions(p.id, w)).map((s) => ({ ...s, memberId: p.id })),
-        ),
-      )
-    ).flat();
-    return leaderboard(members, recs, w);
-  }
+  const load = (w: number) => api<Board>('GET', `/api/leaderboard?week=${ymd(w)}`);
 
   const label = (t: number) => {
     const a = monthDay(t);

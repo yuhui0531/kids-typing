@@ -1,0 +1,102 @@
+<!-- 云朵小标签：同步状态一眼看到。点一下马上同步 -->
+<script lang="ts">
+  import { app } from '../state.svelte';
+  import Icon from './Icon.svelte';
+
+  // "3 分钟前"跟着时间走
+  let now = $state(Date.now());
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 30000);
+    return () => clearInterval(t);
+  });
+
+  function ago(t: number) {
+    const m = Math.floor((now - t) / 60000);
+    if (m < 1) return '刚刚';
+    if (m < 60) return `${m} 分钟前`;
+    if (m < 1440) return `${Math.floor(m / 60)} 小时前`;
+    return new Date(t).toLocaleDateString();
+  }
+
+  const view = $derived.by(() => {
+    if (!app.online)
+      return { cls: 'off', text: app.pending ? `离线 · ${app.pending} 条待传` : '离线' };
+    if (app.syncState === 'syncing') return { cls: 'busy', text: '同步中' };
+    if (app.syncState === 'error') return { cls: 'bad', text: '同步失败 · 点我重试' };
+    if (app.pending) return { cls: 'warn', text: `${app.pending} 条待上传` };
+    return { cls: 'ok', text: app.lastSyncAt ? `已同步 · ${ago(app.lastSyncAt)}` : '已同步' };
+  });
+  const tip = $derived(
+    !app.online
+      ? '没有网络，练习先存在这台设备上，联网后自动上传'
+      : app.syncState === 'error'
+        ? app.syncError
+        : '点一下马上同步',
+  );
+</script>
+
+<button
+  class="sync {view.cls}"
+  title={tip}
+  aria-label="同步状态：{view.text}"
+  onclick={() => void app.syncNow()}
+>
+  <Icon name={view.cls === 'busy' ? 'sync' : view.cls === 'ok' ? 'check' : 'cloud'} size={16} />
+  <span class="txt">{view.text}</span>
+</button>
+
+<style>
+  .sync {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 99px;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+    background: var(--paper-2);
+    color: var(--ink-soft);
+  }
+  .ok {
+    background: color-mix(in srgb, var(--good) 16%, white);
+    color: var(--good);
+  }
+  .warn {
+    background: color-mix(in srgb, var(--ring) 35%, white);
+    color: #a86a00;
+  }
+  .bad {
+    background: color-mix(in srgb, var(--bad) 14%, white);
+    color: var(--bad);
+  }
+  .busy {
+    background: color-mix(in srgb, var(--index) 15%, white);
+    color: var(--index);
+  }
+  .busy :global(.icon) {
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  /* 窄屏只留云朵图标，颜色还看得出状态 */
+  @media (max-width: 860px) {
+    .txt {
+      display: none;
+    }
+    .sync {
+      padding: 7px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .busy :global(.icon) {
+      animation: none;
+    }
+  }
+</style>

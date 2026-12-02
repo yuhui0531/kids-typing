@@ -11,6 +11,7 @@
   import Avatar from '../components/Avatar.svelte';
   import GoalRing from '../components/GoalRing.svelte';
   import Icon from '../components/Icon.svelte';
+  import SyncChip from '../components/SyncChip.svelte';
 
   /** 一屏放 4 座岛 */
   const PER_PAGE = 4;
@@ -78,14 +79,13 @@
       <Icon name="medal" size={20} /> 勋章 {Object.keys(app.profile?.badges ?? {})
         .length}/{BADGES.length}
     </button>
-    {#if app.family || app.profiles.length > 1}
-      <button class="cap btn small" onclick={() => (app.route = { name: 'board' })}>
-        <Icon name="medal" size={20} /> 本周排行
-      </button>
-    {/if}
+    <button class="cap btn small" onclick={() => (app.route = { name: 'board' })}>
+      <Icon name="medal" size={20} /> 本周排行
+    </button>
     <button class="cap btn small" onclick={() => (app.route = { name: 'progress' })}>
       <Icon name="chart" size={20} /> 我的进步
     </button>
+    <SyncChip />
     <button class="cap parent" title="家长区" onclick={() => (app.route = { name: 'parent' })}>
       <Icon name="lock" size={20} />
     </button>

@@ -81,6 +81,30 @@ describe('Repo', () => {
     expect(await repo.getProgress(q.id)).toEqual({ '1-1': progress });
   });
 
+  it('applyPull 返回别的设备上新练完的条数，本机已有的不算', async () => {
+    const p = await mk('a');
+    const mine = { ...session(p.id, 1), clientId: 'mine', ver: 1 };
+    await repo.saveResult(p.id, { session: mine });
+    const pull = (recs: SessionRec[]) => ({
+      members: [p],
+      progress: [],
+      keyStats: [],
+      records: recs.map(({ profileId, perKey: _, ...r }) => ({ ...r, memberId: profileId })),
+      deleted: [],
+      cursor: 5,
+    });
+    const other = { ...session(p.id, 2), clientId: 'other', ver: 1 };
+    const half = { ...session(p.id, 3), clientId: 'half', ver: 1, complete: false };
+    expect(await repo.applyPull(pull([mine, other, half]))).toEqual({ [p.id]: 1 });
+    // 再拉一次同样的：都有了
+    expect(await repo.applyPull(pull([other]))).toEqual({});
+    // 没练完的那条后来练完了：算一条
+    expect(await repo.applyPull(pull([{ ...half, ver: 2, complete: true }]))).toEqual({
+      [p.id]: 1,
+    });
+    expect(await repo.countOutbox()).toBe(0);
+  });
+
   it('自动快照只保留 3 份', async () => {
     await mk('a');
     for (let i = 0; i < 5; i++) await repo.snapshot();

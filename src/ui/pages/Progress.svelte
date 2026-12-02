@@ -17,8 +17,10 @@
     sessions: SessionRec[];
   } | null>(null);
 
+  app.syncIfStale();
   $effect(() => {
     const id = member?.id;
+    void app.dataRev; // 同步拉到新数据时重读
     if (!id || !app.repo) return;
     let live = true;
     void Promise.all([

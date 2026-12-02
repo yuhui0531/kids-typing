@@ -6,6 +6,7 @@
   import Mascot from '../components/Mascot.svelte';
   import Stars from '../components/Stars.svelte';
   import NewBadges from '../components/NewBadges.svelte';
+  import Icon from '../components/Icon.svelte';
 
   let { result }: { result: LessonResult } = $props();
 
@@ -92,6 +93,14 @@
     {#if res.rescueFor}
       <div class="muted">可以往后走了，以后记得回来重练 {res.rescueFor}</div>
     {/if}
+    <div class="cloud" class:ok={!app.pending}>
+      <Icon name={app.pending ? 'cloud' : 'check'} size={16} />
+      {!app.pending
+        ? '成绩已存到云端'
+        : app.online
+          ? '正在上传成绩…'
+          : '没有网络，联网后会自动上传'}
+    </div>
     <div class="actions">
       <button class="cap btn" onclick={() => (app.route = { name: 'map' })}>回地图</button>
       {#if retry}

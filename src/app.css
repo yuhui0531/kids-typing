@@ -1048,6 +1048,17 @@ button.cap:active,
 }
 
 /* ---------- 结算 ---------- */
+#result .cloud {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+#result .cloud.ok {
+  color: var(--good);
+}
 #result {
   align-items: center;
   justify-content: center;

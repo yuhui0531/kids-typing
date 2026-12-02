@@ -3,22 +3,34 @@ import { expect, test, type Page } from '@playwright/test';
 import { LESSONS } from '../src/content/lessons';
 
 const text = (id: string) => LESSONS.find((l) => l.id === id)!.text;
-const press = async (page: Page, s: string) => {
-  for (const c of s) await page.keyboard.press(c === ' ' ? 'Space' : c);
+/** delay：每个键之间等多少毫秒。太快的成绩服务端当可疑记录，不算进度 */
+const press = async (page: Page, s: string, delay = 0) => {
+  for (const c of s) {
+    await page.keyboard.press(c === ' ' ? 'Space' : c);
+    if (delay) await page.waitForTimeout(delay);
+  }
 };
+const HUMAN = 130;
 
-async function newProfileThrough11(page: Page) {
+/** 注册一个新家庭 → 设 PIN → 记恢复码 → 进家庭；返回账号 */
+async function register(page: Page) {
+  const account = `e2e${Date.now()}${Math.floor(Math.random() * 1000)}`;
   await page.goto('./');
-  // 注册一个新家庭 → 设 PIN → 记恢复码 → 进家庭，加第一个孩子
   await page.getByRole('tab', { name: '注册新家庭' }).click();
   await page.getByLabel('家庭名称').fill('测试家庭');
-  await page.getByLabel(/账号/).fill(`e2e${Date.now()}${Math.floor(Math.random() * 1000)}`);
-  await page.getByLabel(/新密码/).fill('e2e-password-1');
-  await page.getByLabel('再输一次').fill('e2e-password-1');
+  await page.getByLabel(/账号/).fill(account);
+  await page.getByLabel(/新密码/).fill(PASSWORD);
+  await page.getByLabel('再输一次').fill(PASSWORD);
   await page.getByRole('button', { name: '注册' }).click();
   await page.getByPlaceholder('4 位数字').fill('1234');
   await page.getByRole('button', { name: '下一步' }).click();
   await page.getByRole('button', { name: '我记好了' }).click();
+  return account;
+}
+const PASSWORD = 'e2e-password-1';
+
+async function newProfileThrough11(page: Page, delay = 0) {
+  const account = await register(page);
   await page.locator('.kid').first().click();
   await page.getByRole('button', { name: '开始 →' }).click();
 
@@ -37,7 +49,8 @@ async function newProfileThrough11(page: Page) {
   await page.keyboard.press('Space');
   await expect(page.locator('.pbar .title')).toContainText('1-1');
   await page.keyboard.press('Space');
-  await press(page, text('1-1'));
+  await press(page, text('1-1'), delay);
+  return account;
 }
 
 test('新建档案 → 完成 1-1 → 星级保存', async ({ page }) => {
@@ -74,4 +87,32 @@ test('字母雨：按错少一颗心，消 10 个升到第 2 关', async ({ page
     await page.waitForTimeout(50);
   }
   await expect(hud).toContainText('第 2 关');
+});
+
+test('两台设备：练完自动上传，另一台登录能看到，再练小八会播报', async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const account = await newProfileThrough11(page, HUMAN);
+  await expect(page.locator('#result')).toContainText('成绩已存到云端');
+  await page.keyboard.press('Escape');
+
+  // 第二台设备登录同一个家庭：星星已经在了
+  const b = await (await browser.newContext()).newPage();
+  await b.goto('./');
+  await b.getByLabel(/账号/).fill(account);
+  await b.getByLabel('登录密码').fill(PASSWORD);
+  await b.getByRole('button', { name: '登录', exact: true }).click();
+  // 同步把这个家庭的孩子拉过来：直接选人，不是新建
+  await expect(b.getByText('谁来练打字？')).toBeVisible();
+  await b.locator('.kid:not(.add)').first().click();
+  await expect(b.locator('.node', { hasText: '1-1' })).toContainText('★★★');
+  await expect(b.getByRole('button', { name: /同步状态：已同步/ })).toBeVisible();
+
+  // 第一台再练一节；第二台回到选人页时拉到，小八播报
+  await page.keyboard.press('Space');
+  await expect(page.locator('.pbar .title')).toContainText('1-2');
+  await page.keyboard.press('Space');
+  await press(page, text('1-2'), HUMAN);
+  await expect(page.locator('#result')).toContainText('成绩已存到云端');
+  await b.locator('.me').click();
+  await expect(b.getByRole('status')).toContainText('收到别的设备上的新练习');
 });
