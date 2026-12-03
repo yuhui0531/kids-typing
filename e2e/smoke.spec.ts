@@ -149,6 +149,14 @@ test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4
   await expect(hands).toHaveCount(2);
   await expect(hands.first()).toBeInViewport();
   await expect(hands.last()).toBeInViewport();
+  const two = page.locator('.key-guide [data-code="Digit2"]');
+  await expect(two.locator('.upper')).toHaveText('@');
+  await expect(two.locator('.lower')).toHaveText('2');
+  await page.keyboard.down('Shift');
+  await expect(two.locator('.primary-legend')).toHaveText('@');
+  await page.keyboard.up('Shift');
+  await expect(two.locator('.primary-legend')).toHaveText('2');
+  await expect(input).toBeFocused();
   const firstPage = (await prompt())!;
   const spaceAt = firstPage.indexOf(' ');
   expect(spaceAt).toBeGreaterThan(0);

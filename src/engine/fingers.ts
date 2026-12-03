@@ -94,6 +94,11 @@ const UNSHIFTED: Record<string, string> = {
 const SHIFTED = '~!@#$%^&*()_+{}|:"<>?';
 const SHIFTED_BASE = "`1234567890-=[]\\;',./";
 
+/** 同一套美式符号映射也用于键帽的上档标记。 */
+export function shiftedSymbol(base: string): string | undefined {
+  return base.length === 1 ? SHIFTED[SHIFTED_BASE.indexOf(base)] : undefined;
+}
+
 export interface KeyTarget {
   code: string;
   /** 需要按的 Shift（对侧手），不需要时为 undefined */

@@ -37,6 +37,11 @@
     hands?: Snippet;
   } = $props();
 
+  let shiftDown = $state(false);
+  function trackShift(event: KeyboardEvent) {
+    if (!heat) shiftDown = event.shiftKey;
+  }
+
   const layout = $derived(rows(platform));
   let shown = $state<{ code: string; ok: boolean } | null>(null);
   $effect(() => {
@@ -46,6 +51,8 @@
     return () => clearTimeout(t);
   });
 </script>
+
+<svelte:window onkeydown={trackShift} onkeyup={trackShift} onblur={() => (shiftDown = false)} />
 
 <div class="kb" class:heat={!!heat}>
   {#each layout as row, ri (ri)}
@@ -70,7 +77,13 @@
           style:--w={k.w}
           style:background={heat?.[k.code] !== undefined ? heatColor(heat[k.code]!) : undefined}
         >
-          {k.label}
+          {#if k.shifted}
+            {@const useShift = !heat && (shiftDown || (k.code === target && !!shift))}
+            <span class="legend upper" class:primary-legend={useShift}>{k.shifted}</span>
+            <span class="legend lower" class:primary-legend={!useShift}>{k.label}</span>
+          {:else}
+            {k.label}
+          {/if}
         </div>
       {/each}
       {#if homeRow}
@@ -79,3 +92,29 @@
     </div>
   {/each}
 </div>
+
+<style>
+  .legend {
+    position: absolute;
+    font-size: 0.72em;
+    line-height: 1;
+    opacity: 0.7;
+    -webkit-text-stroke: 0;
+  }
+  .upper {
+    top: 5%;
+    left: 14%;
+  }
+  .lower {
+    bottom: 5%;
+    right: 14%;
+  }
+  .primary-legend {
+    font-size: 0.9em;
+    opacity: 1;
+  }
+  .target .primary-legend {
+    -webkit-text-stroke: 2px white;
+    paint-order: stroke fill;
+  }
+</style>

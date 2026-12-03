@@ -28,6 +28,18 @@ describe('fingers', () => {
       expect(fingerFor(keyFor(ch)!.code), ch).toBeDefined();
   });
 
+  it.each(['win', 'mac'] as const)('%s 的 21 枚双符号键帽与实际 Shift 键位一致', (platform) => {
+    const dual = rows(platform)
+      .flat()
+      .filter((key) => key.shifted);
+    expect(dual).toHaveLength(21);
+    for (const key of dual) {
+      expect(keyFor(key.label)).toEqual({ code: key.code });
+      expect(keyFor(key.shifted!)?.code).toBe(key.code);
+      expect(keyFor(key.shifted!)?.shift).toBeDefined();
+    }
+  });
+
   it('Win / mac 底排不同', () => {
     expect(bottomRow('win').map((k) => k.label)).toEqual(['Ctrl', 'Win', 'Alt', '', 'Alt', 'Ctrl']);
     expect(bottomRow('mac').map((k) => k.label)).toEqual(['⌃', '⌥', '⌘', '', '⌘', '⌥']);

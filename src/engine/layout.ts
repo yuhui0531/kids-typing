@@ -1,14 +1,20 @@
 // 虚拟键盘的键位（美式布局），w 为相对键宽。键盘组件和指法测试共用。
-import { bottomRow, type Platform } from './fingers';
+import { bottomRow, shiftedSymbol, type Platform } from './fingers';
 
 export interface KeyDef {
   code: string;
   label: string;
+  shifted?: string;
   w: number;
   mod?: boolean;
 }
 const ch = (chars: string, codes: string[]): KeyDef[] =>
-  [...chars].map((c, i) => ({ code: codes[i]!, label: c.toUpperCase(), w: 1 }));
+  [...chars].map((c, i) => ({
+    code: codes[i]!,
+    label: c.toUpperCase(),
+    shifted: shiftedSymbol(c),
+    w: 1,
+  }));
 const L = (s: string) => [...s].map((c) => 'Key' + c.toUpperCase());
 
 export function rows(platform: Platform): KeyDef[][] {
@@ -25,7 +31,7 @@ export function rows(platform: Platform): KeyDef[][] {
     [
       { code: 'Tab', label: 'Tab', w: 1.5, mod: true },
       ...ch('qwertyuiop[]', [...L('qwertyuiop'), 'BracketLeft', 'BracketRight']),
-      { code: 'Backslash', label: '\\', w: 1.5 },
+      { code: 'Backslash', label: '\\', shifted: shiftedSymbol('\\'), w: 1.5 },
     ],
     [
       { code: 'CapsLock', label: 'Caps', w: 1.8, mod: true },
