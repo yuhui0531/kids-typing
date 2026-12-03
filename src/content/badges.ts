@@ -4,6 +4,7 @@ import { isCleared, type LessonProgress } from '../engine/progress';
 import { isEffective } from '../engine/metrics';
 import { DAY, dayStart, weekStart } from '../engine/time';
 import { GAMES } from './games';
+import { isIme } from '../engine/metrics';
 import { ISLES, LESSONS } from './lessons';
 
 export interface BadgeSession {
@@ -44,6 +45,8 @@ const practice = (s: BadgeInput) => s.sessions.filter(isEffective);
 const GUIDES = new Set(LESSONS.filter((l) => l.kind === 'guide').map((l) => l.id));
 const doneLessons = (s: BadgeInput) =>
   s.sessions.filter((x) => x.kind === 'lesson' && x.complete && !GUIDES.has(x.refId));
+const bestKeyboardWpm = (s: BadgeInput) =>
+  doneLessons(s).reduce((best, r) => (isIme(r) ? best : Math.max(best, Math.floor(r.wpm))), 0);
 const totalStars = (s: BadgeInput) =>
   LESSONS.filter((l) => l.kind !== 'guide').reduce((n, l) => n + (s.progress[l.id]?.stars ?? 0), 0);
 
@@ -210,7 +213,7 @@ export const BADGES: readonly Badge[] = [
     title: '小火箭',
     how: '一节课速度到每分钟 20 个单词',
     goal: 20,
-    value: (s) => Math.max(0, ...doneLessons(s).map((x) => Math.floor(x.wpm))),
+    value: bestKeyboardWpm,
   },
   {
     id: 'wpm-30',
@@ -219,7 +222,7 @@ export const BADGES: readonly Badge[] = [
     title: '闪电手',
     how: '一节课速度到每分钟 30 个单词',
     goal: 30,
-    value: (s) => Math.max(0, ...doneLessons(s).map((x) => Math.floor(x.wpm))),
+    value: bestKeyboardWpm,
   },
   {
     id: 'game-gold',

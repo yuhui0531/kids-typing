@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { app } from './ui/state.svelte';
   import Profiles from './ui/pages/Profiles.svelte';
   import Map from './ui/pages/Map.svelte';
@@ -16,12 +16,26 @@
   import Board from './ui/pages/Board.svelte';
   import Mascot from './ui/components/Mascot.svelte';
 
-  onMount(() => void app.init());
+  $effect(() => {
+    const route = app.route.name;
+    untrack(() => app.onRouteChange(route));
+  });
+
+  let showLoading = $state(false);
+  onMount(() => {
+    const timer = setTimeout(() => (showLoading = true), 250);
+    void app.init().finally(() => clearTimeout(timer));
+    return () => clearTimeout(timer);
+  });
 </script>
 
 {#if app.error}
   <div class="veil on">
-    <div class="cap sheet"><div class="big">数据打不开：{app.error}</div></div>
+    <div class="cap sheet">
+      <div class="big">本机数据暂时无法读取或保存</div>
+      <p>{app.error}</p>
+      <button class="cap btn primary" onclick={() => location.reload()}>重新尝试</button>
+    </div>
   </div>
 {:else if app.dbBlocked}
   <div class="veil on">
@@ -40,6 +54,8 @@
     {:else if r.name === 'map'}<Map />
     {:else if r.name === 'lesson' && LESSONS.find((l) => l.id === r.lessonId)?.ime}
       <ImeLesson lesson={LESSONS.find((l) => l.id === r.lessonId)!} />
+    {:else if r.name === 'drill' && r.ime && r.rescueFor}
+      <ImeLesson lesson={LESSONS.find((l) => l.id === r.rescueFor)!} drill={r} />
     {:else if r.name === 'lesson' || r.name === 'drill'}<Lesson route={r} />
     {:else if r.name === 'result'}<Result result={r.result} />
     {:else if r.name === 'progress'}<Progress />
@@ -57,6 +73,8 @@
       {app.notice}
     </div>
   {/if}
+{:else if showLoading}
+  <div class="veil on" role="status"><div class="cap sheet">正在读取本机档案…</div></div>
 {/if}
 
 <style>

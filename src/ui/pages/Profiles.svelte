@@ -30,7 +30,10 @@
   // 家庭模式：加成员要家长 PIN（服务端验证）
   let pin = $state('');
   let addMsg = $state('');
+  let entering = $state(false);
   async function start() {
+    if (entering) return;
+    entering = true;
     unlockAudio();
     addMsg = '';
     try {
@@ -38,6 +41,8 @@
       await app.createProfile(avatar, name.trim() || undefined);
     } catch (e) {
       if (!(await app.onApiError(e))) addMsg = errorText(e);
+    } finally {
+      entering = false;
     }
   }
 </script>
@@ -60,6 +65,18 @@
       <Account embedded />
     </div>
   {:else}
+    {#if app.recoveryPending}
+      <p role="status">
+        有 {app.recoveryPending} 次成绩尚未写入本机，请保留这个标签页。
+        <button
+          class="cap btn small"
+          disabled={app.recovering}
+          onclick={() => app.recoverResults()}
+        >
+          重试保存成绩
+        </button>
+      </p>
+    {/if}
     <div class="stage">
       <div class="hello">
         <button
@@ -86,6 +103,8 @@
           {#each Object.keys(AVATARS) as a, i (a)}
             <button
               class="kid"
+              disabled={entering}
+              aria-label={AVATARS[a]!.label}
               class:picked={avatar === a}
               style:--bg={AVATARS[a]!.bg}
               style:--d="{0.06 * i}s"
@@ -117,7 +136,9 @@
               />
             </label>
           {/if}
-          <button class="cap btn primary go" disabled={!avatar} onclick={start}>开始 →</button>
+          <button class="cap btn primary go" disabled={!avatar || entering} onclick={start}>
+            {entering ? '正在进入…' : '开始 →'}
+          </button>
         </div>
         {#if addMsg}<div class="err-msg">{addMsg}</div>{/if}
         {#if app.profiles.length}

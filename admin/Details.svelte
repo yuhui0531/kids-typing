@@ -2,7 +2,7 @@
   // 只读成员进度和单次成绩，按键详情按需请求。by AI.Coding
   import { getAbortSignal } from 'svelte';
   import { LESSONS } from '../src/content/lessons';
-  import { openedCount, errorKeys } from '../src/engine/metrics';
+  import { openedCount, errorKeys, isIme } from '../src/engine/metrics';
   import { hintLevel } from '../src/engine/mastery';
   import {
     api,
@@ -14,6 +14,7 @@
     message,
     num,
     percent,
+    projectLabel,
     stamp,
     type Params,
   } from './common';
@@ -26,7 +27,7 @@
     void reload;
     const opts = { signal: getAbortSignal() };
     return path.startsWith('members/')
-      ? api<MemberDetail>(path, opts)
+      ? api<MemberDetail>(path + '?recent=20', opts)
       : api<RecordDetail>(path, opts);
   });
 </script>
@@ -76,7 +77,7 @@
         <h2>最近练习</h2>
         <a href={href('records', { member: d.member.id })}>全部记录 →</a>
       </div>
-      <RecordTable rows={d.records.slice(-20).reverse()} showOwner={false} />
+      <RecordTable rows={d.records} showOwner={false} />
     </section>
     <section class="panel">
       <h2>按键熟练度</h2>
@@ -104,7 +105,7 @@
     <header class="page-heading">
       <div>
         <h1>单次练习成绩</h1>
-        <p class="muted">{kinds[d.kind]} · {d.refId} · {stamp(d.startedAt)}</p>
+        <p class="muted">{kinds[d.kind]} · {projectLabel(d)} · {stamp(d.startedAt)}</p>
       </div>
       <a href={detail('members/' + encodeURIComponent(d.memberId))}>查看成员 →</a>
     </header>
@@ -129,7 +130,7 @@
           </div>
           <div>
             <dt>速度</dt>
-            <dd>{d.refId.startsWith('10-') ? num(d.cpm) + ' 字/分钟' : num(d.wpm) + ' WPM'}</dd>
+            <dd>{isIme(d) ? num(d.cpm) + ' 字/分钟' : num(d.wpm) + ' WPM'}</dd>
           </div>
           <div>
             <dt>首次正确 / 目标字符</dt>

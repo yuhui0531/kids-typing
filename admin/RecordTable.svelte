@@ -1,6 +1,6 @@
 <script lang="ts">
   // 记录列表只展示摘要；按键明细由详情页请求。by AI.Coding
-  import { detail, kinds, memberName, num, percent, stamp } from './common';
+  import { detail, kinds, memberName, num, percent, projectLabel, stamp } from './common';
   import type { Practice, RecordRow } from './types';
   let { rows, showOwner = true }: { rows: (Practice & Partial<RecordRow>)[]; showOwner?: boolean } =
     $props();
@@ -27,7 +27,7 @@
             </a>
           </td>
           {#if showOwner}<td>{r.familyName}<small>{memberName(r.nickname)}</small></td>{/if}
-          <td>{kinds[r.kind]}</td><td>{r.refId}</td><td>{num(r.durationMs / 1000)}</td><td>
+          <td>{kinds[r.kind]}</td><td>{projectLabel(r)}</td><td>{num(r.durationMs / 1000)}</td><td>
             {r.kind === 'game' ? '—' : percent(r.accuracy)}
           </td><td>
             {r.complete ? '已完成' : '未完成'}

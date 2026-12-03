@@ -1,5 +1,6 @@
 // 后台的同源请求、链接和中文显示格式。by AI.Coding
 import { DAY, dayStart, monthStart, parseYmd, ymd } from '../src/engine/time';
+import { imeDrillLessonId, unitOf, IME_UNIT } from '../src/engine/metrics';
 
 export type Params = Record<string, string>;
 export const titles = {
@@ -11,6 +12,12 @@ export const titles = {
   account: '账户设置',
 } as const;
 export const kinds = { lesson: '课程', drill: '加练', game: '游戏' };
+export function projectLabel(r: { kind: keyof typeof kinds; refId: string }) {
+  if (r.kind !== 'drill') return r.refId;
+  const lesson = imeDrillLessonId(r.refId);
+  if (lesson !== null) return lesson + ' · 中文错词';
+  return unitOf(r.refId) === IME_UNIT ? r.refId + ' · 英文按键' : r.refId;
+}
 export const actions: Record<string, string> = {
   'admin.login': '管理员登录',
   'admin.login-failed': '管理员登录失败',
@@ -34,11 +41,23 @@ const errors: Record<string, string> = {
   'must change password': '请先修改密码',
   locked: '尝试次数过多，请稍后再试',
 };
+let sessionEpoch = 0;
+export function advanceSession() {
+  sessionEpoch++;
+  origin = undefined;
+}
+
 /** 所有写请求统一带 JSON，包括无参数的退出、启用和禁用。 */
 export async function api<T>(
   path: string,
-  options: { method?: 'POST' | 'DELETE'; body?: object; signal?: AbortSignal } = {},
+  options: {
+    method?: 'POST' | 'DELETE';
+    body?: object;
+    signal?: AbortSignal;
+    onUnauthorized?: () => void;
+  } = {},
 ): Promise<T> {
+  const requestEpoch = sessionEpoch;
   let res: Response;
   try {
     res = await fetch('/api/admin/' + path, {
@@ -57,8 +76,13 @@ export async function api<T>(
     const reason = res.headers.get('content-type')?.includes('json')
       ? (await res.json()).error
       : '';
-    if (!options.signal?.aborted) {
-      if (res.status === 401 && path !== 'login') window.dispatchEvent(new Event('admin-expired'));
+    if (!options.signal?.aborted && requestEpoch === sessionEpoch) {
+      if (res.status === 401 && path !== 'login') {
+        options.onUnauthorized?.();
+        window.dispatchEvent(
+          new CustomEvent('admin-expired', { detail: { write: !!options.method } }),
+        );
+      }
       if (res.status === 403 && reason === 'must change password')
         window.dispatchEvent(new Event('admin-password'));
     }
@@ -90,6 +114,34 @@ export function href(path: string, p: Params = {}) {
 export const detail = (path: string) => href(path, { back: location.hash || '#dashboard' });
 export const back = (p: Params, fallback: string) =>
   p.back?.startsWith('#') ? p.back : href(fallback);
+// 仅保留最近一次从列表打开的行，用于返回时继续查询。
+let origin: { list: string; link: string; scrollY: number; restoring: boolean } | undefined;
+export function trackList(node: HTMLElement) {
+  function clicked(event: MouseEvent) {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link =
+      event.target instanceof Element
+        ? event.target.closest<HTMLAnchorElement>('tbody a[href]')
+        : null;
+    if (link)
+      origin = { list: location.hash, link: link.hash, scrollY: window.scrollY, restoring: false };
+  }
+  node.addEventListener('click', clicked);
+  return { destroy: () => node.removeEventListener('click', clicked) };
+}
+export function returnToList(previous: string, next: string) {
+  if (origin) origin.restoring = origin.link === previous && origin.list === next;
+}
+export function restoreListRow(pager: HTMLElement) {
+  if (!origin?.restoring || origin.list !== location.hash) return;
+  const saved = origin;
+  origin = undefined;
+  const links =
+    pager.closest('.directory')?.querySelectorAll<HTMLAnchorElement>('tbody a[href]') ?? [];
+  const target = Array.from(links).find((link) => link.hash === saved.link);
+  target?.focus({ preventScroll: true });
+  window.scrollTo(0, saved.scrollY);
+}
 export const presets = {
   today: '今日',
   week: '近 7 天',

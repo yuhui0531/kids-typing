@@ -24,7 +24,7 @@
       )
       .join(' ');
   }
-  const empty = $derived(!series.some((s) => s.values.some((v) => v !== null && v !== 0)));
+  const empty = $derived(!series.some((s) => s.values.some((v) => v !== null)));
 </script>
 
 <section class="panel chart">

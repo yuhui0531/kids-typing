@@ -1,8 +1,39 @@
-// 档案 / 进度 / 会话 / 逐键统计的读写；上传队列和下载结果；导出备份；自动快照。
+import type { IDBPObjectStore } from 'idb';
+import { applyObservations, type KeyStat } from '../engine/adaptive';
+import type { KeyObservation } from '../engine/session';
+import {
+  applyAttempt,
+  applyRescueDone,
+  isCleared,
+  type Attempt,
+  type LessonProgress,
+  type LessonRef,
+} from '../engine/progress';
+import { uploadShape } from './family';
+import type {
+  DB,
+  Schema,
+  Meta,
+  OutboxRec,
+  Profile,
+  ProgressRec,
+  SessionRec,
+  KeyStatRec,
+} from './db';
 
-import type { KeyStat } from '../engine/adaptive';
-import type { LessonProgress } from '../engine/progress';
-import type { DB, Meta, OutboxRec, Profile, ProgressRec, SessionRec, KeyStatRec } from './db';
+/** A checkpoint carries every observation so a failed write can be replayed without losing keys. */
+export interface PracticeWrite {
+  session: SessionRec;
+  observations: readonly KeyObservation[];
+  lesson?: { ref: LessonRef; attempt: Attempt } | { rescueFor: string };
+  game?: { mode: string; level: number; score: number };
+}
+
+export class MissingProfileError extends Error {
+  constructor() {
+    super('这个档案已经移除，请重新选择档案');
+  }
+}
 
 export const SNAPSHOT_KEEP = 3;
 const EXPORT_APP = 'kids-typing';
@@ -16,6 +47,17 @@ export interface ExportData {
   progress: ProgressRec[];
   sessions: SessionRec[];
   keyStats: KeyStatRec[];
+}
+
+type MetaStore = IDBPObjectStore<
+  Schema,
+  ('meta' | 'profiles' | 'sessions' | 'progress' | 'keyStats' | 'outbox')[],
+  'meta',
+  'readwrite'
+>;
+async function markMember(meta: MetaStore, id: string) {
+  const dirty = ((await meta.get('dirtyMembers')) as string[] | undefined) ?? [];
+  if (!dirty.includes(id)) await meta.put([...dirty, id], 'dirtyMembers');
 }
 
 export class Repo {
@@ -184,6 +226,129 @@ export class Repo {
     await tx.done;
   }
 
+  /** Read and update mutable learning state in the same transaction across all tabs. */
+  async commitPractice(write: PracticeWrite) {
+    const { session, observations, lesson, game } = write;
+    const { profileId } = session;
+    const tx = this.db.transaction(
+      ['profiles', 'sessions', 'progress', 'keyStats', 'outbox', 'meta'],
+      'readwrite',
+    );
+    // A synchronous clone/quota failure must abort writes already queued in this transaction.
+    try {
+      const profiles = tx.objectStore('profiles');
+      const profile = await profiles.get(profileId);
+      if (!profile) throw new MissingProfileError();
+      const sessions = tx.objectStore('sessions');
+      const clientId = session.clientId ?? session.runId ?? crypto.randomUUID();
+      const previous = await sessions.index('byClient').get(clientId);
+      const progressStore = tx.objectStore('progress');
+      const lessonId = lesson && ('ref' in lesson ? lesson.ref.id : lesson.rescueFor);
+      let progress = lessonId ? await progressStore.get([profileId, lessonId]) : undefined;
+      const previouslyCleared = isCleared(progress);
+      let record = false;
+      let needRescue = false;
+      let stats: Record<string, KeyStat> = {};
+      const seen = Object.values(previous?.perKey ?? {}).reduce((n, v) => n + v.n, 0);
+      const count = Object.values(session.perKey).reduce((n, v) => n + v.n, 0);
+      if (previous?.complete || (previous && count < seen)) {
+        await tx.done;
+        return {
+          session: previous,
+          progress,
+          stats,
+          profile,
+          record,
+          needRescue,
+          newlyCleared: false,
+        };
+      }
+      const ver = (previous?.ver ?? 0) + 1;
+      const updated = { ...session, clientId, ver, ...(previous && { id: previous.id }) };
+      updated.id = await sessions.put(updated);
+      await tx
+        .objectStore('outbox')
+        .put({ clientId, ver, memberId: profileId, rec: uploadShape(updated, observations) });
+      if (lesson && lessonId) {
+        let next: LessonProgress;
+        if ('ref' in lesson) {
+          const result = applyAttempt(lesson.ref, progress, lesson.attempt, Date.now());
+          next = result.next;
+          needRescue = result.needRescue;
+        } else next = applyRescueDone(progress);
+        progress = { ...next, profileId, lessonId };
+        await progressStore.put(progress);
+      }
+      const fresh = observations.slice(seen);
+      const statStore = tx.objectStore('keyStats');
+      const keys = [...new Set(fresh.map((o) => o.key))];
+      for (const key of keys) {
+        const old = await statStore.get([profileId, key]);
+        if (old) stats[key] = old;
+      }
+      stats = applyObservations(stats, fresh, Date.now());
+      for (const key of keys) await statStore.put({ ...stats[key]!, profileId, key });
+      if (game && game.score > (profile.games?.[game.mode]?.score ?? 0)) {
+        record = true;
+        profile.games = { ...profile.games, [game.mode]: { level: game.level, score: game.score } };
+        await profiles.put(profile);
+      }
+      if (record) await markMember(tx.objectStore('meta'), profileId);
+      await tx.done;
+
+      return {
+        session: updated,
+        progress,
+        stats,
+        profile,
+        record,
+        needRescue,
+        newlyCleared: !previouslyCleared && isCleared(progress),
+      };
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        /* already finished */
+      }
+      await tx.done.catch(() => {});
+      throw error;
+    }
+  }
+
+  /** 家长设置和声音开关只修改对应字段，保留其他标签页刚写入的成绩。 */
+  async patchSettings(id: string, patch: Partial<Profile['settings']>) {
+    const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
+    const store = tx.objectStore('profiles');
+    const profile = await store.get(id);
+    if (!profile) throw new MissingProfileError();
+    profile.settings = { ...profile.settings, ...patch };
+    profile.editedAt = Date.now();
+    if (patch.sound !== undefined) profile.soundAt = profile.editedAt;
+    await store.put(profile);
+    await markMember(tx.objectStore('meta'), id);
+    await tx.done;
+
+    return profile;
+  }
+
+  /** Merge only the newly earned badges, preserving edits and records from other tabs. */
+  async awardBadges(id: string, ids: string[]) {
+    const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
+    const store = tx.objectStore('profiles');
+    const p = await store.get(id);
+    if (!p) throw new MissingProfileError();
+    const fresh = ids.filter((key) => p.badges?.[key] === undefined);
+    if (fresh.length) {
+      p.badges = { ...p.badges, ...Object.fromEntries(fresh.map((key) => [key, Date.now()])) };
+      await store.put(p);
+      await markMember(tx.objectStore('meta'), id);
+    }
+    await tx.done;
+
+    return { profile: p, fresh };
+  }
+
   // ---- meta ----
   async getMeta<K extends keyof Meta>(k: K): Promise<Meta[K]> {
     return (await this.db.get('meta', k)) as Meta[K];
@@ -195,11 +360,13 @@ export class Repo {
 
   // ---- 导出 ----
   async exportAll(): Promise<ExportData> {
+    const tx = this.db.transaction(['profiles', 'progress', 'sessions', 'keyStats'], 'readonly');
     const [profiles, progress, sessions, keyStats] = await Promise.all([
-      this.db.getAll('profiles'),
-      this.db.getAll('progress'),
-      this.db.getAll('sessions'),
-      this.db.getAll('keyStats'),
+      tx.objectStore('profiles').getAll(),
+      tx.objectStore('progress').getAll(),
+      tx.objectStore('sessions').getAll(),
+      tx.objectStore('keyStats').getAll(),
+      tx.done,
     ]);
     return {
       app: EXPORT_APP,
@@ -216,11 +383,20 @@ export class Repo {
   async snapshot(): Promise<void> {
     const json = JSON.stringify(await this.exportAll());
     const at = Date.now();
-    const list = [{ at, json }, ...((await this.getMeta('snapshots')) ?? [])].slice(
-      0,
-      SNAPSHOT_KEEP,
-    );
-    await this.setMeta('snapshots', list);
-    await this.setMeta('lastSnapshotAt', at);
+    const tx = this.db.transaction('meta', 'readwrite');
+    try {
+      const previous = (await tx.store.get('snapshots')) as Meta['snapshots'];
+      await tx.store.put([{ at, json }, ...(previous ?? [])].slice(0, SNAPSHOT_KEEP), 'snapshots');
+      await tx.store.put(at, 'lastSnapshotAt');
+      await tx.done;
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        /* 写入错误可能已中止事务 */
+      }
+      await tx.done.catch(() => {});
+      throw error;
+    }
   }
 }

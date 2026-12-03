@@ -3,6 +3,7 @@ import {
   accuracy,
   activeDays,
   errorKeys,
+  imeCpm,
   isEffective,
   isSample,
   leaderboard,
@@ -84,6 +85,13 @@ describe('metrics 口径', () => {
       ms: 60000,
     });
     expect(activeDays([r({ startedAt: sunLate }), r({ startedAt: monEarly })]).size).toBe(2);
+  });
+  it('同一中文课的历史英文加练与新错词加练按各自单位汇总', () => {
+    const legacy = r({ kind: 'drill', refId: '10-1', wpm: 31, cpm: 155 });
+    const chinese = r({ kind: 'drill', refId: 'ime:10-1', wpm: 6, cpm: 30 });
+    expect(wpm([legacy, chinese])).toBe(31);
+    expect(imeCpm([legacy, chinese])).toBe(30);
+    expect(practiceTotals([legacy, chinese]).count).toBe(2);
   });
   it('单元达标不含待回炉', () => {
     const lessons = [

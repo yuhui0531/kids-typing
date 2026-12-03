@@ -44,6 +44,7 @@ export interface ProgressRec extends LessonProgress {
 }
 
 export interface SessionRec {
+  runId?: string;
   id?: number;
   profileId: string;
   kind: 'lesson' | 'drill' | 'game';
@@ -103,7 +104,7 @@ export interface Meta {
   dirtyMembers?: string[];
 }
 
-interface Schema extends DBSchema {
+export interface Schema extends DBSchema {
   profiles: { key: string; value: Profile };
   progress: { key: [string, string]; value: ProgressRec };
   sessions: {

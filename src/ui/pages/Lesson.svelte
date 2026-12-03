@@ -1,12 +1,12 @@
 <!-- 练习页（课程和加练共用）。布局见 design.md 3.6。 -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { SvelteSet } from 'svelte/reactivity';
   import { fingerFor, keyFor, type Finger } from '../../engine/fingers';
   import { hintLevel, MASTERY, shouldHighlight } from '../../engine/mastery';
   import { Session } from '../../engine/session';
-  import { attachKeyboard, type KeyInput } from '../../input/keyboard';
+  import { attachKeyboard, focusControl, type KeyInput } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
   import { LESSONS } from '../../content/lessons';
   import { app, isMac, REST_AFTER_MS, type Route } from '../state.svelte';
@@ -35,10 +35,18 @@
   const isIpad = /iPad/.test(navigator.userAgent) || (isMac && navigator.maxTouchPoints > 1);
 
   const session = new Session(text);
-  const startedAt = Date.now();
-  let sessionId: number | undefined;
-  let flushed = 0;
-  let saving: Promise<unknown> = Promise.resolve();
+  const previous = app.sessions
+    .filter(
+      (entry) =>
+        entry.kind === r.name &&
+        entry.refId === (r.name === 'lesson' ? r.lessonId : (r.rescueFor ?? 'daily')),
+    )
+    .at(-1);
+  const run = app.newRun();
+  let finishing = $state(false);
+  let saveError = $state('');
+  let leaving = $state(false);
+  let leaveAfterSave = $state(false);
 
   type Phase = 'ready' | 'run' | 'paused' | 'rest' | 'ime' | 'caps' | 'done';
   let phase = $state<Phase>('ready');
@@ -48,6 +56,7 @@
   let errN = $state(0);
   let flash = $state<{ code: string; ok: boolean; n: number }>();
   let handGuide: ReturnType<typeof Hands> | undefined;
+  let screen: HTMLElement;
   let demoing = $state(false);
   /** 最近一次真实按键（含被忽略的键），演示只在孩子停下来时播放 */
   let lastKeyAt = $state(performance.now());
@@ -103,7 +112,7 @@
   const handTargets = $derived(
     target && (highlight || demoing) ? [target.code, ...(target.shift ? [target.shift] : [])] : [],
   );
-  const accuracy = $derived(cursor === 0 ? null : (cursor - missed.size) / cursor);
+  const accuracy = $derived(after(v, session.liveAccuracy));
   const seconds = $derived(after(v, Math.floor(session.activeMs(now) / 1000)));
 
   const FINGER_NAME: Record<string, string> = {
@@ -128,25 +137,20 @@
     setTimeout(() => toast === t && (toast = ''), 1800);
   }
 
-  function flush() {
-    if (session.observations.length === 0 && session.cursor === 0) return saving;
-    const newObs = session.observations.slice(flushed);
-    flushed = session.observations.length;
-    const summary = session.summary(performance.now());
-    saving = saving
-      .then(() =>
-        app.save({
-          sessionId,
-          kind: r.name === 'drill' ? 'drill' : 'lesson',
-          refId: r.name === 'drill' ? (r.rescueFor ?? 'daily') : r.lessonId,
-          startedAt,
-          summary,
-          newObs,
-        }),
-      )
-      .then((id) => (sessionId = id as number | undefined))
-      .catch(() => {});
-    return saving;
+  async function flush() {
+    if (session.done || !session.cursor) return true;
+    try {
+      await app.save(
+        run,
+        r.name,
+        r.name === 'drill' ? (r.rescueFor ?? 'daily') : r.lessonId,
+        session.summary(performance.now()),
+      );
+      return true;
+    } catch {
+      saveError = '练习进度还没有保存，请再试一次。';
+      return false;
+    }
   }
 
   function pause(to: Phase) {
@@ -157,39 +161,60 @@
     if (to === 'paused' || to === 'rest') void flush();
   }
 
-  function resume() {
+  async function resume() {
     unlockAudio();
     session.resume(performance.now());
     phase = session.cursor === 0 && !startedTyping ? 'ready' : 'run';
     v++;
+    if (phase === 'run') {
+      await tick();
+      screen.focus({ preventScroll: true });
+    }
   }
 
   let startedTyping = false;
 
+  async function start() {
+    unlockAudio();
+    phase = 'run';
+    if (isPostureOnly) {
+      session.press(' ', performance.now());
+      void finish();
+    } else {
+      await tick();
+      screen.focus({ preventScroll: true });
+    }
+  }
+
   async function finish() {
+    if (finishing) return;
+    finishing = true;
     phase = 'done';
-    const lastStroke = handGuide?.whenHome();
-    const t = performance.now();
-    const summary = session.summary(t);
-    const newObs = session.observations.slice(flushed);
-    flushed = session.observations.length;
-    await saving;
-    const base = { sessionId, startedAt, newObs };
-    app.practiceMs += summary.activeMs;
-    const result =
-      r.name === 'drill'
-        ? await app.finishDrill(r, summary, base)
-        : await app.finishLesson(lesson!, summary, base);
-    await lastStroke;
-    if (app.route !== r) return;
-    if (lesson?.kind === 'guide') {
-      const next = LESSONS[LESSONS.indexOf(lesson) + 1];
-      app.route = next?.kind === 'guide' ? { name: 'lesson', lessonId: next.id } : { name: 'map' };
-    } else app.route = { name: 'result', result };
+    saveError = '';
+    const summary = session.summary(performance.now());
+    try {
+      const lastStroke = handGuide?.whenHome();
+      const result =
+        r.name === 'drill'
+          ? await app.finishDrill(r, summary, run)
+          : await app.finishLesson(lesson!, summary, run);
+      await lastStroke;
+      if (app.route !== r) return;
+      if (leaveAfterSave) app.route = { name: 'map' };
+      else if (lesson?.kind === 'guide') {
+        const next = LESSONS[LESSONS.indexOf(lesson) + 1];
+        app.route =
+          next?.kind === 'guide' ? { name: 'lesson', lessonId: next.id } : { name: 'map' };
+      } else app.route = { name: 'result', result };
+    } catch {
+      saveError = '成绩还没有保存，请再试一次。';
+    } finally {
+      finishing = false;
+    }
   }
 
   function onInput(i: KeyInput) {
-    if (phase === 'done') return;
+    if (phase === 'done' || leaving || saveError) return;
     if (i.type === 'pause') return pause('paused');
     if (i.type === 'ime') return pause('ime');
     if (i.type === 'caps') return pause('caps');
@@ -197,16 +222,14 @@
     // 输入法 / 大写提示后，第一次正常按键说明已经切好了：关提示，这一下不算
     if (phase === 'ime' || phase === 'caps') return resume();
     if (phase === 'ready') {
-      if (i.key !== ' ') return;
-      unlockAudio();
-      phase = 'run';
-      if (isPostureOnly) {
-        session.press(' ', performance.now());
-        void finish();
-      }
+      if (i.key === ' ' || i.key === 'Enter') start();
       return;
     }
+    if ((phase === 'paused' || phase === 'rest') && (i.key === ' ' || i.key === 'Enter'))
+      return resume();
     if (phase !== 'run') return;
+    if (i.key === 'Escape') return pause('paused');
+    if (i.key.length !== 1 && i.key !== 'Backspace') return;
     const t = performance.now();
     const res = session.press(i.key, t);
     startedTyping = true;
@@ -265,8 +288,18 @@
   });
 
   async function back() {
-    if (phase !== 'done') await flush();
-    app.route = { name: 'map' };
+    if (phase === 'done' || leaving) return;
+    leaveAfterSave = true;
+    leaving = true;
+    if (await flush()) app.route = { name: 'map' };
+    leaving = false;
+  }
+
+  async function retrySave() {
+    saveError = '';
+    if (session.done) await finish();
+    else if (leaveAfterSave) await back();
+    else await flush();
   }
 
   const imeTip = isIpad
@@ -276,7 +309,13 @@
       : '按一下 <span class="kbd">Shift</span> 切回英文，<br>再继续打字';
 </script>
 
-<section class="screen on" id="practice">
+<section
+  class="screen on"
+  id="practice"
+  bind:this={screen}
+  tabindex="-1"
+  inert={['ready', 'paused', 'rest', 'ime', 'caps'].includes(phase)}
+>
   <StatsBar
     {title}
     progress={cursor / text.length}
@@ -339,7 +378,10 @@
 
 {#if phase === 'ready'}
   <div class="veil on">
-    <div class="cap sheet">
+    <button class="cap sheet" onclick={start} use:focusControl>
+      {#if phase === 'ready' && previous && !previous.complete}<div>
+          上次练了一部分，这次从头开始。
+        </div>{/if}
       <div class="h2">{isPostureOnly ? '先学坐姿和手型' : '准备好了吗？'}</div>
       <div class="steps">
         <div class="cap"><span class="n">1</span>坐直，<br />眼睛看屏幕</div>
@@ -353,13 +395,13 @@
       <div class="big">
         放好了，就用大拇指按 <span class="kbd" style="padding:2px 40px">空格</span>
       </div>
-    </div>
+    </button>
   </div>
 {:else if phase === 'paused' || phase === 'rest'}
   <div class="veil on">
-    <button class="cap sheet" onclick={resume}>
+    <button class="cap sheet" onclick={resume} use:focusControl>
       <div class="h2">{phase === 'rest' ? '休息一下，转转手腕' : '休息一下 ☕'}</div>
-      <div class="big">点这里继续</div>
+      <div class="big">点这里或按空格继续</div>
     </button>
   </div>
 {:else if phase === 'ime' || phase === 'caps'}
@@ -374,8 +416,27 @@
           {@html imeTip}
         {/if}
       </div>
-      <button class="cap btn primary" onclick={resume}>我切好了</button>
+      <button class="cap btn primary" onclick={resume} use:focusControl>我切好了</button>
     </div>
   </div>
 {/if}
 {#if toast}<div class="cap toast on">{toast}</div>{/if}
+
+{#if finishing || leaving || saveError}
+  <div class="veil on">
+    <div class="cap sheet" role="status">
+      <div class="big">
+        {saveError || (leaveAfterSave ? '保存完成后将返回地图…' : '正在保存到本机…')}
+      </div>
+      {#if finishing && !leaveAfterSave}<button
+          class="cap btn"
+          onclick={() => (leaveAfterSave = true)}
+        >
+          保存后回地图
+        </button>{/if}
+      {#if saveError}<button class="cap btn primary" onclick={retrySave} use:focusControl>
+          重新保存
+        </button>{/if}
+    </div>
+  </div>
+{/if}

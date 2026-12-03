@@ -63,6 +63,11 @@ export class Session {
     return this.cursor >= this.target.length;
   }
 
+  /** 已经完成的字符中，第一次就按对的比例。当前未完成的字符不参与。 */
+  get liveAccuracy(): number | null {
+    return this.cursor ? accuracy(this.firstTryCorrect, this.cursor) : null;
+  }
+
   get expected(): string | undefined {
     return this.target[this.cursor];
   }

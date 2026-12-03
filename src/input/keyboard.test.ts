@@ -47,8 +47,10 @@ describe('classify', () => {
 });
 
 describe('shouldPreventDefault', () => {
-  it('空格、Tab、Backspace、引号、斜杠', () => {
-    for (const key of [' ', 'Tab', 'Backspace', "'", '/'])
+  it('保留 Tab 焦点导航，拦截打字时的滚动和快速查找', () => {
+    expect(shouldPreventDefault({ key: 'Tab', ctrlKey: false, metaKey: false })).toBe(false);
+    for (const key of ['Tab', 'ArrowLeft', 'F2']) expect(classify(ev({ key }))).toBeNull();
+    for (const key of [' ', 'Backspace', "'", '/'])
       expect(shouldPreventDefault({ key, ctrlKey: false, metaKey: false })).toBe(true);
     expect(shouldPreventDefault({ key: 'a', ctrlKey: false, metaKey: false })).toBe(false);
     expect(shouldPreventDefault({ key: '/', ctrlKey: false, metaKey: true })).toBe(false);

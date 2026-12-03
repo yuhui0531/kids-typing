@@ -13,16 +13,17 @@ export const mascotSvg = ARM_COLORS.map(
   <circle cx="38" cy="63" r="5" fill="#FF6F7D" opacity=".5"/><circle cx="82" cy="63" r="5" fill="#FF6F7D" opacity=".5"/>`);
 
 interface AvatarStyle {
+  label: string;
   shape: 'bear' | 'cat';
   face: string;
   bg: string;
   nose: string;
 }
 export const AVATARS: Record<string, AvatarStyle> = {
-  bear: { shape: 'bear', face: '#D9A066', bg: 'var(--sea)', nose: '#F3D7B5' },
-  cat: { shape: 'cat', face: '#FFC94D', bg: '#FFE3DD', nose: '#FF8C7A' },
-  fox: { shape: 'cat', face: '#FF9F5A', bg: '#FFF0C9', nose: '#2A2838' },
-  koala: { shape: 'bear', face: '#B8B4C8', bg: '#DDF3E4', nose: '#6B6880' },
+  bear: { label: '小熊', shape: 'bear', face: '#D9A066', bg: 'var(--sea)', nose: '#F3D7B5' },
+  cat: { label: '小猫', shape: 'cat', face: '#FFC94D', bg: '#FFE3DD', nose: '#FF8C7A' },
+  fox: { label: '小狐狸', shape: 'cat', face: '#FF9F5A', bg: '#FFF0C9', nose: '#2A2838' },
+  koala: { label: '考拉', shape: 'bear', face: '#B8B4C8', bg: '#DDF3E4', nose: '#6B6880' },
 };
 
 export function avatarSvg(name: string): string {

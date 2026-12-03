@@ -116,3 +116,16 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   await b.locator('.me').click();
   await expect(b.getByRole('status')).toContainText('收到别的设备上的新练习');
 });
+
+test('窄屏地图可用键盘查看进步并打开家长区', async ({ page }) => {
+  await newProfileThrough11(page);
+  await expect(page.locator('#result')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '我的进步' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#progress')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByTitle('家长区').click();
+  await expect(page.locator('#parent')).toBeVisible();
+});

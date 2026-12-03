@@ -122,20 +122,31 @@
   }
 
   async function download(name: string) {
-    const data = await repo.exportAll();
+    let data: Awaited<ReturnType<typeof repo.exportAll>>;
+    try {
+      data = await repo.exportAll();
+    } catch {
+      msg = '本机数据暂时读不出来，请重试导出。';
+      return false;
+    }
     const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
     const a = Object.assign(document.createElement('a'), { href: url, download: name });
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     const at = Date.now();
-    await repo.setMeta('lastExportAt', at);
-    lastExportAt = at;
+    try {
+      await repo.setMeta('lastExportAt', at);
+      lastExportAt = at;
+    } catch {
+      msg = '备份文件已开始下载。本机空间不足，无法记录这次导出时间。';
+    }
+    return true;
   }
   const stamp = () => new Date().toISOString().slice(0, 10);
 
   async function doDelete(id: string) {
     // 删除前自动导出一份备份
-    await download(`kids-typing-删除前备份-${stamp()}.json`);
+    if (!(await download(`kids-typing-删除前备份-${stamp()}.json`))) return;
     try {
       await api('DELETE', `/api/members/${id}`);
     } catch (e) {

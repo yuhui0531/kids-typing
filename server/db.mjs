@@ -32,9 +32,13 @@ CREATE TABLE IF NOT EXISTS records (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (member_id, client_id)
 );
-CREATE INDEX IF NOT EXISTS records_member_time ON records(member_id, started_at);
--- 后台 Dashboard 的统计全走这个覆盖索引，不回表（50 万条时 7 天统计从约 300ms 降到约 60ms）
-CREATE INDEX IF NOT EXISTS records_stats ON records(started_at, family_id, member_id, kind, ref_id, target_chars, complete, duration_ms, suspicious, first_try_correct, wpm);
+-- 旧成员时间索引的前缀保持不变。释放旧索引页供新索引复用，避免长期维护两个索引。
+DROP INDEX IF EXISTS records_member_time;
+CREATE INDEX IF NOT EXISTS records_member_metrics ON records(
+  member_id, started_at, kind, ref_id, complete, suspicious, target_chars, first_try_correct, wpm, duration_ms
+);
+CREATE INDEX IF NOT EXISTS records_time ON records(started_at);
+DROP INDEX IF EXISTS records_stats;
 CREATE INDEX IF NOT EXISTS records_family_time ON records(family_id, started_at);
 CREATE INDEX IF NOT EXISTS records_family_updated ON records(family_id, updated_at);
 CREATE INDEX IF NOT EXISTS records_suspicious ON records(family_id) WHERE suspicious = 1;
@@ -86,9 +90,14 @@ CREATE INDEX IF NOT EXISTS audit_at ON audit(at);
 /** 打开（或新建）数据库；path 为 ':memory:' 时用内存库（测试） */
 export function openDb(path) {
   const db = new DatabaseSync(path);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
-  db.exec(SCHEMA);
-  return db;
+  try {
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+    tx(db, () => db.exec(SCHEMA));
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
 /** 在一个事务里执行 fn；出错回滚并抛出 */
@@ -102,4 +111,11 @@ export function tx(db, fn) {
     db.exec('ROLLBACK');
     throw e;
   }
+}
+
+/** 同一组日期参数可供多个统计查询共用。 */
+export function prepareNamed(db, sql) {
+  const statement = db.prepare(sql);
+  statement.setAllowUnknownNamedParameters(true);
+  return statement;
 }

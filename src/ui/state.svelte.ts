@@ -1,15 +1,11 @@
+import { imeDrillRef } from '../engine/metrics';
+import type { ImeWord } from '../content/words';
 // 全局状态：当前档案、进度、逐键统计、近期记录、路由。所有写入经 Repo。
 
-import { applyObservations, type KeyStat } from '../engine/adaptive';
-import {
-  applyAttempt,
-  applyRescueDone,
-  isCleared,
-  isUnlocked,
-  type LessonProgress,
-} from '../engine/progress';
+import { type KeyStat } from '../engine/adaptive';
+import { isCleared, isUnlocked, type LessonProgress } from '../engine/progress';
 import { IME_THREE_STAR_CPM, stars as starsFor, threeStarWpm } from '../engine/scoring';
-import type { KeyObservation, SessionSummary } from '../engine/session';
+import type { SessionSummary } from '../engine/session';
 import { LESSONS, type Lesson } from '../content/lessons';
 import {
   dropFamilyDb,
@@ -26,10 +22,9 @@ import {
   setFamilyHeader,
   pushOutbox,
   syncFamily,
-  uploadShape,
   type FamilyInfo,
 } from '../store/family';
-import { Repo } from '../store/repo';
+import { MissingProfileError, Repo, type PracticeWrite } from '../store/repo';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
 import { weekStart } from '../engine/goal';
@@ -39,7 +34,7 @@ export type Route =
   | { name: 'map' }
   | { name: 'lesson'; lessonId: string }
   /** 加练：rescueFor = 连续失败后的兜底加练 */
-  | { name: 'drill'; text: string; weak: string[]; rescueFor?: string }
+  | { name: 'drill'; text: string; weak: string[]; rescueFor?: string; ime?: ImeWord[] }
   | { name: 'result'; result: LessonResult }
   /** memberId：家长从周报点进来看某个成员（只读，返回家长区） */
   | { name: 'progress'; memberId?: string }
@@ -52,6 +47,9 @@ export type Route =
   | { name: 'rain'; mode: string };
 
 export interface LessonResult {
+  inputMode?: 'ime';
+  retryWords?: ImeWord[];
+  saveNotice?: string;
   lessonId?: string;
   kind: 'lesson' | 'drill';
   rescueFor?: string;
@@ -74,7 +72,13 @@ const SYNC_POLL_MS = 60000;
 /** 同步失败后的重试间隔 */
 const SYNC_BACKOFF = [5000, 15000, 60000, 300000];
 
-const plain = <T>(x: T): T => $state.snapshot(x) as T;
+interface PracticeRun {
+  startedAt: number;
+  runId: string;
+  profileId: string;
+}
+/** One pending result per tab. sessionStorage survives reload even if IndexedDB was blocked. */
+const PENDING_RESULT = 'kids-typing.pending-result.v1';
 
 class AppState {
   repo: Repo | null = null;
@@ -158,12 +162,18 @@ class AppState {
     this.syncError = '';
     this.pending = 0;
     this.failures = 0;
+    this.syncing = null;
+    this.queued = null;
+    this.recoveryPending = 0;
+    this.refreshOnReturn = false;
     this.notice = '';
     this.route = { name: 'profiles' };
   }
 
   /** 没登录：清空内存，回到首页的登录框 */
   private signedOut() {
+    this.changes?.close();
+    this.changes = undefined;
     this.repo?.db.close();
     this.repo = null;
     this.resetMemory();
@@ -172,18 +182,28 @@ class AppState {
   }
 
   private async openFamily(fam: FamilyInfo) {
+    this.changes?.close();
+    this.changes = undefined;
     this.repo?.db.close();
     this.resetMemory();
     this.family = fam;
     setFamilyHeader(fam.id);
     this.repo = new Repo(await openDb(this.dbEvents, familyDbName(fam.id)));
+    if (typeof BroadcastChannel !== 'undefined') {
+      this.changes = new BroadcastChannel(familyDbName(fam.id));
+      this.changes.onmessage = () => {
+        if (!this.busy) void this.afterDataReplaced();
+        else this.refreshOnReturn = true;
+      };
+    }
+    await this.recoverResults();
     this.profiles = await this.repo.listProfiles();
     this.lastSyncAt = await this.repo.getMeta('lastSyncAt');
     this.pending = await this.repo.countOutbox();
     // 记着上次选的成员、这个成员还在：直接进地图
     const last = await this.repo.getMeta('lastMemberId');
     const p = this.profiles.find((x) => x.id === last);
-    if (p) await this.selectProfile(p);
+    if (p && !this.recoveryPending) await this.selectProfile(p);
   }
 
   /** 登录或注册成功 */
@@ -281,12 +301,6 @@ class AppState {
     this.pinUntil = r.pinUntil;
   }
 
-  /** 记一下：这个成员的勋章 / 游戏 / 音效要上传 */
-  private async markDirty(id: string) {
-    const d = (await this.repo!.getMeta('dirtyMembers')) ?? [];
-    if (!d.includes(id)) await this.repo!.setMeta('dirtyMembers', [...d, id]);
-  }
-
   // ---------- 云同步 ----------
   // 上传：练完马上传，练习中也传（只发请求、删已确认的队列项，不影响打字）。
   // 下载：要整库写入，只在不练习时做——回到前台、进需要全家数据的页面、前台每分钟一次。
@@ -363,11 +377,14 @@ class AppState {
         this.syncError = navigator.onLine ? String((e as Error).message ?? e) : '没有网络';
         this.requestSync(SYNC_BACKOFF[Math.min(this.failures++, SYNC_BACKOFF.length - 1)]);
       } finally {
-        if (repo === this.repo) this.pending = await repo.countOutbox();
-        this.syncing = null;
+        if (repo === this.repo) {
+          this.pending = await repo.countOutbox();
+          this.syncing = null;
+        }
       }
     })();
     await this.syncing;
+    if (repo !== this.repo) return;
     const next = this.queued;
     this.queued = null;
     if (next) void this.syncNow(next);
@@ -375,7 +392,11 @@ class AppState {
 
   /** 刚写进上传队列：更新待传条数；页面已切到后台（暂停、关页面时的保存）就马上传 */
   private async afterQueued() {
-    this.pending = await this.repo!.countOutbox();
+    const repo = this.repo;
+    if (!repo) return;
+    const pending = await repo.countOutbox();
+    if (repo !== this.repo) return;
+    this.pending = pending;
     if (document.visibilityState === 'hidden') void this.syncNow('push');
   }
 
@@ -392,8 +413,25 @@ class AppState {
   }
 
   /** 本机数据被整体替换后（同步或导入），刷新界面上的档案和进度 */
+  private changes?: BroadcastChannel;
+  private refreshOnReturn = false;
+  onRouteChange(route: Route['name']) {
+    if (this.refreshOnReturn && !['lesson', 'drill', 'rain'].includes(route)) {
+      this.refreshOnReturn = false;
+      void this.afterDataReplaced();
+    }
+  }
+
   async afterDataReplaced() {
-    this.profiles = await this.repo!.listProfiles();
+    const repo = this.repo;
+    if (!repo) return;
+    const profiles = await repo.listProfiles();
+    if (repo !== this.repo) return;
+    if (this.busy) {
+      this.refreshOnReturn = true;
+      return;
+    }
+    this.profiles = profiles;
     if (!this.profile) return void this.dataRev++;
     const p = this.profiles.find((x) => x.id === this.profile!.id);
     if (!p) {
@@ -410,7 +448,7 @@ class AppState {
     const p = await api<Profile>('POST', '/api/members', { avatar, nickname: name });
     await this.repo!.updateProfile(p);
     this.profiles = [...this.profiles, p];
-    this.requestSync();
+    this.requestSync(0);
     await this.selectProfile(p);
     this.route = { name: 'lesson', lessonId: LESSONS[0]!.id };
   }
@@ -420,262 +458,315 @@ class AppState {
     await this.repo!.setMeta('lastMemberId', p.id);
     setSound(p.settings.sound);
     await this.reload();
-    await this.checkBadges(); // 补发以前就该得的勋章（不弹提示）
+    await this.checkBadges().catch(() => []); // 补发以前就该得的勋章（不弹提示）
     this.gamesInRow = 0;
     this.route = { name: 'map' };
   }
 
+  private reloadSequence = 0;
+
   async reload() {
-    const id = this.profile!.id;
+    const id = this.profile?.id;
+    if (!id) return;
+    const sequence = ++this.reloadSequence;
     const since = weekStart(Date.now()) - 7 * 86400000;
-    [this.progress, this.keyStats, this.sessions] = await Promise.all([
+    const [progress, keyStats, sessions] = await Promise.all([
       this.repo!.getProgress(id),
       this.repo!.getKeyStats(id),
       this.repo!.listSessions(id, since),
     ]);
+    if (sequence !== this.reloadSequence || this.profile?.id !== id) return;
+    this.progress = progress;
+    this.keyStats = keyStats;
+    this.sessions = sessions;
   }
 
   async setSoundOn(on: boolean) {
     if (!this.profile) return;
-    this.profile.settings.sound = on;
-    this.profile.soundAt = Date.now();
-    setSound(on);
-    await this.repo!.updateProfile(plain(this.profile));
-    await this.markDirty(this.profile.id);
-    this.requestSync();
+    const p = await this.repo!.patchSettings(this.profile.id, { sound: on });
+    this.showProfile(p);
+    if (p.id === this.profile?.id) setSound(on);
+    this.requestSync(0);
   }
 
-  /** 算一遍勋章，新得的存进档案；返回新得的 */
+  private showProfile(p: Profile) {
+    if (this.profile?.id === p.id) this.profile = p;
+    this.profiles = this.profiles.map((old) => (old.id === p.id ? p : old));
+  }
+
+  /** 算一遍勋章；在最新档案上追加奖励。 */
   async checkBadges(): Promise<Badge[]> {
     const profile = this.profile;
     if (!profile || !this.repo) return [];
     const sessions = await this.repo.listSessions(profile.id);
-    const fresh = earnedBadges({
+    if (this.profile?.id !== profile.id) return [];
+    const eligible = earnedBadges({
       progress: this.progress,
       sessions,
       games: profile.games ?? {},
     }).filter((b) => !profile.badges?.[b.id]);
-    if (!fresh.length) return [];
-    const now = Date.now();
-    const add = Object.fromEntries(fresh.map((b) => [b.id, now]));
-    for (const p of [profile, ...this.profiles])
-      if (p.id === profile.id) p.badges = { ...p.badges, ...add };
-    await this.repo.updateProfile(plain(profile));
-    await this.markDirty(profile.id);
-    return fresh;
+    if (!eligible.length) return [];
+    const { profile: updated, fresh } = await this.repo.awardBadges(
+      profile.id,
+      eligible.map((b) => b.id),
+    );
+    this.showProfile(updated);
+    if (fresh.length) this.requestSync(0);
+    return eligible.filter((b) => fresh.includes(b.id));
   }
 
   /** 家长区改某个档案的设置（提示、双手演示等）。 */
   async setSettings(id: string, patch: Partial<Profile['settings']>) {
-    // 先改服务端（要 PIN、要联网），成功了再改本机
-    await api('PATCH', `/api/members/${id}`, { settings: patch });
-    const t = Date.now();
-    for (const p of [this.profile, ...this.profiles])
-      if (p?.id === id) {
-        Object.assign(p.settings, patch);
-        p.editedAt = t;
+    await api('PATCH', '/api/members/' + id, { settings: patch });
+    this.showProfile(await this.repo!.patchSettings(id, patch));
+    this.requestSync(0);
+  }
+
+  newRun(): PracticeRun {
+    return { runId: crypto.randomUUID(), startedAt: Date.now(), profileId: this.profile!.id };
+  }
+
+  private warnBeforeUnload = (event: BeforeUnloadEvent) => {
+    event.preventDefault();
+    event.returnValue = '';
+  };
+
+  recoveryPending = $state(0);
+  recovering = $state(false);
+
+  async recoverResults() {
+    const repo = this.repo;
+    if (!repo || !this.family || this.recovering) return;
+    let keys: string[];
+    try {
+      keys = Object.keys(sessionStorage).filter((key) =>
+        key.startsWith(PENDING_RESULT + '.' + this.family!.id + '.'),
+      );
+    } catch {
+      return;
+    }
+    this.recovering = true;
+    let remaining = 0;
+    try {
+      for (const key of keys) {
+        try {
+          const raw = sessionStorage.getItem(key);
+          if (raw) await repo.commitPractice(JSON.parse(raw) as PracticeWrite);
+          sessionStorage.removeItem(key);
+        } catch (error) {
+          if (error instanceof MissingProfileError) sessionStorage.removeItem(key);
+          else remaining++;
+        }
       }
-    const p = this.profiles.find((x) => x.id === id);
-    if (p) await this.repo!.updateProfile(plain(p));
-    this.requestSync();
+      if (repo !== this.repo) return;
+      this.recoveryPending = remaining;
+      if (this.ready && keys.length > remaining) await this.afterDataReplaced();
+    } finally {
+      this.recovering = false;
+    }
   }
 
-  /**
-   * 写一次练习数据（结算、暂停、页面隐藏时调用）。
-   * obs 只传尚未写入的新观测；返回会话 id，下次用同一 id 覆盖。
-   */
-  async save(opts: {
-    sessionId?: number;
-    kind: SessionRec['kind'];
-    refId: string;
-    startedAt: number;
-    summary: SessionSummary;
-    newObs: readonly KeyObservation[];
-    lesson?: { id: string; progress: LessonProgress };
-  }): Promise<number | undefined> {
-    if (!this.profile || !this.repo) return;
-    const now = Date.now();
-    const stats = applyObservations(plain(this.keyStats), opts.newObs, now);
-    const changed = Object.fromEntries(opts.newObs.map((o) => [o.key, stats[o.key]!]));
-    const s = opts.summary;
-    // 同一节课的每次保存：同一个 clientId，版本 +1
-    const prev = opts.sessionId ? this.sessions.find((x) => x.id === opts.sessionId) : undefined;
-    const clientId = prev?.clientId ?? crypto.randomUUID();
-    const ver = (prev?.ver ?? 0) + 1;
-    const rec: SessionRec = {
-      clientId,
-      ver,
-      medianMs: s.medianMs ?? null,
-      ...(opts.sessionId ? { id: opts.sessionId } : {}),
-      profileId: this.profile.id,
-      kind: opts.kind,
-      refId: opts.refId,
-      startedAt: opts.startedAt,
-      durationMs: s.activeMs,
-      complete: s.complete,
-      targetChars: s.targetChars,
-      firstTryCorrect: s.firstTryCorrect,
-      extraErrors: s.extraErrors,
-      accuracy: s.accuracy,
-      cpm: s.cpm,
-      wpm: s.wpm,
-      maxCombo: s.maxCombo,
-      perKey: s.perKey,
-    };
-    const id = await this.repo.saveResult(this.profile.id, {
-      session: rec,
-      lesson: opts.lesson,
-      keyStats: changed,
-      outbox: {
-        clientId,
-        memberId: this.profile.id,
-        ver,
-        rec: uploadShape({ ...rec, clientId, ver }, s.observations),
+  private async commit(write: PracticeWrite) {
+    const journalKey =
+      PENDING_RESULT +
+      '.' +
+      this.family!.id +
+      '.' +
+      (write.session.runId ?? write.session.startedAt);
+    let journaled = false;
+    if (write.session.complete) {
+      try {
+        sessionStorage.setItem(journalKey, JSON.stringify(write));
+        journaled = true;
+      } catch {
+        window.addEventListener('beforeunload', this.warnBeforeUnload);
+      }
+    }
+    const repo = this.repo!;
+    const saved = await repo.commitPractice(write);
+    if (write.session.complete) window.removeEventListener('beforeunload', this.warnBeforeUnload);
+    if (journaled) {
+      try {
+        sessionStorage.removeItem(journalKey);
+      } catch {
+        /* The atomic commit is already durable. */
+      }
+    }
+    if (this.profile?.id === saved.session.profileId) {
+      this.keyStats = { ...this.keyStats, ...saved.stats };
+      if (saved.progress)
+        this.progress = { ...this.progress, [saved.progress.lessonId]: saved.progress };
+      this.sessions = [...this.sessions.filter((s) => s.id !== saved.session.id), saved.session];
+      this.showProfile(saved.profile);
+    }
+    if (this.repo === repo) {
+      await this.afterQueued();
+      this.changes?.postMessage(true);
+      this.requestSync(0);
+    }
+    return saved;
+  }
+
+  save(
+    run: PracticeRun,
+    kind: 'lesson' | 'drill',
+    refId: string,
+    summary: SessionSummary,
+    lesson?: PracticeWrite['lesson'],
+    trackKeys = true,
+  ) {
+    const { activeMs, observations, correctChars: _, medianMs, ...metrics } = summary;
+    return this.commit({
+      session: {
+        ...run,
+        ...metrics,
+        medianMs: medianMs ?? null,
+        kind,
+        refId,
+        durationMs: activeMs,
       },
+      observations: trackKeys ? [...observations] : [],
+      lesson,
     });
-    this.keyStats = stats;
-    rec.id = id;
-    this.sessions = [...this.sessions.filter((x) => x.id !== id), rec];
-    await this.afterQueued();
-    if (opts.lesson) this.progress = { ...this.progress, [opts.lesson.id]: opts.lesson.progress };
-    return id;
   }
 
-  /** 课程结算：计算星级、进度、兜底；写库并做快照 */
+  private async finishExtras() {
+    this.requestSync(0);
+    let saveNotice: string | undefined;
+    let badges: Badge[] = [];
+    try {
+      await this.repo!.snapshot();
+    } catch {
+      saveNotice = '成绩已保存在本机，自动备份未完成。';
+    }
+    try {
+      badges = await this.checkBadges();
+    } catch {
+      saveNotice = (saveNotice ?? '成绩已保存在本机。') + '勋章将在下次进入档案时更新。';
+    }
+    return { badges, saveNotice };
+  }
+
   async finishLesson(
     lesson: Lesson,
     summary: SessionSummary,
-    base: { sessionId?: number; startedAt: number; newObs: readonly KeyObservation[] },
+    run: PracticeRun,
   ): Promise<LessonResult> {
     const stars = starsFor(
       lesson.unit,
       summary.accuracy,
-      // 中文课每个字要拼好几个键，不考反应时间
       lesson.kind === 'quiz' && !lesson.ime ? summary.medianMs : undefined,
       lesson.ime ? summary.cpm >= IME_THREE_STAR_CPM : summary.wpm >= threeStarWpm(lesson.unit),
     );
     const wasUnlocked = new Set(LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id));
-    const { next, needRescue } = applyAttempt(
-      lesson,
-      this.progress[lesson.id],
-      { stars, accuracy: summary.accuracy, wpm: summary.wpm },
-      Date.now(),
-    );
-    await this.save({
-      ...base,
-      kind: 'lesson',
-      refId: lesson.id,
+    const { needRescue, newlyCleared } = await this.save(
+      run,
+      'lesson',
+      lesson.id,
       summary,
-      lesson: { id: lesson.id, progress: next },
-    });
-    await this.repo!.snapshot();
+      {
+        ref: { id: lesson.id, unit: lesson.unit, kind: lesson.kind },
+        attempt: { stars, accuracy: summary.accuracy, wpm: summary.wpm },
+      },
+      !lesson.ime,
+    );
+    this.practiceMs += summary.activeMs;
     this.gamesInRow = 0;
-    const badges = await this.checkBadges();
-    this.requestSync(0); // 练完马上同步（练习中只上传）
     const { observations: _, ...rest } = summary;
     return {
-      badges,
+      ...(await this.finishExtras()),
       lessonId: lesson.id,
       kind: 'lesson',
       summary: rest,
       stars,
       passed: lesson.kind === 'guide' || stars > 0,
       needRescue,
-      unlocked: LESSONS.find((l) => this.isUnlocked(l.id) && !wasUnlocked.has(l.id)),
+      unlocked: newlyCleared
+        ? LESSONS.find((l) => this.isUnlocked(l.id) && !wasUnlocked.has(l.id))
+        : undefined,
     };
   }
 
   async finishDrill(
     route: Extract<Route, { name: 'drill' }>,
     summary: SessionSummary,
-    base: { sessionId?: number; startedAt: number; newObs: readonly KeyObservation[] },
+    run: PracticeRun,
   ): Promise<LessonResult> {
     const wasUnlocked = new Set(LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id));
-    const lesson = route.rescueFor
-      ? { id: route.rescueFor, progress: applyRescueDone(this.progress[route.rescueFor]) }
-      : undefined;
-    await this.save({ ...base, kind: 'drill', refId: route.rescueFor ?? 'daily', summary, lesson });
-    await this.repo!.snapshot();
-    const badges = await this.checkBadges();
-    this.requestSync(0); // 练完马上同步（练习中只上传）
+    const refId =
+      route.ime && route.rescueFor ? imeDrillRef(route.rescueFor) : (route.rescueFor ?? 'daily');
+    const { newlyCleared } = await this.save(
+      run,
+      'drill',
+      refId,
+      summary,
+      route.rescueFor ? { rescueFor: route.rescueFor } : undefined,
+      !route.ime,
+    );
+    this.practiceMs += summary.activeMs;
     const { observations: _, ...rest } = summary;
     return {
-      badges,
+      ...(await this.finishExtras()),
       kind: 'drill',
       rescueFor: route.rescueFor,
       summary: rest,
       stars: 0,
       passed: true,
       needRescue: false,
-      unlocked: LESSONS.find((l) => this.isUnlocked(l.id) && !wasUnlocked.has(l.id)),
+      unlocked: newlyCleared
+        ? LESSONS.find((l) => this.isUnlocked(l.id) && !wasUnlocked.has(l.id))
+        : undefined,
     };
   }
 
-  /**
-   * 游戏结束：记一条游戏会话（不算进每日目标），并更新这个玩法的最好成绩。
-   * 返回是否破了纪录，以及新得的勋章。
-   */
   async saveGame(
     mode: string,
     startedAt: number,
     durationMs: number,
     score: number,
     level: number,
-  ): Promise<{ record: boolean; badges: Badge[] }> {
-    if (!this.profile || !this.repo) return { record: false, badges: [] };
-    const best = this.profile.games?.[mode];
-    const record = score > 0 && (!best || score > best.score);
-    if (record) {
-      for (const p of [this.profile, ...this.profiles])
-        if (p.id === this.profile.id) p.games = { ...p.games, [mode]: { level, score } };
-      await this.repo.updateProfile(plain(this.profile));
-      await this.markDirty(this.profile.id);
-    }
-    const clientId = crypto.randomUUID();
-    const rec: SessionRec = {
-      clientId,
-      ver: 1,
-      profileId: this.profile.id,
-      kind: 'game',
-      refId: `rain:${mode}`,
-      startedAt,
-      durationMs,
-      complete: true,
-      targetChars: score,
-      firstTryCorrect: score,
-      extraErrors: 0,
-      accuracy: 1,
-      cpm: durationMs ? score / (durationMs / 60000) : 0,
-      wpm: 0,
-      maxCombo: 0,
-      perKey: {},
-    };
-    rec.id = await this.repo.saveResult(this.profile.id, {
-      session: rec,
-      outbox: {
-        clientId,
-        memberId: this.profile.id,
-        ver: 1,
-        rec: uploadShape({ ...rec, clientId, ver: 1 }, []),
+    runId?: string,
+  ) {
+    const saved = await this.commit({
+      session: {
+        runId,
+        profileId: this.profile!.id,
+        kind: 'game',
+        refId: 'rain:' + mode,
+        startedAt,
+        durationMs,
+        complete: true,
+        targetChars: score,
+        firstTryCorrect: score,
+        extraErrors: 0,
+        accuracy: 1,
+        cpm: durationMs ? score / (durationMs / 60000) : 0,
+        wpm: 0,
+        maxCombo: 0,
+        perKey: {},
       },
+      observations: [],
+      game: { mode, score, level },
     });
-    this.sessions = [...this.sessions, rec];
-    await this.afterQueued();
-    const badges = await this.checkBadges();
-    this.requestSync(0); // 练完马上同步（练习中只上传）
-    return { record, badges };
+    this.requestSync(0);
+    const badges = await this.checkBadges().catch(() => []);
+    return { record: saved.record, badges };
   }
 
   isUnlocked(id: string) {
     return isUnlocked(id, LESSONS, this.progress);
   }
 
-  /** 地图上"当前该上的课"：第一节已解锁但还没打通的非小考课；都打通了就回到最后一课 */
-  get currentLesson(): Lesson {
-    return (
-      LESSONS.find((l) => this.isUnlocked(l.id) && !isCleared(this.progress[l.id])) ??
-      LESSONS[LESSONS.length - 1]!
+  /** 优先沿正课前进，正课结束后可补尚未完成的小考。 */
+  get nextLesson(): Lesson | undefined {
+    const available = LESSONS.filter(
+      (l) => !isCleared(this.progress[l.id]) && this.isUnlocked(l.id),
     );
+    return available.find((l) => l.kind !== 'quiz') ?? available[0];
+  }
+
+  get currentLesson(): Lesson {
+    return this.nextLesson ?? LESSONS[LESSONS.length - 1]!;
   }
 
   /** 已学过的键（按已打通的课累计） */

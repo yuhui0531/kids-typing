@@ -1,6 +1,6 @@
 <script lang="ts">
-  // 家庭详情与需要确认的管理员操作。临时密码仅存在当前页面内存。by AI.Coding
-  import { getAbortSignal, onDestroy } from 'svelte';
+  // 家庭详情与需要确认的管理员操作。临时密码仅存在当前后台会话内存。by AI.Coding
+  import { getAbortSignal, onDestroy, onMount } from 'svelte';
   import {
     api,
     back,
@@ -15,16 +15,25 @@
   } from './common';
   import type { FamilyDetail } from './types';
   import Avatar from './Avatar.svelte';
-  let { id, params }: { id: string; params: Params } = $props();
+  import { clearReset, familyActions, resetPassword, type Action } from './familyActions.svelte';
+  let { id, params, adminId }: { id: string; params: Params; adminId: string } = $props();
   const path = $derived('families/' + id);
   let revision = $state(0),
-    action = $state<'' | 'enable' | 'disable' | 'reset-password' | 'delete'>('');
+    action = $state<'' | Action>('');
   let reason = $state(''),
     confirmName = $state(''),
     error = $state(''),
     notice = $state(''),
     busy = $state(false);
-  let temporary = $state<{ tempPassword: string; expiresAt: number } | null>(null);
+  const reset = $derived(familyActions.reset?.id === id ? familyActions.reset : null);
+  onMount(() => {
+    const draft = familyActions.draft;
+    if (draft?.id === id && draft.adminId === adminId) {
+      action = draft.action;
+      reason = draft.reason;
+      familyActions.draft = null;
+    }
+  });
   let live = true;
   onDestroy(() => {
     live = false;
@@ -38,7 +47,6 @@
     reason = '';
     confirmName = '';
     error = '';
-    temporary = null;
     notice = '';
   }
   /** 在同一表单内二次确认，防止重复提交。 */
@@ -55,17 +63,25 @@
     }
     error = '';
     busy = true;
+    const draft = { id, adminId, action, reason };
+    const onUnauthorized = () => {
+      familyActions.draft = draft;
+    };
     try {
       if (action === 'delete') {
-        await api(path, { method: 'DELETE', body: { confirmName, reason: reason.trim() } });
-        if (live) location.hash = back(params, 'families');
-      } else if (action === 'reset-password') {
-        temporary = await api(path + '/reset-password', {
-          method: 'POST',
-          body: { reason: reason.trim() },
+        await api(path, {
+          method: 'DELETE',
+          body: { confirmName, reason: reason.trim() },
+          onUnauthorized,
         });
+        if (live) {
+          familyActions.notice = '已删除家庭「' + name + '」';
+          location.hash = back(params, 'families');
+        }
+      } else if (action === 'reset-password') {
+        await resetPassword(id, name, reason.trim(), onUnauthorized);
       } else {
-        await api(path + '/' + action, { method: 'POST' });
+        await api(path + '/' + action, { method: 'POST', onUnauthorized });
         notice = action === 'enable' ? '家庭已启用' : '家庭已禁用，全部家庭会话已作废';
         revision++;
       }
@@ -149,8 +165,10 @@
       >
         {data.family.status === 'active' ? '禁用家庭' : '启用家庭'}
       </button>
-      <button disabled={busy} onclick={() => open('reset-password')}>重置密码</button>
-      <button class="danger-outline" disabled={busy} onclick={() => open('delete')}>
+      <button disabled={busy || !!familyActions.reset} onclick={() => open('reset-password')}>
+        重置密码
+      </button>
+      <button class="danger-outline" disabled={busy || !!reset} onclick={() => open('delete')}>
         删除家庭
       </button>
     </div>
@@ -184,16 +202,18 @@
         </div>
       </form>
     {/if}
-    {#if temporary}<div class="confirm stack" role="status">
+    {#if reset?.error}<p role="alert">{reset.error}</p>
+      <a href={href('audit', { action: 'family.reset-password' })}>查看重置日志</a>
+      <button onclick={clearReset}>已了解，关闭</button>
+    {:else if reset?.result}{@const temporary = reset.result}
+      <div class="confirm stack" role="status">
         <h3>临时密码</h3>
         <p>仅显示一次，24 小时有效。请交给已核实身份的家长。</p>
         <code>{temporary.tempPassword}</code>
-        <span>到期时间 {stamp(temporary.expiresAt)}（UTC+8）</span><button
-          onclick={() => (temporary = null)}
-        >
+        <span>到期时间 {stamp(temporary.expiresAt)}（UTC+8）</span><button onclick={clearReset}>
           已记下，关闭
         </button>
-      </div>{/if}
+      </div>{:else if reset}<p role="status">正在重置密码…可稍后回到这里领取结果。</p>{/if}
     {#if notice}<p role="status">{notice}</p>{/if}
   </section>
 {:catch e}<p role="alert">{message(e)}</p>

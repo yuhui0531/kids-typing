@@ -15,6 +15,8 @@
     percent,
     stamp,
     titles,
+    restoreListRow,
+    trackList,
     type Params,
   } from './common';
   import { drillTypes, metricValue, groups, drillKey } from './metrics';
@@ -90,6 +92,7 @@
             ? ['family', 'member', 'kind', 'from', 'to', 'suspicious']
             : ['action'];
     for (const key of keys) if (params[key]) query[key] = params[key];
+    if (!drilling && section === 'records') query.summary = '0';
     const url = path + '?' + new URLSearchParams(query);
     if (section === 'families')
       return { section, ...(await api<Page<FamilyRow>>(url, { signal })) } as const;
@@ -98,15 +101,23 @@
     if (section === 'records')
       return {
         section,
-        ...(await api<Page<RecordRow> & { sum: Summary }>(url, { signal })),
+        ...(await api<Page<RecordRow> & { sum?: Summary }>(url, { signal })),
       } as const;
     if (section === 'audit')
       return { section, ...(await api<Page<Audit>>(url, { signal })) } as const;
     throw new Error('指标不存在');
   }
+  async function validPage(signal: AbortSignal) {
+    const data = await list(signal);
+    const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize));
+    if (data.page > lastPage && !signal.aborted) {
+      location.replace(href(path, { ...params, page: String(lastPage) }));
+    }
+    return data;
+  }
   const result = $derived.by(() => {
     void retry;
-    return list(getAbortSignal());
+    return validPage(getAbortSignal());
   });
   function filter(e: SubmitEvent) {
     e.preventDefault();
@@ -136,7 +147,7 @@
     {#if drilling}<p class="muted">{params.from} 至 {params.to} · UTC+8</p>{/if}
   </div>
 </header>
-<section class="panel directory">
+<section class="panel directory" use:trackList>
   <form class="filters" onsubmit={filter}>
     {#if !drilling}
       {#if section === 'families'}
@@ -220,14 +231,19 @@
   {:then data}
     <div class="list-summary">
       <strong>共 {num(data.total)} 条</strong>
-      {#if drilling && data.section === 'records'}<span>总时长 {minutes(data.sum.ms)}</span><span>
-          平均 WPM {num(data.sum.wpm)}
-        </span><span>准确率 {percent(data.sum.accuracy)}</span>{/if}
+      {#if drilling && data.section === 'records' && data.sum}<span>
+          总时长 {minutes(data.sum.ms)}
+        </span>
+        {#if metric === 'learning'}<span>平均 WPM {num(data.sum.wpm)}</span><span>
+            准确率 {percent(data.sum.accuracy)}
+          </span>{/if}{/if}
       {#if data.section === 'audit'}<small>按最新操作排序</small>{/if}
     </div>
     {#if drilling && params.expected !== undefined}
       {@const actual =
-        data.section === 'records' && (field === 'ms' || field === 'wpm' || field === 'accuracy')
+        data.section === 'records' &&
+        data.sum &&
+        (field === 'ms' || field === 'wpm' || field === 'accuracy')
           ? data.sum[field]
           : data.total}
       {@const expected = params.expected === 'null' ? null : Number(params.expected)}
@@ -290,7 +306,7 @@
       </div>
     {/if}
     {@const pages = Math.max(1, Math.ceil(data.total / data.pageSize))}
-    <div class="pager">
+    <div class="pager" use:restoreListRow>
       <small>每页 {data.pageSize} 条</small>
       <div>
         <button

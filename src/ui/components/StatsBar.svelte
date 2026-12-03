@@ -26,7 +26,16 @@
 </script>
 
 <div class="pbar">
-  <button class="cap btn small" onclick={onBack}>← 地图</button>
+  <div class="back-control">
+    <button
+      class="cap btn small"
+      onclick={onBack}
+      aria-describedby={progress > 0 && progress < 1 ? 'restart-note' : undefined}
+    >
+      ← 地图
+    </button>
+    {#if progress > 0 && progress < 1}<small id="restart-note">再进会从头开始</small>{/if}
+  </div>
   <div class="title">{title}</div>
   <div class="progress"><i style:transform="scaleX({progress})"></i></div>
   <div class="acc">{accuracy === null ? '—' : `${Math.round(accuracy * 100)}%`}</div>
@@ -36,3 +45,15 @@
   </button>
   <button class="cap tog" title="全屏" onclick={toggleFs}>⛶</button>
 </div>
+
+<style>
+  .back-control {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+  }
+  small {
+    font-size: 12px;
+    color: var(--ink-soft);
+  }
+</style>

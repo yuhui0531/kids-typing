@@ -86,4 +86,16 @@ describe('badges', () => {
     expect(got).not.toContain('stars-30');
     expect(got).not.toContain('game-all');
   });
+
+  it('中文课与中文加练不能获得英文速度勋章', () => {
+    const s = {
+      ...empty,
+      sessions: [
+        lesson(mon, { refId: '10-1', wpm: 100 }),
+        lesson(mon, { kind: 'drill', refId: 'ime:10-1', wpm: 100 }),
+      ],
+    };
+    expect(ids(s)).not.toContain('wpm-20');
+    expect(ids(s)).not.toContain('wpm-30');
+  });
 });

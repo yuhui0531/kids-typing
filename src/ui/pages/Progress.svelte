@@ -17,19 +17,28 @@
     sessions: SessionRec[];
   } | null>(null);
 
+  let failed = $state(false);
+  let retry = $state(0);
   app.syncIfStale();
   $effect(() => {
     const id = member?.id;
+    void retry;
     void app.dataRev; // 同步拉到新数据时重读
     if (!id || !app.repo) return;
     let live = true;
+    failed = false;
+    data = null;
     void Promise.all([
       app.repo.getProgress(id),
       app.repo.getKeyStats(id),
       app.repo.listSessions(id),
-    ]).then(([progress, keyStats, sessions]) => {
-      if (live) data = { progress, keyStats, sessions };
-    });
+    ])
+      .then(([progress, keyStats, sessions]) => {
+        if (live) data = { progress, keyStats, sessions };
+      })
+      .catch(() => {
+        if (live) failed = true;
+      });
     return () => (live = false);
   });
 
@@ -46,4 +55,14 @@
     backLabel={viewer ? '家长区' : '地图'}
     onBack={back}
   />
+{:else if member}
+  <section class="screen on">
+    <p role="status">{failed ? '暂时读不出练习记录' : '正在读取练习记录…'}</p>
+    {#if failed}<button class="cap btn" onclick={() => retry++}>重试</button>{/if}<button
+      class="cap btn"
+      onclick={back}
+    >
+      返回
+    </button>
+  </section>
 {/if}

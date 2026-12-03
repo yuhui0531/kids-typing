@@ -15,7 +15,7 @@ import {
   sha256,
   verifySecret,
 } from './security.mjs';
-import { applyRecord, checkRecord } from './records.mjs';
+import { applyRecord, checkRecord, recordOut } from './records.mjs';
 import { leaderboard } from '../src/engine/metrics';
 import { parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
@@ -89,6 +89,8 @@ function checkSettings(s) {
 }
 export const DEFAULT_SETTINGS = { sound: true, voice: false, animations: true };
 
+export { recordOut };
+
 // ---------- 行 → 接口形状 ----------
 export const memberOut = (m) => ({
   id: m.id,
@@ -103,33 +105,15 @@ export const memberOut = (m) => ({
   inBoard: !!m.in_board,
   soundAt: m.sound_at,
 });
-export const recordOut = (r) => ({
-  memberId: r.member_id,
-  clientId: r.client_id,
-  ver: r.ver,
-  kind: r.kind,
-  refId: r.ref_id,
-  startedAt: r.started_at,
-  durationMs: r.duration_ms,
-  complete: !!r.complete,
-  targetChars: r.target_chars,
-  firstTryCorrect: r.first_try_correct,
-  extraErrors: r.extra_errors,
-  accuracy: r.accuracy,
-  cpm: r.cpm,
-  wpm: r.wpm,
-  maxCombo: r.max_combo,
-  medianMs: r.median_ms,
-  suspicious: !!r.suspicious,
-});
 
 /**
  * @param {{ db: import('node:sqlite').DatabaseSync, now?: () => number, dataDir?: string,
- *   maxFamilies?: number, log?: Function, origins?: string[] }} opts
+ *   readDashboard?: Function, maxFamilies?: number, log?: Function, origins?: string[] }} opts
  */
 export function createApp({
   db,
   now = Date.now,
+  readDashboard,
   dataDir,
   maxFamilies = 10000,
   log = console.log,
@@ -634,6 +618,17 @@ export function createApp({
     return { body: exportMember(m) };
   });
 
+  function learningSummary(id) {
+    return {
+      progress: q('SELECT lesson_id, data_json FROM progress WHERE member_id = ?')
+        .all(id)
+        .map((r) => ({ ...JSON.parse(r.data_json), profileId: id, lessonId: r.lesson_id })),
+      keyStats: q('SELECT key, stat_json FROM key_stats WHERE member_id = ?')
+        .all(id)
+        .map((r) => ({ ...JSON.parse(r.stat_json), profileId: id, key: r.key })),
+    };
+  }
+
   function exportMember(m) {
     const mo = memberOut(m);
     const keys = new Map(
@@ -657,12 +652,7 @@ export function createApp({
           badges: mo.badges,
         },
       ],
-      progress: q('SELECT lesson_id, data_json FROM progress WHERE member_id = ?')
-        .all(m.id)
-        .map((r) => ({ ...JSON.parse(r.data_json), profileId: m.id, lessonId: r.lesson_id })),
-      keyStats: q('SELECT key, stat_json FROM key_stats WHERE member_id = ?')
-        .all(m.id)
-        .map((r) => ({ ...JSON.parse(r.stat_json), profileId: m.id, key: r.key })),
+      ...learningSummary(m.id),
       sessions: q('SELECT * FROM records WHERE member_id = ? ORDER BY started_at')
         .all(m.id)
         .map((r) => {
@@ -809,7 +799,8 @@ export function createApp({
     deleteFamily,
     memberOut,
     recordOut,
-    exportMember,
+    learningSummary,
+    readDashboard,
   });
 
   const corsOk = (o) => origins.includes(o) || /^http:\/\/localhost(:\d+)?$/.test(o);
@@ -819,6 +810,7 @@ export function createApp({
   // ---------- 入口 ----------
   return async (req, res) => {
     const send = (status, body, extraHeaders = {}) => {
+      if (res.destroyed) return;
       const h = {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': 'no-store',
@@ -861,7 +853,16 @@ export function createApp({
         }
         const body = req.method === 'GET' ? {} : await readJson(req);
         if (typeof body !== 'object' || body === null || Array.isArray(body)) fail(400, 'bad body');
-        const out = await r.fn({ req, body, url, ip, params: m.groups ?? {} });
+        const abort = new AbortController();
+        res.once('close', () => abort.abort());
+        const out = await r.fn({
+          req,
+          body,
+          url,
+          ip,
+          params: m.groups ?? {},
+          signal: abort.signal,
+        });
         const headers = out.cookie ? { 'set-cookie': out.cookie } : {};
         return send(out.status ?? 200, out.body, headers);
       }
