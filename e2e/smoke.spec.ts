@@ -225,7 +225,7 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   await expect(b.getByRole('status')).toContainText('收到别的设备上的新练习');
 });
 
-test('窄屏地图可用键盘查看进步并打开家长区', async ({ page }) => {
+test('窄屏地图可用键盘查看进步并打开家长区', { tag: '@narrow' }, async ({ page }) => {
   await newProfileThrough11(page);
   await expect(page.locator('#result')).toBeVisible();
   await page.keyboard.press('Escape');
