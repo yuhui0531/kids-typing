@@ -145,8 +145,36 @@ test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4
     Number((await page.locator('.page-count').innerText()).match(/\/ (\d+)/)![1]);
   const englishPages = await pages();
   expect(englishPages).toBeGreaterThan(3);
-  for (let i = 0; i < englishPages; i++) await input.pressSequentially((await prompt())!);
+  const hands = page.locator('.key-guide svg[data-hand]');
+  await expect(hands).toHaveCount(2);
+  await expect(hands.first()).toBeInViewport();
+  await expect(hands.last()).toBeInViewport();
+  const firstPage = (await prompt())!;
+  const spaceAt = firstPage.indexOf(' ');
+  expect(spaceAt).toBeGreaterThan(0);
+  const cells = page.locator('.copy > span');
+  const positions = () =>
+    cells.evaluateAll((els) =>
+      els.map((el) => {
+        const { x, y, width } = el.getBoundingClientRect();
+        return [x, y, width];
+      }),
+    );
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await expect(cells.nth(spaceAt)).toHaveClass(/space/);
+  const before = await positions();
+  await input.pressSequentially(firstPage.slice(0, spaceAt));
+  await expect(page.locator('.k.target[data-code="Space"]')).toBeVisible();
+  await expect(cells.nth(spaceAt)).toHaveClass(/current/);
+  expect(await positions()).toEqual(before);
+  await input.press('Space');
+  await expect(cells.nth(spaceAt)).toHaveClass(/done/);
+  expect(await positions()).toEqual(before);
+  await input.pressSequentially(firstPage.slice(spaceAt + 1));
+  for (let i = 1; i < englishPages; i++) await input.pressSequentially((await prompt())!);
   await expect(page.getByRole('heading', { name: '破译点心师的便签' })).toBeVisible();
+  await expect(hands).toHaveCount(2);
+  await expect(page.locator('.key-guide .k.target')).toHaveCount(0);
   const count = Number((await page.locator('.spelling-line b').innerText()).split('/')[1]);
   for (let i = 0; i < count; i++) {
     await page.getByRole('button', { name: '提示这个音节' }).click();

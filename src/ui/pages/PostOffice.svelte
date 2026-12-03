@@ -1,6 +1,7 @@
 <script lang="ts">
   import Keyboard from '../components/Keyboard.svelte';
-  import { keyFor } from '../../engine/fingers';
+  import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
+  import { fingerFor, keyFor } from '../../engine/fingers';
   import PageHeader from '../components/PageHeader.svelte';
   import { onMount, tick } from 'svelte';
   import { freshBottle, makeBottle, replySounds } from '../../content/bottle';
@@ -52,6 +53,7 @@
     error = $state(''),
     busy = $state(false);
   let box = $state<HTMLInputElement>();
+  let handGuide = $state<ReturnType<typeof Hands>>();
   let composing = false,
     last = 0;
   const repo = app.repo!;
@@ -60,7 +62,9 @@
   let unflushed = false;
   let pendingWrite: Promise<void> = Promise.resolve();
   const keyHint = $derived(
-    part === 'english' || (part === 'pinyin' && (!spelling || hintedSyllable === syllableIndex))
+    part === 'english' ||
+      (part === 'pinyin' &&
+        (!spelling || target[cursor] === ' ' || hintedSyllable === syllableIndex))
       ? keyFor(target[cursor] ?? '')
       : undefined,
   );
@@ -333,27 +337,19 @@
               <span class="page-count">第 {pageIndex + 1} / {pages.length} 页</span>
             </div>
             <div class="manuscript">
-              {#if spelling}
-                <div class="copy chinese" aria-label={displayText.slice(from, until)}>
-                  {#each characters.slice(from, until) as ch, i (i + from)}{#if i + from === syllableIndex}<mark
-                        class="ch cur"
-                      >
-                        {ch}
-                      </mark>{:else if i + from < syllableIndex}<span>
-                        {ch}
-                      </span>{:else}{ch}{/if}{/each}
-                </div>
-              {:else}
-                <div
-                  class="copy"
-                  class:chinese={part === 'reply'}
-                  aria-label={target.slice(from, until)}
-                >
-                  <span>{target.slice(from, cursor)}</span><mark class="ch cur">
-                    {target[cursor] === ' ' ? '␣' : target[cursor]}
-                  </mark>{target.slice(cursor + 1, until)}
-                </div>
-              {/if}
+              <div
+                class="copy"
+                class:chinese={spelling || part === 'reply'}
+                aria-label={displayText.slice(from, until)}
+              >
+                {#each displayText.slice(from, until) as ch, i (i + from)}<span
+                    class:done={i + from < displayCursor}
+                    class:current={i + from === displayCursor}
+                    class:space={ch === ' '}
+                  >
+                    {ch}
+                  </span>{/each}
+              </div>
               <div class="entry">
                 <label for="post-input">
                   {part === 'reply' ? '中文回信' : part === 'pinyin' ? '输入拼音' : '英文录入'}
@@ -372,7 +368,13 @@
                   onfocus={() => {
                     last = performance.now();
                   }}
+                  onkeydown={(e) => {
+                    if (!e.repeat && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey)
+                      handGuide?.press(e.code);
+                  }}
+                  onkeyup={(e) => handGuide?.release(e.code)}
                   onblur={() => {
+                    handGuide?.releaseAll();
                     last = 0;
                   }}
                   oncompositionstart={() => {
@@ -434,12 +436,23 @@
               <div class="hint" role="status">{hint}</div>
             </div>
             {#if part !== 'reply'}
-              <div class="key-guide" aria-hidden="true">
+              <div class="key-guide kb-wrap" aria-hidden="true">
                 <Keyboard
                   platform={isMac ? 'mac' : 'win'}
                   target={keyHint?.code}
                   shift={keyHint?.shift}
-                />
+                >
+                  {#snippet hands()}
+                    <Hands
+                      bind:this={handGuide}
+                      finger={keyHint ? fingerFor(keyHint.code) : undefined}
+                      targets={keyHint
+                        ? [keyHint.code, ...(keyHint.shift ? [keyHint.shift] : [])]
+                        : []}
+                      opacity={app.profile?.settings.handOpacity ?? HAND_OPACITY}
+                    />
+                  {/snippet}
+                </Keyboard>
               </div>
             {/if}
           {/key}
@@ -838,7 +851,7 @@
   }
   .copy {
     font: clamp(26px, 3.8vh, 46px)/1.5 var(--f-type);
-    white-space: pre-wrap;
+    white-space: break-spaces;
     overflow-wrap: anywhere;
     padding: clamp(12px, 2vh, 26px) clamp(18px, 2.1vw, 36px);
     border-left: 5px solid #d8a149;
@@ -851,18 +864,30 @@
     font-family: var(--f-body);
     letter-spacing: 0.045em;
   }
-  .copy span {
+  .copy .done {
     color: #40846d;
   }
-  .copy mark {
+  .copy .current {
     background: #ffd777;
     color: var(--mail-ink);
     border-radius: 4px;
+    box-shadow: inset 0 -3px var(--mail-teal);
   }
-  .copy :global(.ch.cur::after) {
-    bottom: 0;
-    height: 3px;
-    background: var(--mail-teal);
+  .copy .space {
+    position: relative;
+    word-spacing: 0.18em;
+  }
+  .copy .space::before {
+    content: '';
+    position: absolute;
+    left: 8%;
+    right: 8%;
+    bottom: 0.25em;
+    height: 0.13em;
+    border: 0.055em solid currentColor;
+    border-top: 0;
+    border-radius: 0 0 0.06em 0.06em;
+    opacity: 0.6;
   }
   .entry {
     display: flex;
@@ -942,11 +967,13 @@
     line-height: 1.5;
   }
   .key-guide {
+    --kh: clamp(24px, 4.4vh, 51px);
+    --key-gap: clamp(4px, 0.7vh, 8px);
     display: grid;
     place-items: center;
     flex: 1;
     margin: 6px calc(0px - var(--gutter)) calc(-1 * clamp(18px, 3vh, 40px));
-    padding: clamp(12px, 2.4vh, 28px) var(--gutter);
+    padding: clamp(12px, 2.4vh, 28px) var(--gutter) calc(1.6 * var(--row-step));
     background: #edf1e5;
     border-top: 1px dashed var(--mail-rule);
   }
@@ -954,15 +981,11 @@
     width: min(100%, clamp(740px, 110vh, 1080px));
     max-width: none;
     padding: clamp(9px, 1.3vh, 17px);
-    gap: clamp(4px, 0.7vh, 8px);
+    gap: var(--key-gap);
     border-color: var(--mail-ink);
     background: #d8dfd1;
   }
-  .key-guide :global(.row) {
-    gap: 5px;
-  }
   .key-guide :global(.k) {
-    height: clamp(24px, 4.4vh, 51px);
     font-size: clamp(16px, 2.2vh, 24px);
   }
   .key-guide :global(.k.mod) {
@@ -1157,11 +1180,9 @@
       padding-block: 7px;
     }
     .key-guide {
-      padding-block: 8px 13px;
+      --kh: clamp(24px, 3.9vh, 31px);
+      padding-top: 8px;
       margin-bottom: -17px;
-    }
-    .key-guide :global(.k) {
-      height: clamp(24px, 3.9vh, 31px);
     }
     .dispatch-sheet {
       gap: 12px;
