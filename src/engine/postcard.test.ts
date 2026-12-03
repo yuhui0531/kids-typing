@@ -3,6 +3,7 @@ import { freshBottle, makeBottle } from '../content/bottle';
 import {
   newMail,
   typeMail,
+  pinyinForSelection,
   totals,
   readingPages,
   blankPart,
@@ -91,4 +92,15 @@ it('整封信的准确率保留错字，过短的分段计时不给出虚高速�
   expect(mailAccuracyLabel(1)).toBe('100%');
   expect(partSpeed({ ...blankPart(), chars: 300, ms: 12 }, 'reply')).toBeNull();
   expect(partSpeed({ ...blankPart(), chars: 300, ms: 60000 }, 'reply')).toBe(300);
+});
+
+it('“热乎乎”按当前位置接受单字或整词；已经拼出的字母不重复计数', () => {
+  const text = 're hu hu';
+  const chars = [...'热乎乎'];
+  expect(pinyinForSelection('热乎乎', chars, 0, text, 0)).toBe(text);
+  expect(pinyinForSelection('乎', chars, 1, text, 3)).toBe('hu ');
+  expect(pinyinForSelection('乎', chars, 1, text, 4)).toBe('u ');
+  expect(pinyinForSelection('乎', chars, 1, text, 5)).toBe(' ');
+  expect(pinyinForSelection('乎', chars, 2, text, 6)).toBe('hu');
+  expect(pinyinForSelection('乎胡', chars, 1, text, 3)).toBe('hu 胡');
 });

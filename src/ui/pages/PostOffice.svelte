@@ -11,6 +11,7 @@
     PART_NAMES,
     PARTS,
     partSpeed,
+    pinyinForSelection,
     mailAccuracyLabel,
     totals,
     type MailDraft,
@@ -160,8 +161,11 @@
     if (!draft || !part || composing || !el.value || el !== box) return;
     let input = el.value;
     el.value = '';
-    if (part !== 'reply' && /[^\x20-\x7e]/.test(input)) {
-      hint = '这里用英文键盘，切换后继续。';
+    const selectedChinese = spelling && /\p{Script=Han}/u.test(input);
+    if (selectedChinese) {
+      input = pinyinForSelection(input, characters, syllableIndex, target, cursor);
+    } else if (part !== 'reply' && /[^\x20-\x7e]/.test(input)) {
+      hint = spelling ? '请输入拼音字母，或选出画线的汉字。' : '这里用英文键盘，切换后继续。';
       return;
     }
     if (part === 'reply') {
@@ -184,9 +188,11 @@
     const next = target[draft.parts[part].chars];
     hint = ok
       ? ''
-      : spelling && next !== ' '
-        ? '再拼一次，也可以点「提示这个音节」。'
-        : `再试一下，当前是「${next === ' ' ? '空格' : next}」。`;
+      : selectedChinese
+        ? `请选「${characters[syllableIndex]}」，再继续。`
+        : spelling && next !== ' '
+          ? '再拼一次，也可以点「提示这个音节」。'
+          : `再试一下，当前是「${next === ' ' ? '空格' : next}」。`;
     if (!next) step(part === 'english' ? 'pinyin' : part === 'pinyin' ? 'neighbors' : 'seal');
     else persist();
   }
@@ -329,7 +335,7 @@
                     ? bottle.englishHint
                     : part === 'pinyin'
                       ? spelling
-                        ? '读一读画线的字，拼出它的音节。两个音节之间敲一个空格。'
+                        ? '用中文输入法选出画线的字，也可以直接打拼音，用空格分开音节。'
                         : bottle.pinyinHint
                       : '切到中文输入法选字上屏。半角逗号和句号也可以。'}
                 </p>
@@ -360,7 +366,9 @@
                   placeholder={part === 'reply'
                     ? '在这里选字上屏…'
                     : part === 'pinyin'
-                      ? '拼出当前音节…'
+                      ? spelling
+                        ? '选出画线的字，或输入拼音…'
+                        : '拼出当前音节…'
                       : '照着上方文字敲键…'}
                   autocomplete="off"
                   autocapitalize="off"

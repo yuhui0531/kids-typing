@@ -176,7 +176,29 @@ test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4
   await expect(hands).toHaveCount(2);
   await expect(page.locator('.key-guide .k.target')).toHaveCount(0);
   const count = Number((await page.locator('.spelling-line b').innerText()).split('/')[1]);
-  for (let i = 0; i < count; i++) {
+  const chinese = (await prompt())!;
+  const ime = await page.context().newCDPSession(page);
+  await page.getByRole('button', { name: '提示这个音节' }).click();
+  const firstSound = await page.locator('.sound-tip').innerText();
+  await ime.send('Input.imeSetComposition', {
+    text: firstSound,
+    selectionStart: firstSound.length,
+    selectionEnd: firstSound.length,
+  });
+  await expect(page.locator('.mail-meter progress')).toHaveAttribute('value', '0');
+  await ime.send('Input.insertText', { text: '错' });
+  await expect(page.locator('.hint')).toContainText(`请选「${chinese[0]}」`);
+  await expect(page.locator('.mail-meter progress')).toHaveAttribute('value', '0');
+  await ime.send('Input.imeSetComposition', {
+    text: firstSound,
+    selectionStart: firstSound.length,
+    selectionEnd: firstSound.length,
+  });
+  await ime.send('Input.insertText', { text: chinese.slice(0, 2) });
+  await expect(page.locator('.spelling-line b')).toHaveText(`3 / ${count}`);
+  await expect(page.locator('.hint')).toBeEmpty();
+  await ime.detach();
+  for (let i = 2; i < count; i++) {
     await page.getByRole('button', { name: '提示这个音节' }).click();
     const syllable = await page.locator('.sound-tip').innerText();
     await input.pressSequentially(syllable + (i < count - 1 ? ' ' : ''));

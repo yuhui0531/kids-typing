@@ -71,6 +71,25 @@ export function mailAccuracyLabel(accuracy: number): string {
   if (accuracy < 1 && accuracy >= 0.9995) return '>99.9%';
   return Math.round(accuracy * 1000) / 10 + '%';
 }
+/** 选字上屏后，把匹配的汉字换成尚未完成的音节（含分隔空格），沿用同一练习进度。 */
+export function pinyinForSelection(
+  input: string,
+  characters: readonly string[],
+  index: number,
+  target: string,
+  cursor: number,
+): string {
+  let end = cursor;
+  for (const ch of input) {
+    if (end === target.length) break;
+    if (ch !== characters[index]) return target.slice(cursor, end) + ch;
+    const space = target.indexOf(' ', end);
+    end = space < 0 ? target.length : space + 1;
+    index++;
+  }
+  return target.slice(cursor, end);
+}
+
 /** 输入法只交付已经上屏的文字。一次提交中在首个错字处停下。 */
 export function typeMail(
   d: MailDraft,
