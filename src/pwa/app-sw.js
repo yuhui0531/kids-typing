@@ -11,22 +11,16 @@ registerRoute(
     url.origin === home.origin &&
     (url.pathname === home.pathname || url.pathname === index.pathname),
   async () => {
-    // 首次在线打开也要检查最新 HTML；断网或网络迟迟无响应时仍能练习。
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
+    // 慢网也等本次导航的在线页面，只有网络请求失败才打开离线首页。
     try {
-      const response = await fetch(index, { cache: 'no-store', signal: controller.signal });
-      if (response.ok) return response;
+      return await fetch(index, { cache: 'no-store' });
     } catch {
-      // 使用当前已完整安装的一套离线资源。
-    } finally {
-      clearTimeout(timer);
+      return (await matchPrecache(index.href)) ?? Response.error();
     }
-    return (await matchPrecache(index.href)) ?? Response.error();
   },
 );
 
 precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
-self.addEventListener('install', (event) => event.waitUntil(self.skipWaiting()));
+// 已打开的练习继续使用当前版本及其资源。所有旧标签关闭后，再激活待更新版本。
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
