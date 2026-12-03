@@ -1,6 +1,8 @@
 // 云同步：一个"家庭同步码"对应服务器上的一份数据。服务器只存取，合并在这里做。
-// 只在结算点同步（打字过程中不做网络请求）。
+// 使用带版本校验的本机快照上传；会改写本机的合并等到练习结束。
 
+import { isIme } from '../engine/metrics';
+import { keyFor } from '../engine/fingers';
 import type { LessonProgress } from '../engine/progress';
 import type { Profile, ProgressRec, SessionRec } from './db';
 import { TooNewError, validateExport, type ExportData, type Repo } from './repo';
@@ -39,7 +41,8 @@ function pick<T>(a: T, b: T, better: (x: T, y: T) => number): T {
   return stable(a) >= stable(b) ? a : b;
 }
 
-const sessionKey = (s: SessionRec) => `${s.profileId}|${s.startedAt}|${s.kind}|${s.refId}`;
+const sessionKey = (s: SessionRec) =>
+  JSON.stringify([s.profileId, s.startedAt, s.kind, s.refId, s.runId]);
 
 function mergeProgress(a: ProgressRec, b: ProgressRec): ProgressRec {
   const firstPassedAt =
@@ -80,17 +83,68 @@ function mergeProfile(a: Profile, b: Profile): Profile {
 /** 多久以前的练习记录要压缩 */
 export const COMPACT_AFTER_MS = 30 * 86400000;
 
+/** 把相同样本数的单字符键归组，旧会话仍可用于去重而不超出云端容量。 */
+function compactKeyCounts(perKey: SessionRec['perKey']): SessionRec['keyCounts'] {
+  const byCount = new Map<number, string>();
+  for (const key of Object.keys(perKey).sort()) {
+    if (!keyFor(key)) continue;
+    const n = perKey[key]!.n;
+    byCount.set(n, (byCount.get(n) ?? '') + key);
+  }
+  return byCount.size ? [...byCount].map(([n, keys]) => [keys, n]) : undefined;
+}
+
+function sampleCounts(row: SessionRec): Record<string, number> {
+  if (row.keyCounts)
+    return Object.fromEntries(
+      row.keyCounts.flatMap(([keys, n]) => [...keys].map((key) => [key, n])),
+    );
+  return Object.fromEntries(Object.entries(row.perKey).map(([key, stat]) => [key, stat.n]));
+}
+
 /**
  * 压缩旧记录，免得同步数据越长越大：
- * - 30 天前的游戏记录删掉（统计只看最近两周，游戏成绩存在档案里）
+ * - 保留游戏会话，用于累计时长和历史日历。
  * - 30 天前的练习记录去掉逐键明细 perKey（没有地方读它，逐键情况在 keyStats 里）
  * 勋章和进步页要用的字段（类型、时长、是否完成、速度、连击）都留着。
  */
 export function compactSessions(sessions: SessionRec[], now: number): SessionRec[] {
   const old = now - COMPACT_AFTER_MS;
-  return sessions
-    .filter((x) => !(x.kind === 'game' && x.startedAt < old))
-    .map((x) => (x.startedAt < old && Object.keys(x.perKey).length ? { ...x, perKey: {} } : x));
+  return sessions.map((x) =>
+    x.startedAt < old && Object.keys(x.perKey).length
+      ? { ...x, keyCounts: compactKeyCounts(x.perKey), perKey: {} }
+      : x,
+  );
+}
+
+/** 从会话并集补上另一设备独有的练习；已有但早年压缩过的明细视为已经计入汇总。 */
+function missingCounts(known: Map<string, SessionRec>, merged: Map<string, SessionRec>) {
+  const attempts = new Map<string, number>();
+  const samples = new Map<string, number>();
+  for (const [identity, row] of merged) {
+    const before = known.get(identity);
+    if (row.kind === 'lesson' && row.complete && !before?.complete) {
+      const k = JSON.stringify([row.profileId, row.refId]);
+      attempts.set(k, (attempts.get(k) ?? 0) + 1);
+    }
+    if (
+      row.kind === 'game' ||
+      isIme(row) ||
+      before === row ||
+      (before?.complete && !before.keyCounts && !Object.keys(before.perKey).length)
+    )
+      continue;
+    const counts = sampleCounts(row);
+    const previous = before ? sampleCounts(before) : {};
+    for (const [key, n] of Object.entries(counts)) {
+      if (!keyFor(key)) continue;
+      const delta = n - (previous[key] ?? 0);
+      if (delta <= 0) continue;
+      const k = JSON.stringify([row.profileId, key]);
+      samples.set(k, (samples.get(k) ?? 0) + delta);
+    }
+  }
+  return { attempts, samples };
 }
 
 /**
@@ -119,15 +173,10 @@ export function merge(local: SyncDoc, remote: SyncDoc | null, now = Date.now()):
     profiles.set(p.id, r ? mergeProfile(p, r) : p);
   }
 
-  const progress = new Map(remote.progress.map((p) => [`${p.profileId}|${p.lessonId}`, p]));
-  for (const p of local.progress) {
-    const k = `${p.profileId}|${p.lessonId}`;
-    const r = progress.get(k);
-    progress.set(k, r ? mergeProgress(p, r) : p);
-  }
-
-  const sessions = new Map(local.sessions.map((s) => [sessionKey(s), s]));
-  let nextId = Math.max(0, ...local.sessions.map((s) => s.id ?? 0)) + 1;
+  const left = new Map(local.sessions.map((s) => [sessionKey(s), s]));
+  const right = new Map(remote.sessions.map((s) => [sessionKey(s), s]));
+  const sessions = new Map(left);
+  let nextId = local.sessions.reduce((high, s) => Math.max(high, s.id ?? 0), 0) + 1;
   for (const r of remote.sessions) {
     const k = sessionKey(r);
     const l = sessions.get(k);
@@ -143,15 +192,47 @@ export function merge(local: SyncDoc, remote: SyncDoc | null, now = Date.now()):
           x.durationMs - y.durationMs ||
           Object.keys(y.perKey).length - Object.keys(x.perKey).length,
       );
-      sessions.set(k, { ...w, id: l.id });
+      const detailed = Object.keys(l.perKey).length ? l.perKey : r.perKey;
+      const counts =
+        w.keyCounts ??
+        l.keyCounts ??
+        r.keyCounts ??
+        (!Object.keys(w.perKey).length && Object.keys(detailed).length
+          ? compactKeyCounts(detailed)
+          : undefined);
+      sessions.set(k, { ...w, ...(counts && { keyCounts: counts }), id: l.id });
     }
   }
 
-  const keyStats = new Map(remote.keyStats.map((s) => [`${s.profileId}|${s.key}`, s]));
-  for (const s of local.keyStats) {
-    const k = `${s.profileId}|${s.key}`;
-    const r = keyStats.get(k);
-    keyStats.set(k, r ? pick(s, r, (x, y) => x.n - y.n || x.updatedAt - y.updatedAt) : s);
+  const fromLeft = missingCounts(left, sessions);
+  const fromRight = missingCounts(right, sessions);
+  const progress = new Map<string, ProgressRec>();
+  const keyStats = new Map<string, SyncDoc['keyStats'][number]>();
+  for (const [doc, missing] of [
+    [local, fromLeft],
+    [remote, fromRight],
+  ] as const) {
+    for (const row of doc.progress) {
+      const k = JSON.stringify([row.profileId, row.lessonId]);
+      const next = { ...row, attempts: row.attempts + (missing.attempts.get(k) ?? 0) };
+      const other = progress.get(k);
+      progress.set(k, other ? mergeProgress(next, other) : next);
+    }
+    for (const row of doc.keyStats) {
+      const k = JSON.stringify([row.profileId, row.key]);
+      // EMA 与混淆累计没有逐次历史，保留最新可用的原始估计；n 单独按会话增量合并。
+      const n = row.n + (missing.samples.get(k) ?? 0);
+      const other = keyStats.get(k);
+      if (!other) keyStats.set(k, { ...row, n });
+      else {
+        const best = pick(
+          { ...row, n: 0 },
+          { ...other, n: 0 },
+          (a, b) => a.updatedAt - b.updatedAt,
+        );
+        keyStats.set(k, { ...best, n: Math.max(n, other.n) });
+      }
+    }
   }
 
   return {
@@ -216,57 +297,152 @@ function validateRemote(raw: unknown): SyncDoc | null {
 
 // ---------- 网络 ----------
 
-async function api(code: string, method: 'GET' | 'PUT', body?: unknown) {
-  const res = await fetch(`${SYNC_URL}/v1/data`, {
-    method,
-    headers: { authorization: `Bearer ${code}`, 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(20000),
-  });
-  const json = (await res.json().catch(() => ({}))) as {
-    rev?: number;
-    data?: unknown;
-    error?: string;
-  };
-  return { status: res.status, json };
+async function api(code: string, method: 'GET' | 'PUT', signal?: AbortSignal, body?: unknown) {
+  const payload = body === undefined ? undefined : JSON.stringify(body);
+  // 旧接口会在超限时直接关闭连接，此处先给出准确且可处理的提示。
+  if (payload && new Blob([payload]).size > 5 * 1024 * 1024) throw serviceError(413);
+  const timeout = AbortSignal.timeout(20000);
+  let res: Response;
+  try {
+    res = await fetch(`${SYNC_URL}/v1/data`, {
+      method,
+      headers: { authorization: `Bearer ${code}`, 'content-type': 'application/json' },
+      body: payload,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw new Error(
+      timeout.aborted ? '等待同步超时，请稍后重试' : '连不上同步服务，请检查网络后重试',
+      { cause: error },
+    );
+  }
+  return res;
 }
 
-/** 拉到服务器数据时发现孩子已经开始打字了：这次先不写本机，稍后再同步 */
+function serviceError(status: number): Error {
+  const message: Record<number, string> = {
+    401: '同步码无效，请核对同步码',
+    404: '同步服务未开启，请家长检查服务设置',
+    410: '这个同步码已迁移，请到新平台查看',
+    413: '云端数据太大了，请先导出备份',
+    429: '请求太频繁，请稍后重试',
+    503: '同步服务正忙，请稍后重试',
+    507: '云端空间已满，请先导出备份',
+  };
+  return new Error(message[status] ?? `同步服务暂时不可用（${status}），请稍后重试`);
+}
+
+/** 连接已有同步码必须先拿到有效的远端文档。 */
+// 实测数千条历史的整份合并会阻塞按键反馈。达到门槛时留到休息页处理。
+const BULK_SESSIONS = 300;
+const BULK_BYTES = 192 * 1024;
+
+export async function readCloud(
+  code: string,
+  signal?: AbortSignal,
+  allowCreate = false,
+  canProcessBulk?: () => boolean,
+) {
+  const response = await api(code, 'GET', signal);
+  if (response.status !== 200) throw serviceError(response.status);
+  const body = await response.blob().catch((cause) => {
+    signal?.throwIfAborted();
+    throw new Error('读取云端数据时连接中断，请稍后重试', { cause });
+  });
+  if (body.size >= BULK_BYTES && canProcessBulk?.() === false) throw new SyncDeferred();
+  const text = await body.text();
+  if (body.size >= BULK_BYTES && canProcessBulk?.() === false) throw new SyncDeferred();
+  let json: { rev?: number; data?: unknown };
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error('同步服务返回的数据不完整，请稍后重试');
+  }
+  if (!json || typeof json !== 'object') throw new Error('同步服务返回的数据不完整，请稍后重试');
+  if (!Number.isSafeInteger(json.rev) || (json.rev as number) < 0 || !('data' in json)) {
+    throw new Error('同步服务返回的数据不完整，请稍后重试');
+  }
+  const remote = validateRemote(json.data);
+  if (remote === null && (!allowCreate || json.rev !== 0))
+    throw new Error('找不到这个同步码，请对照原设备重新输入');
+  return { rev: json.rev!, remote };
+}
+
 export class SyncDeferred extends Error {}
 
-/**
- * 同步一次：拉服务器数据 → 在一个事务里和本机合并并写回 → 服务器缺东西就上传（冲突时重来，最多 3 次）。
- * canWrite() 为假时不写本机（抛 SyncDeferred）；本机变了马上调用 onChanged 刷新界面。
- */
+/** 一次上传确认的是合并时读到的本地版本。练习中允许上传，但延后会改写本机的拉取。 */
 export async function syncOnce(
   repo: Repo,
   code: string,
-  hooks: { canWrite: () => boolean; onChanged: () => Promise<void> },
-): Promise<void> {
+  hooks: {
+    canWrite: () => boolean;
+    onChanged: () => Promise<void>;
+    canProcessBulk?: () => boolean;
+    signal?: AbortSignal;
+    binding?: string;
+    allowCreate?: boolean;
+    onUploading?: (uploading: boolean) => void;
+  },
+): Promise<string | undefined> {
   for (let attempt = 0; attempt < 3; attempt++) {
-    const got = await api(code, 'GET');
-    if (got.status === 429) throw new Error('请求太频繁，过一会儿再试');
-    if (got.status !== 200) throw new Error(got.json.error ?? `服务器出错（${got.status}）`);
-    const rev = got.json.rev ?? 0;
-    const remote = validateRemote(got.json.data ?? null);
-    if (!hooks.canWrite()) throw new SyncDeferred();
-
+    if (hooks.canProcessBulk?.() === false && (await repo.countSessions()) >= BULK_SESSIONS)
+      throw new SyncDeferred();
+    const { rev, remote } = await readCloud(
+      code,
+      hooks.signal,
+      hooks.allowCreate,
+      hooks.canProcessBulk,
+    );
     let merged!: SyncDoc;
-    const changed = await repo.mergeLocal<SyncDoc>((local) => {
+    let revision: string | undefined;
+    let deferred = false;
+    const changed = await repo.mergeLocal<SyncDoc>((local, localRevision, binding) => {
+      hooks.signal?.throwIfAborted();
+      if (binding !== hooks.binding) throw new DOMException('同步码已更换', 'AbortError');
+      if (
+        hooks.canProcessBulk?.() === false &&
+        (local.sessions.length >= BULK_SESSIONS || (remote?.sessions.length ?? 0) >= BULK_SESSIONS)
+      )
+        throw new SyncDeferred();
+      revision = localRevision;
       merged = merge(local, remote);
-      return sameData(merged, local) ? null : merged;
-    });
+      if (sameData(merged, local)) return null;
+      if (!hooks.canWrite()) {
+        deferred = true;
+        return null;
+      }
+      return merged;
+    }, hooks.signal);
+    hooks.signal?.throwIfAborted();
     if (changed) await hooks.onChanged();
-    if (sameData(merged, remote)) return;
+    if (merged.sessions.length >= BULK_SESSIONS && hooks.canProcessBulk?.() === false)
+      throw new SyncDeferred();
+    if (sameData(merged, remote)) {
+      if (deferred) throw new SyncDeferred();
+      return revision;
+    }
 
-    const put = await api(code, 'PUT', { baseRev: rev, data: merged });
-    if (put.status === 200) return;
-    if (put.status === 413) throw new Error('云端数据太大了，请先导出备份');
-    if (put.status === 429) throw new Error('今天新开的同步太多了，明天再试');
-    if (put.status !== 409) throw new Error(put.json.error ?? `服务器出错（${put.status}）`);
-    // 409：别的设备刚传过，重新拉一遍再合并
+    const current = await repo.syncStatus();
+    hooks.signal?.throwIfAborted();
+    if (current.binding !== hooks.binding || current.code !== code)
+      throw new DOMException('同步码已更换', 'AbortError');
+    if (merged.sessions.length >= BULK_SESSIONS && hooks.canProcessBulk?.() === false)
+      throw new SyncDeferred();
+    hooks.onUploading?.(true);
+    try {
+      const put = await api(code, 'PUT', hooks.signal, { baseRev: rev, data: merged });
+      if (put.status === 200 && (await put.json().catch(() => ({}))).rev === rev + 1) {
+        if (deferred) throw new SyncDeferred();
+        return revision;
+      }
+      if (put.status === 200) throw new Error('云端未确认保存，请重新同步');
+      if (put.status !== 409) throw serviceError(put.status);
+    } finally {
+      hooks.onUploading?.(false);
+    }
   }
-  throw new Error('同步冲突太多，稍后再试');
+  throw new Error('多个设备正在同步，请稍后重试');
 }
 
 /**

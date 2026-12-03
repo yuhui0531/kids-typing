@@ -28,7 +28,14 @@ export const unitOf = (refId: string) => {
 export const GUIDE_UNIT = 0;
 export const IME_UNIT = 10;
 const isGuide = (r: RecLite) => r.kind === 'lesson' && unitOf(r.refId) === GUIDE_UNIT;
-const isIme = (r: RecLite) => r.kind === 'lesson' && unitOf(r.refId) === IME_UNIT;
+// 旧加练用原课号（例如 10-1）记录英文按键。给中文错词加练单独的项目编号。
+export const IME_DRILL_PREFIX = 'ime:';
+export const imeDrillRef = (lessonId: string) => IME_DRILL_PREFIX + lessonId;
+export const imeDrillLessonId = (refId: string) =>
+  refId.startsWith(IME_DRILL_PREFIX) ? refId.slice(IME_DRILL_PREFIX.length) : null;
+export const isIme = (r: Pick<RecLite, 'kind' | 'refId'>) =>
+  (r.kind === 'lesson' && unitOf(r.refId) === IME_UNIT) ||
+  (r.kind === 'drill' && imeDrillLessonId(r.refId) !== null);
 
 /** 有效练习：上课或加练，不是引导课，有内容，完成了或练满 30 秒 */
 export const isEffective = (r: RecLite) =>

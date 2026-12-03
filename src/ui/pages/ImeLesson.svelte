@@ -1,22 +1,25 @@
 <!-- 中文课：用输入法打汉字。聚焦一个输入框，按上屏的字逐字比对（整词上屏也行）；按错就停，选对才前进 -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { Session } from '../../engine/session';
+  import { imeDrillRef } from '../../engine/metrics';
+  import { focusControl } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
   import type { Lesson } from '../../content/lessons';
-  import { app } from '../state.svelte';
+  import { app, type Route } from '../state.svelte';
   import StatsBar from '../components/StatsBar.svelte';
   import Mascot from '../components/Mascot.svelte';
 
-  let { lesson }: { lesson: Lesson } = $props();
+  let { lesson, drill }: { lesson: Lesson; drill?: Extract<Route, { name: 'drill' }> } = $props();
 
   // svelte-ignore state_referenced_locally
   const L = lesson;
+  // svelte-ignore state_referenced_locally
+  const rescue = drill;
   // 每次随机出题
-  const g = L.gen?.();
-  const words = g?.ime ?? L.ime!;
-  const text = g?.text ?? L.text;
+  const words = rescue?.ime ?? L.gen?.().ime ?? L.ime!;
+  const text = words.map((word) => word.hanzi).join('');
   /** 每个词在 text 里的起点 */
   const starts = words.map((_, i) => words.slice(0, i).reduce((n, w) => n + w.hanzi.length, 0));
   /** 英文标点 → 中文标点（输入法在英文标点模式时也算对） */
@@ -24,9 +27,15 @@
   const PUNCT_KEY: Record<string, string> = { '，': ',', '。': '.', '？': '?', '！': '!' };
 
   const session = new Session(text);
-  const startedAt = Date.now();
-  let sessionId: number | undefined;
-  let saving: Promise<unknown> = Promise.resolve();
+  const refId = rescue ? imeDrillRef(L.id) : L.id;
+  const previous = app.sessions
+    .filter((entry) => entry.kind === (rescue ? 'drill' : 'lesson') && entry.refId === refId)
+    .at(-1);
+  const run = app.newRun();
+  let finishing = $state(false);
+  let saveError = $state('');
+  let leaving = $state(false);
+  let leaveAfterSave = $state(false);
 
   let phase = $state<'ready' | 'run' | 'paused' | 'done'>('ready');
   let v = $state(0);
@@ -40,26 +49,41 @@
   const after = <T,>(_: number, x: T) => x;
   const cursor = $derived(after(v, session.cursor));
   const curWord = $derived(starts.findLastIndex((s) => s <= cursor));
-  const accuracy = $derived(cursor === 0 ? null : (cursor - missed.size) / cursor);
+  const accuracy = $derived(after(v, session.liveAccuracy));
   const seconds = $derived(after(v, Math.floor(session.activeMs(now) / 1000)));
 
-  function save() {
-    if (session.cursor === 0) return saving;
-    const summary = session.summary(performance.now());
-    saving = saving
-      .then(() =>
-        app.save({ sessionId, kind: 'lesson', refId: L.id, startedAt, summary, newObs: [] }),
-      )
-      .then((id) => (sessionId = id as number | undefined))
-      .catch(() => {});
-    return saving;
+  function followWord(node: HTMLElement, active: boolean) {
+    const show = (current: boolean) => {
+      if (current) node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    show(active);
+    return { update: show };
   }
 
-  function start() {
+  async function save() {
+    if (session.done || !session.cursor) return true;
+    try {
+      await app.save(
+        run,
+        rescue ? 'drill' : 'lesson',
+        refId,
+        session.summary(performance.now()),
+        undefined,
+        false,
+      );
+      return true;
+    } catch {
+      saveError = '练习进度还没有保存，请再试一次。';
+      return false;
+    }
+  }
+
+  async function start() {
     unlockAudio();
     if (phase === 'paused') session.resume(performance.now());
     phase = 'run';
     v++;
+    await tick();
     box?.focus();
   }
 
@@ -71,12 +95,28 @@
   }
 
   async function finish() {
+    if (finishing) return;
+    finishing = true;
     phase = 'done';
+    saveError = '';
     const summary = session.summary(performance.now());
-    await saving;
-    app.practiceMs += summary.activeMs;
-    const result = await app.finishLesson(L, summary, { sessionId, startedAt, newObs: [] });
-    app.route = { name: 'result', result };
+    try {
+      const route = app.route;
+      const result = rescue
+        ? await app.finishDrill(rescue, summary, run)
+        : await app.finishLesson(L, summary, run);
+      result.inputMode = 'ime';
+      if (result.needRescue)
+        result.retryWords = words.filter((word, i) =>
+          [...missed].some((k) => k >= starts[i]! && k < starts[i]! + word.hanzi.length),
+        );
+      if (app.route === route)
+        app.route = leaveAfterSave ? { name: 'map' } : { name: 'result', result };
+    } catch {
+      saveError = '成绩还没有保存，请再试一次。';
+    } finally {
+      finishing = false;
+    }
   }
 
   /** 处理上屏的文字：逐字比对，遇到错字就停（后面的字丢掉，重新选） */
@@ -114,7 +154,12 @@
   onMount(() => {
     const tick = setInterval(() => (now = performance.now()), 200);
     const onKey = (e: KeyboardEvent) => {
-      if (phase !== 'run' && (e.key === 'Enter' || e.key === ' ') && !e.isComposing) {
+      if (leaving || saveError) return;
+      if (
+        (phase === 'ready' || phase === 'paused') &&
+        (e.key === 'Enter' || e.key === ' ') &&
+        !e.isComposing
+      ) {
         e.preventDefault();
         start();
       }
@@ -135,14 +180,28 @@
   });
 
   async function back() {
-    if (phase !== 'done') await save();
-    app.route = { name: 'map' };
+    if (phase === 'done' || leaving) return;
+    leaveAfterSave = true;
+    leaving = true;
+    if (await save()) app.route = { name: 'map' };
+    leaving = false;
+  }
+
+  async function retrySave() {
+    saveError = '';
+    if (session.done) await finish();
+    else if (leaveAfterSave) await back();
+    else await save();
   }
 </script>
 
-<section class="screen on" id="practice">
+<section
+  class="screen on ime-practice"
+  id="practice"
+  inert={phase === 'ready' || phase === 'paused'}
+>
   <StatsBar
-    title="{L.id}  {L.title}"
+    title={rescue ? '中文加练 · 练习刚才的错字词' : `${L.id}  ${L.title}`}
     progress={cursor / text.length}
     {accuracy}
     {seconds}
@@ -166,7 +225,7 @@
   </div>
   <div class="ime-text">
     {#each words as w, i (i)}
-      <span class="w" class:cur={i === curWord}>
+      <span class="w" class:cur={i === curWord} use:followWord={i === curWord}>
         <small>{w.pinyin || ' '}</small>
         <span>
           {#each [...w.hanzi] as c, j (j)}
@@ -198,7 +257,10 @@
 
 {#if phase === 'ready' || phase === 'paused'}
   <div class="veil on">
-    <button class="cap sheet" onclick={start}>
+    <button class="cap sheet" onclick={start} use:focusControl>
+      {#if phase === 'ready' && previous && !previous.complete}<div>
+          上次练了一部分，这次从头开始。
+        </div>{/if}
       <div class="h2">{phase === 'ready' ? '用输入法打汉字' : '休息一下 ☕'}</div>
       <div class="big">
         {#if phase === 'ready'}
@@ -208,5 +270,24 @@
         {/if}
       </div>
     </button>
+  </div>
+{/if}
+
+{#if finishing || leaving || saveError}
+  <div class="veil on">
+    <div class="cap sheet" role="status">
+      <div class="big">
+        {saveError || (leaveAfterSave ? '保存完成后将返回地图…' : '正在保存到本机…')}
+      </div>
+      {#if finishing && !leaveAfterSave}<button
+          class="cap btn"
+          onclick={() => (leaveAfterSave = true)}
+        >
+          保存后回地图
+        </button>{/if}
+      {#if saveError}<button class="cap btn primary" onclick={retrySave} use:focusControl>
+          重新保存
+        </button>{/if}
+    </div>
   </div>
 {/if}

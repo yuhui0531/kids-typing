@@ -2,7 +2,7 @@
 <script lang="ts">
   import { app } from '../state.svelte';
   import { validateExport, type ExportData } from '../../store/repo';
-  import { formatCode, normalizeCode, reviveDeleted } from '../../store/sync';
+  import { formatCode, merge, normalizeCode, reviveDeleted } from '../../store/sync';
   import { copyText, pasteText } from '../clipboard';
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
@@ -22,7 +22,11 @@
   let msg = $state('');
   let lastExportAt = $state<number | undefined>();
   let confirmDelete = $state<string | null>(null);
-  let pendingImport = $state<ExportData | null>(null);
+  let pendingImport = $state.raw<ExportData | null>(null);
+  let importInput = $state<HTMLInputElement>();
+  let fileSelection = 0;
+  let importing = $state(false);
+  let importError = $state('');
 
   void repo.hasPin().then((h) => (hasPin = h));
   void repo.getMeta('lastExportAt').then((t) => (lastExportAt = t));
@@ -88,7 +92,12 @@
     if (!/^\d{4}$/.test(pin)) return (msg = '请输入 4 位数字');
     if (!hasPin) {
       if (pin !== pin2) return (msg = '两次输入不一样');
-      await repo.setPin(pin);
+      try {
+        await repo.setPin(pin);
+      } catch {
+        msg = '家长 PIN 还没有保存，请释放本机存储空间后重新确认。';
+        return;
+      }
       unlocked = true;
     } else if (await repo.checkPin(pin)) unlocked = true;
     else msg = 'PIN 不对';
@@ -97,26 +106,38 @@
   }
 
   async function download(name: string) {
-    const data = await repo.exportAll();
+    let data: ExportData;
+    try {
+      data = await repo.exportAll();
+    } catch {
+      msg = '本机数据暂时读不出来，请重试导出。';
+      return false;
+    }
     const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
     const a = Object.assign(document.createElement('a'), { href: url, download: name });
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     const at = Date.now();
-    await repo.setMeta('lastExportAt', at);
-    lastExportAt = at;
+    try {
+      await repo.setMeta('lastExportAt', at);
+      lastExportAt = at;
+    } catch {
+      msg = '备份文件已开始下载。本机空间不足，无法记录这次导出时间。';
+    }
+    return true;
   }
   const stamp = () => new Date().toISOString().slice(0, 10);
 
   // ---- 云同步 ----
   let codeInput = $state('');
+  let codeError = $state('');
   let showCode = $state(false);
   let confirmOff = $state(false);
   let copyTip = $state('');
   let copied = $state(false);
   /** "3 分钟前"这种说法 */
   function ago(t: number) {
-    const m = Math.floor((Date.now() - t) / 60000);
+    const m = Math.floor((now - t) / 60000);
     if (m < 1) return '刚刚';
     if (m < 60) return `${m} 分钟前`;
     if (m < 1440) return `${Math.floor(m / 60)} 小时前`;
@@ -124,11 +145,11 @@
   }
   const groups = $derived(app.syncCode ? (formatCode(app.syncCode).split('-') as string[]) : []);
   async function joinCode() {
+    if (app.syncConnecting) return;
     const c = normalizeCode(codeInput);
-    if (!c) return (msg = '同步码不对：应该是 24 个字母或数字');
-    msg = '';
-    codeInput = '';
-    await app.setSyncCode(c);
+    if (!c) return (codeError = '同步码应为 24 个字母或数字，请对照原设备核对');
+    codeError = '';
+    if (await app.setSyncCode(c)) codeInput = '';
   }
 
   async function copyCode() {
@@ -148,27 +169,53 @@
   async function pasteCode() {
     const t = await pasteText();
     if (t === null)
-      return (msg = '浏览器不让读剪贴板：请点输入框，按 Ctrl+V（平板上长按选“粘贴”）');
+      return (codeError = '浏览器不让读剪贴板：请点输入框，按 Ctrl+V（平板上长按选“粘贴”）');
     codeInput = t.trim();
     await joinCode();
   }
 
   async function pickImport(e: Event) {
-    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
     if (!file) return;
+    input.value = '';
+    const selection = ++fileSelection;
+    pendingImport = null;
+    importError = '';
     try {
-      pendingImport = validateExport(JSON.parse(await file.text()));
+      const backup = validateExport(JSON.parse(await file.text()));
+      if (selection !== fileSelection) return;
+      pendingImport = backup;
       msg = '';
     } catch (err) {
-      msg = err instanceof Error ? err.message : '文件读不出来';
+      if (selection === fileSelection)
+        importError = err instanceof Error ? err.message : '文件读不出来';
     }
   }
 
   async function doImport() {
-    // 恢复被删掉的档案：换个新 id，免得同步时被墓碑再删一次
-    await repo.importAll(
-      reviveDeleted(pendingImport!, (await repo.getMeta('deletedProfiles')) ?? []),
-    );
+    if (!pendingImport || importing) return;
+    importing = true;
+    importError = '';
+    const expectedCode = app.syncCode;
+    let bindingChanged = false;
+    try {
+      await repo.importAll(pendingImport, (local, file, code) => {
+        if (code !== expectedCode) {
+          bindingChanged = true;
+          throw new Error('同步设置已变化');
+        }
+        const backup = reviveDeleted(file, local.deleted ?? []);
+        return code ? merge(local, backup) : backup;
+      });
+    } catch {
+      importError = bindingChanged
+        ? '同步设置已变化，原数据已保留。请核对导入方式后再确认。'
+        : '导入失败，原数据已保留。请重试或重新选择备份文件。';
+      return;
+    } finally {
+      importing = false;
+    }
     pendingImport = null;
     app.requestSync();
     app.profiles = await repo.listProfiles();
@@ -178,7 +225,7 @@
 
   async function doDelete(id: string) {
     // 删除前自动导出一份备份
-    await download(`kids-typing-删除前备份-${stamp()}.json`);
+    if (!(await download(`kids-typing-删除前备份-${stamp()}.json`))) return;
     await repo.deleteProfile(id);
     app.profiles = await repo.listProfiles();
     app.requestSync();
@@ -257,7 +304,10 @@
           {#if app.syncCode}
             <span
               class="pill"
-              class:ok={app.syncState !== 'error' && app.syncState !== 'syncing' && app.lastSyncAt}
+              class:ok={!app.syncPending &&
+                app.syncState !== 'error' &&
+                app.syncState !== 'syncing' &&
+                app.lastSyncAt}
               class:bad={app.syncState === 'error'}
               class:busy={app.syncState === 'syncing'}
             >
@@ -265,14 +315,16 @@
                 <Icon name="sync" size={16} /> 正在同步
               {:else if app.syncState === 'error'}
                 同步失败
+              {:else if app.syncPending}
+                已存在本机，待同步
               {:else if app.lastSyncAt}
-                <Icon name="check" size={16} /> {ago(app.lastSyncAt)}同步过
+                <Icon name="check" size={16} /> 已同步 · {ago(app.lastSyncAt)}
               {:else}
                 还没同步过
               {/if}
             </span>
           {:else}
-            <span class="pill">没开启</span>
+            <span class="pill">{app.syncConnecting ? '正在连接' : '没开启'}</span>
           {/if}
         </header>
 
@@ -307,14 +359,20 @@
           {#if copyTip}
             <div class="ptip" class:ok={copied}>{copyTip}</div>
           {:else if app.syncState === 'error'}
-            <div class="ptip bad">{app.syncError}</div>
+            <div class="ptip bad" role="status">
+              {app.recoveryPending ? '还有练习成绩等待补存。' : '本机数据已保存。'}{app.syncError}
+            </div>
           {:else}
             <div class="ptip">
               在别的设备上粘贴这个码，两边的数据就会合在一起。它相当于密码，别给外人。
             </div>
           {/if}
           <div class="prow">
-            <button class="cap btn small" onclick={() => app.syncNow()}>
+            <button
+              class="cap btn small"
+              disabled={app.syncState === 'syncing'}
+              onclick={() => app.syncNow()}
+            >
               <Icon name="sync" size={18} /> 立即同步
             </button>
             <div class="spacer"></div>
@@ -338,9 +396,13 @@
           </div>
         {:else}
           <div class="ptip">
-            开启后，每节课结束都会把数据存到云端；换设备、清了浏览器也能找回来。
+            开启后，练习先保存在本机，联网后自动同步；换设备时可以用同步码找回已上传的数据。
           </div>
-          <button class="cap btn primary big" onclick={() => app.enableSync()}>
+          <button
+            class="cap btn primary big"
+            disabled={app.syncConnecting}
+            onclick={() => app.enableSync()}
+          >
             <Icon name="cloud" /> 开启云同步
           </button>
           <div class="or"><span>已经在别的设备上开过？</span></div>
@@ -356,11 +418,18 @@
                 <Icon name="paste" />
               </button>
             </div>
-            <button class="cap btn small" onclick={joinCode}>
+            <button class="cap btn small" disabled={app.syncConnecting} onclick={joinCode}>
               <Icon name="link" size={18} /> 连接
             </button>
           </div>
+          {#if app.syncConnecting}<button class="link" onclick={() => app.setSyncCode(undefined)}>
+              取消连接
+            </button>{/if}
+          {#if codeError || app.syncError}<div class="ptip bad" role="status">
+              {codeError || app.syncError}
+            </div>{/if}
         {/if}
+        {#if app.syncNotice}<div class="ptip" role="status">{app.syncNotice}</div>{/if}
       </section>
 
       <!-- 备份 -->
@@ -384,22 +453,35 @@
           >
             <Icon name="download" size={18} /> 导出
           </button>
-          <label class="cap btn small">
-            <Icon name="upload" size={18} /> 导入<input
-              type="file"
-              accept="application/json,.json"
-              hidden
-              onchange={pickImport}
-            />
-          </label>
+          <button class="cap btn small" disabled={importing} onclick={() => importInput?.click()}>
+            <Icon name="upload" size={18} /> 导入
+          </button>
+          <input
+            bind:this={importInput}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            disabled={importing}
+            onchange={pickImport}
+          />
         </div>
+        {#if importError}<p role="alert">{importError}</p>{/if}
         {#if pendingImport}
           <div class="confirm2">
-            导入会{app.syncCode ? '和云端合并' : '替换现在的全部数据'}（文件里有 {pendingImport
-              .profiles.length} 个档案）。确定吗？
+            导入会{app.syncCode
+              ? '与本机数据合并，联网后同步到云端'
+              : '替换现在的全部数据'}（文件里有 {pendingImport.profiles.length} 个档案）。确定吗？
             <div class="prow">
-              <button class="cap btn small" onclick={() => (pendingImport = null)}>取消</button>
-              <button class="cap btn small danger" onclick={doImport}>确定导入</button>
+              <button
+                class="cap btn small"
+                disabled={importing}
+                onclick={() => (pendingImport = null)}
+              >
+                取消
+              </button>
+              <button class="cap btn small danger" disabled={importing} onclick={doImport}>
+                {importing ? '正在导入…' : '确定导入'}
+              </button>
             </div>
           </div>
         {/if}

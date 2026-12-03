@@ -1,5 +1,6 @@
 <!-- 课程地图：每个单元一座岛；空格 / 回车 = 继续上课 -->
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity';
   import { buildDrill, weakKeys } from '../../engine/adaptive';
   import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
   import { isCleared } from '../../engine/progress';
@@ -12,9 +13,9 @@
   import GoalRing from '../components/GoalRing.svelte';
   import Icon from '../components/Icon.svelte';
 
-  /** 一屏放 4 座岛 */
-  const PER_PAGE = 4;
-  const pages = Math.ceil(ISLES.length / PER_PAGE);
+  const narrow = new MediaQuery('(max-width: 700px)');
+  const perPage = $derived(narrow.current ? 2 : 4);
+  const pages = $derived(Math.ceil(ISLES.length / perPage));
   /** n 课在岛上的位置（%）：左右交替的之字形，从上到下铺满整座岛 */
   const spots = (n: number) =>
     Array.from({ length: n }, (_, j) => [j % 2 ? 70 : 30, n > 1 ? 14 + (j * 76) / (n - 1) : 50]);
@@ -23,7 +24,8 @@
   const goal = $derived(today(app.sessions, now));
   const week = $derived(weekMinutes(app.sessions, now));
   const cur = $derived(app.currentLesson);
-  let page = $state(Math.floor(app.currentLesson.unit / PER_PAGE));
+  let firstUnit = $state(app.currentLesson.unit);
+  const page = $derived(Math.floor(firstUnit / perPage));
   // 弱项加练：U1 完成后开放
   const drillOpen = $derived(isCleared(app.progress['1-6']));
   const unlockedGames = $derived(
@@ -42,6 +44,16 @@
     if (d.text) app.route = { name: 'drill', text: d.text, weak: d.weak };
   }
   function onkeydown(e: KeyboardEvent) {
+    if (
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      (e.target instanceof Element &&
+        e.target.closest('button, a, input, select, textarea, [contenteditable]'))
+    )
+      return;
     if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
       e.preventDefault();
       startLesson(cur.id);
@@ -85,8 +97,8 @@
       <path d="M2 52 C 14 34, 24 70, 37 50 S 60 32, 63 52 S 86 70, 98 48" />
     </svg>
     <div class="isles">
-      {#each ISLES.slice(page * PER_PAGE, (page + 1) * PER_PAGE) as isle, i (isle.name)}
-        {@const u = page * PER_PAGE + i}
+      {#each ISLES.slice(page * perPage, (page + 1) * perPage) as isle, i (isle.name)}
+        {@const u = page * perPage + i}
         {@const ls = LESSONS.filter((l) => l.unit === u)}
         {@const locked = !app.isUnlocked(ls[0]!.id)}
         {@const cleared = ls.filter((l) => isCleared(app.progress[l.id])).length}
@@ -141,10 +153,14 @@
       {/each}
     </div>
     {#if page > 0}
-      <button class="cap btn small turn prev" onclick={() => page--}>← 前面的岛</button>
+      <button class="cap btn small turn prev" onclick={() => (firstUnit = (page - 1) * perPage)}>
+        ← 前面的岛
+      </button>
     {/if}
     {#if page < pages - 1}
-      <button class="cap btn small turn next" onclick={() => page++}>后面的岛 →</button>
+      <button class="cap btn small turn next" onclick={() => (firstUnit = (page + 1) * perPage)}>
+        后面的岛 →
+      </button>
     {/if}
     <div class="dock">
       {#if drillOpen && weak.length}
@@ -155,7 +171,9 @@
         </button>
       {/if}
       <button class="cap btn primary" onclick={() => startLesson(cur.id)}>
-        ▶ 继续上课<span class="hint">{cur.id} · {cur.title} · 按空格</span>
+        ▶ {app.nextLesson ? '继续上课' : '再练最后一课'}<span class="hint">
+          {cur.id} · {cur.title} · 按空格
+        </span>
       </button>
       {#if app.learnedKeys.length > 1}
         <button

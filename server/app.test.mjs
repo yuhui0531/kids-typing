@@ -615,6 +615,133 @@ describe('管理员', () => {
     );
   });
 
+  it('迁入旧练习后的成员基数、历史注册数和零准确率可与明细核对', async () => {
+    const adm = client();
+    await adm.call('POST', '/api/admin/login', { user: 'root', password: 'better-pass-22' });
+    const f = await family();
+    const disabled = await family();
+    const before = Date.UTC(2020, 0, 1);
+    const practiceAt = Date.UTC(2020, 0, 3);
+    db.prepare('UPDATE families SET created_at = ? WHERE id IN (?,?)').run(
+      before,
+      f.id,
+      disabled.id,
+    );
+    db.prepare("UPDATE families SET status = 'disabled' WHERE id = ?").run(disabled.id);
+    const lesson = rec(f.member.id);
+    await f.c.call('POST', '/api/sync', { records: [lesson] });
+    db.prepare(
+      'UPDATE records SET started_at = ?, first_try_correct = 0, accuracy = 0 WHERE client_id = ?',
+    ).run(practiceAt, lesson.clientId);
+    const range = 'from=2020-01-01&to=2020-01-04';
+    const { body: d } = await adm.call('GET', '/api/admin/dashboard?' + range);
+    expect(d.cards.members.value).toBe(0);
+    expect(d.cards.activeMembers.value).toBe(0);
+    expect(d.cards.inactiveMembers.value).toBe(0);
+    expect(d.charts.active[2].members).toBe(0);
+    const { body: drill } = await adm.call('GET', '/api/admin/drill?metric=activeMembers&' + range);
+    expect(drill.total).toBe(d.cards.activeMembers.value);
+    expect(d.cards.newFamilies.value).toBe(1);
+    expect(d.charts.families[0].n).toBe(1);
+    expect(d.charts.families.at(-1).total).toBe(d.cards.families.value);
+    expect(d.cards.families.value).toBe(2);
+    expect(d.cards.accuracy.value).toBe(0);
+    expect(d.charts.learning.map((r) => r.accuracy)).toEqual([null, null, 0, null]);
+    // 期末前已加入的同一成员，在有效练习日应纳入活跃人数。
+    db.prepare('UPDATE members SET joined_at = ? WHERE id = ?').run(
+      practiceAt + 86400000,
+      f.member.id,
+    );
+    const { body: eligible } = await adm.call('GET', '/api/admin/dashboard?' + range);
+    expect(eligible.cards.activeMembers.value).toBe(1);
+    expect(eligible.charts.active[2].members).toBe(1);
+  });
+
+  it('列表和详情都排除引导课、计入待回炉，最近活跃排除游戏', async () => {
+    const adm = client();
+    await adm.call('POST', '/api/admin/login', { user: 'root', password: 'better-pass-22' });
+    const f = await family();
+    const completed = rec(f.member.id);
+    await f.c.call('POST', '/api/sync', {
+      records: [completed, rec(f.member.id, { kind: 'game', refId: 'rain:letters', startedAt: T })],
+    });
+    const progress = db.prepare('INSERT OR REPLACE INTO progress VALUES (?,?,?,?)');
+    progress.run(f.member.id, '0-1', JSON.stringify({ firstPassedAt: T }), T);
+    progress.run(f.member.id, '0-2', JSON.stringify({ firstPassedAt: T }), T);
+    progress.run(f.member.id, '1-2', JSON.stringify({ provisional: true }), T);
+    const { body: members } = await adm.call('GET', '/api/admin/members?family=' + f.id);
+    expect(members.rows[0].passedLessons).toBe(2);
+    expect(members.rows[0].lastActiveAt).toBe(completed.startedAt);
+    const { body: families } = await adm.call('GET', '/api/admin/families?q=' + f.account);
+    const { body: detail } = await adm.call('GET', '/api/admin/families/' + f.id);
+    expect(families.rows[0].lastActiveAt).toBe(detail.summary.lastActiveAt);
+    expect(detail.summary.lastActiveAt).toBe(completed.startedAt);
+  });
+
+  it('成员最近练习和普通记录目录只读取页面需要的数据，并保留原接口', async () => {
+    const adm = client();
+    await adm.call('POST', '/api/admin/login', { user: 'root', password: 'better-pass-22' });
+    const f = await family();
+    const records = Array.from({ length: 25 }, (_, i) =>
+      rec(f.member.id, {
+        startedAt: T - (25 - i) * 60000,
+      }),
+    );
+    const saved = await f.c.call('POST', '/api/sync', { records });
+    expect(saved.body.accepted).toHaveLength(25);
+    const member = '/api/admin/members/' + f.member.id;
+    const all = (await adm.call('GET', member)).body;
+    const latest = (await adm.call('GET', member + '?recent=20')).body;
+    expect(all.records.map((r) => r.clientId)).toEqual(records.map((r) => r.clientId));
+    expect(latest.records).toEqual(all.records.slice(-20).reverse());
+    expect(latest.keyStats).toEqual(all.keyStats);
+    expect(latest.progress).toEqual(all.progress);
+
+    const list = '/api/admin/records?member=' + f.member.id + '&kind=lesson&from=2026-11-30&page=2';
+    const summary = (await adm.call('GET', list)).body;
+    const page = (await adm.call('GET', list + '&summary=0')).body;
+    expect(summary.sum.ms).toBeCloseTo(25 * records[0].durationMs);
+    expect(page.sum).toBeUndefined();
+    expect(page.total).toBe(25);
+    expect(page.rows).toHaveLength(5);
+    expect(page.rows).toEqual(summary.rows);
+  });
+
+  it('中文错词加练归入原课程，两种同课加练按实际输入方式统计', async () => {
+    const adm = client();
+    await adm.call('POST', '/api/admin/login', { user: 'root', password: 'better-pass-22' });
+    const f = await family();
+    const upload = (records) => f.c.call('POST', '/api/sync', { records });
+    const legacy = rec(f.member.id, { kind: 'drill', refId: '10-1' });
+    const chinese = rec(f.member.id, {
+      kind: 'drill',
+      refId: 'ime:10-1',
+      durationMs: 200,
+      cpm: 321,
+      wpm: 64.2,
+      obs: [],
+    });
+    expect((await upload([legacy])).body.accepted).toHaveLength(1);
+    const dashboardUrl = '/api/admin/dashboard?from=2026-11-01&to=2026-11-30';
+    const before = (await adm.call('GET', dashboardUrl)).body;
+    expect((await upload([chinese])).body.accepted).toHaveLength(1);
+    expect(
+      (await upload([rec(f.member.id, { kind: 'drill', refId: 'ime:1-1' })])).body.dropped[0]
+        .reason,
+    ).toBe('bad refId');
+    const after = (await adm.call('GET', dashboardUrl)).body;
+    expect(after.cards.wpm.value).toBe(before.cards.wpm.value);
+    expect(after.cards.practice.n).toBe(before.cards.practice.n + 1);
+    const list = (await adm.call('GET', '/api/admin/records?member=' + f.member.id)).body;
+    expect(list.sum.wpm).toBeCloseTo(legacy.wpm);
+    expect(list.rows.find((r) => r.refId === 'ime:10-1')).toMatchObject({
+      suspicious: false,
+      cpm: 321,
+    });
+    const pull = (await f.c.call('GET', '/api/pull')).body;
+    expect(pull.progress.map((p) => p.lessonId)).toEqual(['10-1']);
+  });
+
   it('Dashboard 与下钻 total 一致', async () => {
     const adm = client();
     await adm.call('POST', '/api/admin/login', { user: 'root', password: 'better-pass-22' });

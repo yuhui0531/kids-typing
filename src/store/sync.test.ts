@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
 import type { Repo } from './repo';
 import type { Profile, ProgressRec, SessionRec } from './db';
@@ -76,7 +77,7 @@ describe('sync merge', () => {
     expect(m.progress[0]).toMatchObject({
       stars: 3,
       firstPassedAt: 150,
-      attempts: 3,
+      attempts: 4, // 本机累计的 3 次还包括一条没有明细的旧记录；再加云端独有的会话。
       failStreak: 0,
     });
     expect(m.sessions.map((s) => [s.id, s.startedAt])).toEqual([
@@ -149,6 +150,47 @@ describe('sync merge', () => {
     expect(ab.progress[0]!.failStreak).toBe(0);
   });
 
+  it('两台设备离线各完成一课，计数兼容历史基线，重复、换序和压缩后仍然幂等', () => {
+    const now = 100 * 86400000;
+    const base = {
+      profileId: 'p1',
+      key: 'f',
+      n: 41,
+      emaErr: 0.1,
+      emaMs: 410,
+      updatedAt: 1,
+      confusions: { d: 1 },
+    };
+    const side = (id: string) =>
+      doc({
+        profiles: [profile('p1')],
+        progress: [prog('p1', '1-1')],
+        sessions: [sess(1, 100, { runId: id, perKey: { f: { n: 38, err: 1 } } })],
+        keyStats: [base],
+      });
+    const a = side('a'),
+      b = side('b');
+    for (const [x, y] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      for (const t of [1000, now]) {
+        const merged = merge(x, y, t);
+        expect(merged.sessions).toHaveLength(2);
+        expect(merged.progress[0]?.attempts).toBe(2);
+        expect(merged.keyStats[0]?.n).toBe(79);
+        expect(sameData(merge(x, merged, t), merged)).toBe(true);
+        expect(sameData(merge(merged, y, t), merged)).toBe(true);
+        expect(sameData(merge(merge(x, null, t), merge(y, null, t), t), merged)).toBe(true);
+      }
+    }
+    // 早期版本已丢弃逐键明细；已包含在汇总中的旧会话不能再加一遍。
+    const legacy = doc({ ...a, sessions: [sess(1, 100, { runId: 'a', perKey: {} })] });
+    const m = merge(legacy, a, now);
+    expect(m.keyStats[0]?.n).toBe(41);
+    expect(sameData(merge(legacy, m, now), m)).toBe(true);
+  });
+
   it('导入备份时，被删过的档案换新 id 恢复', () => {
     const d = doc({
       profiles: [profile('p1'), profile('p2')],
@@ -162,7 +204,7 @@ describe('sync merge', () => {
     expect(reviveDeleted(d, [])).toBe(d);
   });
 
-  it('30 天前的记录压缩：游戏记录删掉，练习记录去掉逐键明细；最近的不动', () => {
+  it('30 天前的记录压缩：游戏时长保留，练习记录去掉逐键明细；最近的不动', () => {
     const now = 100 * 86400000;
     const old = now - COMPACT_AFTER_MS - 1;
     const perKey = { f: { n: 3, err: 0, medianMs: 300 } };
@@ -177,6 +219,7 @@ describe('sync merge', () => {
     const m = merge(local, null, now);
     expect(m.sessions.map((s) => [s.id, Object.keys(s.perKey).length])).toEqual([
       [1, 0],
+      [2, 0],
       [3, 1],
     ]);
     // 另一台还没压缩：合并后取压缩过的，结果一样，不会来回上传
@@ -234,5 +277,142 @@ describe('syncOnce 报错', () => {
     await expect(run({ ...doc({}), profiles: 'x' })).rejects.toThrow(
       '云端数据格式不对：缺少 profiles',
     );
+  });
+});
+
+describe('同步码、待上传版本与请求竞态', () => {
+  async function initialized() {
+    const { IDBFactory } = await import('fake-indexeddb');
+    globalThis.indexedDB = new IDBFactory();
+    const { openDb } = await import('./db');
+    const { Repo } = await import('./repo');
+    const repo = new Repo(await openDb());
+    const binding = await repo.bindSync('A', true);
+    await repo.createProfile('cat', '本机档案');
+    return { repo, binding };
+  }
+
+  it('不存在的码、响应损坏和服务停用都有中文提示，不创建云档', async () => {
+    const { readCloud } = await import('./sync');
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
+    try {
+      request.mockResolvedValueOnce(Response.json({ rev: 0, data: null }));
+      await expect(readCloud('错码')).rejects.toThrow('找不到这个同步码');
+      request.mockResolvedValueOnce(Response.json({ ok: true }));
+      await expect(readCloud('已输入')).rejects.toThrow('数据不完整');
+      request.mockResolvedValueOnce(Response.json({ error: 'not found' }, { status: 404 }));
+      await expect(readCloud('已输入')).rejects.toThrow('同步服务未开启');
+      expect(request.mock.calls.map(([, opts]) => opts.method)).toEqual(['GET', 'GET', 'GET']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('旧码 GET 应答晚于换码，即使由另一个标签发起也没有本机和远端写入', async () => {
+    const { repo, binding } = await initialized();
+    const held = Promise.withResolvers<Response>();
+    const fetch = vi.fn(() => held.promise);
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const sync = syncOnce(repo, 'A', {
+        binding,
+        canWrite: () => true,
+        onChanged: async () => {},
+      });
+      await repo.bindSync('B', false);
+      held.resolve(Response.json({ rev: 1, data: doc({ profiles: [profile('旧码档案')] }) }));
+      await expect(sync).rejects.toMatchObject({ name: 'AbortError' });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect((await repo.listProfiles()).map((p) => p.name)).toEqual(['本机档案']);
+      expect((await repo.syncStatus()).lastSyncAt).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('键入期间不解析大响应；小档案仍然正常走同步流程', async () => {
+    const { SyncDeferred, readCloud } = await import('./sync');
+    const wrongFormat = 'x'.repeat(256 * 1024);
+    vi.stubGlobal('fetch', async () => new Response(wrongFormat));
+    try {
+      await expect(readCloud('已绑定', undefined, false, () => false)).rejects.toBeInstanceOf(
+        SyncDeferred,
+      );
+      await expect(readCloud('已绑定', undefined, false, () => true)).rejects.toThrow('数据不完整');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('响应头到达后发生断流或超时，保留主动取消且其他异常对家长可读', async () => {
+    const { readCloud } = await import('./sync');
+    const broken = () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new TypeError('network body interrupted'));
+          },
+        }),
+      );
+    vi.stubGlobal('fetch', async () => broken());
+    try {
+      await expect(readCloud('已绑定')).rejects.toThrow('读取云端数据时连接中断');
+      const canceled = new AbortController();
+      canceled.abort();
+      await expect(readCloud('已绑定', canceled.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('另一个标签已经换码时，慢连接无法重新绑定旧选择', async () => {
+    const { repo, binding } = await initialized();
+    await repo.bindSync('B', false, { code: 'A', binding });
+    await expect(repo.bindSync('C', false, { code: 'A', binding })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect((await repo.syncStatus()).code).toBe('B');
+  });
+
+  it('在途 PUT 期间新增的本机数据依然待传，旧码响应不能确认新绑定', async () => {
+    const { repo, binding } = await initialized();
+    const original = (await repo.syncStatus()).revision;
+    const sent = Promise.withResolvers<void>();
+    const done = Promise.withResolvers<Response>();
+    vi.stubGlobal('fetch', async (_url: string, opts: RequestInit) => {
+      if (opts.method === 'GET') return Response.json({ rev: 0, data: null });
+      sent.resolve();
+      return done.promise;
+    });
+    try {
+      const upload = syncOnce(repo, 'A', {
+        binding,
+        allowCreate: true,
+        canWrite: () => true,
+        onChanged: async () => {},
+      });
+      await sent.promise;
+      await repo.createProfile('cat', '下一次提交');
+      done.resolve(Response.json({ rev: 1 }));
+      const token = await upload;
+      expect(token).toBe(original);
+      expect(await repo.acknowledgeSync('A', binding, token, 100)).toBe(false);
+      const status = await repo.syncStatus();
+      expect(status.revision).not.toBe(status.acknowledged);
+      expect(await repo.acknowledgeSync('A', binding, status.revision, 150)).toBe(true);
+      expect(await repo.acknowledgeSync('A', binding, token, 170)).toBe(true);
+      expect((await repo.syncStatus()).acknowledged).toBe(status.revision);
+      expect((await repo.syncStatus()).lastSyncAt).toBe(150);
+      await repo.bindSync('B', false);
+      await expect(repo.acknowledgeSync('A', binding, token, 200)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect((await repo.syncStatus()).lastSyncAt).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

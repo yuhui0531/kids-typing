@@ -39,6 +39,8 @@ export interface ProgressRec extends LessonProgress {
 }
 
 export interface SessionRec {
+  /** Stable across checkpoint writes, retries and a reload before final commit. */
+  runId?: string;
   id?: number;
   profileId: string;
   kind: 'lesson' | 'drill' | 'game';
@@ -54,6 +56,8 @@ export interface SessionRec {
   wpm: number;
   maxCombo: number;
   perKey: Record<string, { n: number; err: number; medianMs?: number }>;
+  /** 压缩旧会话后仅保留每键样本数，仍可合并离线设备的新增次数。 */
+  keyCounts?: [keys: string, count: number][];
 }
 
 export interface KeyStatRec extends KeyStat {
@@ -78,6 +82,13 @@ export interface Meta {
   /** 关闭同步前用的同步码：再开启时沿用 */
   oldSyncCode?: string;
   lastSyncAt?: number;
+  /** 当前绑定的代次，关闭再打开同一码也会产生新值。 */
+  syncBinding?: string;
+  /** 开启同步可以创建新码；加入现有码不可创建。 */
+  syncCreate?: boolean;
+  /** 本地业务写入和已得到服务器确认的版本令牌。 */
+  syncRevision?: string;
+  syncAckRevision?: string;
   /** 删除过的档案 id，同步时告诉别的设备也删掉 */
   deletedProfiles?: string[];
 }
@@ -110,7 +121,7 @@ export async function openDb(ev: DbEvents = {}): Promise<DB> {
           ['profileId', 'startedAt'],
         );
         db.createObjectStore('keyStats', { keyPath: ['profileId', 'key'] });
-        db.createObjectStore('meta');
+        db.createObjectStore('meta').put(DB_VERSION, 'schemaVersion');
       }
     },
     blocked: () => ev.onBlocked?.(),
@@ -119,7 +130,6 @@ export async function openDb(ev: DbEvents = {}): Promise<DB> {
       ev.onStale?.();
     },
   });
-  await db.put('meta', DB_VERSION, 'schemaVersion');
   return db;
 }
 

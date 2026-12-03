@@ -65,3 +65,57 @@ test('字母雨：按错少一颗心，消 10 个升到第 2 关', async ({ page
   }
   await expect(hud).toContainText('第 2 关');
 });
+
+test('家长导出的备份可原样导入，刷新后仍保留真实成绩', async ({ page }, info) => {
+  await newProfileThrough11(page);
+  await expect(page.locator('#result')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByTitle('家长区').click();
+  await page.getByLabel('PIN', { exact: true }).fill('1234');
+  await page.getByPlaceholder('再输一次').fill('1234');
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: '导出', exact: true }).click();
+  const file = info.outputPath('backup.json');
+  await (await downloading).saveAs(file);
+  await page.locator('input[type=file]').setInputFiles(file);
+  // 模拟 clear 已排队、写进度时才失败，验证界面保留所选文件，可直接重试。
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'progress') {
+        IDBObjectStore.prototype.put = put;
+        throw new DOMException('写入失败', 'DataError');
+      }
+      return put.apply(this, args);
+    };
+  });
+  await page.getByRole('button', { name: '确定导入' }).click();
+  await expect(page.getByRole('alert')).toContainText('原数据已保留');
+  await page.getByRole('button', { name: '确定导入' }).click();
+  await expect(page.getByText('谁来练打字？')).toBeVisible();
+  await page.reload();
+  await page.locator('.pcard').first().click();
+  await expect(page.locator('.node', { hasText: '1-1' })).toContainText('★★★');
+  await expect(page.locator('.node.cur')).toContainText('1-2');
+});
+
+test('窄屏选档后可用键盘进我的进步，并点击地图上的家长入口', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+  for (const name of ['小熊', '小猫', '小狐狸', '考拉']) {
+    await expect(page.getByRole('button', { name, exact: true })).toBeInViewport();
+  }
+  await page.getByRole('button', { name: '考拉', exact: true }).click();
+  await page.getByRole('button', { name: '开始 →' }).click();
+  await expect(page.locator('#practice')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: '考拉', exact: true }).click();
+  await page.getByRole('button', { name: '我的进步' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#progress')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByTitle('家长区').click();
+  await expect(page.getByLabel('PIN', { exact: true })).toBeVisible();
+});

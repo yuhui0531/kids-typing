@@ -20,10 +20,22 @@
     res.kind === 'drill'
       ? '加练完成！'
       : res.needRescue
-        ? '这课有点难，先练练弱键'
+        ? lesson?.ime
+          ? '先练练刚才选错的字词'
+          : '这课有点难，先练练弱键'
         : ['差一点点，再来一次！', '过关啦！', '真厉害！', '太棒了，满分！'][res.stars]!;
 
   function rescueDrill(): Route {
+    if (lesson?.ime) {
+      const ime = res.retryWords?.length ? res.retryWords : lesson.ime;
+      return {
+        name: 'drill',
+        ime,
+        text: ime.map((w) => w.hanzi).join(''),
+        weak: [],
+        rescueFor: lesson.id,
+      };
+    }
     const d = buildDrill(app.keyStats, lesson!.learned, materialFor(lesson!.learned), 60);
     // 没有错误记录时，就练这课的新键
     const weak = d.weak.length ? d.weak : lesson!.newKeys.length ? lesson!.newKeys : ['f', 'j'];
@@ -41,13 +53,16 @@
     ? { label: '去加练 →', go: rescueDrill }
     : res.kind === 'lesson' && !res.passed
       ? { label: '↻ 再来一次', go: () => ({ name: 'lesson', lessonId: lesson!.id }) }
-      : { label: '下一课 →', go: () => ({ name: 'lesson', lessonId: app.currentLesson.id }) };
+      : app.nextLesson
+        ? { label: '下一课 →', go: () => ({ name: 'lesson', lessonId: app.currentLesson.id }) }
+        : { label: '回地图', go: () => ({ name: 'map' }) };
   const retry: Route | undefined =
     res.kind === 'lesson' && res.passed ? { name: 'lesson', lessonId: lesson!.id } : undefined;
 
   function onkeydown(e: KeyboardEvent) {
     if (e.repeat) return;
     if (e.key === ' ' || e.key === 'Enter') {
+      if (e.target instanceof HTMLButtonElement) return;
       e.preventDefault();
       app.route = primary.go();
     } else if ((e.key === 'r' || e.key === 'R') && retry) app.route = retry;
@@ -68,8 +83,8 @@
         <div class="l">准确率</div>
       </div>
       <div class="cap tile">
-        <div class="v">{Math.round(lesson?.ime ? s.cpm : s.wpm)}</div>
-        <div class="l">{lesson?.ime ? '每分钟字数' : '每分钟单词'}</div>
+        <div class="v">{Math.round(res.inputMode === 'ime' ? s.cpm : s.wpm)}</div>
+        <div class="l">{res.inputMode === 'ime' ? '每分钟字数' : '每分钟单词'}</div>
       </div>
       <div class="cap tile">
         <div class="v">{s.maxCombo}</div>
@@ -90,8 +105,14 @@
     {#if res.rescueFor}
       <div class="muted">可以往后走了，以后记得回来重练 {res.rescueFor}</div>
     {/if}
+    {#if res.saveNotice}<p role="status">{res.saveNotice}</p>{/if}
+    <div class="muted" role="status">
+      {#if !app.syncCode}已保存在本机{:else if app.syncState === 'error'}已保存在本机，稍后重试云同步{:else if app.deferredSync && app.syncPending}已保存在本机，休息时自动同步{:else if app.syncPending}已保存在本机，待同步{:else}已保存在本机和云端{/if}
+    </div>
     <div class="actions">
-      <button class="cap btn" onclick={() => (app.route = { name: 'map' })}>回地图</button>
+      {#if primary.label !== '回地图'}
+        <button class="cap btn" onclick={() => (app.route = { name: 'map' })}>回地图</button>
+      {/if}
       {#if retry}
         <button class="cap btn" onclick={() => (app.route = retry)}>
           ↻ 再练一次 <small>R</small>

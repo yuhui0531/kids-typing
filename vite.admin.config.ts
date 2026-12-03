@@ -9,5 +9,8 @@ export default defineConfig({
   publicDir: false,
   plugins: [svelte({ configFile: '../svelte.config.js' })],
   build: { outDir: '../dist-admin', emptyOutDir: true },
-  server: { port: 5174, proxy: { '/api': 'http://localhost:8787' } },
+  server: {
+    port: 5174,
+    proxy: { '/api': { target: 'http://localhost:8787', changeOrigin: false } },
+  },
 });

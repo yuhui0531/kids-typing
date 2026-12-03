@@ -1,6 +1,8 @@
 // 服务入口。环境变量：PORT（8787）、DATA_DIR（./data）、LEGACY_SYNC_DIR（旧同步数据目录，可选）、
 // ALLOW_ORIGINS（旧 /v1 接口的 CORS 来源）、MAX_FAMILIES、ADMIN_USER / ADMIN_INITIAL_PASSWORD（只在首次启动用）。
 import { createServer } from 'node:http';
+import { isMainThread } from 'node:worker_threads';
+import { createDashboardReader } from './dashboard-reader.mjs';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDb } from './db.mjs';
@@ -43,7 +45,8 @@ export function replayTombstones(db, dataDir) {
 export async function start(env = process.env) {
   const dataDir = env.DATA_DIR ?? './data';
   mkdirSync(dataDir, { recursive: true });
-  const db = openDb(join(dataDir, 'kids-typing.db'));
+  const dbPath = join(dataDir, 'kids-typing.db');
+  const db = openDb(dbPath);
   const fixed = replayTombstones(db, dataDir);
   if (fixed) console.log(`重放墓碑：清掉 ${fixed} 行`);
   await initAdmin(db, env);
@@ -58,9 +61,16 @@ export async function start(env = process.env) {
         return { dir: env.LEGACY_SYNC_DIR, handler, serial: handler.serial };
       })()
     : null;
-  const app = createApp({ db, dataDir, legacy, maxFamilies: Number(env.MAX_FAMILIES ?? 10000) });
+  const dashboard = createDashboardReader(dbPath);
+  const app = createApp({
+    db,
+    dataDir,
+    legacy,
+    readDashboard: dashboard.read,
+    maxFamilies: Number(env.MAX_FAMILIES ?? 10000),
+  });
   // 每小时清理过期会话和限流计数
-  setInterval(() => {
+  const cleanup = setInterval(() => {
     db.prepare('DELETE FROM logins WHERE expires_at < ?').run(Date.now());
     db.prepare('DELETE FROM admin_logins WHERE expires_at < ?').run(Date.now());
     db.prepare('DELETE FROM limits WHERE window_start < ? AND locked_until < ?').run(
@@ -70,9 +80,13 @@ export async function start(env = process.env) {
   }, 3600000).unref();
   const port = Number(env.PORT ?? 8787);
   const server = createServer(app);
+  server.once('close', () => {
+    clearInterval(cleanup);
+    void dashboard.close();
+  });
   await new Promise((r) => server.listen(port, r));
   console.log(`kids-typing server on :${port}, data in ${dataDir}`);
   return { server, db };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) await start();
+if (isMainThread && import.meta.url === `file://${process.argv[1]}`) await start();

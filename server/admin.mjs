@@ -1,6 +1,6 @@
 // 管理后台 API（/api/admin/*）。管理员与家庭分表、不同 Cookie。family-design 3.3、6.x。
 import { randomUUID } from 'node:crypto';
-import { tx } from './db.mjs';
+import { tx, prepareNamed } from './db.mjs';
 import {
   LIMITS,
   cookie,
@@ -12,22 +12,14 @@ import {
   sha256,
   verifySecret,
 } from './security.mjs';
-import { DAY, dayStart, monthStart, nextMonthStart, parseYmd, weekStart } from '../src/engine/time';
+import { DAY, parseYmd } from '../src/engine/time';
 import { LESSONS } from '../src/content/lessons';
+
+import { computeDashboard, EFF, SAMPLE, FAMSET, NOT_IME } from './dashboard.mjs';
+export { EFF, SAMPLE };
 
 const ADMIN_SESSION_MS = 7 * DAY;
 const PAGE = 20;
-const H8 = 8 * 3600000;
-
-// ---------- 口径的 SQL 版本（与 src/engine/metrics.ts 同义，测试里用同一组数据核对） ----------
-export const EFF = `r.kind IN ('lesson','drill') AND NOT (r.kind = 'lesson' AND r.ref_id LIKE '0-%')
-  AND r.target_chars > 0 AND (r.complete = 1 OR r.duration_ms >= 30000)`;
-export const SAMPLE = `${EFF} AND r.complete = 1 AND r.suspicious = 0`;
-const NOT_IME = `NOT (r.kind = 'lesson' AND r.ref_id LIKE '10-%')`;
-const dayOf = (col) => `CAST((${col} + ${H8}) / ${DAY} AS INTEGER)`;
-/** 家庭集合：截至期末已注册、当前没有禁用 */
-const FAMSET = `f.status = 'active' AND f.created_at < $end`;
-
 /** 自定义范围：from/to 为 'YYYY-MM-DD'（含 to 这一天），最长 366 天 */
 export function parseRange(url, now) {
   const from = parseYmd(url.searchParams.get('from') ?? '');
@@ -37,15 +29,7 @@ export function parseRange(url, now) {
   return { from, end, asOf: Math.min(end, now) };
 }
 
-const UNITS = [
-  ...new Set(LESSONS.filter((l) => l.kind === 'lesson' && l.unit > 0).map((l) => l.unit)),
-];
-const UNIT_LESSONS = new Map(
-  UNITS.map((u) => [
-    u,
-    LESSONS.filter((l) => l.unit === u && l.kind === 'lesson').map((l) => l.id),
-  ]),
-);
+const COUNTED_LESSONS = JSON.stringify(LESSONS.filter((l) => l.kind !== 'guide').map((l) => l.id));
 
 export function adminRoutes({
   db,
@@ -55,14 +39,10 @@ export function adminRoutes({
   deleteFamily,
   memberOut,
   recordOut,
-  exportMember,
+  learningSummary,
+  readDashboard,
 }) {
-  // 同一组命名参数（$from/$end）给多条 SQL 共用，不用的参数忽略
-  const q = (sql) => {
-    const st = db.prepare(sql);
-    st.setAllowUnknownNamedParameters(true);
-    return st;
-  };
+  const q = (sql) => prepareNamed(db, sql);
   const lim = limiter(db, now);
   const clearCookie = cookie('kt_a', '', '/api/admin', 0);
   const routes = [];
@@ -157,172 +137,12 @@ export function adminRoutes({
   // ---------- Dashboard ----------
   const rangeOr400 = (url) => parseRange(url, now()) ?? fail(400, 'bad range');
 
-  function dashboard({ from, end, asOf }) {
-    const p = { $from: from, $end: end };
-    const one = (sql, params = p) => q(sql).get(params);
-    const all = (sql, params = p) => q(sql).all(params);
-    const famTotal = one(
-      `SELECT COUNT(*) n, SUM(status != 'active') disabled FROM families WHERE created_at < $end`,
-    );
-    const famSet = one(`SELECT COUNT(*) n FROM families f WHERE ${FAMSET}`).n;
-    const famNew = one(
-      `SELECT COUNT(*) n FROM families f WHERE ${FAMSET} AND f.created_at >= $from`,
-    ).n;
-    const famActive = one(
-      `SELECT COUNT(DISTINCT r.family_id) n FROM records r JOIN families f ON f.id = r.family_id
-       WHERE ${FAMSET} AND ${EFF} AND r.started_at >= $from AND r.started_at < $end`,
-    ).n;
-    const MEMSET = `m.joined_at < $end AND m.family_id IN (SELECT f.id FROM families f WHERE ${FAMSET})`;
-    const memTotal = one(`SELECT COUNT(*) n FROM members m WHERE ${MEMSET}`).n;
-    const memNew = one(
-      `SELECT COUNT(*) n FROM members m WHERE ${MEMSET} AND m.joined_at >= $from`,
-    ).n;
-    const activeIn = (a, b) =>
-      one(
-        `SELECT COUNT(DISTINCT r.member_id) n FROM records r JOIN families f ON f.id = r.family_id
-         WHERE ${FAMSET} AND ${EFF} AND r.started_at >= $a AND r.started_at < $b`,
-        { $end: end, $a: a, $b: Math.min(b, end) },
-      ).n;
-    const memActive = activeIn(from, end);
-    const practice = (a, cond) =>
-      one(
-        `SELECT COUNT(*) n, COALESCE(SUM(r.duration_ms), 0) ms FROM records r JOIN families f ON f.id = r.family_id
-         WHERE ${FAMSET} AND ${cond} AND r.started_at >= $a AND r.started_at < $end`,
-        { $end: end, $a: a },
-      );
-    const learn = one(
-      `SELECT SUM(r.first_try_correct) ftc, SUM(r.target_chars) tc,
-        SUM(CASE WHEN ${NOT_IME} THEN r.wpm * r.target_chars END) wn,
-        SUM(CASE WHEN ${NOT_IME} THEN r.target_chars END) wd
-       FROM records r JOIN families f ON f.id = r.family_id
-       WHERE ${FAMSET} AND ${SAMPLE} AND r.started_at >= $from AND r.started_at < $end`,
-    );
-    // 单元达标：截至期末，该单元全部正课的 firstPassedAt 都早于期末
-    const passed = all(
-      `SELECT pr.member_id, pr.lesson_id FROM progress pr JOIN members m ON m.id = pr.member_id
-       WHERE ${MEMSET} AND json_extract(pr.data_json, '$.firstPassedAt') < $end`,
-    );
-    const byMember = new Map();
-    for (const r of passed)
-      (byMember.get(r.member_id) ?? byMember.set(r.member_id, new Set()).get(r.member_id)).add(
-        r.lesson_id,
-      );
-    const unitCleared = UNITS.map((u) => ({
-      unit: u,
-      members: [...byMember.values()].filter((s) => UNIT_LESSONS.get(u).every((id) => s.has(id)))
-        .length,
-    }));
-    const last = asOf - 1;
-    const cards = {
-      families: { value: famTotal.n, disabled: famTotal.disabled ?? 0, kind: 'cumulative' },
-      newFamilies: { value: famNew, kind: 'period' },
-      activeFamilies: { value: famActive, kind: 'period' },
-      inactiveFamilies: { value: famSet - famActive, kind: 'period' },
-      avgMembers: { value: famSet ? memTotal / famSet : null, kind: 'cumulative' },
-      members: { value: memTotal, kind: 'cumulative' },
-      newMembers: { value: memNew, kind: 'period' },
-      activeMembers: { value: memActive, kind: 'period' },
-      inactiveMembers: { value: memTotal - memActive, kind: 'period' },
-      practice: { ...practice(from, EFF), kind: 'period' },
-      cumPractice: { ...practice(0, EFF), kind: 'cumulative' },
-      games: { ...practice(from, `r.kind = 'game'`), kind: 'period' },
-      accuracy: { value: learn.tc ? learn.ftc / learn.tc : null, kind: 'period' },
-      wpm: { value: learn.wd ? learn.wn / learn.wd : null, kind: 'period' },
-      dau: { value: activeIn(dayStart(last), dayStart(last) + DAY), kind: 'period' },
-      wau: { value: activeIn(weekStart(last), weekStart(last) + 7 * DAY), kind: 'period' },
-      mau: { value: activeIn(monthStart(last), nextMonthStart(last)), kind: 'period' },
-    };
-    // 图表：按天（UTC+8）
-    const d0 = Math.floor((from + H8) / DAY);
-    const days = Math.round((end - from) / DAY);
-    const series = (rows, keys) => {
-      const m = new Map(rows.map((r) => [r.d, r]));
-      return Array.from({ length: days }, (_, i) => {
-        const r = m.get(d0 + i) ?? {};
-        return Object.fromEntries([['day', from + i * DAY], ...keys.map((k) => [k, r[k] ?? 0])]);
-      });
-    };
-    const cumBefore = (sql) => one(sql).n;
-    const famDaily = series(
-      all(
-        `SELECT ${dayOf('f.created_at')} d, COUNT(*) n FROM families f WHERE ${FAMSET} AND f.created_at >= $from GROUP BY d`,
-      ),
-      ['n'],
-    );
-    let acc = cumBefore(
-      `SELECT COUNT(*) n FROM families f WHERE f.status = 'active' AND f.created_at < $from`,
-    );
-    for (const r of famDaily) r.total = acc += r.n;
-    const memDaily = series(
-      all(
-        `SELECT ${dayOf('m.joined_at')} d, COUNT(*) n FROM members m WHERE ${MEMSET} AND m.joined_at >= $from GROUP BY d`,
-      ),
-      ['n'],
-    );
-    acc = cumBefore(
-      `SELECT COUNT(*) n FROM members m WHERE m.joined_at < $from AND m.family_id IN (SELECT f.id FROM families f WHERE ${FAMSET})`,
-    );
-    for (const r of memDaily) r.total = acc += r.n;
-    const sizes = all(
-      `SELECT MIN(c, 5) size, COUNT(*) n FROM (SELECT f.id, (SELECT COUNT(*) FROM members m WHERE m.family_id = f.id AND m.joined_at < $end) c
-       FROM families f WHERE ${FAMSET}) GROUP BY size`,
-    );
-    const charts = {
-      families: famDaily,
-      members: memDaily,
-      sizes: [0, 1, 2, 3, 4, 5].map((s) => ({
-        size: s,
-        n: sizes.find((x) => x.size === s)?.n ?? 0,
-      })),
-      active: series(
-        all(
-          `SELECT ${dayOf('r.started_at')} d, COUNT(DISTINCT r.family_id) families, COUNT(DISTINCT r.member_id) members
-           FROM records r JOIN families f ON f.id = r.family_id
-           WHERE ${FAMSET} AND ${EFF} AND r.started_at >= $from AND r.started_at < $end GROUP BY d`,
-        ),
-        ['families', 'members'],
-      ),
-      practice: series(
-        all(
-          `SELECT ${dayOf('r.started_at')} d, COUNT(*) n, COUNT(DISTINCT r.member_id) members, SUM(r.duration_ms) ms
-           FROM records r JOIN families f ON f.id = r.family_id
-           WHERE ${FAMSET} AND ${EFF} AND r.started_at >= $from AND r.started_at < $end GROUP BY d`,
-        ),
-        ['n', 'members', 'ms'],
-      ),
-      learning: series(
-        all(
-          `SELECT ${dayOf('r.started_at')} d, 1.0 * SUM(r.first_try_correct) / SUM(r.target_chars) accuracy,
-             SUM(CASE WHEN ${NOT_IME} THEN r.wpm * r.target_chars END) / SUM(CASE WHEN ${NOT_IME} THEN r.target_chars END) wpm
-           FROM records r JOIN families f ON f.id = r.family_id
-           WHERE ${FAMSET} AND ${SAMPLE} AND r.started_at >= $from AND r.started_at < $end GROUP BY d`,
-        ),
-        ['accuracy', 'wpm'],
-      ).map((r) => ({ ...r, accuracy: r.accuracy || null, wpm: r.wpm || null })),
-    };
-    const recentFamilies = all(
-      `SELECT f.id, f.name, f.account, f.created_at createdAt, f.status,
-        (SELECT COUNT(*) FROM members m WHERE m.family_id = f.id) members
-       FROM families f WHERE f.created_at < $end ORDER BY f.created_at DESC LIMIT 10`,
-      { $end: end },
-    );
-    const recentRecords = all(
-      `SELECT r.*, f.name family_name, m.nickname, m.avatar FROM records r
-       JOIN families f ON f.id = r.family_id JOIN members m ON m.id = r.member_id
-       WHERE r.started_at < $end ORDER BY r.started_at DESC LIMIT 20`,
-      { $end: end },
-    ).map((r) => ({
-      ...recordOut(r),
-      familyName: r.family_name,
-      nickname: r.nickname,
-      avatar: r.avatar,
-    }));
-    return { from, end, asOf, cards, unitCleared, charts, recentFamilies, recentRecords };
-  }
-
-  route('GET', '/api/admin/dashboard', ({ req, url }) => {
+  route('GET', '/api/admin/dashboard', async ({ req, url }) => {
     auth(req);
-    return { body: dashboard(rangeOr400(url)) };
+    const range = rangeOr400(url);
+    return {
+      body: readDashboard ? await readDashboard(range, req.signal) : computeDashboard(db, range),
+    };
   });
 
   // 下钻：卡片和列表用同一个家庭集合、时间范围、有效规则和截至时间
@@ -375,7 +195,7 @@ export function adminRoutes({
     const rows = q(
       `SELECT f.id, f.name, f.account, f.status, f.created_at createdAt,
         (SELECT COUNT(*) FROM members m WHERE m.family_id = f.id) members,
-        (SELECT MAX(r.started_at) FROM records r WHERE r.family_id = f.id) last_active,
+        (SELECT MAX(r.started_at) FROM records r WHERE r.family_id = f.id AND ${EFF}) last_active,
         (SELECT COUNT(*) FROM records r WHERE r.family_id = f.id AND r.suspicious = 1) suspicious
        ${base} ORDER BY ${sort} ${dir}, f.id LIMIT ${PAGE} OFFSET ${(pageOf(url) - 1) * PAGE}`,
     )
@@ -393,11 +213,13 @@ export function adminRoutes({
     const dir = url.searchParams.get('dir') === 'asc' ? 'ASC' : 'DESC';
     const rows = q(
       `SELECT m.*, f.name family_name,
-        (SELECT MAX(r.started_at) FROM records r WHERE r.member_id = m.id) last_active,
-        (SELECT COUNT(*) FROM progress p WHERE p.member_id = m.id AND json_extract(p.data_json, '$.firstPassedAt') IS NOT NULL) passed
+        (SELECT MAX(r.started_at) FROM records r WHERE r.member_id = m.id AND ${EFF}) last_active,
+        (SELECT COUNT(*) FROM progress p WHERE p.member_id = m.id
+         AND p.lesson_id IN (SELECT value FROM json_each($countedLessons))
+         AND (json_extract(p.data_json, '$.firstPassedAt') IS NOT NULL OR json_extract(p.data_json, '$.provisional') = 1)) passed
        ${base} ORDER BY ${sort} ${dir}, m.id LIMIT ${PAGE} OFFSET ${(pageOf(url) - 1) * PAGE}`,
     )
-      .all(params)
+      .all({ ...params, $countedLessons: COUNTED_LESSONS })
       .map((m) => ({
         ...memberOut(m),
         familyId: m.family_id,
@@ -407,12 +229,15 @@ export function adminRoutes({
       }));
     return { total, page: pageOf(url), pageSize: PAGE, rows };
   };
-  const recordRows = (where, params, url) => {
+  const recordRows = (where, params, url, includeSummary) => {
     const base = `FROM records r JOIN families f ON f.id = r.family_id JOIN members m ON m.id = r.member_id WHERE ${where}`;
-    const sum = q(
-      `SELECT COUNT(*) n, COALESCE(SUM(r.duration_ms), 0) ms, SUM(r.first_try_correct) ftc, SUM(r.target_chars) tc,
+    const sum = includeSummary
+      ? q(
+          `SELECT COUNT(*) n, COALESCE(SUM(r.duration_ms), 0) ms, SUM(r.first_try_correct) ftc, SUM(r.target_chars) tc,
         SUM(CASE WHEN ${NOT_IME} THEN r.wpm * r.target_chars END) wn, SUM(CASE WHEN ${NOT_IME} THEN r.target_chars END) wd ${base}`,
-    ).get(params);
+        ).get(params)
+      : null;
+    const total = sum?.n ?? q(`SELECT COUNT(*) n FROM records r WHERE ${where}`).get(params).n;
     const rows = q(
       `SELECT r.*, f.name family_name, m.nickname, m.avatar ${base}
        ORDER BY r.started_at ${url.searchParams.get('dir') === 'asc' ? 'ASC' : 'DESC'}, r.client_id
@@ -427,12 +252,14 @@ export function adminRoutes({
         avatar: r.avatar,
       }));
     return {
-      total: sum.n,
-      sum: {
-        ms: sum.ms,
-        accuracy: sum.tc ? sum.ftc / sum.tc : null,
-        wpm: sum.wd ? sum.wn / sum.wd : null,
-      },
+      total,
+      ...(sum && {
+        sum: {
+          ms: sum.ms,
+          accuracy: sum.tc ? sum.ftc / sum.tc : null,
+          wpm: sum.wd ? sum.wn / sum.wd : null,
+        },
+      }),
       page: pageOf(url),
       pageSize: PAGE,
       rows,
@@ -448,7 +275,7 @@ export function adminRoutes({
     if (d.type === 'family') return { body: familyRows(d.where, params, url) };
     if (d.type === 'member')
       return { body: memberRows(`${famFilter} AND ${d.where}`, params, url) };
-    return { body: recordRows(`${famFilter} AND ${d.where}`, params, url) };
+    return { body: recordRows(`${famFilter} AND ${d.where}`, params, url, true) };
   });
 
   // ---------- 家庭 ----------
@@ -573,19 +400,21 @@ export function adminRoutes({
     return { body: memberRows(conds.join(' AND '), params, url) };
   });
 
-  route('GET', '/api/admin/members/:id', ({ req, params }) => {
+  route('GET', '/api/admin/members/:id', ({ req, params, url }) => {
     auth(req);
     const m =
       q('SELECT * FROM members WHERE id = ?').get(String(params.id)) ?? fail(404, 'not found');
-    const data = exportMember(m);
+    const recent = url.searchParams.get('recent') === String(PAGE);
+    const records = recent
+      ? q(
+          'SELECT * FROM records WHERE member_id = ? ORDER BY started_at DESC, client_id LIMIT ?',
+        ).all(m.id, PAGE)
+      : q('SELECT * FROM records WHERE member_id = ? ORDER BY started_at').all(m.id);
     return {
       body: {
         member: { ...memberOut(m), familyId: m.family_id },
-        progress: data.progress,
-        keyStats: data.keyStats,
-        records: q('SELECT * FROM records WHERE member_id = ? ORDER BY started_at')
-          .all(m.id)
-          .map(recordOut),
+        ...learningSummary(m.id),
+        records: records.map(recordOut),
       },
     };
   });
@@ -616,7 +445,7 @@ export function adminRoutes({
       params.$to = to + DAY;
     }
     if (s.get('suspicious') === '1') conds.push('r.suspicious = 1');
-    return { body: recordRows(conds.join(' AND '), params, url) };
+    return { body: recordRows(conds.join(' AND '), params, url, s.get('summary') !== '0') };
   });
 
   route('GET', '/api/admin/records/:member/:client', ({ req, params }) => {

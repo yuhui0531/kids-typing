@@ -1,8 +1,8 @@
 <!-- 各种"雨"（玩法见 content/games.ts）：掉下来的东西打对就消掉；多字的先打第一个字就锁定它。
      按错或漏掉都少一颗心，心没了结束；每局最长 3 分钟；连玩 2 局后提示去上课 -->
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { attachKeyboard, type KeyInput } from '../../input/keyboard';
+  import { onMount, tick } from 'svelte';
+  import { attachKeyboard, focusControl, type KeyInput } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
   import { GAMES, MEDALS, type RainItem } from '../../content/games';
   import type { Badge } from '../../content/badges';
@@ -31,18 +31,21 @@
   let lockId = $state<number>();
   let score = $state(0);
   let missed = $state(0);
-  let phase = $state<'ready' | 'run' | 'paused' | 'over'>('ready');
+  let phase = $state<'ready' | 'run' | 'paused' | 'saving' | 'saveError' | 'over'>('ready');
+  let exitAfterSave = false;
   let elapsed = $state(0);
   let cheer = $state(0);
   let banner = $state('');
   let record = $state(false);
   let badges = $state<Badge[]>([]);
   let field = $state<HTMLDivElement>();
+  let screen: HTMLElement;
   let nextId = 0;
   let spawnIn = 0;
   let last = 0;
   let raf = 0;
   const startedAt = Date.now();
+  const runId = crypto.randomUUID();
 
   const level = $derived(Math.floor(score / game.perLevel) + 1);
   const medal = $derived([...MEDALS].reverse().find((m) => level >= m.level));
@@ -89,19 +92,28 @@
     raf = requestAnimationFrame(frame);
   }
 
-  function start() {
+  async function start() {
     unlockAudio();
     phase = 'run';
     last = 0;
     raf = requestAnimationFrame(frame);
+    await tick();
+    screen.focus({ preventScroll: true });
   }
 
-  async function end() {
-    if (phase === 'over') return;
-    phase = 'over';
+  async function end(exit = false) {
+    if (phase === 'saving' || phase === 'over') return;
+    exitAfterSave = exit;
+    phase = 'saving';
     cancelAnimationFrame(raf);
-    app.gamesInRow++;
-    ({ record, badges } = await app.saveGame(game.id, startedAt, elapsed, score, level));
+    try {
+      ({ record, badges } = await app.saveGame(game.id, startedAt, elapsed, score, level, runId));
+      app.gamesInRow++;
+      phase = 'over';
+      if (exit) app.route = { name: 'games' };
+    } catch {
+      phase = 'saveError';
+    }
   }
 
   function hit(d: Drop) {
@@ -147,21 +159,30 @@
     if (i.type === 'ime') return say('键盘变成中文啦，切回英文再玩');
     if (i.type === 'caps') return say('大写锁定开着，按 Caps Lock 关掉');
     if (i.type !== 'key') return;
-    if (phase === 'ready' && i.key === ' ') return start();
+    if ((phase === 'ready' || phase === 'paused') && (i.key === ' ' || i.key === 'Enter'))
+      return start();
     if (phase === 'over') {
       if (i.key === ' ') app.route = { name: 'rain', mode: game.id };
       else if (i.key === 'Enter') app.route = { name: 'lesson', lessonId: app.currentLesson.id };
       else if (i.key === 'Escape') app.route = { name: 'games' };
       return;
     }
-    if (phase !== 'run' || i.key === ' ' || i.key === 'Backspace') return;
-    press(i.key);
+    if (phase !== 'run') return;
+    if (i.key === 'Escape') {
+      phase = 'paused';
+      cancelAnimationFrame(raf);
+      return;
+    }
+    if (i.key.length !== 1 || i.key === ' ') return;
+    press(game.id === 'letters' ? i.key.toLowerCase() : i.key);
     if (missed >= LIVES) void end();
   }
 
   onMount(() => {
     // 大小写雨要打大写，Caps Lock 开着也照常玩
-    const detach = attachKeyboard(onInput, { capsMatters: game.id !== 'caps' });
+    const detach = attachKeyboard(onInput, {
+      capsMatters: game.id !== 'caps' && game.id !== 'letters',
+    });
     return () => {
       detach();
       cancelAnimationFrame(raf);
@@ -169,17 +190,9 @@
   });
 </script>
 
-<section class="screen on" id="rain">
+<section class="screen on" id="rain" inert={phase !== 'run'} bind:this={screen} tabindex="-1">
   <div class="pbar">
-    <button
-      class="cap btn small"
-      onclick={async () => {
-        if (phase === 'run' || phase === 'paused') await end();
-        app.route = { name: 'games' };
-      }}
-    >
-      ← 游戏
-    </button>
+    <button class="cap btn small" onclick={() => end(true)}> ← 游戏 </button>
     <div class="title">{game.icon} {game.title}</div>
     <div class="spacer"></div>
     <div class="acc">第 {level} 关 {medal?.icon ?? ''}</div>
@@ -223,25 +236,46 @@
 
 {#if phase === 'ready'}
   <div class="veil on">
-    <div class="cap sheet">
+    <button class="cap sheet" onclick={start} use:focusControl>
       <div class="h2">{game.icon} {game.title}</div>
       <div class="big">{game.desc}<br />按错或漏掉，都会少一颗心</div>
       {#if best}<div class="muted">最好成绩：第 {best.level} 关，{best.score} 分</div>{/if}
       <div class="big">准备好了按 <span class="kbd" style="padding:2px 40px">空格</span></div>
-    </div>
+    </button>
   </div>
 {:else if phase === 'paused'}
   <div class="veil on">
-    <button class="cap sheet" onclick={start}>
+    <button class="cap sheet" onclick={start} use:focusControl>
       <div class="h2">休息一下 ☕</div>
-      <div class="big">点这里继续</div>
+      <div class="big">点这里或按空格继续</div>
     </button>
+  </div>
+{:else if phase === 'saving' || phase === 'saveError'}
+  <div class="veil on">
+    <div class="cap sheet">
+      {#if phase === 'saving'}
+        <div class="h2" role="status">正在保存本局成绩…</div>
+      {:else}
+        <div class="h2" role="alert">本局成绩没有保存</div>
+        <div class="big">第 {level} 关，得分 {score}</div>
+        <div class="actions">
+          <button class="cap btn primary" onclick={() => end(exitAfterSave)} use:focusControl>
+            重新保存
+          </button>
+          <button class="cap btn" onclick={() => (app.route = { name: 'games' })}>
+            返回游戏大厅
+          </button>
+        </div>
+      {/if}
+    </div>
   </div>
 {:else if phase === 'over'}
   <div class="veil on">
     <div class="cap sheet">
       <Mascot {cheer} size={100} />
-      <div class="h2">{record ? '🎉 新纪录！' : ''}到了第 {level} 关，得了 {score} 分</div>
+      <div class="h2" tabindex="-1" use:focusControl>
+        {record ? '🎉 新纪录！' : ''}到了第 {level} 关，得了 {score} 分
+      </div>
       <div class="medals big">
         {#each MEDALS as m (m.level)}
           <span class:got={level >= m.level}>{m.icon}</span>

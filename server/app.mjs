@@ -17,7 +17,7 @@ import {
   sha256,
   verifySecret,
 } from './security.mjs';
-import { applyRecord, checkRecord } from './records.mjs';
+import { applyRecord, checkRecord, recordOut } from './records.mjs';
 import { leaderboard } from '../src/engine/metrics';
 import { parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
@@ -92,6 +92,8 @@ function checkSettings(s) {
 }
 export const DEFAULT_SETTINGS = { sound: true, voice: true, animations: true };
 
+export { recordOut };
+
 // ---------- 行 → 接口形状 ----------
 export const memberOut = (m) => ({
   id: m.id,
@@ -106,33 +108,15 @@ export const memberOut = (m) => ({
   inBoard: !!m.in_board,
   soundAt: m.sound_at,
 });
-export const recordOut = (r) => ({
-  memberId: r.member_id,
-  clientId: r.client_id,
-  ver: r.ver,
-  kind: r.kind,
-  refId: r.ref_id,
-  startedAt: r.started_at,
-  durationMs: r.duration_ms,
-  complete: !!r.complete,
-  targetChars: r.target_chars,
-  firstTryCorrect: r.first_try_correct,
-  extraErrors: r.extra_errors,
-  accuracy: r.accuracy,
-  cpm: r.cpm,
-  wpm: r.wpm,
-  maxCombo: r.max_combo,
-  medianMs: r.median_ms,
-  suspicious: !!r.suspicious,
-});
 
 /**
  * @param {{ db: import('node:sqlite').DatabaseSync, now?: () => number, dataDir?: string,
- *   legacy?: { dir: string, handler: Function } | null, maxFamilies?: number, log?: Function }} opts
+ *   readDashboard?: Function, legacy?: { dir: string, handler: Function } | null, maxFamilies?: number, log?: Function }} opts
  */
 export function createApp({
   db,
   now = Date.now,
+  readDashboard,
   dataDir,
   legacy = null,
   maxFamilies = 10000,
@@ -636,6 +620,17 @@ export function createApp({
     return { body: exportMember(m) };
   });
 
+  function learningSummary(id) {
+    return {
+      progress: q('SELECT lesson_id, data_json FROM progress WHERE member_id = ?')
+        .all(id)
+        .map((r) => ({ ...JSON.parse(r.data_json), profileId: id, lessonId: r.lesson_id })),
+      keyStats: q('SELECT key, stat_json FROM key_stats WHERE member_id = ?')
+        .all(id)
+        .map((r) => ({ ...JSON.parse(r.stat_json), profileId: id, key: r.key })),
+    };
+  }
+
   function exportMember(m) {
     const mo = memberOut(m);
     const keys = new Map(
@@ -659,12 +654,7 @@ export function createApp({
           badges: mo.badges,
         },
       ],
-      progress: q('SELECT lesson_id, data_json FROM progress WHERE member_id = ?')
-        .all(m.id)
-        .map((r) => ({ ...JSON.parse(r.data_json), profileId: m.id, lessonId: r.lesson_id })),
-      keyStats: q('SELECT key, stat_json FROM key_stats WHERE member_id = ?')
-        .all(m.id)
-        .map((r) => ({ ...JSON.parse(r.stat_json), profileId: m.id, key: r.key })),
+      ...learningSummary(m.id),
       sessions: q('SELECT * FROM records WHERE member_id = ? ORDER BY started_at')
         .all(m.id)
         .map((r) => {
@@ -869,12 +859,14 @@ export function createApp({
     deleteFamily,
     memberOut,
     recordOut,
-    exportMember,
+    learningSummary,
+    readDashboard,
   });
 
   // ---------- 入口 ----------
   return async (req, res) => {
     const send = (status, body, extraHeaders = {}) => {
+      if (res.destroyed) return;
       const h = {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': 'no-store',

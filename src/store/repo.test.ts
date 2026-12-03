@@ -87,6 +87,77 @@ describe('Repo', () => {
     expect(await repo.saveResult(p.id, { session: session(p.id, 9) })).toBeGreaterThan(99);
   });
 
+  it('导入中途遇到不可克隆的数据，回滚四张表及同步版本', async () => {
+    const p = await repo.createProfile('fox');
+    await repo.saveResult(p.id, {
+      session: session(p.id, 1000),
+      lesson: { id: '1-1', progress },
+      keyStats: { f: stat },
+    });
+    const before = await repo.exportAll();
+    const revision = await repo.getMeta('syncRevision');
+    // 模拟合并后的记录在写入时抛 DataCloneError，此时 clear 已经入队。
+    await expect(
+      repo.importAll(before, (local) => ({
+        ...local,
+        sessions: local.sessions.map((s) => ({ ...s, extra: () => {} })),
+      })),
+    ).rejects.toThrow();
+    expect(await repo.exportAll()).toEqual({ ...before, exportedAt: expect.any(Number) });
+    expect(await repo.getMeta('syncRevision')).toBe(revision);
+  });
+
+  it('拒绝损坏或主键冲突的备份，保留原档和待同步版本', async () => {
+    const p = await repo.createProfile('bear');
+    await repo.saveResult(p.id, {
+      session: session(p.id, 1),
+      lesson: { id: '1-1', progress },
+      keyStats: { f: stat },
+    });
+    const original = await repo.exportAll();
+    const revision = await repo.getMeta('syncRevision');
+    const [one] = original.sessions;
+    for (const bad of [
+      { sessions: [{ profileId: p.id, startedAt: 1 }] },
+      { sessions: [one, { ...one, startedAt: 2, runId: 'second' }] },
+      { sessions: [one, { ...one, id: 99 }] },
+      {
+        sessions: [
+          {
+            ...one,
+            keyCounts: [
+              ['f', 2],
+              ['fj', 3],
+            ],
+          },
+        ],
+      },
+      { sessions: [{ ...one, keyCounts: [['f', -1]] }] },
+      { sessions: [{ ...one, keyCounts: { f: 4 } }] },
+      { profiles: [p, p] },
+      { progress: [...original.progress, ...original.progress] },
+      { keyStats: [...original.keyStats, ...original.keyStats] },
+    ]) {
+      await expect(repo.importAll({ ...original, ...bad })).rejects.toThrow('导入文件无效');
+      expect(await repo.exportAll()).toEqual({ ...original, exportedAt: expect.any(Number) });
+      expect(await repo.getMeta('syncRevision')).toBe(revision);
+    }
+  });
+
+  it('兼容无运行编号的旧会话、压缩会话和混合自增主键', async () => {
+    const p = await repo.createProfile('cat');
+    const backup = await repo.exportAll();
+    const old = session(p.id, 1);
+    await repo.importAll({
+      ...backup,
+      sessions: [old, { ...old, id: 1, startedAt: 2, perKey: {}, keyCounts: [['fj', 5]] }],
+    });
+    const restored = await repo.listSessions(p.id);
+    expect(restored.map((r) => r.startedAt)).toEqual([1, 2]);
+    expect(restored[0]!.id).not.toBe(1);
+    expect(restored[1]).toMatchObject({ id: 1, keyCounts: [['fj', 5]] });
+  });
+
   it('导出再导入，数据一致', async () => {
     const p = await repo.createProfile('a');
     await repo.saveResult(p.id, {

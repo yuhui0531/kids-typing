@@ -26,9 +26,14 @@ export type KeyEventLike = Pick<
   | 'getModifierState'
 >;
 
-/** 这些键会触发浏览器默认行为（滚动、焦点切换、后退、快速查找），要拦下 */
-const PREVENT = new Set([' ', 'Tab', 'Backspace', "'", '/']);
+/** 打字时避免触发滚动、后退和快速查找。Tab 保留焦点导航。 */
+const PREVENT = new Set([' ', 'Backspace', "'", '/']);
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'OS', 'Fn']);
+
+/** 弹层出现后将焦点放在该层可操作的控件上。 */
+export function focusControl(node: HTMLElement) {
+  node.focus({ preventScroll: true });
+}
 
 export function shouldPreventDefault(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey'>) {
   return !e.ctrlKey && !e.metaKey && PREVENT.has(e.key);
@@ -39,10 +44,12 @@ export function classify(e: KeyEventLike, capsMatters = true): KeyInput | null {
   if (e.isComposing || e.key === 'Process' || e.keyCode === 229) return { type: 'ime' };
   if (e.repeat) return null;
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (e.key === 'Tab') return null;
   if (e.key === 'Dead' || e.key === 'Unidentified') return { type: 'layout' };
   if (MODIFIERS.has(e.key))
     return e.key === 'CapsLock' && capsMatters && capsOn(e) ? { type: 'caps' } : null;
   if (capsMatters && capsOn(e)) return { type: 'caps' };
+  if (e.key.length !== 1 && !['Backspace', 'Escape', 'Enter'].includes(e.key)) return null;
   return { type: 'key', key: e.key, code: e.code, t: e.timeStamp };
 }
 
@@ -61,6 +68,8 @@ export function attachKeyboard(
   } = {},
 ): () => void {
   const onKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented) return;
+    if (e.target instanceof HTMLButtonElement && (e.key === ' ' || e.key === 'Enter')) return;
     if (shouldPreventDefault(e)) e.preventDefault();
     const i = classify(e, opts.capsMatters ?? true);
     // 指法演示也接收修饰键，课程计分继续使用过滤后的输入。

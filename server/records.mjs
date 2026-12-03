@@ -1,6 +1,7 @@
 // 练习记录：校验（防刷，family-design 第 7 节）和服务端计算 progress / keyStats（1.8）。
 import { applyObservations } from '../src/engine/adaptive';
 import { applyAttempt, applyRescueDone } from '../src/engine/progress';
+import { imeDrillLessonId, isIme } from '../src/engine/metrics';
 import { IME_THREE_STAR_CPM, stars as starsFor, threeStarWpm } from '../src/engine/scoring';
 import { LESSONS, TEXT_MAX } from '../src/content/lessons';
 import { GAMES } from '../src/content/games';
@@ -67,10 +68,13 @@ export function checkRecord(r, { now, memberCreatedAt }) {
   if (typeof r.clientId !== 'string' || !UUID.test(r.clientId)) return { reason: 'bad clientId' };
   if (!int(r.ver, 1, 1e6)) return { reason: 'bad ver' };
   const { kind, refId } = r;
+  if (typeof refId !== 'string') return { reason: 'bad refId' };
   if (kind === 'lesson') {
     if (!LESSON.has(refId)) return { reason: 'bad refId' };
   } else if (kind === 'drill') {
-    if (refId !== 'daily' && !LESSON.has(refId)) return { reason: 'bad refId' };
+    const imeId = imeDrillLessonId(refId);
+    if (imeId !== null ? !LESSON.get(imeId)?.ime : refId !== 'daily' && !LESSON.has(refId))
+      return { reason: 'bad refId' };
   } else if (kind === 'game') {
     if (!GAME_IDS.has(refId)) return { reason: 'bad refId' };
   } else return { reason: 'bad kind' };
@@ -102,7 +106,7 @@ export function checkRecord(r, { now, memberCreatedAt }) {
       if (r.targetChars < lo || r.targetChars > hi) return { reason: 'length mismatch' };
       const l = kind === 'lesson' ? LESSON.get(refId) : undefined;
       // 中文课整词上屏、引导课不计速度：不做速度校验
-      const skipSpeed = !!l && (!!l.ime || l.kind === 'guide');
+      const skipSpeed = isIme(r) || l?.kind === 'guide';
       const min = r.durationMs / 60000;
       if (!skipSpeed) {
         const expect = min > 0 ? r.targetChars / 5 / min : Infinity;
@@ -167,9 +171,10 @@ export function applyRecord(rec, obs, progressOf, keyStats, now) {
     );
     out.lesson = [l.id, next];
   } else if (rec.kind === 'drill' && rec.refId !== 'daily') {
-    out.lesson = [rec.refId, applyRescueDone(progressOf(rec.refId))];
+    const lessonId = imeDrillLessonId(rec.refId) ?? rec.refId;
+    out.lesson = [lessonId, applyRescueDone(progressOf(lessonId))];
   }
-  if (obs.length) {
+  if (obs.length && !isIme(rec)) {
     const o = obs.map(([key, err, ms, confusions]) => ({
       key,
       err: err === 1,
@@ -185,3 +190,23 @@ export function applyRecord(rec, obs, progressOf, keyStats, now) {
   }
   return out;
 }
+
+export const recordOut = (r) => ({
+  memberId: r.member_id,
+  clientId: r.client_id,
+  ver: r.ver,
+  kind: r.kind,
+  refId: r.ref_id,
+  startedAt: r.started_at,
+  durationMs: r.duration_ms,
+  complete: !!r.complete,
+  targetChars: r.target_chars,
+  firstTryCorrect: r.first_try_correct,
+  extraErrors: r.extra_errors,
+  accuracy: r.accuracy,
+  cpm: r.cpm,
+  wpm: r.wpm,
+  maxCombo: r.max_combo,
+  medianMs: r.median_ms,
+  suspicious: !!r.suspicious,
+});

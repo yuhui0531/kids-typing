@@ -7,8 +7,37 @@
   import { ISLE_ICONS } from '../../content/badges';
   import { avgAccuracy, calendar, fingerStats, minutesByKind, streak } from '../../engine/stats';
   import { app, isMac } from '../state.svelte';
+  import type { SessionRec } from '../../store/db';
   import Keyboard from '../components/Keyboard.svelte';
   import Icon from '../components/Icon.svelte';
+
+  let history = $state.raw<SessionRec[]>([]);
+  let historyState = $state<'loading' | 'ready' | 'error'>('loading');
+  let retry = $state(0);
+
+  $effect(() => {
+    const id = app.profile?.id;
+    // 云同步或别的窗口更新近期记录时，也刷新全历史。
+    void app.sessions;
+    void retry;
+    if (!id || !app.repo) return;
+    let current = true;
+    historyState = 'loading';
+    app.repo
+      .listSessions(id)
+      .then((rows) => {
+        if (current) {
+          history = rows;
+          historyState = 'ready';
+        }
+      })
+      .catch(() => {
+        if (current) historyState = 'error';
+      });
+    return () => {
+      current = false;
+    };
+  });
 
   const DAYS = ['一', '二', '三', '四', '五', '六', '日'];
   const stats = $derived(Object.entries(app.keyStats).filter(([k]) => k !== ' '));
@@ -43,13 +72,13 @@
     const t = setInterval(() => (now = Date.now()), 60000);
     return () => clearInterval(t);
   });
-  const week = $derived(weekMinutes(app.sessions, now));
+  const week = $derived(weekMinutes(history, now));
   const todayIdx = $derived((new Date(now).getDay() + 6) % 7);
   const maxMin = $derived(Math.max(15, ...week));
   const guides = new Set(LESSONS.filter((l) => l.kind === 'guide').map((l) => l.id));
   /** 完成的课，不算 U0 引导课 */
   const lessonSessions = $derived(
-    app.sessions.filter((s) => s.kind === 'lesson' && s.complete && !guides.has(s.refId)),
+    history.filter((s) => s.kind === 'lesson' && s.complete && !guides.has(s.refId)),
   );
   const D14 = 14 * 86400000;
   const avgAcc = $derived(avgAccuracy(lessonSessions, now - D14, now + 1));
@@ -66,13 +95,13 @@
   );
   const weekTotal = $derived(Math.round(week.reduce((a, m) => a + m, 0)));
   const weekDays = $derived(week.filter((m) => m >= 1).length);
-  const todayGoal = $derived(today(app.sessions, now));
-  const kinds = $derived(minutesByKind(app.sessions));
+  const todayGoal = $derived(today(history, now));
+  const kinds = $derived(minutesByKind(history));
   const totalMin = $derived(Math.round(kinds.lesson + kinds.drill + kinds.game));
   const fmtMin = (m: number) =>
     m >= 60 ? `${Math.floor(m / 60)}<i> 小时 </i>${m % 60}<i> 分</i>` : `${m}<i> 分钟</i>`;
-  const days = $derived(streak(app.sessions, now));
-  const cal = $derived(calendar(app.sessions, now));
+  const days = $derived(streak(history, now));
+  const cal = $derived(calendar(history, now));
   const calLevel = (m: number | null) =>
     m === null ? 'future' : m <= 0 ? '' : m < 5 ? 'l1' : m < 10 ? 'l2' : m < 20 ? 'l3' : 'l4';
   const fingers = $derived(fingerStats(app.keyStats));
@@ -127,7 +156,14 @@
     <span class="muted">看看自己变厉害了多少</span>
   </header>
 
-  <div class="pagecol stack">
+  {#if historyState === 'loading'}
+    <p role="status">正在读取练习记录…</p>
+  {:else if historyState === 'error'}
+    <p role="alert">
+      练习记录暂时读不出来。<button class="cap btn small" onclick={() => retry++}>重试</button>
+    </p>
+  {/if}
+  <div class="pagecol stack" style:display={historyState === 'ready' ? undefined : 'none'}>
     <div class="stats">
       <div class="cap stat">
         <span class="si">⭐</span>
@@ -273,7 +309,9 @@
               <span class="fval">
                 {f.accuracy === null ? '—' : `${Math.round(f.accuracy * 100)}%`}
               </span>
-              <span class="fms muted">{f.ms === null ? '' : `${(f.ms / 1000).toFixed(1)} 秒`}</span>
+              <span class="fms muted">
+                {f.ms === null ? '' : `${(f.ms / 1000).toFixed(1)} 秒`}
+              </span>
             </div>
           {/each}
         </div>

@@ -1,19 +1,15 @@
 // 全局状态：当前档案、进度、逐键统计、近期记录、路由。所有写入经 Repo。
 
-import { applyObservations, type KeyStat } from '../engine/adaptive';
-import {
-  applyAttempt,
-  applyRescueDone,
-  isCleared,
-  isUnlocked,
-  type LessonProgress,
-} from '../engine/progress';
+import { type KeyStat } from '../engine/adaptive';
+import { isCleared, isUnlocked, type LessonProgress } from '../engine/progress';
 import { IME_THREE_STAR_CPM, stars as starsFor, threeStarWpm } from '../engine/scoring';
-import type { KeyObservation, SessionSummary } from '../engine/session';
+import type { SessionSummary } from '../engine/session';
+import { imeDrillRef } from '../engine/metrics';
 import { LESSONS, type Lesson } from '../content/lessons';
+import type { ImeWord } from '../content/words';
 import { openDb, requestPersist, type Profile, type SessionRec } from '../store/db';
-import { newCode, SyncDeferred, syncOnce } from '../store/sync';
-import { Repo } from '../store/repo';
+import { newCode, readCloud, SyncDeferred, syncOnce } from '../store/sync';
+import { MissingProfileError, Repo, type PracticeWrite } from '../store/repo';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
 import { weekStart } from '../engine/goal';
@@ -23,7 +19,7 @@ export type Route =
   | { name: 'map' }
   | { name: 'lesson'; lessonId: string }
   /** 加练：rescueFor = 连续失败后的兜底加练 */
-  | { name: 'drill'; text: string; weak: string[]; rescueFor?: string }
+  | { name: 'drill'; text: string; weak: string[]; rescueFor?: string; ime?: ImeWord[] }
   | { name: 'result'; result: LessonResult }
   | { name: 'progress' }
   | { name: 'parent' }
@@ -32,6 +28,9 @@ export type Route =
   | { name: 'rain'; mode: string };
 
 export interface LessonResult {
+  inputMode?: 'ime';
+  saveNotice?: string;
+  retryWords?: ImeWord[];
   lessonId?: string;
   kind: 'lesson' | 'drill';
   rescueFor?: string;
@@ -48,7 +47,13 @@ export interface LessonResult {
 export const isMac = /Mac|iPad|iPhone/.test(globalThis.navigator?.platform ?? '');
 export const REST_AFTER_MS = 15 * 60000;
 
-const plain = <T>(x: T): T => $state.snapshot(x) as T;
+interface PracticeRun {
+  startedAt: number;
+  runId: string;
+  profileId: string;
+}
+/** One pending result per tab. sessionStorage survives reload even if IndexedDB was blocked. */
+const PENDING_RESULT = 'kids-typing.pending-result.v1';
 
 class AppState {
   repo: Repo | null = null;
@@ -73,9 +78,45 @@ class AppState {
   syncError = $state('');
   lastSyncAt = $state<number>();
   private syncTimer: ReturnType<typeof setTimeout> | undefined;
+  syncPending = $state(false);
+  syncConnecting = $state(false);
+  syncNotice = $state('');
+  private binding?: string;
+  private controller = new AbortController();
   private syncing: Promise<void> | null = null;
-  /** 同步进行中又有新改动：这次完了再来一次 */
-  private syncAgain = false;
+  private uploading = false;
+  private changes?: BroadcastChannel;
+  deferredSync = $state(false);
+  private resultEnteredAt = 0;
+  private refreshOnReturn = false;
+
+  private cancelSync() {
+    clearTimeout(this.syncTimer);
+    this.syncNotice = this.uploading ? '已发出的上传可能已到达云端，后续同步已停止。' : '';
+    this.controller.abort();
+    this.controller = new AbortController();
+    this.syncing = null;
+    this.uploading = false;
+    this.syncConnecting = false;
+    this.deferredSync = false;
+  }
+
+  private async readSyncStatus() {
+    const signal = this.controller.signal;
+    const status = await this.repo!.syncStatus();
+    if (signal.aborted) return;
+    if (status.binding !== this.binding || status.code !== this.syncCode) {
+      this.cancelSync();
+      this.syncState = 'idle';
+      this.syncError = '';
+    }
+    this.binding = status.binding;
+    this.syncCode = status.code;
+    this.lastSyncAt = status.lastSyncAt;
+    this.syncPending =
+      !!status.code && (!status.lastSyncAt || status.revision !== status.acknowledged);
+    return status;
+  }
 
   async init() {
     try {
@@ -84,14 +125,28 @@ class AppState {
         onStale: () => (this.stale = true),
       });
       this.dbBlocked = false;
-      this.repo = new Repo(db);
+      this.repo = new Repo(db, () => {
+        this.requestSync();
+        this.changes?.postMessage('change');
+      });
+      await this.recoverResults();
       this.persistDenied = !(await requestPersist(db).catch(() => false));
       this.profiles = await this.repo.listProfiles();
-      this.syncCode = await this.repo.getMeta('syncCode');
-      this.lastSyncAt = await this.repo.getMeta('lastSyncAt');
+      await this.readSyncStatus();
+      if (typeof BroadcastChannel !== 'undefined') {
+        this.changes = new BroadcastChannel('kids-typing-sync');
+        this.changes.onmessage = async ({ data }) => {
+          await this.readSyncStatus();
+          if (data === 'change' || data === 'pulled') {
+            if (this.busy) this.refreshOnReturn = true;
+            else await this.afterDataReplaced();
+          }
+          if (this.syncCode && data !== 'pulled' && data !== 'ack') this.scheduleSync(0);
+        };
+      }
       this.ready = true;
       if (this.syncCode) void this.syncNow();
-      window.addEventListener('online', () => this.requestSync());
+      window.addEventListener('online', () => this.scheduleSync(0));
     } catch (e) {
       this.error = String(e);
     }
@@ -99,63 +154,111 @@ class AppState {
 
   // ---------- 云同步 ----------
 
-  /** 结算后调用：稍等一下再同步，把连着的几次改动并成一次 */
-  requestSync(delay = 1500) {
+  /** 数据已提交到本机，本轮开始时会核对持久化的版本令牌。 */
+  requestSync() {
+    if (!this.syncCode) return;
+    this.syncPending = true;
+    this.scheduleSync(0);
+  }
+
+  private scheduleSync(delay: number) {
     if (!this.syncCode) return;
     clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => void this.syncNow(), delay);
   }
 
-  /** 正在打字或玩游戏时不同步（不在打字时做网络和整库写入），过一会儿再试 */
   private get busy() {
     return ['lesson', 'drill', 'rain'].includes(this.route.name);
   }
 
-  async syncNow(): Promise<void> {
-    if (!this.syncCode || !this.repo) return;
-    if (this.busy) return this.requestSync(10000);
-    if (this.syncing) {
-      this.syncAgain = true;
-      return this.syncing;
+  onRouteChange(route: Route['name']) {
+    if (route === 'result') this.resultEnteredAt = performance.now();
+    if (['lesson', 'drill', 'rain'].includes(route)) return;
+    if (this.refreshOnReturn) {
+      this.refreshOnReturn = false;
+      void this.afterDataReplaced();
     }
-    this.syncState = 'syncing';
+    if (this.deferredSync) this.scheduleSync(route === 'result' ? 800 : 0);
+  }
+
+  async syncNow(): Promise<void> {
+    if (!this.syncCode || !this.repo || this.syncConnecting) return;
+    if (this.syncing) return this.syncing;
+    clearTimeout(this.syncTimer);
     const code = this.syncCode;
+    const binding = this.binding;
+    const signal = this.controller.signal;
+    this.syncState = 'syncing';
     this.syncing = (async () => {
       try {
-        await syncOnce(this.repo!, code, {
-          canWrite: () => !this.busy,
-          onChanged: () => this.afterDataReplaced(),
-        });
-        this.lastSyncAt = Date.now();
-        await this.repo!.setMeta('lastSyncAt', this.lastSyncAt);
-        this.syncState = 'ok';
-        this.syncError = '';
-      } catch (e) {
-        if (e instanceof SyncDeferred) {
-          this.syncState = 'idle';
-          this.requestSync(10000);
+        const status = await this.repo!.syncStatus();
+        signal.throwIfAborted();
+        if (status.binding !== binding || status.code !== code) {
+          await this.readSyncStatus();
           return;
         }
-        this.syncState = 'error';
-        this.syncError = navigator.onLine
-          ? String((e as Error).message ?? e)
-          : '没有网络，联网后会自动同步';
-        this.requestSync(60000);
+        const revision = await syncOnce(this.repo!, code, {
+          binding,
+          signal,
+          // 旧版本可能已绑定新码却从未成功上传，继续其原有创建流程。
+          allowCreate: status.create ?? !status.lastSyncAt,
+          canWrite: () => !this.busy,
+          canProcessBulk: () =>
+            !this.busy &&
+            (this.route.name !== 'result' || performance.now() - this.resultEnteredAt >= 750),
+          onChanged: async () => {
+            this.changes?.postMessage('pulled');
+            if (this.busy) this.refreshOnReturn = true;
+            else await this.afterDataReplaced();
+          },
+          onUploading: (active) => {
+            if (!signal.aborted) this.uploading = active;
+          },
+        });
+        signal.throwIfAborted();
+        const at = Date.now();
+        const current = await this.repo!.acknowledgeSync(code, binding, revision, at);
+        signal.throwIfAborted();
+        await this.readSyncStatus();
+        signal.throwIfAborted();
+        this.deferredSync = false;
+        this.syncState = 'ok';
+        this.syncError = '';
+        this.changes?.postMessage('ack');
+        if (!current || this.syncPending) this.scheduleSync(0);
+      } catch (e) {
+        if (signal.aborted) return;
+        if (e instanceof DOMException && e.name === 'AbortError') {
+          await this.readSyncStatus();
+          this.syncState = 'idle';
+        } else if (e instanceof SyncDeferred) {
+          this.syncState = 'idle';
+          this.deferredSync = true;
+          if (!this.busy) this.scheduleSync(this.route.name === 'result' ? 800 : 0);
+        } else {
+          this.syncState = 'error';
+          this.syncError = navigator.onLine
+            ? e instanceof Error
+              ? e.message
+              : '同步失败，请稍后重试'
+            : '没有网络，联网后会自动同步';
+          this.scheduleSync(60000);
+        }
       } finally {
-        this.syncing = null;
+        if (!signal.aborted) this.syncing = null;
       }
     })();
-    await this.syncing;
-    // 同步期间有新改动，或者换了同步码：再同步一次
-    if (this.syncAgain || this.syncCode !== code) {
-      this.syncAgain = false;
-      this.requestSync(0);
-    }
+    return this.syncing;
   }
 
   /** 本机数据被整体替换后（同步或导入），刷新界面上的档案和进度 */
   async afterDataReplaced() {
-    this.profiles = await this.repo!.listProfiles();
+    const profiles = await this.repo!.listProfiles();
+    if (this.busy) {
+      this.refreshOnReturn = true;
+      return;
+    }
+    this.profiles = profiles;
     if (!this.profile) return;
     const p = this.profiles.find((x) => x.id === this.profile!.id);
     if (!p) {
@@ -167,19 +270,56 @@ class AppState {
     await this.reload();
   }
 
-  /** 开启 / 换一个同步码：本机数据和服务器上的合并 */
-  async setSyncCode(code: string | undefined) {
-    if (!code && this.syncCode) await this.repo!.setMeta('oldSyncCode', this.syncCode);
-    this.syncCode = code;
-    await this.repo!.setMeta('syncCode', code);
-    this.syncState = 'idle';
+  /** 只有开启可创建云档；连接先核验，断网或错码不改变绑定和本机数据。 */
+  async setSyncCode(code: string | undefined, create = false): Promise<boolean> {
+    this.cancelSync();
+    const signal = this.controller.signal;
+    const previous = { code: this.syncCode, binding: this.binding };
     this.syncError = '';
-    if (code) await this.syncNow();
+    this.syncState = 'idle';
+    this.syncConnecting = !!code;
+    try {
+      if (code && !create) await readCloud(code, signal);
+      signal.throwIfAborted();
+      const binding = await this.repo!.bindSync(code, create, previous);
+      signal.throwIfAborted();
+      this.binding = binding;
+      this.syncCode = code;
+      this.lastSyncAt = undefined;
+      this.syncPending = !!code;
+      this.syncConnecting = false;
+      this.changes?.postMessage('binding');
+      if (code) await this.syncNow();
+      return !signal.aborted && !this.syncError;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError' && !signal.aborted) {
+        await this.readSyncStatus();
+        return false;
+      }
+      if (!signal.aborted) {
+        this.syncState = 'error';
+        this.syncError = !navigator.onLine
+          ? '没有网络，请联网后重试'
+          : error instanceof DOMException
+            ? '本机无法保存同步设置，请检查存储空间后重试'
+            : error instanceof Error
+              ? error.message
+              : '连接失败，请稍后重试';
+      }
+      return false;
+    } finally {
+      if (!signal.aborted) this.syncConnecting = false;
+    }
   }
 
-  /** 开启云同步：以前用过的同步码接着用，没有才新生成 */
   async enableSync() {
-    await this.setSyncCode((await this.repo!.getMeta('oldSyncCode')) ?? newCode());
+    if (this.syncConnecting) return;
+    this.syncConnecting = true;
+    try {
+      await this.setSyncCode((await this.repo!.getMeta('oldSyncCode')) ?? newCode(), true);
+    } finally {
+      this.syncConnecting = false;
+    }
   }
 
   async createProfile(avatar: string, name?: string) {
@@ -194,230 +334,289 @@ class AppState {
     this.profile = p;
     setSound(p.settings.sound);
     await this.reload();
-    await this.checkBadges(); // 补发以前就该得的勋章（不弹提示）
+    await this.checkBadges().catch(() => []); // 空间不足时仍可查看档案，稍后补发
     this.gamesInRow = 0;
     this.route = { name: 'map' };
   }
 
+  private reloadSequence = 0;
+
   async reload() {
-    const id = this.profile!.id;
+    const id = this.profile?.id;
+    if (!id) return;
+    const sequence = ++this.reloadSequence;
     const since = weekStart(Date.now()) - 7 * 86400000;
-    [this.progress, this.keyStats, this.sessions] = await Promise.all([
+    const [progress, keyStats, sessions] = await Promise.all([
       this.repo!.getProgress(id),
       this.repo!.getKeyStats(id),
       this.repo!.listSessions(id, since),
     ]);
+    if (sequence !== this.reloadSequence || this.profile?.id !== id) return;
+    this.progress = progress;
+    this.keyStats = keyStats;
+    this.sessions = sessions;
   }
 
   async setSoundOn(on: boolean) {
     if (!this.profile) return;
-    this.profile.settings.sound = on;
-    this.profile.editedAt = Date.now();
-    setSound(on);
-    await this.repo!.updateProfile(plain(this.profile));
+    const p = await this.repo!.patchSettings(this.profile.id, { sound: on });
+    this.showProfile(p);
+    if (p.id === this.profile?.id) setSound(on);
   }
 
-  /** 算一遍勋章，新得的存进档案；返回新得的 */
+  private showProfile(p: Profile) {
+    if (this.profile?.id === p.id) this.profile = p;
+    this.profiles = this.profiles.map((old) => (old.id === p.id ? p : old));
+  }
+
+  /** 算一遍勋章；在最新档案上追加奖励。 */
   async checkBadges(): Promise<Badge[]> {
     const profile = this.profile;
     if (!profile || !this.repo) return [];
     const sessions = await this.repo.listSessions(profile.id);
-    const fresh = earnedBadges({
+    if (this.profile?.id !== profile.id) return [];
+    const eligible = earnedBadges({
       progress: this.progress,
       sessions,
       games: profile.games ?? {},
     }).filter((b) => !profile.badges?.[b.id]);
-    if (!fresh.length) return [];
-    const now = Date.now();
-    const add = Object.fromEntries(fresh.map((b) => [b.id, now]));
-    for (const p of [profile, ...this.profiles])
-      if (p.id === profile.id) p.badges = { ...p.badges, ...add };
-    await this.repo.updateProfile(plain(profile));
-    return fresh;
+    if (!eligible.length) return [];
+    const { profile: updated, fresh } = await this.repo.awardBadges(
+      profile.id,
+      eligible.map((b) => b.id),
+    );
+    this.showProfile(updated);
+    return eligible.filter((b) => fresh.includes(b.id));
   }
 
   /** 家长区改某个档案的设置（提示、双手演示等）。 */
   async setSettings(id: string, patch: Partial<Profile['settings']>) {
-    const t = Date.now();
-    for (const p of [this.profile, ...this.profiles])
-      if (p?.id === id) {
-        Object.assign(p.settings, patch);
-        p.editedAt = t;
+    this.showProfile(await this.repo!.patchSettings(id, patch));
+  }
+
+  newRun(): PracticeRun {
+    return { runId: crypto.randomUUID(), startedAt: Date.now(), profileId: this.profile!.id };
+  }
+
+  private warnBeforeUnload = (event: BeforeUnloadEvent) => {
+    event.preventDefault();
+    event.returnValue = '';
+  };
+
+  recoveryPending = $state(0);
+  recovering = $state(false);
+
+  async recoverResults() {
+    if (this.recovering) return;
+    let keys: string[];
+    try {
+      keys = Object.keys(sessionStorage).filter((key) => key.startsWith(PENDING_RESULT + '.'));
+    } catch {
+      return;
+    }
+    this.recovering = true;
+    let remaining = 0;
+    try {
+      for (const key of keys) {
+        try {
+          const raw = sessionStorage.getItem(key);
+          if (raw) await this.repo!.commitPractice(JSON.parse(raw) as PracticeWrite);
+          sessionStorage.removeItem(key);
+        } catch (error) {
+          if (error instanceof MissingProfileError) sessionStorage.removeItem(key);
+          else remaining++;
+        }
       }
-    const p = this.profiles.find((x) => x.id === id);
-    if (p) await this.repo!.updateProfile(plain(p));
-    this.requestSync();
+      this.recoveryPending = remaining;
+      if (this.ready && keys.length > remaining) await this.afterDataReplaced();
+    } finally {
+      this.recovering = false;
+    }
   }
 
-  /**
-   * 写一次练习数据（结算、暂停、页面隐藏时调用）。
-   * obs 只传尚未写入的新观测；返回会话 id，下次用同一 id 覆盖。
-   */
-  async save(opts: {
-    sessionId?: number;
-    kind: SessionRec['kind'];
-    refId: string;
-    startedAt: number;
-    summary: SessionSummary;
-    newObs: readonly KeyObservation[];
-    lesson?: { id: string; progress: LessonProgress };
-  }): Promise<number | undefined> {
-    if (!this.profile || !this.repo) return;
-    const now = Date.now();
-    const stats = applyObservations(plain(this.keyStats), opts.newObs, now);
-    const changed = Object.fromEntries(opts.newObs.map((o) => [o.key, stats[o.key]!]));
-    const s = opts.summary;
-    const rec: SessionRec = {
-      ...(opts.sessionId ? { id: opts.sessionId } : {}),
-      profileId: this.profile.id,
-      kind: opts.kind,
-      refId: opts.refId,
-      startedAt: opts.startedAt,
-      durationMs: s.activeMs,
-      complete: s.complete,
-      targetChars: s.targetChars,
-      firstTryCorrect: s.firstTryCorrect,
-      extraErrors: s.extraErrors,
-      accuracy: s.accuracy,
-      cpm: s.cpm,
-      wpm: s.wpm,
-      maxCombo: s.maxCombo,
-      perKey: s.perKey,
-    };
-    const id = await this.repo.saveResult(this.profile.id, {
-      session: rec,
-      lesson: opts.lesson,
-      keyStats: changed,
+  private async commit(write: PracticeWrite) {
+    const journalKey = PENDING_RESULT + '.' + (write.session.runId ?? write.session.startedAt);
+    let journaled = false;
+    if (write.session.complete) {
+      try {
+        sessionStorage.setItem(journalKey, JSON.stringify(write));
+        journaled = true;
+      } catch {
+        window.addEventListener('beforeunload', this.warnBeforeUnload);
+      }
+    }
+    const saved = await this.repo!.commitPractice(write);
+    if (write.session.complete) window.removeEventListener('beforeunload', this.warnBeforeUnload);
+    if (journaled) {
+      try {
+        sessionStorage.removeItem(journalKey);
+      } catch {
+        /* The atomic commit is already durable. */
+      }
+    }
+    if (this.profile?.id === saved.session.profileId) {
+      this.keyStats = { ...this.keyStats, ...saved.stats };
+      if (saved.progress)
+        this.progress = { ...this.progress, [saved.progress.lessonId]: saved.progress };
+      this.sessions = [...this.sessions.filter((s) => s.id !== saved.session.id), saved.session];
+      this.showProfile(saved.profile);
+    }
+    return saved;
+  }
+
+  save(
+    run: PracticeRun,
+    kind: 'lesson' | 'drill',
+    refId: string,
+    summary: SessionSummary,
+    lesson?: PracticeWrite['lesson'],
+    trackKeys = true,
+  ) {
+    const { activeMs, observations, correctChars: _, medianMs: _median, ...metrics } = summary;
+    return this.commit({
+      session: { ...run, ...metrics, kind, refId, durationMs: activeMs },
+      observations: trackKeys ? [...observations] : [],
+      lesson,
     });
-    this.keyStats = stats;
-    rec.id = id;
-    this.sessions = [...this.sessions.filter((x) => x.id !== id), rec];
-    if (opts.lesson) this.progress = { ...this.progress, [opts.lesson.id]: opts.lesson.progress };
-    return id;
   }
 
-  /** 课程结算：计算星级、进度、兜底；写库并做快照 */
+  private async finishExtras() {
+    this.requestSync();
+    let saveNotice: string | undefined;
+    let badges: Badge[] = [];
+    try {
+      await this.repo!.snapshot();
+    } catch {
+      saveNotice = '成绩已保存在本机，自动备份未完成。';
+    }
+    try {
+      badges = await this.checkBadges();
+    } catch {
+      saveNotice = (saveNotice ?? '成绩已保存在本机。') + '勋章将在下次进入档案时更新。';
+    }
+    return { badges, saveNotice };
+  }
+
   async finishLesson(
     lesson: Lesson,
     summary: SessionSummary,
-    base: { sessionId?: number; startedAt: number; newObs: readonly KeyObservation[] },
+    run: PracticeRun,
   ): Promise<LessonResult> {
     const stars = starsFor(
       lesson.unit,
       summary.accuracy,
-      // 中文课每个字要拼好几个键，不考反应时间
       lesson.kind === 'quiz' && !lesson.ime ? summary.medianMs : undefined,
       lesson.ime ? summary.cpm >= IME_THREE_STAR_CPM : summary.wpm >= threeStarWpm(lesson.unit),
     );
     const wasUnlocked = new Set(LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id));
-    const { next, needRescue } = applyAttempt(
-      lesson,
-      this.progress[lesson.id],
-      { stars, accuracy: summary.accuracy, wpm: summary.wpm },
-      Date.now(),
-    );
-    await this.save({
-      ...base,
-      kind: 'lesson',
-      refId: lesson.id,
+    const { needRescue, newlyCleared } = await this.save(
+      run,
+      'lesson',
+      lesson.id,
       summary,
-      lesson: { id: lesson.id, progress: next },
-    });
-    await this.repo!.snapshot();
+      {
+        ref: { id: lesson.id, unit: lesson.unit, kind: lesson.kind },
+        attempt: { stars, accuracy: summary.accuracy, wpm: summary.wpm },
+      },
+      !lesson.ime,
+    );
+    this.practiceMs += summary.activeMs;
     this.gamesInRow = 0;
-    const badges = await this.checkBadges();
-    this.requestSync();
     const { observations: _, ...rest } = summary;
     return {
-      badges,
+      ...(await this.finishExtras()),
       lessonId: lesson.id,
       kind: 'lesson',
       summary: rest,
       stars,
       passed: lesson.kind === 'guide' || stars > 0,
       needRescue,
-      unlocked: LESSONS.find((l) => this.isUnlocked(l.id) && !wasUnlocked.has(l.id)),
+      unlocked: newlyCleared
+        ? LESSONS.find((l) => this.isUnlocked(l.id) && !wasUnlocked.has(l.id))
+        : undefined,
     };
   }
 
   async finishDrill(
     route: Extract<Route, { name: 'drill' }>,
     summary: SessionSummary,
-    base: { sessionId?: number; startedAt: number; newObs: readonly KeyObservation[] },
+    run: PracticeRun,
   ): Promise<LessonResult> {
     const wasUnlocked = new Set(LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id));
-    const lesson = route.rescueFor
-      ? { id: route.rescueFor, progress: applyRescueDone(this.progress[route.rescueFor]) }
-      : undefined;
-    await this.save({ ...base, kind: 'drill', refId: route.rescueFor ?? 'daily', summary, lesson });
-    await this.repo!.snapshot();
-    const badges = await this.checkBadges();
-    this.requestSync();
+    const refId =
+      route.ime && route.rescueFor ? imeDrillRef(route.rescueFor) : (route.rescueFor ?? 'daily');
+    const { newlyCleared } = await this.save(
+      run,
+      'drill',
+      refId,
+      summary,
+      route.rescueFor ? { rescueFor: route.rescueFor } : undefined,
+      !route.ime,
+    );
+    this.practiceMs += summary.activeMs;
     const { observations: _, ...rest } = summary;
     return {
-      badges,
+      ...(await this.finishExtras()),
       kind: 'drill',
       rescueFor: route.rescueFor,
       summary: rest,
       stars: 0,
       passed: true,
       needRescue: false,
-      unlocked: LESSONS.find((l) => this.isUnlocked(l.id) && !wasUnlocked.has(l.id)),
+      unlocked: newlyCleared
+        ? LESSONS.find((l) => this.isUnlocked(l.id) && !wasUnlocked.has(l.id))
+        : undefined,
     };
   }
 
-  /**
-   * 游戏结束：记一条游戏会话（不算进每日目标），并更新这个玩法的最好成绩。
-   * 返回是否破了纪录，以及新得的勋章。
-   */
   async saveGame(
     mode: string,
     startedAt: number,
     durationMs: number,
     score: number,
     level: number,
-  ): Promise<{ record: boolean; badges: Badge[] }> {
-    if (!this.profile || !this.repo) return { record: false, badges: [] };
-    const best = this.profile.games?.[mode];
-    const record = score > 0 && (!best || score > best.score);
-    if (record) {
-      for (const p of [this.profile, ...this.profiles])
-        if (p.id === this.profile.id) p.games = { ...p.games, [mode]: { level, score } };
-      await this.repo.updateProfile(plain(this.profile));
-    }
-    const rec: SessionRec = {
-      profileId: this.profile.id,
-      kind: 'game',
-      refId: `rain:${mode}`,
-      startedAt,
-      durationMs,
-      complete: true,
-      targetChars: score,
-      firstTryCorrect: score,
-      extraErrors: 0,
-      accuracy: 1,
-      cpm: durationMs ? score / (durationMs / 60000) : 0,
-      wpm: 0,
-      maxCombo: 0,
-      perKey: {},
-    };
-    rec.id = await this.repo.saveResult(this.profile.id, { session: rec });
-    this.sessions = [...this.sessions, rec];
-    const badges = await this.checkBadges();
+    runId?: string,
+  ) {
+    const saved = await this.commit({
+      session: {
+        runId,
+        profileId: this.profile!.id,
+        kind: 'game',
+        refId: 'rain:' + mode,
+        startedAt,
+        durationMs,
+        complete: true,
+        targetChars: score,
+        firstTryCorrect: score,
+        extraErrors: 0,
+        accuracy: 1,
+        cpm: durationMs ? score / (durationMs / 60000) : 0,
+        wpm: 0,
+        maxCombo: 0,
+        perKey: {},
+      },
+      observations: [],
+      game: { mode, score, level },
+    });
     this.requestSync();
-    return { record, badges };
+    const badges = await this.checkBadges().catch(() => []);
+    return { record: saved.record, badges };
   }
 
   isUnlocked(id: string) {
     return isUnlocked(id, LESSONS, this.progress);
   }
 
-  /** 地图上"当前该上的课"：第一节已解锁但还没打通的非小考课；都打通了就回到最后一课 */
-  get currentLesson(): Lesson {
-    return (
-      LESSONS.find((l) => this.isUnlocked(l.id) && !isCleared(this.progress[l.id])) ??
-      LESSONS[LESSONS.length - 1]!
+  /** 优先沿正课前进，正课结束后可补尚未完成的小考。 */
+  get nextLesson(): Lesson | undefined {
+    const available = LESSONS.filter(
+      (l) => !isCleared(this.progress[l.id]) && this.isUnlocked(l.id),
     );
+    return available.find((l) => l.kind !== 'quiz') ?? available[0];
+  }
+
+  get currentLesson(): Lesson {
+    return this.nextLesson ?? LESSONS[LESSONS.length - 1]!;
   }
 
   /** 已学过的键（按已打通的课累计） */

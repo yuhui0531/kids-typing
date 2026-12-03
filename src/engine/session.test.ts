@@ -31,6 +31,15 @@ describe('Session', () => {
     expect(sum.observations[0]).toMatchObject({ key: 'f', err: true, confusions: ['d', 'd', 'k'] });
   });
 
+  it('实时准确率只计算已通过的字符', () => {
+    const s = new Session('fja');
+    expect(s.liveAccuracy).toBeNull();
+    type(s, 'xfz');
+    expect(s.liveAccuracy).toBe(0);
+    type(s, 'ja', 500);
+    expect(s.liveAccuracy).toBe(s.summary(600).accuracy);
+  });
+
   it('连击：按错清零，记录最佳', () => {
     const s = new Session('aaaa');
     type(s, 'aa');
