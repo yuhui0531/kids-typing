@@ -10,9 +10,11 @@ export default defineConfig({
   plugins: [
     svelte(),
     VitePWA({
-      // 静默更新：新版本下次打开时生效，不弹窗
+      strategies: 'injectManifest',
+      srcDir: 'src/pwa',
+      filename: 'app-sw.js',
       registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      injectRegister: 'inline',
       includeAssets: ['icon.svg'],
       manifest: {
         name: '小八打字岛',
@@ -23,7 +25,11 @@ export default defineConfig({
         theme_color: '#FFF7E8',
         icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,webp,woff2}'] },
+      injectManifest: {
+        rollupFormat: 'iife',
+        globPatterns: ['**/*.{js,css,html,svg,webp,woff2}'],
+        globIgnores: ['sw.js'],
+      },
     }),
   ],
   // 开发时把接口转给本机服务（npm run server）
