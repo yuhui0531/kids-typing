@@ -76,6 +76,10 @@ button {
     transform 0.08s,
     box-shadow 0.08s;
 }
+:where(.screen, .veil) :is(button, input, summary, select, a):focus-visible {
+  outline: 3px solid var(--index);
+  outline-offset: 3px;
+}
 button.cap:active,
 .cap.pressed {
   transform: translateY(4px);
@@ -310,15 +314,6 @@ button.cap:active,
 }
 .spacer {
   flex: 1;
-}
-.parent {
-  width: 46px;
-  height: 46px;
-  display: grid;
-  place-items: center;
-  font-size: 20px;
-  opacity: 0.55;
-  box-shadow: 0 4px 0 var(--ink);
 }
 .sea {
   flex: 1;
@@ -1037,6 +1032,17 @@ button.cap:active,
   background: var(--card);
   margin: 0 3px;
 }
+.shortcut {
+  display: inline-block;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border: 1px solid var(--ink-soft);
+  border-radius: 5px;
+  background: var(--card);
+  color: var(--ink);
+  font: 700 14px/1.35 var(--f-body);
+  vertical-align: middle;
+}
 .steps {
   display: flex;
   gap: 16px;
@@ -1109,15 +1115,17 @@ button.cap:active,
   transform: scale(0.6);
 }
 .stars .s.got {
-  animation: star 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) forwards;
+  opacity: 1;
+  transform: scale(1);
+  animation: star 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) backwards;
 }
 .stars .s:nth-child(2) {
   margin-top: -22px;
 }
 @keyframes star {
-  to {
-    opacity: 1;
-    transform: scale(1);
+  from {
+    opacity: 0.2;
+    transform: scale(0.6);
   }
 }
 .tiles {
@@ -1429,7 +1437,7 @@ input.name {
   background: #ffe9b8;
 }
 .medals span {
-  opacity: 0.2;
+  opacity: 0.5;
   filter: grayscale(1);
 }
 .medals span.got {
@@ -1437,18 +1445,12 @@ input.name {
   filter: none;
 }
 /* 游戏大厅：顶栏和卡片网格用同一列，左右对齐 */
-#games .top {
-  max-width: var(--page);
-  width: 100%;
-  align-self: center;
-}
 .ggrid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 22rem));
+  justify-content: center;
+  margin-block: auto;
   gap: 18px;
-  max-width: var(--page);
-  width: 100%;
-  margin: 18px auto 0;
 }
 .gcard {
   display: flex;
@@ -1462,7 +1464,10 @@ input.name {
   text-align: center;
 }
 .gcard.lock {
-  opacity: 0.55;
+  background: var(--paper);
+  color: var(--ink-soft);
+  border-color: var(--ink-soft);
+  box-shadow: 0 4px 0 var(--ink-soft);
   cursor: default;
 }
 .gicon {
@@ -1472,11 +1477,7 @@ input.name {
   font-family: var(--f-head);
   font-size: 24px;
 }
-.gtitle small {
-  font-family: var(--f-type);
-  font-size: 14px;
-  color: var(--ink-soft);
-}
+
 .levelup {
   position: absolute;
   inset: 40% 0 auto;
@@ -1603,9 +1604,7 @@ input.name {
 }
 
 /* ---------- 家长区：给家长的小工具箱（同一套键帽语言，更安静） ---------- */
-#parent,
-#progress,
-#badges {
+.content-screen {
   overflow-y: auto;
   gap: 22px;
   padding-bottom: 40px;
@@ -1624,11 +1623,11 @@ input.name {
 }
 .ptop {
   display: flex;
+  flex: none;
   align-items: center;
+  flex-wrap: wrap;
   gap: 14px;
-  max-width: var(--page);
-  width: 100%;
-  align-self: center;
+  min-height: 48px;
 }
 .parent-grid {
   display: grid;
@@ -1653,6 +1652,9 @@ input.name {
   gap: 14px;
   font-size: 17px;
   cursor: default;
+}
+.read-state {
+  align-items: flex-start;
 }
 .pcard2.people,
 .pcard2.weekly {

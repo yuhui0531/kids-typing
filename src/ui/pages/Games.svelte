@@ -1,5 +1,6 @@
 <!-- 游戏大厅：各种"雨"，学到对应单元就解锁；显示最好成绩和奖牌。数字键 1–6 直接开始，Esc 回地图 -->
 <script lang="ts">
+  import PageHeader from '../components/PageHeader.svelte';
   import { GAMES, MEDALS } from '../../content/games';
   import { LESSONS } from '../../content/lessons';
   import { isCleared } from '../../engine/progress';
@@ -27,18 +28,18 @@
 
 <svelte:window {onkeydown} />
 
-<section class="screen on" id="games">
-  <div class="top">
-    <button class="cap btn small" onclick={() => (app.route = { name: 'map' })}>← 地图</button>
-    <div class="h2">🎮 选一个游戏</div>
-  </div>
-  <div class="ggrid">
+<section class="screen on content-screen" id="games">
+  <PageHeader title="🎮 选一个游戏" onBack={() => (app.route = { name: 'map' })} />
+  <div class="pagecol ggrid">
     {#each GAMES as g, i (g.id)}
       {@const ok = open(g.unlockAfter)}
       {@const best = app.profile?.games?.[g.id]}
       <button class="cap gcard" class:lock={!ok} disabled={!ok} onclick={() => play(i)}>
         <div class="gicon">{ok ? g.icon : '🔒'}</div>
-        <div class="gtitle">{g.title} <small>{i + 1}</small></div>
+        <div class="gtitle">
+          {g.title}
+          {#if ok}<kbd class="shortcut" aria-label="快捷键 {i + 1}">{i + 1}</kbd>{/if}
+        </div>
         {#if ok}
           <div class="muted">{g.desc}</div>
           <div class="medals">

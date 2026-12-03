@@ -1,7 +1,7 @@
 <script lang="ts" module>
   /** 手的默认不透明度、手指与目标键重叠处的不透明度。 */
   export const HAND_OPACITY = 0.75;
-  export const HAND_OVER_KEY_OPACITY = 0.5;
+  export const HAND_OVER_KEY_OPACITY = 0.25;
 </script>
 
 <!-- 键盘上方的两只手：静止时停在基准键，按键和演示时用 IK 姿态驱动（engine/fingerReach）。 -->

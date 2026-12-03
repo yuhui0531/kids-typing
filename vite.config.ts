@@ -23,7 +23,7 @@ export default defineConfig({
         theme_color: '#FFF7E8',
         icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,woff2}'] },
+      workbox: { globPatterns: ['**/*.{js,css,html,svg,webp,woff2}'] },
     }),
   ],
   // 开发时把接口转给本机服务（npm run server）

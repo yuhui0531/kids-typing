@@ -23,7 +23,7 @@
   // svelte-ignore state_referenced_locally
   const r = route;
   const lesson = r.name === 'lesson' ? LESSONS.find((l) => l.id === r.lessonId)! : undefined;
-  // U8 起每次随机出题
+  // 每次进入课程时出题，暂停和继续使用同一份题。
   const text = r.name === 'drill' ? r.text : (lesson!.gen?.().text ?? lesson!.text) || ' ';
   const title =
     r.name === 'drill'
@@ -323,6 +323,7 @@
     {seconds}
     sound={app.profile?.settings.sound ?? true}
     onBack={back}
+    focusPractice={() => screen?.focus({ preventScroll: true })}
     onSound={() => app.setSoundOn(!app.profile?.settings.sound)}
   />
   <div class="stage">

@@ -98,8 +98,8 @@
       <Icon name="chart" size={20} /> 我的进步
     </button>
     <SyncChip />
-    <button class="cap parent" title="家长区" onclick={() => (app.route = { name: 'parent' })}>
-      <Icon name="lock" size={20} />
+    <button class="cap btn small" title="家长区" onclick={() => (app.route = { name: 'parent' })}>
+      <Icon name="lock" size={20} /> 家长区
     </button>
   </header>
   <div class="sea pagecol">
@@ -184,6 +184,15 @@
       <button class="cap btn primary" onclick={() => startLesson(cur.id)}>
         ▶ {app.nextLesson ? '继续上课' : '再练最后一课'}<span class="hint">
           {cur.id} · {cur.title} · 按空格
+        </span>
+      </button>
+      <button
+        class="cap btn post-entry"
+        disabled={!isCleared(app.progress['3-6'])}
+        onclick={() => (app.route = { name: 'postoffice' })}
+      >
+        💌 漂流瓶邮局<span class="hint">
+          {isCleared(app.progress['3-6']) ? '自由练习 · 帮小八送一封信' : '完成 3-6 开放'}
         </span>
       </button>
       {#if app.learnedKeys.length > 1}

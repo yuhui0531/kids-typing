@@ -1,3 +1,4 @@
+import { POSTCARD, totals, type MailDraft } from '../engine/postcard';
 import { imeDrillRef } from '../engine/metrics';
 import type { ImeWord } from '../content/words';
 // 全局状态：当前档案、进度、逐键统计、近期记录、路由。所有写入经 Repo。
@@ -37,11 +38,16 @@ export type Route =
   | { name: 'drill'; text: string; weak: string[]; rescueFor?: string; ime?: ImeWord[] }
   | { name: 'result'; result: LessonResult }
   /** memberId：家长从周报点进来看某个成员（只读，返回家长区） */
-  | { name: 'progress'; memberId?: string }
-  | { name: 'parent' }
+  | { name: 'progress'; memberId?: string; parentFrom?: 'profiles' | 'map' }
+  | { name: 'parent'; from?: 'profiles' | 'map' }
   | { name: 'board' }
   /** 家庭账户：登录、注册、恢复码重置、必须改密码 */
-  | { name: 'account'; mode?: 'login' | 'register' | 'recover' | 'change' | 'pin' }
+  | {
+      name: 'account';
+      mode?: 'login' | 'register' | 'recover' | 'change' | 'pin';
+      parentFrom?: 'profiles' | 'map';
+    }
+  | { name: 'postoffice' }
   | { name: 'games' }
   | { name: 'badges' }
   | { name: 'rain'; mode: string };
@@ -51,6 +57,8 @@ export interface LessonResult {
   retryWords?: ImeWord[];
   saveNotice?: string;
   lessonId?: string;
+  /** 结算页继续练习的目标；复习时沿本次课程顺序前进。 */
+  nextLessonId?: string;
   kind: 'lesson' | 'drill';
   rescueFor?: string;
   summary: Omit<SessionSummary, 'observations'>;
@@ -318,8 +326,8 @@ class AppState {
   }
 
   /** 正在打字或玩游戏：不下载（不在打字时做整库写入） */
-  private get busy() {
-    return ['lesson', 'drill', 'rain'].includes(this.route.name);
+  get busy() {
+    return ['lesson', 'drill', 'rain', 'postoffice'].includes(this.route.name);
   }
 
   /** 启动后挂上自动同步：联网、回到前台、切到后台、前台定时 */
@@ -416,7 +424,7 @@ class AppState {
   private changes?: BroadcastChannel;
   private refreshOnReturn = false;
   onRouteChange(route: Route['name']) {
-    if (this.refreshOnReturn && !['lesson', 'drill', 'rain'].includes(route)) {
+    if (this.refreshOnReturn && !['lesson', 'drill', 'rain', 'postoffice'].includes(route)) {
       this.refreshOnReturn = false;
       void this.afterDataReplaced();
     }
@@ -652,6 +660,7 @@ class AppState {
     summary: SessionSummary,
     run: PracticeRun,
   ): Promise<LessonResult> {
+    const reviewing = lesson.id !== this.nextLesson?.id;
     const stars = starsFor(
       lesson.unit,
       summary.accuracy,
@@ -672,10 +681,14 @@ class AppState {
     );
     this.practiceMs += summary.activeMs;
     this.gamesInRow = 0;
+    const nextLesson = reviewing
+      ? LESSONS[LESSONS.findIndex((l) => l.id === lesson.id) + 1]
+      : this.nextLesson;
     const { observations: _, ...rest } = summary;
     return {
       ...(await this.finishExtras()),
       lessonId: lesson.id,
+      nextLessonId: nextLesson && this.isUnlocked(nextLesson.id) ? nextLesson.id : undefined,
       kind: 'lesson',
       summary: rest,
       stars,
@@ -709,6 +722,7 @@ class AppState {
       ...(await this.finishExtras()),
       kind: 'drill',
       rescueFor: route.rescueFor,
+      nextLessonId: this.nextLesson?.id,
       summary: rest,
       stars: 0,
       passed: true,
@@ -717,6 +731,32 @@ class AppState {
         ? LESSONS.find((l) => this.isUnlocked(l.id) && !wasUnlocked.has(l.id))
         : undefined,
     };
+  }
+
+  async deliverMail(d: MailDraft) {
+    const { edition, seed, choice, parts } = d;
+    const postcard = { edition, seed, choice, parts };
+    const t = totals(postcard);
+    await this.commit({
+      session: {
+        ...d.run,
+        kind: 'drill',
+        refId: POSTCARD,
+        complete: true,
+        postcard,
+        targetChars: t.chars,
+        firstTryCorrect: t.first,
+        extraErrors: t.extra,
+        durationMs: t.ms,
+        accuracy: t.accuracy,
+        wpm: 0,
+        cpm: 0,
+        maxCombo: d.best,
+        perKey: {},
+      },
+      observations: [],
+    });
+    this.gamesInRow = 0;
   }
 
   async saveGame(

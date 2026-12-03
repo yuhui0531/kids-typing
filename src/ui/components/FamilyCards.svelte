@@ -8,7 +8,7 @@
 
   let msg = $state('');
   let busy = $state(false);
-  const online = $derived(navigator.onLine);
+  const online = $derived(app.online);
 
   async function run(fn: () => Promise<void>) {
     if (busy) return;
@@ -65,7 +65,16 @@
     <button class="cap btn small" disabled={busy} onclick={() => app.syncNow()}>
       <Icon name="sync" size={18} /> 立即同步
     </button>
-    <button class="cap btn small" onclick={() => (app.route = { name: 'account', mode: 'change' })}>
+    <button
+      class="cap btn small"
+      onclick={() =>
+        (app.route = {
+          name: 'account',
+          mode: 'change',
+          parentFrom:
+            (app.route.name === 'parent' && app.route.from) || (app.profile ? 'map' : 'profiles'),
+        })}
+    >
       改密码
     </button>
     <button class="cap btn small" disabled={busy || !online} onclick={newRecovery}>

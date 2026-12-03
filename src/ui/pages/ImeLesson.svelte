@@ -19,6 +19,7 @@
   const rescue = drill;
   // 每次随机出题
   const words = rescue?.ime ?? L.gen?.().ime ?? L.ime!;
+  const hasPhrases = words.some((word) => word.hanzi.length > 1);
   const text = words.map((word) => word.hanzi).join('');
   /** 每个词在 text 里的起点 */
   const starts = words.map((_, i) => words.slice(0, i).reduce((n, w) => n + w.hanzi.length, 0));
@@ -207,11 +208,12 @@
     {seconds}
     sound={app.profile?.settings.sound ?? true}
     onBack={back}
+    focusPractice={() => box?.focus({ preventScroll: true })}
     onSound={() => app.setSoundOn(!app.profile?.settings.sound)}
   />
   <div class="stage">
     <Mascot {cheer} size={88} />
-    <div class="bubble">
+    <div class="bubble" id="ime-feedback">
       {#if tip}
         {tip}
       {:else if words[curWord]?.pinyin}
@@ -241,6 +243,9 @@
   <input
     class="cap ime-box"
     bind:this={box}
+    aria-label="输入题目中的汉字"
+    aria-invalid={tip ? true : undefined}
+    aria-describedby={tip ? 'ime-feedback' : undefined}
     placeholder="在这里打字"
     autocomplete="off"
     autocapitalize="off"
@@ -252,7 +257,9 @@
     }}
     oninput={take}
   />
-  <div class="muted">用中文输入法打拼音，按空格或数字键选字。整个词一起打也可以。</div>
+  <div class="muted">
+    用中文输入法打拼音，按空格或数字键选字。{hasPhrases ? '整个词一起打也可以。' : ''}
+  </div>
 </section>
 
 {#if phase === 'ready' || phase === 'paused'}
@@ -264,7 +271,7 @@
       <div class="h2">{phase === 'ready' ? '用输入法打汉字' : '休息一下 ☕'}</div>
       <div class="big">
         {#if phase === 'ready'}
-          先打开<b>中文输入法</b>，<br />准备好了按回车，或点这里
+          先打开<b>中文输入法</b>，<br />准备好了按 <kbd class="kbd">回车</kbd>，或点这里
         {:else}
           点这里继续
         {/if}
@@ -291,3 +298,19 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .ime-box[aria-invalid='true'] {
+    border-color: var(--bad);
+    background: color-mix(in srgb, var(--bad) 8%, var(--card));
+  }
+
+  @media (min-width: 861px) {
+    .stage {
+      margin-top: auto;
+    }
+    .ime-practice > .muted {
+      margin-bottom: auto;
+    }
+  }
+</style>

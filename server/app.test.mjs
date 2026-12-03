@@ -9,6 +9,8 @@ import { openDb } from './db.mjs';
 import { createApp } from './app.mjs';
 import { initAdmin } from './admin.mjs';
 import { replayTombstones } from './main.mjs';
+import { makeBottle } from '../src/content/bottle';
+import { POSTCARD, newMail, PARTS, totals, typeMail } from '../src/engine/postcard';
 import { LESSONS } from '../src/content/lessons';
 
 const L = LESSONS.find((l) => l.id === '1-1').text.length;
@@ -331,6 +333,46 @@ describe('上传和下载', () => {
       .prepare('SELECT suspicious, applied FROM records WHERE client_id = ?')
       .get(fast.clientId);
     expect(row).toEqual({ suspicious: 1, applied: 0 });
+  });
+
+  it.each([1, 2, 3])('第 %s 版漂流瓶只算一次加练，分段成绩与对应谜题一致', async (edition) => {
+    const f = await family();
+    const b = makeBottle(123, edition);
+    const d = newMail(b, { profileId: f.member.id, runId: randomUUID(), startedAt: T - 60000 }, []);
+    for (const k of PARTS) {
+      const target = k === 'reply' ? b.replies[0] : b[k];
+      for (const ch of target) typeMail(d, k, target, ch, 120);
+    }
+    const t = totals(d);
+    const r = rec(f.member.id, {
+      kind: 'drill',
+      refId: POSTCARD,
+      postcard: { ...(edition >= 2 && { edition }), seed: b.seed, choice: 0, parts: d.parts },
+      durationMs: t.ms,
+      targetChars: t.chars,
+      firstTryCorrect: t.first,
+      extraErrors: 0,
+      accuracy: 1,
+      wpm: 0,
+      cpm: 0,
+      perKey: {},
+      obs: [],
+    });
+    const send = async (record) =>
+      (await f.c.call('POST', '/api/sync', { records: [record] })).body;
+    expect((await send(r)).dropped).toEqual([]);
+    expect((await send(r)).dropped).toEqual([]);
+    const pull = (await f.c.call('GET', '/api/pull?since=0')).body;
+    expect(pull.records).toHaveLength(1);
+    expect(pull.records[0]).toMatchObject({
+      refId: POSTCARD,
+      postcard: r.postcard,
+      suspicious: false,
+    });
+    expect(pull.progress).toHaveLength(0);
+    expect(
+      (await send({ ...r, clientId: randomUUID(), targetChars: t.chars + 1 })).dropped[0].reason,
+    ).toBe('bad postcard');
   });
 
   it('第一节引导课（1 个字、0 毫秒）和日常加练能正常接受', async () => {

@@ -1,0 +1,1237 @@
+<script lang="ts">
+  import Keyboard from '../components/Keyboard.svelte';
+  import { keyFor } from '../../engine/fingers';
+  import PageHeader from '../components/PageHeader.svelte';
+  import { onMount, tick } from 'svelte';
+  import { freshBottle, makeBottle, replySounds } from '../../content/bottle';
+  import {
+    newMail,
+    readingPages,
+    PART_NAMES,
+    PARTS,
+    partSpeed,
+    mailAccuracyLabel,
+    totals,
+    type MailDraft,
+    type Part,
+    typeMail,
+  } from '../../engine/postcard';
+  import { app, isMac } from '../state.svelte';
+  import Stars from '../components/Stars.svelte';
+  import SyncChip from '../components/SyncChip.svelte';
+  import harbor from '../art/bottle-harbor.webp';
+
+  let draft = $state<MailDraft>();
+  let bottle = $derived(draft ? makeBottle(draft.seed, draft.edition ?? 1) : undefined);
+  let part = $derived(
+    draft && PARTS.includes(draft.step as Part) ? (draft.step as Part) : undefined,
+  );
+  let target = $derived(
+    !draft || !bottle
+      ? ''
+      : part === 'english'
+        ? bottle.english
+        : part === 'pinyin'
+          ? bottle.pinyin
+          : bottle.replies[draft.choice],
+  );
+  let cursor = $derived(part && draft ? draft.parts[part].chars : 0);
+  const spelling = $derived(part === 'pinyin' && (bottle?.edition ?? 1) >= 2);
+  const syllables = $derived(spelling ? target.split(' ') : []);
+  const syllableIndex = $derived(spelling ? target.slice(0, cursor).split(' ').length - 1 : 0);
+  const characters = $derived(spelling ? (bottle?.pinyinHint.match(/\p{Script=Han}/gu) ?? []) : []);
+  const displayText = $derived(spelling ? characters.join('') : target);
+  const displayCursor = $derived(spelling ? syllableIndex : cursor);
+  const pages = $derived(readingPages(displayText, part === 'english' ? 90 : spelling ? 24 : 42));
+  const pageIndex = $derived(pages.filter((start) => start <= displayCursor).length - 1);
+  const from = $derived(pages[pageIndex] ?? 0);
+  const until = $derived(pages[pageIndex + 1] ?? displayText.length);
+  let hintedSyllable = $state(-1);
+  let showSound = $state(false);
+  let hint = $state(''),
+    error = $state(''),
+    busy = $state(false);
+  let box = $state<HTMLInputElement>();
+  let composing = false,
+    last = 0;
+  const repo = app.repo!;
+  const key = `postcard:${app.profile!.id}` as const;
+  const tabKey = `postoffice.pending.${app.family!.id}.${app.profile!.id}`;
+  let unflushed = false;
+  let pendingWrite: Promise<void> = Promise.resolve();
+  const keyHint = $derived(
+    part === 'english' || (part === 'pinyin' && (!spelling || hintedSyllable === syllableIndex))
+      ? keyFor(target[cursor] ?? '')
+      : undefined,
+  );
+  function checkpoint() {
+    if (!unflushed || !draft) return;
+    try {
+      sessionStorage.setItem(tabKey, JSON.stringify(draft));
+    } catch {
+      /* IndexedDB remains primary. */
+    }
+  }
+  function persist() {
+    if (!draft) return;
+    draft.savedAt = Date.now();
+    const snapshot = $state.snapshot(draft);
+    unflushed = true;
+    pendingWrite = repo.setMeta(key, snapshot);
+    const write = pendingWrite;
+    void write
+      .then(() => {
+        if (pendingWrite === write) unflushed = false;
+      })
+      .catch(() => {
+        error = '邮袋暂时没存好，请重试保存。';
+      });
+  }
+  function focusTask() {
+    void tick().then(() => {
+      if (part) box?.focus({ preventScroll: true });
+      else if (draft?.step === 'cover')
+        document
+          .querySelector<HTMLButtonElement>('.cover-story .primary')
+          ?.focus({ preventScroll: true });
+      else document.querySelector<HTMLElement>('.letter h2')?.focus({ preventScroll: true });
+    });
+  }
+
+  function another() {
+    const recent = draft?.recent ?? [];
+    draft = newMail(freshBottle(recent), app.newRun(), recent);
+    hint = '';
+    persist();
+    focusTask();
+  }
+  async function load() {
+    error = '';
+    try {
+      draft = await repo.getMeta(key);
+      // A hard reload can cancel outstanding IndexedDB transactions.
+      let saved: MailDraft | null = null;
+      try {
+        saved = JSON.parse(sessionStorage.getItem(tabKey) ?? 'null');
+      } catch {
+        /* No usable checkpoint. */
+      }
+      if (
+        saved?.run.profileId === app.profile?.id &&
+        saved &&
+        (!draft || (saved.savedAt ?? 0) >= (draft.savedAt ?? 0))
+      ) {
+        draft = saved;
+        persist();
+        await pendingWrite;
+      }
+      try {
+        sessionStorage.removeItem(tabKey);
+      } catch {
+        /* Storage may be disabled. */
+      }
+      if (!draft || ((draft.edition ?? 1) < 3 && draft.step === 'cover')) another();
+      else focusTask();
+    } catch {
+      error = '暂时打不开邮袋，请再试一次。';
+    }
+  }
+  onMount(() => {
+    void load();
+    window.addEventListener('pagehide', checkpoint);
+    return () => window.removeEventListener('pagehide', checkpoint);
+  });
+  function step(to: MailDraft['step']) {
+    if (!draft) return;
+    draft.step = to;
+    showSound = false;
+    hintedSyllable = -1;
+    hint = '';
+    last = 0;
+    composing = false;
+    persist();
+    focusTask();
+  }
+  function accept(el: HTMLInputElement) {
+    if (!draft || !part || composing || !el.value || el !== box) return;
+    let input = el.value;
+    el.value = '';
+    if (part !== 'reply' && /[^\x20-\x7e]/.test(input)) {
+      hint = '这里用英文键盘，切换后继续。';
+      return;
+    }
+    if (part === 'reply') {
+      if (/^[a-z ]+$/i.test(input)) {
+        hint = '请切到中文输入法，选好字再上屏。';
+        return;
+      }
+      const punctuation: Record<string, string> = {
+        ',': '，',
+        '.': '。',
+        '!': '！',
+        '?': '？',
+        ':': '：',
+      };
+      input = input.replace(/[,.!?:]/g, (c) => punctuation[c]!);
+    }
+    const now = performance.now();
+    const ok = typeMail(draft, part, target, input, last ? now - last : 0);
+    last = now;
+    const next = target[draft.parts[part].chars];
+    hint = ok
+      ? ''
+      : spelling && next !== ' '
+        ? '再拼一次，也可以点「提示这个音节」。'
+        : `再试一下，当前是「${next === ' ' ? '空格' : next}」。`;
+    if (!next) step(part === 'english' ? 'pinyin' : part === 'pinyin' ? 'neighbors' : 'seal');
+    else persist();
+  }
+  function choose(i: number) {
+    if (!bottle || !draft) return;
+    if (i === bottle.answer) return step('choose');
+    const n = bottle.neighbors[i]!,
+      answer = bottle.neighbors[bottle.answer]!;
+    hint =
+      n.place === answer.place && n.taste === answer.taste
+        ? '地址和口味都对了，再看航海日志：它拿的是有效封签，还是作废的那一张？'
+        : n.place === answer.place
+          ? `${n.name}也住在${n.place}，可是它喜欢${n.taste}。再看看口味便签。`
+          : `${n.name}也喜欢${n.taste}，可是它住在${n.place}。再看看地址。`;
+  }
+  async function deliver() {
+    if (!draft || draft.step !== 'seal' || busy) return;
+    busy = true;
+    error = '';
+    try {
+      await app.deliverMail($state.snapshot(draft));
+      step('delivered');
+    } catch {
+      error = '成绩还没有存好，请再点一次投递。';
+    } finally {
+      busy = false;
+    }
+  }
+  async function leave() {
+    if (busy) return;
+    try {
+      await pendingWrite;
+      app.route = { name: 'map' };
+    } catch {
+      error = '邮袋还没有存好，请重试保存。';
+    }
+  }
+  // 图集按两行排列，每行四枚岛民邮票。
+  const portraitPositions: Record<string, string> = {
+    '🦊': '0% 0%',
+    '🐻': '33.3333% 0%',
+    '🐰': '66.6667% 0%',
+    '🦔': '100% 0%',
+    '🦉': '0% 100%',
+    '🦦': '33.3333% 100%',
+    '🐧': '66.6667% 100%',
+    '🐼': '100% 100%',
+  };
+  const steps = ['读地址', '破译便签', '找收件人', '写回信', '盖邮戳'];
+  const stepIndex = {
+    cover: 0,
+    english: 0,
+    pinyin: 1,
+    neighbors: 2,
+    choose: 3,
+    reply: 3,
+    seal: 4,
+    delivered: 4,
+  } satisfies Record<MailDraft['step'], number>;
+  const index = $derived(stepIndex[draft?.step ?? 'cover']);
+</script>
+
+<svelte:window
+  onkeydown={(event) => {
+    if (event.key === 'Escape' && !event.isComposing && !composing && !event.repeat) void leave();
+  }}
+/>
+
+<section class="screen on office" aria-label="漂流瓶邮局">
+  <PageHeader title="漂流瓶邮局" onBack={leave} {busy}><SyncChip /></PageHeader>
+  <main class="letter pagecol" class:cover={draft?.step === 'cover'}>
+    {#if draft && bottle}
+      {#if draft.step === 'cover'}
+        <div class="cover-art">
+          <img
+            src={harbor}
+            alt="海浪托起一只漂流瓶，小八举着信，远处的灯塔指向小岛。"
+            fetchpriority="high"
+          />
+        </div>
+        <div class="cover-story">
+          <div class="postmark"><span aria-hidden="true">✉</span> 海岛特快专递</div>
+          <h2 tabindex="-1">收件人的名字，<br /><em>被海水泡掉了！</em></h2>
+          <p class="intro">
+            潮水弄乱了小八的邮袋。读懂英文航海日志，拼出点心师的口信，帮它把回信送到真正的收件人手里。
+          </p>
+          <dl class="manifest">
+            <div>
+              <dt>英文字母</dt>
+              <dd>{bottle.english.match(/[a-z]/gi)?.length}<small> 个</small></dd>
+            </div>
+            <div>
+              <dt>拼音音节</dt>
+              <dd>{bottle.pinyin.split(' ').length}<small> 个</small></dd>
+            </div>
+            <div>
+              <dt>回信汉字</dt>
+              <dd>
+                {Math.min(...bottle.replies.map((r) => r.match(/\p{Script=Han}/gu)!.length))}<small>
+                  起
+                </small>
+              </dd>
+            </div>
+          </dl>
+          <button class="cap btn primary dispatch" onclick={() => step('english')}>
+            拆开漂流瓶 →
+          </button>
+          <p class="save-note">每段自动翻页，回地图后也能接着练。</p>
+          <details class="rules">
+            <summary>怎样获得星星？</summary>送达得一星。首次正确率达 90% 得两星，总体达 98%
+            且每段达 95% 得三星。
+          </details>
+        </div>
+      {:else}
+        <ol class="route-strip" aria-label="投递进度">
+          {#each steps as label, i (label)}
+            {@const done = draft.step === 'delivered' || i < index}
+            <li
+              class:here={!done && i === index}
+              class:past={done}
+              aria-current={!done && i === index ? 'step' : undefined}
+            >
+              <span aria-hidden="true">{done ? '✓' : i + 1}</span>{label}
+            </li>
+          {/each}
+        </ol>
+        {#if part}
+          {#key part}
+            <div class="task-heading">
+              <div>
+                <h2 tabindex="-1">
+                  {part === 'english'
+                    ? '修复瓶里的英文地址'
+                    : part === 'pinyin'
+                      ? '破译点心师的便签'
+                      : '给岛民写一封回信'}
+                </h2>
+                <p>
+                  {part === 'english'
+                    ? bottle.englishHint
+                    : part === 'pinyin'
+                      ? spelling
+                        ? '读一读画线的字，拼出它的音节。两个音节之间敲一个空格。'
+                        : bottle.pinyinHint
+                      : '切到中文输入法选字上屏。半角逗号和句号也可以。'}
+                </p>
+              </div>
+              <span class="page-count">第 {pageIndex + 1} / {pages.length} 页</span>
+            </div>
+            <div class="manuscript">
+              {#if spelling}
+                <div class="copy chinese" aria-label={displayText.slice(from, until)}>
+                  {#each characters.slice(from, until) as ch, i (i + from)}{#if i + from === syllableIndex}<mark
+                        class="ch cur"
+                      >
+                        {ch}
+                      </mark>{:else if i + from < syllableIndex}<span>
+                        {ch}
+                      </span>{:else}{ch}{/if}{/each}
+                </div>
+              {:else}
+                <div
+                  class="copy"
+                  class:chinese={part === 'reply'}
+                  aria-label={target.slice(from, until)}
+                >
+                  <span>{target.slice(from, cursor)}</span><mark class="ch cur">
+                    {target[cursor] === ' ' ? '␣' : target[cursor]}
+                  </mark>{target.slice(cursor + 1, until)}
+                </div>
+              {/if}
+              <div class="entry">
+                <label for="post-input">
+                  {part === 'reply' ? '中文回信' : part === 'pinyin' ? '输入拼音' : '英文录入'}
+                </label>
+                <input
+                  id="post-input"
+                  bind:this={box}
+                  placeholder={part === 'reply'
+                    ? '在这里选字上屏…'
+                    : part === 'pinyin'
+                      ? '拼出当前音节…'
+                      : '照着上方文字敲键…'}
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  onfocus={() => {
+                    last = performance.now();
+                  }}
+                  onblur={() => {
+                    last = 0;
+                  }}
+                  oncompositionstart={() => {
+                    composing = true;
+                  }}
+                  oncompositionend={(e) => {
+                    composing = false;
+                    const el = e.currentTarget;
+                    queueMicrotask(() => accept(el));
+                  }}
+                  oninput={(e) => {
+                    if (!(e instanceof InputEvent && e.isComposing)) accept(e.currentTarget);
+                  }}
+                  onpaste={(e) => {
+                    e.preventDefault();
+                    hint = '试着自己打出来，邮戳会记下你的练习。';
+                  }}
+                />
+              </div>
+              <div class="mail-meter">
+                <progress max={target.length} value={cursor} aria-label="本段输入进度"
+                ></progress><small>{cursor} / {target.length} 字符</small>
+              </div>
+              {#if spelling}
+                <div class="spelling-line">
+                  <b>{syllableIndex + 1} / {characters.length}</b> · {target[cursor] === ' '
+                    ? '这个音节完成了，按空格'
+                    : target.slice(0, cursor).split(' ').at(-1) || '请输入拼音'}<button
+                    class="cap btn small"
+                    onclick={() => {
+                      hintedSyllable = syllableIndex;
+                      box?.focus();
+                    }}
+                  >
+                    提示这个音节
+                  </button>
+                  {#if hintedSyllable === syllableIndex}<strong class="sound-tip">
+                      {syllables[syllableIndex]}
+                    </strong>{/if}
+                </div>
+              {:else if part === 'reply'}
+                <div class="spelling-line">
+                  <button
+                    class="cap btn small"
+                    aria-pressed={showSound}
+                    onclick={() => {
+                      showSound = !showSound;
+                      box?.focus();
+                    }}
+                  >
+                    {showSound ? '收起拼音' : '看拼音'}
+                  </button>
+                  {#if showSound}<span class="sound-tip">
+                      {target[cursor]} · {replySounds[target[cursor] ?? ''] ?? '标点符号'}
+                    </span>{/if}
+                </div>
+              {/if}
+
+              <div class="hint" role="status">{hint}</div>
+            </div>
+            {#if part !== 'reply'}
+              <div class="key-guide" aria-hidden="true">
+                <Keyboard
+                  platform={isMac ? 'mac' : 'win'}
+                  target={keyHint?.code}
+                  shift={keyHint?.shift}
+                />
+              </div>
+            {/if}
+          {/key}
+        {:else if draft.step === 'neighbors'}
+          <div class="task-heading">
+            <div>
+              <h2 tabindex="-1">谁在等这封信？</h2>
+              <p>
+                {bottle.seal
+                  ? '对照地址、口味和有效封签，把信交给线索都吻合的岛民。'
+                  : '对照地址和口味，找出等信的岛民。'}
+              </p>
+            </div>
+          </div>
+          <div class="sorting">
+            <section class="clues">
+              <h3>瓶里的线索</h3>
+              <dl>
+                <dt>地址</dt>
+                <dd>{bottle.englishHint}</dd>
+                <dt>口味</dt>
+                <dd>{bottle.pinyinHint}</dd>
+              </dl>
+              {#if bottle.seal}<details>
+                  <summary>重读航海日志</summary>
+                  <p>{bottle.english}</p>
+                </details>{/if}
+            </section>
+            <div class="selection">
+              <div class="neighbors">
+                {#each bottle.neighbors as n, i (n.name)}
+                  <button
+                    class="neighbor"
+                    onclick={() => choose(i)}
+                    aria-label={`选${n.name}，${n.place}，${n.taste}${n.seal ? '，封签 ' + n.seal : ''}`}
+                  >
+                    <span
+                      class="portrait"
+                      aria-hidden="true"
+                      style:background-position={portraitPositions[n.icon]}
+                    >
+                      {#if !portraitPositions[n.icon]}{n.icon}{/if}
+                    </span>
+                    <span class="recipient">
+                      <strong>{n.name}</strong><small>
+                        <span>{n.place}</span><span class="separator">&#32;·&#32;</span><span>
+                          {n.taste}
+                        </span>{#if n.seal}<span class="separator">&#32;·&#32;</span><b>
+                            {n.seal}
+                          </b>{/if}
+                      </small>
+                    </span>
+                    <span class="pick-arrow" aria-hidden="true">↗</span>
+                  </button>
+                {/each}
+              </div>
+              <div class="hint" role="status">{hint}</div>
+            </div>
+          </div>
+        {:else}
+          <div class="dispatch-sheet">
+            {#if draft.step === 'delivered'}
+              {@const t = totals(draft)}
+              <h2 tabindex="-1">{bottle.neighbors[bottle.answer]!.name}收到信啦！</h2>
+              <p>
+                {bottle.arrival}
+                {draft.choice === 0
+                  ? '它把你的祝福工整地贴进了生日手账。'
+                  : '读到你的留言，它笑着给小八也念了一遍。'}
+              </p>
+              <Stars n={t.stars} size={56} />
+              <p>首次正确 {t.first} / {t.chars} 字符 · 准确率 {mailAccuracyLabel(t.accuracy)}</p>
+              <div class="tiles receipts">
+                {#each PARTS as k (k)}
+                  {@const speed = partSpeed(draft.parts[k], k)}
+                  <div class="cap tile">
+                    <small class="l">{PART_NAMES[k]}</small><b class="v">
+                      {#if speed === null}<small> 计时不足 </small>{:else}{speed}
+                        <small>{k === 'reply' ? '字/分' : '词/分'}</small>{/if}
+                    </b>
+                  </div>{/each}
+              </div>
+              {#each PARTS as k (k)}
+                {#if draft.parts[k].missed}<p>
+                    {PART_NAMES[k]}里第一次打错的位置涉及「{draft.parts[k].missed.replaceAll(
+                      ' ',
+                      '␣',
+                    )}」。
+                  </p>{/if}
+              {/each}
+              <details class="sent-text">
+                <summary>查看整封回信</summary>
+                <blockquote>{bottle.replies[draft.choice]}</blockquote>
+              </details>
+              <button class="cap btn primary" onclick={another}>再捞一瓶 →</button>
+            {:else if draft.step === 'choose'}
+              <h2 tabindex="-1">你想怎么回信？</h2>
+              <p>找到收件人了！挑一封你想亲手写的回信。</p>
+              {#each bottle.replies as reply, i (reply)}<button
+                  class="cap btn reply"
+                  onclick={() => {
+                    if (draft) {
+                      draft.choice = i === 0 ? 0 : 1;
+                      step('reply');
+                    }
+                  }}
+                >
+                  <b>{i === 0 ? '暖心回信' : '俏皮回信'}</b>{reply.slice(
+                    0,
+                    reply.search(/[！？。]/) + 1,
+                  )}… →
+                </button>{/each}
+            {:else}
+              <h2 tabindex="-1">盖上小八的邮戳</h2>
+              <p>写给{bottle.neighbors[bottle.answer]!.name}的明信片已经准备好了。</p>
+              <details class="sent-text">
+                <summary>查看整封回信</summary>
+                <blockquote>{bottle.replies[draft.choice]}</blockquote>
+              </details>
+              <button class="cap btn primary dispatch" disabled={busy} onclick={deliver}>
+                {busy ? '正在投递…' : '盖章投递 ✉'}
+              </button>
+            {/if}
+          </div>
+        {/if}
+        {#if bottle.edition < 3}<button class="cap btn small" onclick={another}>
+            换一封长程瓶（从头开始）
+          </button>{/if}
+      {/if}
+    {:else if !error}<p class="mail-status" role="status">正在打开邮袋…</p>{/if}
+    {#if error}<p role="alert">
+        {error}
+        <button
+          class="cap btn small"
+          onclick={async () => {
+            error = '';
+            if (!draft) await load();
+            else if (draft.step === 'seal') await deliver();
+            else persist();
+          }}
+        >
+          重试
+        </button>
+      </p>{/if}
+  </main>
+</section>
+
+<style>
+  .office {
+    --mail-ink: #194643;
+    --mail-teal: #176961;
+    --mail-rule: #c4cfc2;
+    --sheet: #fffbef;
+    --gutter: clamp(24px, 4.2vw, 70px);
+    overflow: auto;
+    padding-block: 14px 20px;
+    gap: 14px;
+    color: var(--mail-ink);
+    background-color: #dfeadf;
+    background-image: radial-gradient(#b4c8b8 1px, transparent 1px);
+    background-size: 16px 16px;
+  }
+  .office :global(.ptop h1) {
+    color: var(--mail-ink);
+  }
+  .letter {
+    position: relative;
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: clamp(14px, 2vh, 24px);
+    padding: 24px var(--gutter) clamp(18px, 3vh, 40px);
+    background: var(--sheet);
+    border: 2px solid var(--mail-ink);
+    border-radius: 20px;
+    box-shadow: 0 5px 0 #aac1ae;
+    overflow: clip;
+  }
+  .letter::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: 7px;
+    background: repeating-linear-gradient(
+      120deg,
+      var(--mail-teal) 0 18px,
+      var(--sheet) 18px 32px,
+      #d46c46 32px 50px,
+      var(--sheet) 50px 64px
+    );
+    z-index: 1;
+  }
+  .letter h2 {
+    margin: 0;
+    font: 400 clamp(32px, 3vw, 54px)/1.12 var(--f-head);
+    letter-spacing: 0.02em;
+    text-wrap: balance;
+  }
+  .letter h2:focus {
+    outline: none;
+  }
+  .letter p,
+  .letter dd {
+    overflow-wrap: anywhere;
+  }
+  .cover {
+    padding: 0;
+    display: grid;
+    grid-template-columns: 1fr 1.04fr;
+    gap: 0;
+  }
+  .cover-art {
+    grid-column: 2;
+    grid-row: 1;
+    position: relative;
+    min-width: 0;
+    background: #edb64c;
+  }
+  .cover-art img {
+    width: 100%;
+    height: 100%;
+    position: absolute;
+    inset: 0;
+    object-fit: cover;
+    object-position: 48% center;
+  }
+  .cover-story {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+    padding: clamp(32px, 4.5vw, 82px);
+  }
+  .postmark {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 17px;
+    font-weight: 750;
+    letter-spacing: 0.14em;
+  }
+  .postmark span {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 36px;
+    border: 2px dashed var(--mail-teal);
+    transform: rotate(-7deg);
+    font-size: 25px;
+    line-height: 1;
+  }
+  .cover-story h2 {
+    margin: clamp(22px, 4vh, 46px) 0 18px;
+    font-size: clamp(40px, 3.8vw, 70px);
+    line-height: 1.24;
+  }
+  .cover-story em {
+    font-style: normal;
+    color: #aa482e;
+  }
+  .intro {
+    font-size: clamp(17px, 1.22vw, 21px);
+    line-height: 1.85;
+    max-width: 30em;
+  }
+  .manifest {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    padding: 16px 0;
+    margin: clamp(18px, 3vh, 34px) 0;
+    border-block: 1px dashed #a6b9a7;
+  }
+  .manifest div + div {
+    border-left: 1px solid #c7d2c4;
+    padding-left: clamp(12px, 1.7vw, 30px);
+  }
+  .manifest dt {
+    color: #51685c;
+    font-size: 15px;
+  }
+  .manifest dd {
+    font: 800 clamp(26px, 2.3vw, 40px)/1.2 var(--f-num);
+  }
+  .manifest small {
+    font: 600 14px var(--f-body);
+  }
+  .office .primary {
+    background: var(--mail-teal);
+    border-color: var(--mail-ink);
+    box-shadow: 0 4px 0 var(--mail-ink);
+    color: white;
+  }
+  .office .primary:hover {
+    background: #11554f;
+  }
+  .save-note,
+  .rules {
+    font-size: 15px;
+    line-height: 1.6;
+  }
+  .save-note {
+    margin: 16px 0 6px;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--mail-teal);
+    font-weight: 700;
+  }
+  .rules {
+    color: #51685c;
+  }
+  .route-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    list-style: none;
+    padding: 0 0 14px;
+    border-bottom: 1px dashed var(--mail-rule);
+    flex: none;
+  }
+  .route-strip li {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 15px;
+    font-weight: 650;
+    color: #626e63;
+    white-space: nowrap;
+  }
+  .route-strip li:not(:last-child) {
+    flex: 1;
+  }
+  .route-strip li:not(:last-child)::after {
+    content: '';
+    flex: 1;
+    margin-inline: clamp(0px, 1.3vw, 22px);
+    border-top: 1px dashed #afc1b3;
+  }
+  .route-strip li span {
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    width: 25px;
+    height: 25px;
+    font: 700 16px var(--f-num);
+    background: #e6e9df;
+  }
+  .route-strip .here {
+    color: var(--mail-ink);
+    font-weight: 800;
+  }
+  .route-strip .here span {
+    background: #ffc153;
+    border: 1px solid #ab7630;
+  }
+  .route-strip .past span {
+    background: #cee4da;
+    color: var(--mail-teal);
+  }
+  .task-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .task-heading::before {
+    content: '';
+    flex: none;
+    width: clamp(50px, 5vw, 80px);
+    aspect-ratio: 1.12;
+    background: url('../art/bottle-harbor.webp') 56% 64% / 200% auto;
+    border: 4px solid var(--sheet);
+    outline: 1px dashed #879b89;
+    transform: rotate(-5deg);
+    margin: 5px 8px 5px 2px;
+  }
+  .task-heading > div {
+    flex: 1;
+  }
+  .task-heading p {
+    margin-top: 8px;
+    font-size: clamp(16px, 1.2vw, 20px);
+    line-height: 1.55;
+  }
+  .page-count {
+    flex: none;
+    padding: 6px 14px;
+    border: 1px solid #aebdae;
+    border-radius: 99px;
+    font-weight: 700;
+    font-size: 15px;
+  }
+  .manuscript {
+    display: grid;
+    gap: 10px;
+  }
+  .copy {
+    font: clamp(26px, 3.8vh, 46px)/1.5 var(--f-type);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: clamp(12px, 2vh, 26px) clamp(18px, 2.1vw, 36px);
+    border-left: 5px solid #d8a149;
+    background: #f5edda;
+    color: #254640;
+    min-height: 3.9em;
+    border-radius: 0 12px 12px 0;
+  }
+  .copy.chinese {
+    font-family: var(--f-body);
+    letter-spacing: 0.045em;
+  }
+  .copy span {
+    color: #40846d;
+  }
+  .copy mark {
+    background: #ffd777;
+    color: var(--mail-ink);
+    border-radius: 4px;
+  }
+  .copy :global(.ch.cur::after) {
+    bottom: 0;
+    height: 3px;
+    background: var(--mail-teal);
+  }
+  .entry {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    min-width: 0;
+  }
+  .entry label {
+    font-size: 16px;
+    font-weight: 750;
+    flex: none;
+  }
+  .entry input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    border-bottom: 2px solid #729388;
+    background: transparent;
+    padding: 6px 4px;
+    font: inherit;
+    font-size: 18px;
+    color: var(--mail-ink);
+    border-radius: 0;
+  }
+  .entry input:focus {
+    outline: none;
+    border-color: var(--mail-teal);
+    box-shadow: 0 1px var(--mail-teal);
+  }
+  .entry input::placeholder {
+    color: #66796d;
+  }
+  .mail-meter {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: #4a6358;
+  }
+  .mail-meter progress {
+    width: clamp(80px, 12vw, 195px);
+    height: 6px;
+    appearance: none;
+    border: 0;
+    background: #dbe3d7;
+    border-radius: 8px;
+  }
+  progress::-webkit-progress-bar {
+    background: #dbe3d7;
+    border-radius: 8px;
+  }
+  progress::-webkit-progress-value {
+    background: var(--mail-teal);
+    border-radius: 8px;
+  }
+  progress::-moz-progress-bar {
+    background: var(--mail-teal);
+  }
+  .spelling-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .sound-tip {
+    font-weight: 750;
+  }
+  .hint:empty {
+    display: none;
+  }
+  .hint:not(:empty),
+  [role='alert'] {
+    background: #ffdf9d;
+    border-left: 4px solid #aa6326;
+    border-radius: 4px;
+    padding: 8px 14px;
+    font-weight: 700;
+    line-height: 1.5;
+  }
+  .key-guide {
+    display: grid;
+    place-items: center;
+    flex: 1;
+    margin: 6px calc(0px - var(--gutter)) calc(-1 * clamp(18px, 3vh, 40px));
+    padding: clamp(12px, 2.4vh, 28px) var(--gutter);
+    background: #edf1e5;
+    border-top: 1px dashed var(--mail-rule);
+  }
+  .key-guide :global(.kb) {
+    width: min(100%, clamp(740px, 110vh, 1080px));
+    max-width: none;
+    padding: clamp(9px, 1.3vh, 17px);
+    gap: clamp(4px, 0.7vh, 8px);
+    border-color: var(--mail-ink);
+    background: #d8dfd1;
+  }
+  .key-guide :global(.row) {
+    gap: 5px;
+  }
+  .key-guide :global(.k) {
+    height: clamp(24px, 4.4vh, 51px);
+    font-size: clamp(16px, 2.2vh, 24px);
+  }
+  .key-guide :global(.k.mod) {
+    font-size: clamp(11px, 1.5vh, 15px);
+  }
+  .sorting {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.65fr);
+    gap: clamp(24px, 3vw, 52px);
+    align-content: center;
+    padding-bottom: clamp(8px, 3vh, 32px);
+  }
+  .clues {
+    align-self: start;
+    padding: clamp(16px, 1.7vw, 28px);
+    border-top: 4px solid var(--mail-teal);
+    background: #f2eedb;
+    border-radius: 4px;
+  }
+  .clues h3 {
+    font: 400 27px var(--f-head);
+  }
+  .clues dt {
+    color: #995033;
+    font-weight: 750;
+    margin-top: 14px;
+  }
+  .clues dd,
+  .clues details p {
+    font-size: 16px;
+    line-height: 1.75;
+  }
+  .clues details {
+    margin-top: 14px;
+    border-top: 1px dashed var(--mail-rule);
+    padding-top: 12px;
+  }
+  .clues details p {
+    margin-top: 10px;
+  }
+  .selection {
+    align-self: center;
+  }
+  .selection .hint {
+    margin-top: 12px;
+  }
+  .neighbors {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(12px, 1.5vw, 24px);
+  }
+  .neighbor {
+    display: grid;
+    grid-template-columns: minmax(72px, 38%) minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(14px, 1.3vw, 25px);
+    position: relative;
+    text-align: left;
+    padding: clamp(15px, 1.45vw, 25px);
+    min-height: clamp(150px, 21vh, 220px);
+    border: 1.5px solid #a7b5a5;
+    border-radius: 13px;
+    background: #fffdf4;
+    color: var(--mail-ink);
+    box-shadow: 0 3px 0 #c1cbb9;
+  }
+  .neighbor:hover,
+  .neighbor:focus-visible {
+    background: #f2f6e9;
+    border-color: var(--mail-teal);
+    box-shadow: 0 3px 0 var(--mail-teal);
+  }
+  .portrait {
+    width: 100%;
+    aspect-ratio: 1;
+    background-image: url('../art/island-neighbors.webp');
+    background-origin: padding-box;
+    background-size: 400% 200%;
+    border: 4px solid #fffdf4;
+    outline: 1.5px dashed #839a88;
+    transform: rotate(-3deg);
+  }
+  .neighbor:nth-child(even) .portrait {
+    transform: rotate(3deg);
+  }
+  .recipient {
+    display: grid;
+    gap: 7px;
+  }
+  .neighbor strong {
+    font: 400 clamp(21px, 1.55vw, 30px)/1.2 var(--f-head);
+  }
+  .neighbor small {
+    display: grid;
+    justify-items: start;
+    gap: 2px;
+    font: 500 clamp(14px, 1.06vw, 18px)/1.45 var(--f-body);
+    color: #435b51;
+  }
+  .neighbor small b {
+    margin-top: 6px;
+    padding: 1px 7px;
+    border: 1px solid #a98760;
+    border-radius: 3px;
+    color: #895532;
+    font: 700 15px var(--f-num);
+    letter-spacing: 0.08em;
+  }
+  .separator {
+    display: none;
+  }
+  .pick-arrow {
+    position: absolute;
+    top: 14px;
+    right: 17px;
+    font-size: 20px;
+  }
+  .dispatch-sheet {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+    width: min(860px, 100%);
+    margin: auto;
+    padding-block: 20px;
+    font-size: 18px;
+    line-height: 1.6;
+  }
+  .dispatch-sheet :global(.stars) {
+    margin: 16px 0 2px;
+  }
+  .reply,
+  .sent-text {
+    width: 100%;
+    text-align: left;
+  }
+  .reply {
+    display: grid;
+    gap: 4px;
+    background: #f2efdf;
+    font-size: 16px;
+    font-weight: 400;
+  }
+  .reply b {
+    font-size: 21px;
+  }
+  .sent-text {
+    padding-block: 8px;
+  }
+  .receipts {
+    width: 100%;
+  }
+  .receipts .tile {
+    flex: 1;
+  }
+  .receipts .v {
+    display: block;
+  }
+  .mail-status {
+    margin: auto;
+  }
+  @media (min-width: 851px) and (max-height: 780px) {
+    .sorting {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
+      gap: 24px;
+      padding-bottom: 0;
+    }
+    .clues {
+      padding: 16px 20px;
+    }
+    .clues dd {
+      line-height: 1.6;
+    }
+    .clues dt,
+    .clues details {
+      margin-top: 9px;
+    }
+    .cover-story {
+      padding-block: 25px;
+    }
+    .letter:not(.cover) {
+      gap: 10px;
+      padding-block: 17px;
+    }
+    .route-strip {
+      padding-bottom: 9px;
+    }
+    .copy {
+      font-size: clamp(25px, 2.1vw, 30px);
+      min-height: 3.35em;
+      padding-block: 7px;
+    }
+    .key-guide {
+      padding-block: 8px 13px;
+      margin-bottom: -17px;
+    }
+    .key-guide :global(.k) {
+      height: clamp(24px, 3.9vh, 31px);
+    }
+    .dispatch-sheet {
+      gap: 12px;
+      padding-block: 8px;
+    }
+  }
+  @media (max-width: 850px) {
+    .office {
+      padding: 10px 12px 18px;
+    }
+    .cover {
+      display: flex;
+    }
+    .cover-art {
+      min-height: 185px;
+      max-height: 280px;
+      height: 28vh;
+    }
+    .cover-story {
+      align-self: stretch;
+      padding: 24px;
+    }
+    .letter:not(.cover) {
+      padding: 18px;
+    }
+    .sorting {
+      grid-template-columns: 1fr;
+    }
+    .route-strip {
+      flex-wrap: wrap;
+    }
+    .route-strip li:not(:last-child) {
+      flex: none;
+    }
+    .route-strip li:not(:last-child)::after {
+      display: none;
+    }
+    .key-guide {
+      margin-inline: -18px;
+    }
+  }
+  @media (max-width: 600px) {
+    .key-guide {
+      display: none;
+    }
+    .task-heading {
+      align-items: start;
+    }
+    .task-heading::before {
+      display: none;
+    }
+    .neighbors {
+      gap: 10px;
+    }
+    .neighbor {
+      grid-template-columns: 1fr;
+    }
+    .portrait {
+      width: 65px;
+    }
+    .route-strip li {
+      gap: 3px;
+      font-size: 13px;
+    }
+    .route-strip li span {
+      width: 19px;
+      height: 19px;
+    }
+    .manifest {
+      margin-block: 14px;
+    }
+  }
+</style>

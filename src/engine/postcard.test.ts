@@ -1,0 +1,94 @@
+import { expect, it } from 'vitest';
+import { freshBottle, makeBottle } from '../content/bottle';
+import {
+  newMail,
+  typeMail,
+  totals,
+  readingPages,
+  blankPart,
+  mailAccuracyLabel,
+  partSpeed,
+} from './postcard';
+
+it('进阶瓶按种子复原，三条线索缺少任一条都会剩下两名候选', () => {
+  for (let seed = 0; seed < 500; seed++) {
+    const b = makeBottle(seed),
+      n = b.neighbors[b.answer]!;
+    expect(makeBottle(seed)).toEqual(b);
+    expect(b.english.match(/[a-z]/gi)!.length).toBeGreaterThanOrEqual(400);
+    expect(b.english).toMatch(/\d{2}:\d{2}/);
+    expect(b.english).toContain(n.seal);
+    expect(b.pinyin.replaceAll(' ', '').length).toBeGreaterThanOrEqual(290);
+    expect(b.pinyin.split(' ').length).toBeGreaterThanOrEqual(100);
+    expect(b.pinyinHint.match(/\p{Script=Han}/gu)).toHaveLength(b.pinyin.split(' ').length);
+    expect(b.replies.every((r) => r.match(/\p{Script=Han}/gu)!.length >= 240)).toBe(true);
+    expect(
+      b.english.length + b.pinyin.length + Math.max(...b.replies.map((r) => r.length)),
+    ).toBeLessThanOrEqual(2000);
+    for (const [a, c] of [
+      ['place', 'taste'],
+      ['taste', 'seal'],
+      ['place', 'seal'],
+    ] as const) {
+      expect(b.neighbors.filter((x) => x[a] === n[a] && x[c] === n[c])).toHaveLength(2);
+    }
+    expect(
+      b.neighbors.filter((x) => x.place === n.place && x.taste === n.taste && x.seal === n.seal),
+    ).toEqual([n]);
+  }
+  const recent: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const b = freshBottle(recent);
+    expect(recent).not.toContain(b.key);
+    recent.unshift(b.key);
+    recent.splice(6);
+  }
+});
+
+it('整词上屏在首个错字停住，改对仍可继续，每个位置只扣一次首次正确', () => {
+  const d = newMail(makeBottle(1, 1), { runId: 'x', profileId: 'x', startedAt: 1 }, []);
+  expect(typeMail(d, 'reply', '送信啦！', '送错啦', 800)).toBe(false);
+  expect(d.parts.reply.chars).toBe(1);
+  typeMail(d, 'reply', '送信啦！', '错', 500);
+  expect(typeMail(d, 'reply', '送信啦！', '信啦！', 700)).toBe(true);
+  expect(totals(d)).toMatchObject({ first: 3, chars: 4, extra: 1, ms: 2000, stars: 1 });
+  d.parts.reply.chars = 20;
+  d.parts.reply.first = 17;
+  expect(totals(d).stars).toBe(2);
+  d.parts.reply.first = 19;
+  expect(totals(d).stars).toBe(3);
+});
+
+it('进阶三星要兼顾三段首次正确率', () => {
+  const d = newMail(makeBottle(7), { runId: 'x', profileId: 'x', startedAt: 1 }, []);
+  for (const p of Object.values(d.parts)) {
+    p.chars = 100;
+    p.first = 100;
+  }
+  d.parts.reply.first = 94;
+  expect(totals(d).stars).toBe(2);
+  d.parts.reply.first = 95;
+  expect(totals(d).stars).toBe(3);
+});
+
+it('连续翻页保留每个分隔符和最后一个字符', () => {
+  const b = makeBottle(19);
+  for (const [text, limit] of [
+    [b.english, 90],
+    [b.replies[0], 42],
+    [b.pinyinHint.replace(/[^\p{Script=Han}]/gu, ''), 24],
+  ] as const) {
+    const starts = readingPages(text, limit);
+    const slices = starts.map((s, i) => text.slice(s, starts[i + 1]));
+    expect(slices.length).toBeGreaterThan(3);
+    expect(slices.join('')).toBe(text);
+    expect(slices.every((s) => s.length > 0 && s.length <= limit)).toBe(true);
+  }
+});
+
+it('整封信的准确率保留错字，过短的分段计时不给出虚高速度', () => {
+  expect(mailAccuracyLabel(1473 / 1474)).toBe('99.9%');
+  expect(mailAccuracyLabel(1)).toBe('100%');
+  expect(partSpeed({ ...blankPart(), chars: 300, ms: 12 }, 'reply')).toBeNull();
+  expect(partSpeed({ ...blankPart(), chars: 300, ms: 60000 }, 'reply')).toBe(300);
+});

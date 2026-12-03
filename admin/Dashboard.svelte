@@ -1,7 +1,7 @@
 <script lang="ts">
   // 日期范围、卡片与图表都来自同一次 Dashboard 请求。by AI.Coding
   import { getAbortSignal } from 'svelte';
-  import { ymd } from '../src/engine/time';
+  import { dayStart, monthStart, weekStart, ymd } from '../src/engine/time';
   import { api, dates, href, message, presets, stamp, validRange, type Params } from './common';
   import { groups, drillKey, metricValue } from './metrics';
   import type { Dashboard } from './types';
@@ -83,33 +83,41 @@
   </form>{/if}
 {#await result}<p role="status">正在加载数据…</p>
 {:then d}
+  {@const last = d.asOf - 1}
+  {@const windows: Partial<Record<string, string>> = {
+    dau: '当日 ' + ymd(dayStart(last)).slice(5),
+    wau: '本周 ' + ymd(weekStart(last)).slice(5) + ' 至 ' + ymd(last).slice(5),
+    mau: '本月 ' + ymd(monthStart(last)).slice(5) + ' 至 ' + ymd(last).slice(5),
+  }}
   <p class="as-of">数据截至 <time>{stamp(d.asOf)}</time>（UTC+8）</p>
-  {#each groups as group (group.title)}
-    <section class="metric-group">
-      <h2>{group.title}</h2>
-      <div class="metrics">
-        {#each group.metrics as m (m.title)}
-          {@const card = d.cards[m.key]}
-          {@const value = 'value' in card ? card.value : card[m.field ?? 'n']}
-          {@const field =
-            m.field === 'ms' ? 'ms' : m.key === 'accuracy' || m.key === 'wpm' ? m.key : 'total'}
-          {@const metric = drillKey(m.key)}
-          {#snippet body()}
-            <span class="card-title">{m.title}</span><strong>{metricValue(value, field)}</strong>
-            <small>
-              {card.kind === 'period' ? '期间' : '累计（截至期末）'}{#if m.key === 'families'}
-                · 禁用 {d.cards.families.disabled}{/if}
-            </small>
-            <small>截至 {stamp(d.asOf)}</small>
-          {/snippet}
-          {#if metric}<a class="metric" href={drill(metric, field, value, d.asOf)}>
-              {@render body()}<span class="arrow" aria-hidden="true">↗</span>
-            </a>
-          {:else}<div class="metric">{@render body()}</div>{/if}
-        {/each}
-      </div>
-    </section>
-  {/each}
+  <div class="metric-groups">
+    {#each groups as group (group.title)}
+      <section class="metric-group" style:--metric-count={group.metrics.length}>
+        <h2>{group.title}</h2>
+        <div class="metrics">
+          {#each group.metrics as m (m.title)}
+            {@const card = d.cards[m.key]}
+            {@const value = 'value' in card ? card.value : card[m.field ?? 'n']}
+            {@const field =
+              m.field === 'ms' ? 'ms' : m.key === 'accuracy' || m.key === 'wpm' ? m.key : 'total'}
+            {@const metric = drillKey(m.key)}
+            {#snippet body()}
+              <span class="card-title">{m.title}</span><strong>{metricValue(value, field)}</strong>
+              <small>
+                {windows[m.key] ??
+                  (card.kind === 'period' ? '期间' : '累计（截至期末）')}{#if m.key === 'families'}
+                  · 禁用 {d.cards.families.disabled}{/if}
+              </small>
+            {/snippet}
+            {#if metric}<a class="metric" href={drill(metric, field, value, d.asOf)}>
+                {@render body()}<span class="arrow" aria-hidden="true">↗</span>
+              </a>
+            {:else}<div class="metric">{@render body()}</div>{/if}
+          {/each}
+        </div>
+      </section>
+    {/each}
+  </div>
   <section class="panel units">
     <h2>各单元达标成员数</h2>
     <small>累计（截至期末）</small>

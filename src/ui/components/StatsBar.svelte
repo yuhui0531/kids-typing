@@ -8,6 +8,7 @@
     sound,
     onBack,
     onSound,
+    focusPractice,
   }: {
     title: string;
     progress: number;
@@ -16,6 +17,7 @@
     sound: boolean;
     onBack: () => void;
     onSound: () => void;
+    focusPractice: () => void;
   } = $props();
 
   const mmss = $derived(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
@@ -25,7 +27,7 @@
       : document.documentElement.requestFullscreen?.().catch(() => {});
 </script>
 
-<div class="pbar">
+<div class="pbar pagecol">
   <div class="back-control">
     <button
       class="cap btn small"
@@ -38,15 +40,45 @@
   </div>
   <div class="title">{title}</div>
   <div class="progress"><i style:transform="scaleX({progress})"></i></div>
-  <div class="acc">{accuracy === null ? '—' : `${Math.round(accuracy * 100)}%`}</div>
+  <div class="acc">
+    <span class="stat-label">准确率</span>
+    {accuracy === null ? '—' : `${Math.round(accuracy * 100)}%`}
+  </div>
   <div class="acc timer">⏱{mmss}</div>
-  <button class="cap tog" class:off={!sound} title="按键声音" onclick={onSound}>
+  <button
+    class="cap tog"
+    class:off={!sound}
+    title="按键声音"
+    aria-pressed={sound}
+    onclick={(e) => {
+      onSound();
+      if (e.detail) focusPractice();
+    }}
+  >
     {sound ? '🔊' : '🔈'}
   </button>
-  <button class="cap tog" title="全屏" onclick={toggleFs}>⛶</button>
+  <button
+    class="cap tog"
+    title="全屏"
+    onclick={(e) => {
+      void toggleFs();
+      if (e.detail) focusPractice();
+    }}
+  >
+    ⛶
+  </button>
 </div>
 
 <style>
+  .stat-label {
+    font: 700 14px var(--f-body);
+  }
+  @media (max-width: 700px) {
+    .stat-label {
+      display: none;
+    }
+  }
+
   .back-control {
     display: grid;
     justify-items: center;

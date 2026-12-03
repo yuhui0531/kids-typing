@@ -10,6 +10,23 @@ const press = async (page: Page, s: string, delay = 0) => {
     if (delay) await page.waitForTimeout(delay);
   }
 };
+// 按页面实际显示的题目逐页输入，和孩子看到的内容一致。
+async function typeExercise(page: Page, delay = 0) {
+  let typed = '';
+  for (;;) {
+    const line = page.locator('.line');
+    const chars = await line
+      .locator('.ch')
+      .evaluateAll((cells) =>
+        cells.map((cell) => (cell.classList.contains('sp') ? ' ' : cell.textContent)).join(''),
+      );
+    expect(chars.length).toBeGreaterThan(0);
+    const hasNext = !!(await page.locator('.next-page').textContent());
+    await press(page, chars, delay);
+    typed += chars;
+    if (!hasNext) return typed;
+  }
+}
 const HUMAN = 130;
 
 /** 注册一个新家庭 → 设 PIN → 记恢复码 → 进家庭；返回账号 */
@@ -49,7 +66,7 @@ async function newProfileThrough11(page: Page, delay = 0) {
   await page.keyboard.press('Space');
   await expect(page.locator('.pbar .title')).toContainText('1-1');
   await page.keyboard.press('Space');
-  await press(page, text('1-1'), delay);
+  await typeExercise(page, delay);
   return account;
 }
 
@@ -65,6 +82,97 @@ test('新建档案 → 完成 1-1 → 星级保存', async ({ page }) => {
   await page.reload();
   await expect(page.locator('.node', { hasText: '1-1' })).toContainText('★★★');
   await expect(page.locator('.node.cur')).toContainText('1-2');
+});
+
+function finishLessonOn(page: Page) {
+  const title = page.locator('.pbar .title');
+  return async (id: string) => {
+    await expect(title).toContainText(id);
+    await page.keyboard.press('Space');
+    const prompt = await typeExercise(page);
+    await expect(page.locator('#result')).toBeVisible();
+    return prompt;
+  };
+}
+
+async function reachFourthIsland(page: Page) {
+  await newProfileThrough11(page);
+  await expect(page.locator('#result')).toBeVisible();
+  await page.context().setOffline(true);
+  const next = page.getByRole('button', { name: /下一课/ });
+  const finish = finishLessonOn(page);
+  let original = '';
+  for (const lesson of LESSONS.filter(
+    (l) => l.unit >= 1 && l.unit <= 3 && l.kind === 'lesson' && l.id !== '1-1',
+  )) {
+    await next.click();
+    const prompt = await finish(lesson.id);
+    if (lesson.id === '1-3') original = prompt;
+  }
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.node.cur')).toContainText('4-1');
+  return original;
+}
+
+test('进度在 4-1 时复习 1-3，连续进入 1-4、1-5，地图仍指向 4-1', async ({ page }) => {
+  test.setTimeout(120_000);
+  const original = await reachFourthIsland(page);
+  const finish = finishLessonOn(page);
+  const next = page.getByRole('button', { name: /下一课/ });
+  const title = page.locator('.pbar .title');
+  await page.getByRole('button', { name: /前面的岛/ }).click();
+  await page.locator('.node', { hasText: '1-3' }).click();
+  expect(await finish('1-3')).not.toBe(original);
+  await page.getByRole('button', { name: /下一课 1-4/ }).click();
+  await finish('1-4');
+  await expect(next).toContainText('1-5');
+  await page.keyboard.press('Space');
+  await expect(title).toContainText('1-5');
+  await page.keyboard.press('Space');
+  await page.getByRole('button', { name: '← 地图' }).click();
+  await expect(page.locator('.node.cur')).toContainText('4-1');
+});
+
+test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4-1', async ({ page }) => {
+  test.setTimeout(120_000);
+  await reachFourthIsland(page);
+  await page.getByRole('button', { name: /漂流瓶邮局/ }).click();
+  await page.getByRole('button', { name: '拆开漂流瓶 →' }).click();
+  const input = page.locator('#post-input');
+  const prompt = () => page.locator('.copy').getAttribute('aria-label');
+  await expect(page.getByRole('heading', { name: '修复瓶里的英文地址' })).toBeVisible();
+  const pages = async () =>
+    Number((await page.locator('.page-count').innerText()).match(/\/ (\d+)/)![1]);
+  const englishPages = await pages();
+  expect(englishPages).toBeGreaterThan(3);
+  for (let i = 0; i < englishPages; i++) await input.pressSequentially((await prompt())!);
+  await expect(page.getByRole('heading', { name: '破译点心师的便签' })).toBeVisible();
+  const count = Number((await page.locator('.spelling-line b').innerText()).split('/')[1]);
+  for (let i = 0; i < count; i++) {
+    await page.getByRole('button', { name: '提示这个音节' }).click();
+    const syllable = await page.locator('.sound-tip').innerText();
+    await input.pressSequentially(syllable + (i < count - 1 ? ' ' : ''));
+  }
+  const neighbors = page.locator('.neighbors button');
+  const fields = (await neighbors.locator('small').allTextContents()).map((t) => t.split(' · '));
+  const answer = fields.findIndex((row) =>
+    row.every((v, k) => fields.filter((f) => f[k] === v).length === 3),
+  );
+  expect(answer).toBeGreaterThanOrEqual(0);
+  await neighbors.nth((answer + 1) % 4).click();
+  await expect(page.locator('.hint')).not.toBeEmpty();
+  await neighbors.nth(answer).click();
+  await page.getByRole('button', { name: /暖心回信/ }).click();
+  await page.getByRole('button', { name: '看拼音' }).click();
+  await expect(page.locator('.sound-tip')).toBeVisible();
+  const replyPages = await pages();
+  for (let i = 0; i < replyPages; i++) await page.keyboard.insertText((await prompt())!);
+  await page.getByRole('button', { name: '盖章投递 ✉' }).click();
+  await expect(page.getByLabel('3 颗星')).toBeVisible();
+  await page.getByRole('button', { name: '地图', exact: true }).click();
+  await expect(page.locator('.node.cur')).toContainText('4-1');
+  await page.getByRole('button', { name: '我的进步' }).click();
+  await expect(page.locator('.mail-report summary')).toContainText('已送达 1 封');
 });
 
 test('字母雨：按错少一颗心，消 10 个升到第 2 关', async ({ page }) => {
@@ -111,7 +219,7 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   await page.keyboard.press('Space');
   await expect(page.locator('.pbar .title')).toContainText('1-2');
   await page.keyboard.press('Space');
-  await press(page, text('1-2'), HUMAN);
+  await typeExercise(page, HUMAN);
   await expect(page.locator('#result')).toContainText('成绩已存到云端');
   await b.locator('.me').click();
   await expect(b.getByRole('status')).toContainText('收到别的设备上的新练习');

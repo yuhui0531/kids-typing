@@ -3,8 +3,11 @@ import { applyObservations } from '../src/engine/adaptive';
 import { applyAttempt, applyRescueDone } from '../src/engine/progress';
 import { imeDrillLessonId, isIme } from '../src/engine/metrics';
 import { IME_THREE_STAR_CPM, stars as starsFor, threeStarWpm } from '../src/engine/scoring';
-import { LESSONS, TEXT_MAX } from '../src/content/lessons';
+import { LESSONS, TEXT_MAX, TEXT_MIN } from '../src/content/lessons';
 import { GAMES } from '../src/content/games';
+
+import { makeBottle } from '../src/content/bottle';
+import { POSTCARD, PARTS, totals } from '../src/engine/postcard';
 
 const LESSON = new Map(LESSONS.map((l) => [l.id, l]));
 const GAME_IDS = new Set(GAMES.map((g) => `rain:${g.id}`));
@@ -19,9 +22,57 @@ const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 function lengthRange(kind, refId) {
   if (kind === 'drill') return [1, 2000];
   const l = LESSON.get(refId);
+  if (l.unit >= 1 && l.unit <= 7) return [TEXT_MIN, TEXT_MAX];
   if (l.gen) return l.ime ? [1, 400] : [20, TEXT_MAX + 20];
   const n = (l.text || ' ').length;
   return [n, n];
+}
+
+function readPostcard(r) {
+  const raw = r.postcard;
+  if (!isObj(raw) || !int(raw.seed, 0, 0xffffffff) || !int(raw.choice, 0, 1) || !isObj(raw.parts))
+    return null;
+  if (raw.edition !== undefined && raw.edition !== 1 && raw.edition !== 2 && raw.edition !== 3)
+    return null;
+  const bottle = makeBottle(raw.seed, raw.edition ?? 1);
+  const card = {
+    ...(raw.edition && { edition: raw.edition }),
+    seed: raw.seed,
+    choice: raw.choice,
+    parts: {},
+  };
+  for (const key of PARTS) {
+    const p = raw.parts[key],
+      text = key === 'reply' ? bottle.replies[raw.choice] : bottle[key];
+    if (
+      !isObj(p) ||
+      p.chars !== text.length ||
+      !int(p.first, 0, p.chars) ||
+      !int(p.extra, 0, 100000) ||
+      !int(p.ms, 0, 3 * H) ||
+      typeof p.missed !== 'string' ||
+      p.missed.length > text.length ||
+      ![...p.missed].every((ch) => text.includes(ch))
+    )
+      return null;
+    card.parts[key] = {
+      chars: p.chars,
+      first: p.first,
+      extra: p.extra,
+      ms: p.ms,
+      missed: p.missed,
+    };
+  }
+  const t = totals(card);
+  return r.complete &&
+    t.ms === r.durationMs &&
+    t.chars === r.targetChars &&
+    t.first === r.firstTryCorrect &&
+    t.extra === r.extraErrors &&
+    r.wpm === 0 &&
+    r.cpm === 0
+    ? card
+    : null;
 }
 
 function validPerKey(pk) {
@@ -73,7 +124,11 @@ export function checkRecord(r, { now, memberCreatedAt }) {
     if (!LESSON.has(refId)) return { reason: 'bad refId' };
   } else if (kind === 'drill') {
     const imeId = imeDrillLessonId(refId);
-    if (imeId !== null ? !LESSON.get(imeId)?.ime : refId !== 'daily' && !LESSON.has(refId))
+    if (
+      imeId !== null
+        ? !LESSON.get(imeId)?.ime
+        : refId !== POSTCARD && refId !== 'daily' && !LESSON.has(refId)
+    )
       return { reason: 'bad refId' };
   } else if (kind === 'game') {
     if (!GAME_IDS.has(refId)) return { reason: 'bad refId' };
@@ -98,7 +153,13 @@ export function checkRecord(r, { now, memberCreatedAt }) {
   const obs = r.obs ?? [];
   if (!validPerKey(perKey) || !validObs(obs)) return { reason: 'bad keys' };
 
-  let suspicious = false;
+  const mail = kind === 'drill' && refId === POSTCARD;
+  const postcard = mail ? readPostcard(r) : null;
+  if (mail && (!postcard || obs.length || Object.keys(perKey).length))
+    return { reason: 'bad postcard' };
+  let suspicious =
+    !!postcard &&
+    ['english', 'pinyin'].some((k) => postcard.parts[k].ms < postcard.parts[k].chars * 40);
   if (kind !== 'game') {
     if (r.targetChars > 0 && Math.abs(r.accuracy - r.firstTryCorrect / r.targetChars) > 0.01)
       return { reason: 'accuracy mismatch' };
@@ -107,7 +168,7 @@ export function checkRecord(r, { now, memberCreatedAt }) {
       if (r.targetChars < lo || r.targetChars > hi) return { reason: 'length mismatch' };
       const l = kind === 'lesson' ? LESSON.get(refId) : undefined;
       // 中文课整词上屏、引导课不计速度：不做速度校验
-      const skipSpeed = isIme(r) || l?.kind === 'guide';
+      const skipSpeed = mail || isIme(r) || l?.kind === 'guide';
       const min = r.durationMs / 60000;
       if (!skipSpeed) {
         const expect = min > 0 ? r.targetChars / 5 / min : Infinity;
@@ -143,6 +204,7 @@ export function checkRecord(r, { now, memberCreatedAt }) {
       wpm: r.wpm,
       maxCombo: r.maxCombo,
       medianMs: r.medianMs ?? null,
+      ...(postcard && { postcard }),
     },
     perKey,
     obs,
@@ -171,7 +233,7 @@ export function applyRecord(rec, obs, progressOf, keyStats, now) {
       rec.startedAt + rec.durationMs,
     );
     out.lesson = [l.id, next];
-  } else if (rec.kind === 'drill' && rec.refId !== 'daily') {
+  } else if (rec.kind === 'drill' && rec.refId !== POSTCARD && rec.refId !== 'daily') {
     const lessonId = imeDrillLessonId(rec.refId) ?? rec.refId;
     out.lesson = [lessonId, applyRescueDone(progressOf(lessonId))];
   }
@@ -193,6 +255,7 @@ export function applyRecord(rec, obs, progressOf, keyStats, now) {
 }
 
 export const recordOut = (r) => ({
+  ...(r.postcard_json && { postcard: JSON.parse(r.postcard_json) }),
   memberId: r.member_id,
   clientId: r.client_id,
   ver: r.ver,

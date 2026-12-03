@@ -44,6 +44,7 @@ export interface ProgressRec extends LessonProgress {
 }
 
 export interface SessionRec {
+  postcard?: import('../engine/postcard').Postcard;
   runId?: string;
   id?: number;
   profileId: string;
@@ -88,6 +89,7 @@ export interface Snapshot {
 }
 
 export interface Meta {
+  [mail: `postcard:${string}`]: import('../engine/postcard').MailDraft | undefined;
   lastExportAt?: number;
   lastSnapshotAt?: number;
   persistGranted?: boolean;

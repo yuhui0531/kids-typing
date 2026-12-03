@@ -148,7 +148,14 @@
   </div>
 </header>
 <section class="panel directory" use:trackList>
-  <form class="filters" onsubmit={filter}>
+  <form
+    class="filters"
+    onsubmit={filter}
+    onreset={() => {
+      invalid = '';
+      location.hash = href(path);
+    }}
+  >
     {#if !drilling}
       {#if section === 'families'}
         <label>
@@ -223,8 +230,10 @@
         </select>
       </label>
     {/if}
-    <button class="primary">应用</button>
-    {#if !drilling}<a class="secondary" href={href(path)}>清除筛选</a>{/if}
+    <div class="buttons filter-actions">
+      <button class="primary">应用</button>
+      {#if !drilling}<button type="reset">清除筛选</button>{/if}
+    </div>
   </form>
   {#if invalid}<p role="alert">{invalid}</p>{/if}
   {#await result}<p role="status">正在加载列表…</p>
@@ -247,6 +256,11 @@
           ? data.sum[field]
           : data.total}
       {@const expected = params.expected === 'null' ? null : Number(params.expected)}
+      {#if metric === 'practice' || metric === 'cumPractice'}
+        <p class="comparison">
+          正式课程和加练有练习目标，且已完成或练满 30 秒，就计入有效练习。可疑记录会单独标记。
+        </p>
+      {/if}
       <p class="comparison">
         概览卡片 {metricValue(expected, field)} · 数据截至 {snapshotTime}
         {#if metricValue(actual, field) !== metricValue(expected, field)}<b>

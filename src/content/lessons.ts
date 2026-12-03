@@ -1,6 +1,5 @@
-// U0–U10 课程定义。U0–U3 的练习文本由素材库按"已学过的键"自动生成，结果固定（不随机）；
-// U4 起（大写、数字、标点、句段、拼音、英语）用手写的短句，读起来更自然。
-// U8–U10 每次上课从素材库随机出题（gen）；U10 中文课用输入法打汉字，按词给出汉字和拼音。
+// U0 是指法引导；U1–U3 每次用已学键和本课重点键组合出题。
+// U4–U10 从各课的词组、完整句子或故事素材中抽题，中文课带拼音提示。
 
 import { fingerFor, keyFor } from '../engine/fingers';
 import type { LessonRef } from '../engine/progress';
@@ -37,7 +36,7 @@ export interface Lesson extends LessonRef {
   text: string;
   /** 中文课：要用输入法打的词（汉字 + 拼音提示），text 是它们连起来 */
   ime?: ImeWord[];
-  /** U8 起：每次上课随机出题；text / ime 只是一份固定样例 */
+  /** 每次上课随机出题；text / ime 只是一份固定样例 */
   gen?: (rng?: Rng) => Generated;
 }
 
@@ -58,6 +57,15 @@ export function seeded(seed: number): Rng {
   };
 }
 
+/** 不放回抽取，用完一轮再重新抽。 */
+function drawFrom<T>(pool: readonly T[], rng: Rng) {
+  let bag: T[] = [];
+  return () => {
+    if (bag.length === 0) bag = [...pool];
+    return bag.splice(Math.floor(rng() * bag.length), 1)[0]!;
+  };
+}
+
 /** 随机抽素材直到总长够 target，不超过 max；先不重复地抽，抽完一轮再洗牌 */
 function fill<T>(
   pool: readonly T[],
@@ -68,11 +76,10 @@ function fill<T>(
   rng: Rng,
 ) {
   const out: T[] = [];
-  let bag: T[] = [];
+  const draw = drawFrom(pool, rng);
   let n = -sep;
   for (let tries = 0; n < target && tries < 300; tries++) {
-    if (bag.length === 0) bag = [...pool];
-    const item = bag.splice(Math.floor(rng() * bag.length), 1)[0]!;
+    const item = draw();
     const add = sep + len(item);
     if (n + add > max) continue;
     out.push(item);
@@ -81,11 +88,27 @@ function fill<T>(
   return out;
 }
 
-/** 键盘课：空格隔开的随机素材 */
+/** 按整组素材抽题；需要示范新键的课先做指法热身。 */
 const keys =
-  (pool: readonly string[]) =>
+  (pool: readonly string[], warmup = '') =>
+  (rng: Rng = Math.random): Generated => {
+    const prefix = warmup ? warmup + ' ' : '';
+    const tokens = fill(
+      pool,
+      (w) => w.length,
+      1,
+      TEXT_TARGET - prefix.length,
+      TEXT_MAX - prefix.length,
+      rng,
+    );
+    return { text: prefix + tokens.join(' ') };
+  };
+
+/** 保持小故事的叙事顺序，每一处只替换意思衔接的完整片段。 */
+const passage =
+  (...parts: string[][]) =>
   (rng: Rng = Math.random): Generated => ({
-    text: fill(pool, (w) => w.length, 1, TEXT_TARGET, TEXT_MAX, rng).join(' '),
+    text: parts.map((choices) => choices[Math.floor(rng() * choices.length)]).join(' '),
   });
 
 /** 中文课：随机抽词或句子，总字数约 target */
@@ -139,8 +162,8 @@ const UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const UNITS: Def[][] = [
   [
     { id: '0-1', title: '坐姿与手型', kind: 'guide' },
-    { id: '0-2', title: '认识键盘', kind: 'guide' },
-    { id: '0-3', title: '手放好，按空格', kind: 'guide', newKeys: ' ' },
+    { id: '0-2', title: '认识键盘', kind: 'guide', text: 'fjfjfj' },
+    { id: '0-3', title: '手放好，按空格', kind: 'guide', newKeys: ' ', text: ' '.repeat(8) },
   ],
   [
     { id: '1-1', title: 'F 和 J', newKeys: 'fj' },
@@ -175,18 +198,34 @@ const UNITS: Def[][] = [
       title: 'Shift 规则',
       newKeys: 'FJ',
       extra: UPPER,
-      text: 'FFF JJJ Fjf Jfj Fa Ja Fu Jia Fei Jie Fang Jing Fan Jun Fa Jia Fu Jie',
+      gen: keys(
+        ['Fa Ja', 'Fu Jia', 'Fei Jie', 'Fang Jing', 'Fan Jun', 'Feng Jin', 'Fen Jian', 'Fu Jie'],
+        'FFF JJJ Fjf Jfj',
+      ),
     },
     {
       id: '4-2',
       title: '首字母大写',
-      text: 'Tom likes cats. Amy has a dog. Beijing is big. Mom and Dad go to Shanghai. I see Lily.',
+      gen: keys([
+        'Tom likes cats.',
+        'Amy has a dog.',
+        'Beijing is big.',
+        'Mom and Dad go to Shanghai.',
+        'I see Lily.',
+        'May visits Jing.',
+      ]),
     },
     {
       id: '4-3',
       title: '大写小考',
       kind: 'quiz',
-      text: 'Jack and Rose ride bikes. Kate, Ben and Wu Ming play. I like Xi Hu in Hangzhou.',
+      gen: keys([
+        'Jack and Rose ride bikes.',
+        'Kate, Ben and Wu Ming play.',
+        'I like Xi Hu in Hangzhou.',
+        'Lily and Jun go to Beijing.',
+        'Mei lives in Nanjing.',
+      ]),
     },
   ],
   [
@@ -194,31 +233,65 @@ const UNITS: Def[][] = [
       id: '5-1',
       title: '4 5 6 7',
       newKeys: '4567',
-      text: '444 555 666 777 4f4 5f5 6j6 7j7 45 67 456 567 74 65 4 cats 5 dogs 6 pigs 7 kites 47 56',
+      gen: keys(
+        ['45', '67', '456', '567', '74', '65', '4 cats', '5 dogs', '6 pigs', '7 kites', '47', '56'],
+        '444 555 666 777 4f4 5f5 6j6 7j7',
+      ),
     },
     {
       id: '5-2',
       title: '3 和 8',
       newKeys: '38',
-      text: '333 888 3d3 8k8 38 83 3 cats 8 dogs 34 48 35 86 73 38 kg 83 58 36 87',
+      gen: keys(
+        [
+          '38',
+          '83',
+          '3 cats',
+          '8 dogs',
+          '34',
+          '48',
+          '35',
+          '86',
+          '73',
+          '38 kg',
+          '83',
+          '58',
+          '36',
+          '87',
+        ],
+        '333 888 3d3 8k8',
+      ),
     },
     {
       id: '5-3',
       title: '2 和 9',
       newKeys: '29',
-      text: '222 999 2s2 9l9 29 92 2 cats 9 kites 23 89 42 97 25 96 29 kg 92 82',
+      gen: keys(
+        ['29', '92', '2 cats', '9 kites', '23', '89', '42', '97', '25', '96', '29 kg', '92', '82'],
+        '222 999 2s2 9l9',
+      ),
     },
     {
       id: '5-4',
       title: '1 和 0',
       newKeys: '10',
-      text: '111 000 1a1 0;0 10 100 101 1000 1 2 3 10 20 30 41 50 60 2026 11 10',
+      gen: keys(
+        ['10', '100', '101', '1000', '1 2 3', '10 20 30', '41', '50', '60', '2026', '11', '10'],
+        '111 000 1a1 0;0',
+      ),
     },
     {
       id: '5-5',
       title: '数字小考',
       kind: 'quiz',
-      text: 'I am 8. My dad is 36. We have 2 cats and 1 dog. 2026 is a good year. 1 2 3 4 5 6 7 8 9 10',
+      gen: keys([
+        'I am 8.',
+        'My dad is 36.',
+        'We have 2 cats and 1 dog.',
+        '2026 is a good year.',
+        '1 2 3 4 5 6 7 8 9 10',
+        'Room 42 is on floor 7.',
+      ]),
     },
   ],
   [
@@ -226,43 +299,106 @@ const UNITS: Def[][] = [
       id: '6-1',
       title: '? 和 !',
       newKeys: '?!',
-      text: 'Hi! Yes! Wow! Who is it? Is it Tom? No! Go, go, go! Can you see? Ni hao ma? Hao! Ok? Why?',
+      gen: keys([
+        'Hi!',
+        'Yes!',
+        'Wow!',
+        'Who is it?',
+        'Is it Tom?',
+        'No!',
+        'Go, go, go!',
+        'Can you see?',
+        'Ni hao ma?',
+        'Hao!',
+        'Ok?',
+        'Why?',
+      ]),
     },
     {
       id: '6-2',
       title: '\' 和 "',
       newKeys: `'"`,
-      text: `I'm ok. It's fun. Don't run. Mom said "Hi". "Go!" said Dad. It's Tom's cat. "Yes," I said. Let's go.`,
+      gen: keys([
+        "I'm ok.",
+        "It's fun.",
+        "Don't run.",
+        'Mom said "Hi".',
+        '"Go!" said Dad.',
+        "It's Tom's cat.",
+        '"Yes," I said.',
+        "Let's go.",
+      ]),
     },
     {
       id: '6-3',
       title: '- 和 :',
       newKeys: '-:',
-      text: 'Time: 7:30. Tel: 123-456. A-B-C. one-two. Go: up-down. 8:00 - 9:00. Mon-Fri. Day: 1-2.',
+      gen: keys([
+        'Time: 7:30.',
+        'Tel: 123-456.',
+        'A-B-C.',
+        'one-two.',
+        'Go: up-down.',
+        '8:00 - 9:00.',
+        'Mon-Fri.',
+        'Day: 1-2.',
+      ]),
     },
     {
       id: '6-4',
       title: '标点小考',
       kind: 'quiz',
-      text: `"Is it 8:00?" Mom said. "Yes!" I'm up. It's a sunny day - let's go! Can you run? Ok!`,
+      gen: keys([
+        '"Is it 8:00?" Mom said.',
+        '"Yes!" I\'m up.',
+        "It's a sunny day - let's go!",
+        'Can you run?',
+        'Ok!',
+        "Tom's bag is blue-black.",
+      ]),
     },
   ],
   [
     {
       id: '7-1',
       title: '短句',
-      text: 'I like to read. The sun is hot today. My cat can jump. We play in the park. Wo ai ma ma.',
+      gen: keys([
+        'I like to read.',
+        'The sun is hot today.',
+        'My cat can jump.',
+        'We play in the park.',
+        'Wo ai ma ma.',
+        'A little bird can sing.',
+      ]),
     },
     {
       id: '7-2',
       title: '短段落',
-      text: 'Tom has a red bike. He rides it to school. His friend Amy runs with him. They are happy!',
+      gen: passage(
+        ['Tom has a red bike.', 'Tom has a new bike.', 'Tom has a blue bike.'],
+        ['He rides it to school.', 'He rides it to the park.', 'He rides it to the lake.'],
+        ['His friend Amy runs with him.', 'His dad rides beside him.', 'His sister waves at him.'],
+        ['They are happy!', 'What a sunny day!', 'Tom smiles.'],
+      ),
     },
     {
       id: '7-3',
       title: '句段小考',
       kind: 'quiz',
-      text: `It's 7:30. Lily gets up and eats 2 eggs. "Let's go!" says Dad. She walks to school. Hi, Tom!`,
+      gen: passage(
+        ["It's 7:30.", "It's 8:00.", "It's 7:15."],
+        [
+          'Lily gets up and eats 2 eggs.',
+          'Lily has 2 buns and some milk.',
+          'Lily puts 3 pens in her bag.',
+        ],
+        ['"Let\'s go!" says Dad.', '"Ready?" asks Mom.', '"Time to go!" says Dad.'],
+        [
+          'She walks to school. Hi, Tom!',
+          'She runs to the bus. Hi, Ben!',
+          'She gets on her bike. Bye, Mom!',
+        ],
+      ),
     },
   ],
   [
@@ -331,11 +467,9 @@ export function materialFor(learned: Iterable<string>): string[] {
 }
 
 /** 往返练习：新键 ↔ 同手基准键，如 dfd、kjk；f/j 自己就是 fjf、jfj */
-function roundTrips(keys: string[]): string[] {
-  return keys.map((k) => {
-    const h = homeOf(k);
-    return k === h ? `${k}${h === 'f' ? 'j' : 'f'}${k}` : `${k}${h}${k}`;
-  });
+function roundTrip(k: string): string {
+  const h = homeOf(k);
+  return k === h ? `${k}${h === 'f' ? 'j' : 'f'}${k}` : `${k}${h}${k}`;
 }
 
 /** 素材太少时的补充：新键与已学键的两三键组合 */
@@ -346,51 +480,50 @@ function combos(newKeys: string[], learned: string[]): string[] {
   return uniq(out);
 }
 
-function buildText(def: Def, focus: string[], learned: string[], seed: number): string {
-  // 引导课：0-1 只看说明；0-2 摸凸点按 F、J；0-3 用拇指按空格
-  if (def.kind === 'guide')
-    return def.newKeys === ' ' ? ' '.repeat(8) : def.id === '0-2' ? 'fjfjfj' : '';
+function basicKeys(def: Def, focus: string[], learned: string[]): NonNullable<Lesson['gen']> {
   const letters = learned.filter((k) => k !== ' ');
   const has = (w: string) => focus.some((k) => w.includes(k));
-  const pick = (list: readonly string[]) =>
-    materialFor(learned).filter((w) => list.includes(w) && has(w));
+  const material = materialFor(learned);
+  const pick = (list: readonly string[]) => material.filter((w) => list.includes(w) && has(w));
   // 拼音为主：拼音词、音节、英文词按 词/音节/英文/音节 轮流出，缺哪类就跳过
   const pools = [pick(PINYIN_WORDS), pick(PINYIN_SYLLABLES), pick(ENGLISH_WORDS)];
   if (pools.flat().length < 4) pools.push(combos(focus, letters));
   const pattern = [0, 1, 2, 1, 3].filter((p) => pools[p]?.length);
-  const cursors = pools.map(() => seed);
-  let slot = 0;
-  const next = (): string => {
-    const p = pattern[slot++ % pattern.length]!;
-    const pool = pools[p]!;
-    // 跨步取词：同一课里不连着出相邻的素材
-    const stride = [7, 5, 3, 1].find((k) => pool.length % k !== 0 || k === 1)!;
-    return pool[(cursors[p]! += stride) % pool.length]!;
-  };
   const focusPunct = focus.filter((k) => ',./'.includes(k));
   const punct = focusPunct.length ? focusPunct : letters.filter((k) => ',./'.includes(k));
-  const trips = roundTrips(focus);
+  const trips = focus.map(roundTrip);
 
-  const tokens: string[] = [];
-  let len = -1;
-  const add = (t: string) => {
-    if (len + 1 + t.length > TEXT_MAX) return false;
-    tokens.push(t);
-    len += 1 + t.length;
-    return true;
+  return (rng = Math.random) => {
+    const draws = pools.map((pool) => drawFrom(pool, rng));
+    let slot = 0;
+    const next = () => draws[pattern[slot++ % pattern.length]!]!();
+    const drawTrip = drawFrom(trips, rng);
+    const tokens: string[] = [];
+    let len = -1;
+    const add = (t: string) => {
+      if (len + 1 + t.length > TEXT_MAX) return false;
+      tokens.push(t);
+      len += 1 + t.length;
+      return true;
+    };
+    // 开头：新键单键 + 往返（小考不给）
+    if (def.kind !== 'quiz' && def.newKeys) {
+      const drawKey = drawFrom(focus, rng);
+      for (let i = 0; i < focus.length; i++) {
+        const key = drawKey();
+        add(`${key.repeat(3)} ${roundTrip(key)}`);
+      }
+    }
+    // 主体：每两个词插一个往返练习；学过标点后偶尔带上
+    for (let i = 0; len < TEXT_TARGET; i++) {
+      let w = next();
+      const p = punct[Math.floor(i / 3) % Math.max(1, punct.length)];
+      if (p && i % 3 === 2) w = p === '/' ? `${w}/${next()}` : w + p;
+      if (!add(w)) break;
+      if (i % 2 === 1 && !add(drawTrip())) break;
+    }
+    return { text: tokens.join(' ') };
   };
-  // 开头：新键单键 + 往返（小考不给）
-  if (def.kind !== 'quiz' && def.newKeys)
-    for (const k of focus) add(`${k.repeat(3)} ${roundTrips([k])[0]}`);
-  // 主体：每两个词插一个往返练习；学过标点后偶尔带上
-  for (let i = 0; len < TEXT_TARGET; i++) {
-    let w = next();
-    const p = punct[Math.floor(i / 3) % Math.max(1, punct.length)];
-    if (p && i % 3 === 2) w = p === '/' ? `${w}/${next()}` : w + p;
-    if (!add(w)) break;
-    if (i % 2 === 1 && !add(trips[((i - 1) / 2) % trips.length]!)) break;
-  }
-  return tokens.join(' ');
 }
 
 function build(): Lesson[] {
@@ -402,6 +535,7 @@ function build(): Lesson[] {
       const newKeys = [...(def.newKeys ?? '')];
       learned = uniq([...learned, ...newKeys, ...(def.extra ?? '')]);
       const focus = newKeys.length ? newKeys : unitKeys;
+      const gen = def.gen ?? (unit >= 1 && unit <= 3 ? basicKeys(def, focus, learned) : undefined);
       lessons.push({
         id: def.id,
         unit,
@@ -409,8 +543,8 @@ function build(): Lesson[] {
         title: def.title,
         newKeys,
         learned: [...learned],
-        text: def.text ?? (def.gen ? '' : buildText(def, focus, learned, lessons.length)),
-        ...(def.gen && { gen: def.gen, ...def.gen(seeded(lessons.length)) }),
+        text: def.text ?? '',
+        ...(gen && { gen, ...gen(seeded(lessons.length)) }),
       });
     }
   });

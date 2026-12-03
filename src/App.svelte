@@ -9,6 +9,7 @@
   import Result from './ui/pages/Result.svelte';
   import Progress from './ui/pages/Progress.svelte';
   import Parent from './ui/pages/Parent.svelte';
+  import PostOffice from './ui/pages/PostOffice.svelte';
   import Rain from './ui/pages/Rain.svelte';
   import Games from './ui/pages/Games.svelte';
   import Badges from './ui/pages/Badges.svelte';
@@ -60,6 +61,7 @@
     {:else if r.name === 'result'}<Result result={r.result} />
     {:else if r.name === 'progress'}<Progress />
     {:else if r.name === 'parent'}<Parent />
+    {:else if r.name === 'postoffice'}<PostOffice />
     {:else if r.name === 'games'}<Games />
     {:else if r.name === 'badges'}<Badges />
     {:else if r.name === 'account'}<Account />
@@ -67,7 +69,7 @@
     {:else if r.name === 'rain'}<Rain mode={r.mode} />
     {/if}
   {/key}
-  {#if app.notice}
+  {#if app.notice && !app.busy}
     <div class="cap notice" role="status">
       <Mascot cheer={1} size={56} />
       {app.notice}
@@ -83,7 +85,8 @@
     position: fixed;
     left: 50%;
     bottom: 24px;
-    z-index: 50;
+    z-index: 15;
+    pointer-events: none;
     transform: translateX(-50%);
     display: flex;
     align-items: center;

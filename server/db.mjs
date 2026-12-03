@@ -92,7 +92,16 @@ export function openDb(path) {
   const db = new DatabaseSync(path);
   try {
     db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
-    tx(db, () => db.exec(SCHEMA));
+    tx(db, () => {
+      db.exec(SCHEMA);
+      if (
+        !db
+          .prepare('PRAGMA table_info(records)')
+          .all()
+          .some((c) => c.name === 'postcard_json')
+      )
+        db.exec('ALTER TABLE records ADD COLUMN postcard_json TEXT');
+    });
     return db;
   } catch (error) {
     db.close();

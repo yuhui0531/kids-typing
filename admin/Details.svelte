@@ -48,6 +48,7 @@
     </header>
     <section class="panel">
       <h2>课程进度</h2>
+      <p class="muted">按已保存的各课通关进度和最佳星级统计。</p>
       <dl class="facts">
         <div>
           <dt>已打通课数</dt>

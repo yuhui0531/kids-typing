@@ -1,5 +1,8 @@
 // 后台的同源请求、链接和中文显示格式。by AI.Coding
 import { DAY, dayStart, monthStart, parseYmd, ymd } from '../src/engine/time';
+import { LESSONS } from '../src/content/lessons';
+import { GAMES } from '../src/content/games';
+import { POSTCARD } from '../src/engine/postcard';
 import { imeDrillLessonId, unitOf, IME_UNIT } from '../src/engine/metrics';
 
 export type Params = Record<string, string>;
@@ -13,7 +16,14 @@ export const titles = {
 } as const;
 export const kinds = { lesson: '课程', drill: '加练', game: '游戏' };
 export function projectLabel(r: { kind: keyof typeof kinds; refId: string }) {
-  if (r.kind !== 'drill') return r.refId;
+  if (r.kind === 'lesson') {
+    const lesson = LESSONS.find((item) => item.id === r.refId);
+    return lesson ? lesson.id + ' · ' + lesson.title : r.refId;
+  }
+  if (r.kind === 'game')
+    return GAMES.find((game) => 'rain:' + game.id === r.refId)?.title ?? r.refId;
+  if (r.refId === 'daily') return '今日加练';
+  if (r.refId === POSTCARD) return '漂流瓶邮局';
   const lesson = imeDrillLessonId(r.refId);
   if (lesson !== null) return lesson + ' · 中文错词';
   return unitOf(r.refId) === IME_UNIT ? r.refId + ' · 英文按键' : r.refId;

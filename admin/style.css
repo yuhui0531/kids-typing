@@ -257,14 +257,24 @@ nav a[aria-current] {
   color: var(--muted);
   margin: 0 0 16px;
 }
+.metric-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 16px;
+  margin-bottom: 18px;
+}
 .metric-group {
-  margin: 0 0 18px;
+  display: flex;
+  flex-direction: column;
+  flex: var(--metric-count) 1 calc(var(--metric-count) * 150px);
+  min-width: 0;
 }
 .metric-group h2 {
   font-size: 15px;
   margin: 0 0 8px;
 }
 .metrics {
+  flex: 1;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 9px;
@@ -276,6 +286,7 @@ nav a[aria-current] {
   background: #fff;
 }
 .metric {
+  container-type: inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -285,7 +296,9 @@ nav a[aria-current] {
   color: inherit;
 }
 .metric strong {
-  font-size: clamp(19px, 1.8vw, 29px);
+  flex: 1;
+  word-break: keep-all;
+  font-size: clamp(19px, 12cqi, 29px);
   line-height: 1.35;
   color: #174840;
   overflow-wrap: anywhere;
@@ -331,7 +344,7 @@ a.metric:hover {
   margin-top: 12px;
 }
 .units span {
-  min-width: 60px;
+  flex: 1 1 60px;
   display: grid;
   font-size: 12px;
   color: var(--muted);
@@ -446,6 +459,9 @@ tbody tr:hover {
   padding: 14px;
   margin-bottom: 16px;
 }
+.filter-actions {
+  flex-wrap: nowrap;
+}
 .filters input {
   max-width: 175px;
 }
@@ -551,6 +567,11 @@ code {
 .account-panel {
   max-width: 440px;
   margin-top: 20px;
+}
+.session-actions {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 16px;
 }
 .stack p {
   margin: 0;

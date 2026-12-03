@@ -1,5 +1,6 @@
 <!-- 家庭账户（家长用）：登录 / 注册（→ 设 PIN → 记下恢复码）/ 用恢复码重置密码 / 必须改密码 -->
 <script lang="ts">
+  import { focusControl } from '../../input/keyboard';
   import { app } from '../state.svelte';
   import { api, errorText, type FamilyInfo } from '../../store/family';
   import { copyText } from '../clipboard';
@@ -11,6 +12,9 @@
 
   type Mode = 'login' | 'register' | 'recover' | 'change' | 'pin';
   let mode = $state<Mode>(app.route.name === 'account' ? (app.route.mode ?? 'login') : 'login');
+  const parentFrom = $derived(app.route.name === 'account' ? app.route.parentFrom : undefined);
+  const back = () =>
+    (app.route = parentFrom ? { name: 'parent', from: parentFrom } : { name: 'profiles' });
   let familyName = $state('');
   let account = $state('');
   let password = $state('');
@@ -105,7 +109,7 @@
         });
         await app.setFamilyToken(r.token);
         if (fam) return void (await app.enterFamily(fam));
-        app.route = { name: 'profiles' };
+        back();
         await app.checkSession();
       }
     });
@@ -238,6 +242,7 @@
             class="cap name"
             type="password"
             autocomplete="current-password"
+            use:focusControl
             bind:value={oldPassword}
           />
         </label>
@@ -271,7 +276,7 @@
         <button type="button" class="link" onclick={() => go('login')}>想起来了，去登录</button>
       {/if}
     {/if}
-    {#if msg}<div class="err-msg">{msg}</div>{/if}
+    {#if msg}<div class="err-msg" role="alert">{msg}</div>{/if}
   </form>
 {/snippet}
 
@@ -282,9 +287,10 @@
   </section>
 {:else}
   <section class="screen on acc-page" id="account">
-    {#if mode !== 'change' && mode !== 'pin' && step === 'form'}
-      <button class="cap btn small back" onclick={() => (app.route = { name: 'profiles' })}>
-        <Icon name="back" size={18} /> 返回
+    {#if (parentFrom || (mode !== 'change' && mode !== 'pin')) && step === 'form'}
+      <button class="cap btn small back" disabled={busy} onclick={back}>
+        <Icon name="back" size={18} />
+        {parentFrom ? '家长区' : '返回'}
       </button>
     {/if}
     <div class="wl">
@@ -311,7 +317,9 @@
         {/if}
       </div>
       <div class="side">
-        {#if !tabs && step === 'form'}<div class="h2 ttl">{TITLES[mode]}</div>{/if}
+        {#if !tabs && step === 'form'}<div class="h2 ttl">
+            {parentFrom && mode === 'change' ? '修改家庭密码' : TITLES[mode]}
+          </div>{/if}
         {@render card()}
       </div>
     </div>

@@ -191,7 +191,7 @@
 </script>
 
 <section class="screen on" id="rain" inert={phase !== 'run'} bind:this={screen} tabindex="-1">
-  <div class="pbar">
+  <div class="pbar pagecol">
     <button class="cap btn small" onclick={() => end(true)}> ← 游戏 </button>
     <div class="title">{game.icon} {game.title}</div>
     <div class="spacer"></div>
@@ -206,7 +206,7 @@
       ).padStart(2, '0')}
     </div>
   </div>
-  <div class="field cap" bind:this={field}>
+  <div class="field cap pagecol" bind:this={field}>
     {#each drops as d (d.id)}
       <div
         class="drop"
@@ -271,11 +271,11 @@
   </div>
 {:else if phase === 'over'}
   <div class="veil on">
-    <div class="cap sheet">
+    <div class="cap sheet score-sheet">
       <Mascot {cheer} size={100} />
-      <div class="h2" tabindex="-1" use:focusControl>
+      <h2 class="h2" tabindex="-1" use:focusControl>
         {record ? '🎉 新纪录！' : ''}到了第 {level} 关，得了 {score} 分
-      </div>
+      </h2>
       <div class="medals big">
         {#each MEDALS as m (m.level)}
           <span class:got={level >= m.level}>{m.icon}</span>
@@ -287,18 +287,31 @@
       {/if}
       <div class="actions">
         <button class="cap btn" onclick={() => (app.route = { name: 'rain', mode: game.id })}>
-          再玩一局 <small>空格</small>
+          再玩一局 <kbd class="shortcut">空格</kbd>
         </button>
         <button class="cap btn" onclick={() => (app.route = { name: 'games' })}>
-          换个游戏 <small>Esc</small>
+          换个游戏 <kbd class="shortcut">Esc</kbd>
         </button>
         <button
           class="cap btn primary"
           onclick={() => (app.route = { name: 'lesson', lessonId: app.currentLesson.id })}
         >
-          去上课 <small>回车</small>
+          去上课 <kbd class="shortcut">回车</kbd>
         </button>
       </div>
     </div>
   </div>
 {/if}
+
+<style>
+  .score-sheet {
+    max-width: min(760px, 100%);
+  }
+  .score-sheet .actions {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  h2:focus {
+    outline: none;
+  }
+</style>

@@ -1,6 +1,7 @@
 <!-- 勋章墙：上面一张总览（得到几枚 + 快要得到的三枚），下面按组一张卡片。
      得到的亮起来并写上日期；没得到的灰着，写怎么得，能计数的显示进度条。Esc 回地图 -->
 <script lang="ts">
+  import PageHeader from '../components/PageHeader.svelte';
   import { monthDay } from '../../engine/time';
   import { BADGES, BADGE_GROUPS, type Badge, type BadgeGroup } from '../../content/badges';
   import { app } from '../state.svelte';
@@ -56,14 +57,12 @@
   }}
 />
 
-<section class="screen on" id="badges">
-  <header class="ptop pagecol">
-    <button class="cap btn small" onclick={() => (app.route = { name: 'map' })}>
-      <Icon name="back" size={18} /> 地图
-    </button>
-    <div class="h2">勋章墙</div>
-    <span class="muted">每一枚都是你努力的证明</span>
-  </header>
+<section class="screen on content-screen" id="badges">
+  <PageHeader
+    title="勋章墙"
+    subtitle="每一枚都是你努力的证明"
+    onBack={() => (app.route = { name: 'map' })}
+  />
 
   <div class="pagecol stack">
     <section class="cap pcard2 bhero">

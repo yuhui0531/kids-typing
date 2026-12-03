@@ -251,13 +251,13 @@ export function createApp({
     q(
       `INSERT INTO records (member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms,
         complete, target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, median_ms, max_combo,
-        suspicious, applied, legacy_key, received_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        suspicious, applied, legacy_key, received_at, updated_at, postcard_json)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(member_id, client_id) DO UPDATE SET ver=excluded.ver, started_at=excluded.started_at,
         duration_ms=excluded.duration_ms, complete=excluded.complete, target_chars=excluded.target_chars,
         first_try_correct=excluded.first_try_correct, extra_errors=excluded.extra_errors,
         accuracy=excluded.accuracy, cpm=excluded.cpm, wpm=excluded.wpm, median_ms=excluded.median_ms,
-        max_combo=excluded.max_combo, suspicious=excluded.suspicious,
+        max_combo=excluded.max_combo, suspicious=excluded.suspicious, postcard_json=excluded.postcard_json,
         applied=max(records.applied, excluded.applied), updated_at=excluded.updated_at`,
     ).run(
       memberId,
@@ -282,6 +282,7 @@ export function createApp({
       null,
       t,
       t,
+      r.postcard ? JSON.stringify(r.postcard) : null,
     );
     // obs 只用来算 keyStats，不落库
     q('INSERT OR REPLACE INTO record_keys (member_id, client_id, per_key_json) VALUES (?,?,?)').run(

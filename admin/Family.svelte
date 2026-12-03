@@ -1,6 +1,6 @@
 <script lang="ts">
   // 家庭详情与需要确认的管理员操作。临时密码仅存在当前后台会话内存。by AI.Coding
-  import { getAbortSignal, onDestroy, onMount } from 'svelte';
+  import { getAbortSignal, onDestroy, onMount, tick } from 'svelte';
   import {
     api,
     back,
@@ -42,12 +42,21 @@
     void revision;
     return api<FamilyDetail>(path, { signal: getAbortSignal() });
   });
-  function open(next: typeof action) {
+  let confirmForm = $state<HTMLFormElement>();
+  let actionTrigger: HTMLButtonElement | undefined;
+  async function open(next: typeof action, trigger?: HTMLButtonElement) {
+    if (trigger) actionTrigger = trigger;
     action = next;
     reason = '';
     confirmName = '';
     error = '';
     notice = '';
+    await tick();
+    if (action !== next) return;
+    if (next) {
+      confirmForm?.querySelector('h3')?.focus({ preventScroll: true });
+      confirmForm?.scrollIntoView({ block: 'nearest' });
+    } else actionTrigger?.focus();
   }
   /** 在同一表单内二次确认，防止重复提交。 */
   async function submit(e: SubmitEvent, name: string) {
@@ -161,26 +170,40 @@
     <div class="buttons">
       <button
         disabled={busy}
-        onclick={() => open(data.family.status === 'active' ? 'disable' : 'enable')}
+        onclick={(event) =>
+          open(data.family.status === 'active' ? 'disable' : 'enable', event.currentTarget)}
       >
         {data.family.status === 'active' ? '禁用家庭' : '启用家庭'}
       </button>
-      <button disabled={busy || !!familyActions.reset} onclick={() => open('reset-password')}>
+      <button
+        disabled={busy || !!familyActions.reset}
+        onclick={(event) => open('reset-password', event.currentTarget)}
+      >
         重置密码
       </button>
-      <button class="danger-outline" disabled={busy || !!reset} onclick={() => open('delete')}>
+      <button
+        class="danger-outline"
+        disabled={busy || !!reset}
+        onclick={(event) => open('delete', event.currentTarget)}
+      >
         删除家庭
       </button>
     </div>
     {#if action}
-      <form class="confirm stack" onsubmit={(e) => submit(e, data.family.name)}>
-        {#if action === 'delete'}<h3>确认删除家庭</h3>
+      <form
+        bind:this={confirmForm}
+        class="confirm stack"
+        onsubmit={(e) => submit(e, data.family.name)}
+      >
+        {#if action === 'delete'}<h3 tabindex="-1">确认删除家庭</h3>
           <p>将永久删除该家庭及其成员和练习数据。</p>
           <label>输入家庭名称<input bind:value={confirmName} required autocomplete="off" /></label>
-        {:else if action === 'reset-password'}<h3>确认重置密码</h3>
+        {:else if action === 'reset-password'}<h3 tabindex="-1">确认重置密码</h3>
           <p class="warning">请先通过线下方式确认对方身份</p>
           <p>重置后全部家庭会话作废，家庭下次登录时必须修改密码。</p>
-        {:else}<h3>确认{action === 'disable' ? '禁用' : '启用'}「{data.family.name}」？</h3>
+        {:else}<h3 tabindex="-1">
+            确认{action === 'disable' ? '禁用' : '启用'}「{data.family.name}」？
+          </h3>
           <p>
             {action === 'disable' ? '禁用后，全部家庭会话立即作废。' : '启用后，家庭可以重新登录。'}
           </p>{/if}

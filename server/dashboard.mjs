@@ -1,5 +1,6 @@
 import { DAY, dayStart, monthStart, nextMonthStart, weekStart } from '../src/engine/time';
 import { LESSONS } from '../src/content/lessons';
+import { POSTCARD } from '../src/engine/postcard';
 import { IME_DRILL_PREFIX } from '../src/engine/metrics';
 import { recordOut } from './records.mjs';
 import { prepareNamed } from './db.mjs';
@@ -10,7 +11,7 @@ const H8 = 8 * 3600000;
 export const EFF = `r.kind IN ('lesson','drill') AND NOT (r.kind = 'lesson' AND r.ref_id LIKE '0-%')
   AND r.target_chars > 0 AND (r.complete = 1 OR r.duration_ms >= 30000)`;
 export const SAMPLE = `${EFF} AND r.complete = 1 AND r.suspicious = 0`;
-export const NOT_IME = `NOT ((r.kind = 'lesson' AND r.ref_id LIKE '10-%') OR (r.kind = 'drill' AND r.ref_id LIKE '${IME_DRILL_PREFIX}%'))`;
+export const NOT_IME = `(r.ref_id != '${POSTCARD}' AND NOT ((r.kind = 'lesson' AND r.ref_id LIKE '10-%') OR (r.kind = 'drill' AND r.ref_id LIKE '${IME_DRILL_PREFIX}%')))`;
 const dayOf = (col) => `CAST((${col} + ${H8}) / ${DAY} AS INTEGER)`;
 /** 家庭集合：截至期末已注册、当前没有禁用 */
 export const FAMSET = `f.status = 'active' AND f.created_at < $end`;

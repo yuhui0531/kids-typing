@@ -207,10 +207,11 @@ export class Repo {
 
   /** 删掉一个成员在本机的全部数据（家庭模式：服务端已删除） */
   async dropProfile(id: string): Promise<void> {
-    const stores = ['profiles', 'progress', 'keyStats', 'sessions', 'outbox'] as const;
+    const stores = ['profiles', 'progress', 'keyStats', 'sessions', 'outbox', 'meta'] as const;
     const tx = this.db.transaction(stores, 'readwrite');
     const range = IDBKeyRange.bound([id, ''], [id, '￿']);
     await tx.objectStore('profiles').delete(id);
+    await tx.objectStore('meta').delete(`postcard:${id}`);
     await tx.objectStore('progress').delete(range);
     await tx.objectStore('keyStats').delete(range);
     let c = await tx

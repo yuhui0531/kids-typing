@@ -1,5 +1,7 @@
 <!-- 家长区：家长 PIN → 家庭账户 / 备份 / 档案。三张卡片，像一个给家长的小工具箱 -->
 <script lang="ts">
+  import { focusControl } from '../../input/keyboard';
+  import PageHeader from '../components/PageHeader.svelte';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
@@ -16,6 +18,10 @@
 
   const repo = app.repo!;
   // 服务端 PIN，10 分钟有效
+  const from = $derived(
+    (app.route.name === 'parent' && app.route.from) || (app.profile ? 'map' : 'profiles'),
+  );
+  const back = () => (app.route = { name: from });
   const unlocked = $derived(app.pinOk);
   let pin = $state('');
   let msg = $state('');
@@ -71,6 +77,7 @@
   }
   /** 给家长的一句话建议 */
   function advice(r: Report) {
+    if (!r.lastAt && r.opened) return '已打通的课程都在，可以从地图继续练习。';
     if (!r.lastAt)
       return r.onlyGames
         ? '只玩过游戏，还没上过课，陪孩子从第一节课开始吧。'
@@ -82,15 +89,28 @@
     return `这周练了 ${r.days} 天，争取每天练一会儿，${GOAL_MINUTES} 分钟就够。`;
   }
 
+  let checkingPin = $state(false);
+  let pinInput = $state<HTMLInputElement>();
   async function submitPin() {
-    if (!/^\d{4}$/.test(pin)) return (msg = '请输入 4 位数字');
+    if (checkingPin) return;
+    if (!/^\d{4}$/.test(pin)) {
+      msg = '请输入 4 位数字';
+      pinInput?.focus();
+      return;
+    }
+    checkingPin = true;
     try {
       await app.verifyPin(pin);
-      msg = '';
+      pin = msg = '';
     } catch (e) {
-      if (!(await app.onApiError(e))) msg = errorText(e);
+      if (!(await app.onApiError(e))) {
+        msg = errorText(e);
+        pinInput?.focus();
+        pinInput?.select();
+      }
+    } finally {
+      checkingPin = false;
     }
-    pin = '';
   }
 
   /** 家庭模式改成员：要 PIN、要联网 */
@@ -164,18 +184,9 @@
   }
 </script>
 
-<section class="screen on" id="parent">
+<section class="screen on content-screen" id="parent">
   {#if unlocked}
-    <header class="ptop">
-      <button
-        class="cap btn small"
-        onclick={() => (app.route = app.profile ? { name: 'map' } : { name: 'profiles' })}
-      >
-        <Icon name="back" size={18} /> 返回
-      </button>
-      <div class="h2">家长区</div>
-      <span class="muted">孩子的数据都在这里</span>
-    </header>
+    <PageHeader title="家长区" subtitle="孩子的数据都在这里" backLabel="返回" onBack={back} />
   {/if}
 
   {#if !unlocked}
@@ -196,16 +207,16 @@
         inputmode="numeric"
         maxlength="4"
         placeholder="••••"
+        use:focusControl
+        bind:this={pinInput}
         aria-label="PIN"
         bind:value={pin}
       />
-      <button class="cap btn primary">确定</button>
-      {#if msg}<div class="err-msg">{msg}</div>{/if}
-      <button
-        type="button"
-        class="link"
-        onclick={() => (app.route = app.profile ? { name: 'map' } : { name: 'profiles' })}
-      >
+      <button class="cap btn primary" disabled={checkingPin}>
+        {checkingPin ? '正在验证…' : '确定'}
+      </button>
+      {#if msg}<div class="err-msg" role="alert">{msg}</div>{/if}
+      <button type="button" class="link" onclick={back}>
         <Icon name="back" size={16} /> 返回
       </button>
     </form>
@@ -255,7 +266,13 @@
                 value={p.name ?? ''}
                 onchange={(e) => patchMember(p.id, { nickname: e.currentTarget.value.trim() })}
               />
-              <span class="muted">{new Date(p.createdAt).toLocaleDateString()} 加入</span>
+              <span class="muted">
+                {new Date(p.createdAt).toLocaleDateString('zh-CN', {
+                  year: 'numeric',
+                  month: 'long',
+                  day: 'numeric',
+                })} 加入
+              </span>
             </div>
             <label class="switch" title="每个键都马上亮起提示，不按熟练度减弱">
               <input
@@ -361,7 +378,7 @@
                   <b>{p.name ?? '（没起名）'}</b>
                   {#if r}
                     <span class="pill" class:ok={(daysSince(r.lastAt) ?? 9) <= 1}>
-                      {lastText(r.lastAt)}
+                      {!r.lastAt && r.opened ? '暂无最近练习记录' : lastText(r.lastAt)}
                     </span>
                   {/if}
                 </div>
@@ -414,7 +431,8 @@
                   <div class="radvice">{advice(r)}</div>
                   <button
                     class="cap btn small"
-                    onclick={() => (app.route = { name: 'progress', memberId: p.id })}
+                    onclick={() =>
+                      (app.route = { name: 'progress', memberId: p.id, parentFrom: from })}
                   >
                     <Icon name="chart" size={18} /> 看详细进步
                   </button>
@@ -427,7 +445,7 @@
         </section>
       {/if}
     </div>
-    {#if msg}<div class="err-msg">{msg}</div>{/if}
+    {#if msg}<div class="err-msg" role="alert">{msg}</div>{/if}
   {/if}
 </section>
 

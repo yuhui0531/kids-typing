@@ -1,11 +1,11 @@
 <!-- 本周排行：家庭总览 + 速度/准确率/勤奋三个榜 + 每人一周打卡（family-design 6）。从服务端拿 -->
 <script lang="ts">
-  import type { BoardRow } from '../../engine/metrics';
+  import PageHeader from '../components/PageHeader.svelte';
+  import { BOARD_MIN_CHARS, BOARD_MIN_SAMPLES, type BoardRow } from '../../engine/metrics';
   import { DAY, monthDay, weekStart, weekday, ymd } from '../../engine/time';
   import { api, errorText } from '../../store/family';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
-  import Icon from '../components/Icon.svelte';
   import Mascot from '../components/Mascot.svelte';
 
   type Board = {
@@ -21,10 +21,12 @@
   /** 再往前一周，用来算进步；拿不到就不显示涨跌 */
   let prev = $state<Board | null>(null);
   let msg = $state('');
+  let retry = $state(0);
   const week = $derived(weekStart(Date.now()) - back * 7 * DAY);
 
   $effect(() => {
     const w = week;
+    void retry;
     let live = true;
     board = null;
     prev = null;
@@ -32,7 +34,9 @@
     void load(w)
       .then((b) => live && (board = b))
       .catch(async (e) => {
-        if (live && !(await app.onApiError(e))) msg = errorText(e);
+        if (!live) return;
+        const handled = await app.onApiError(e);
+        if (live && !handled) msg = errorText(e);
       });
     void load(w - 7 * DAY)
       .then((b) => live && (prev = b))
@@ -163,24 +167,26 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (app.route = { name: 'map' })} />
 
-<section class="screen on" id="board">
-  <header class="ptop pagecol">
-    <button class="cap btn small" onclick={() => (app.route = { name: 'map' })}>
-      <Icon name="back" size={18} /> 地图
-    </button>
-    <div class="h2">{back ? '上周排行' : '本周排行'}</div>
-    <span class="muted">{label(week)}</span>
+<section class="screen on content-screen" id="board">
+  <PageHeader
+    title={back ? '上周排行' : '本周排行'}
+    subtitle={label(week)}
+    onBack={() => (app.route = { name: 'map' })}
+  >
     <div class="seg" role="group" aria-label="选择周">
-      <button class:on={!back} onclick={() => (back = 0)}>本周</button>
-      <button class:on={!!back} onclick={() => (back = 1)}>上周</button>
+      <button aria-pressed={!back} class:on={!back} onclick={() => (back = 0)}>本周</button>
+      <button aria-pressed={!!back} class:on={!!back} onclick={() => (back = 1)}>上周</button>
     </div>
-  </header>
+  </PageHeader>
 
   <div class="pagecol stack">
     {#if msg}
-      <div class="err-msg">{msg}</div>
+      <div class="cap pcard2 read-state">
+        <p role="alert">{msg}</p>
+        <button class="cap btn small" onclick={() => retry++}>重试</button>
+      </div>
     {:else if !board}
-      <div class="muted">读取中…</div>
+      <div class="cap pcard2 muted" role="status">正在读取排行…</div>
     {:else}
       <!-- 总览：小八播报 + 全家合计 -->
       <section class="cap pcard2 hero">
@@ -243,7 +249,11 @@
               <div class="empty">
                 <span class="emoji-big" aria-hidden="true">🏝️</span>
                 <b>领奖台还空着</b>
-                <span class="ptip">练完 3 节课就能站上去！</span>
+                <span class="ptip">
+                  {b.t === '勤奋榜'
+                    ? '有 1 次有效练习就能上榜！'
+                    : `完成 ${BOARD_MIN_SAMPLES} 节课、打够 ${BOARD_MIN_CHARS} 个字就能上榜。`}
+                </span>
               </div>
             {/if}
 
@@ -359,24 +369,14 @@
       {/if}
 
       <p class="ptip foot">
-        🔁 每周一 0 点重新开始。速度榜和准确率榜要完成 3 节课、打够 300 个字才上榜；勤奋榜练了就算。
+        🔁 每周一 0 点重新开始。速度榜和准确率榜要完成 {BOARD_MIN_SAMPLES} 节课、打够 {BOARD_MIN_CHARS}
+        个字才上榜；勤奋榜练了就算。
       </p>
     {/if}
   </div>
 </section>
 
 <style>
-  #board {
-    overflow-y: auto;
-    gap: 22px;
-    padding-bottom: 40px;
-  }
-  #board .ptop {
-    flex-wrap: wrap;
-  }
-  #board .ptop .h2 {
-    white-space: nowrap;
-  }
   .seg {
     margin-left: auto;
     display: flex;

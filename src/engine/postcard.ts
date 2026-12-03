@@ -1,0 +1,119 @@
+import type { Bottle } from '../content/bottle';
+
+export const POSTCARD = 'postcard-v1';
+export type Part = 'english' | 'pinyin' | 'reply';
+export const PARTS: readonly Part[] = ['english', 'pinyin', 'reply'];
+export const PART_NAMES = { english: '英文地址', pinyin: '拼音便签', reply: '中文回信' };
+export interface PostPart {
+  chars: number;
+  first: number;
+  extra: number;
+  ms: number;
+  missed: string;
+}
+export interface Postcard {
+  edition?: Bottle['edition'];
+  seed: number;
+  choice: 0 | 1;
+  parts: Record<Part, PostPart>;
+}
+export interface MailDraft extends Postcard {
+  savedAt?: number;
+  run: { runId: string; startedAt: number; profileId: string };
+  step: 'cover' | Part | 'neighbors' | 'choose' | 'seal' | 'delivered';
+  recent: string[];
+  wrong: boolean;
+  combo: number;
+  best: number;
+}
+export function blankPart(): PostPart {
+  return { chars: 0, first: 0, extra: 0, ms: 0, missed: '' };
+}
+export function newMail(b: Bottle, run: MailDraft['run'], recent: string[]): MailDraft {
+  return {
+    edition: b.edition,
+    seed: b.seed,
+    choice: 0,
+    run,
+    recent: [b.key, ...recent].slice(0, 6),
+    step: 'cover',
+    wrong: false,
+    combo: 0,
+    best: 0,
+    parts: { english: blankPart(), pinyin: blankPart(), reply: blankPart() },
+  };
+}
+export function totals(card: Postcard) {
+  const parts = Object.values(card.parts);
+  const sum = (key: 'chars' | 'first' | 'extra' | 'ms') => parts.reduce((n, p) => n + p[key], 0);
+  const chars = sum('chars'),
+    first = sum('first');
+  const accuracy = chars ? first / chars : 0;
+  const advanced = (card.edition ?? 1) >= 2;
+  const threeStars = advanced
+    ? accuracy >= 0.98 && parts.every((p) => p.chars > 0 && p.first / p.chars >= 0.95)
+    : accuracy >= 0.95;
+  return {
+    chars,
+    first,
+    accuracy,
+    extra: sum('extra'),
+    ms: sum('ms'),
+    stars: threeStars ? 3 : accuracy >= (advanced ? 0.9 : 0.85) ? 2 : 1,
+  };
+}
+// 过短的采样不足以估算每分钟速度；只影响展示，保留原始计时和星级。
+export function partSpeed(p: PostPart, part: Part): number | null {
+  if (!p.chars || p.ms < p.chars * 40) return null;
+  return Math.round((60000 * p.chars) / p.ms / (part === 'reply' ? 1 : 5));
+}
+export function mailAccuracyLabel(accuracy: number): string {
+  if (accuracy < 1 && accuracy >= 0.9995) return '>99.9%';
+  return Math.round(accuracy * 1000) / 10 + '%';
+}
+/** 输入法只交付已经上屏的文字。一次提交中在首个错字处停下。 */
+export function typeMail(
+  d: MailDraft,
+  part: Part,
+  target: string,
+  input: string,
+  ms: number,
+): boolean {
+  const p = d.parts[part];
+  p.ms += Math.max(0, Math.min(15000, Math.round(ms)));
+  for (const ch of input) {
+    if (p.chars === target.length) break;
+    const expected = target[p.chars]!;
+    if (ch !== expected) {
+      if (d.wrong) p.extra++;
+      if (!p.missed.includes(expected)) p.missed += expected;
+      d.wrong = true;
+      d.combo = 0;
+      return false;
+    }
+    if (!d.wrong) {
+      p.first++;
+      d.combo++;
+      d.best = Math.max(d.best, d.combo);
+    }
+    d.wrong = false;
+    p.chars++;
+  }
+  return true;
+}
+
+// 页边界用原文偏移；末尾的空格也要输入，分页不改变计分或续练位置。
+export function readingPages(text: string, limit: number): number[] {
+  const starts = [0];
+  for (let start = 0; start + limit < text.length;) {
+    const chunk = text.slice(start, start + limit);
+    const boundary =
+      Math.max(
+        chunk.lastIndexOf(' '),
+        ...['。', '！', '？', '，', '；'].map((c) => chunk.lastIndexOf(c)),
+      ) + 1;
+    start += boundary >= limit / 2 ? boundary : limit;
+    starts.push(start);
+  }
+  return starts;
+}

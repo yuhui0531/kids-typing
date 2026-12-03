@@ -12,6 +12,7 @@
 
   // svelte-ignore state_referenced_locally
   const res = result;
+  const nextLessonId = res.nextLessonId;
   const lesson = LESSONS.find((l) => l.id === (res.lessonId ?? res.rescueFor));
   const s = res.summary;
   const secs = Math.round(s.activeMs / 1000);
@@ -56,8 +57,11 @@
     ? { label: '去加练 →', go: rescueDrill }
     : res.kind === 'lesson' && !res.passed
       ? { label: '↻ 再来一次', go: () => ({ name: 'lesson', lessonId: lesson!.id }) }
-      : app.nextLesson
-        ? { label: '下一课 →', go: () => ({ name: 'lesson', lessonId: app.currentLesson.id }) }
+      : nextLessonId
+        ? {
+            label: `下一课 ${nextLessonId} →`,
+            go: () => ({ name: 'lesson', lessonId: nextLessonId }),
+          }
         : { label: '回地图', go: () => ({ name: 'map' }) };
   const retry: Route | undefined =
     res.kind === 'lesson' && res.passed ? { name: 'lesson', lessonId: lesson!.id } : undefined;
@@ -125,11 +129,11 @@
       {/if}
       {#if retry}
         <button class="cap btn" onclick={() => (app.route = retry)}>
-          ↻ 再练一次 <small>R</small>
+          ↻ 再练一次 <kbd class="shortcut">R</kbd>
         </button>
       {/if}
       <button class="cap btn primary" onclick={() => (app.route = primary.go())}>
-        {primary.label} <small>空格</small>
+        {primary.label} <kbd class="shortcut">空格</kbd>
       </button>
     </div>
   </div>

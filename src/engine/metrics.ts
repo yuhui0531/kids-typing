@@ -1,5 +1,6 @@
 // 统计口径（family-design 第 5 节）：孩子端、家长区、排行榜、后台、Dashboard 共用这一份。
 
+import { POSTCARD } from './postcard';
 import { isCleared, type LessonProgress, type LessonRef } from './progress';
 import { DAY, dayIndex, weekStart, weekday } from './time';
 
@@ -70,7 +71,7 @@ export function accuracy(rs: readonly RecLite[]): number | null {
 /** 速度 WPM：按字符加权，排除中文课 */
 export const wpm = (rs: readonly RecLite[]) =>
   weighted(
-    rs.filter((r) => isSample(r) && !isIme(r)),
+    rs.filter((r) => isSample(r) && !isIme(r) && r.refId !== POSTCARD),
     (r) => r.wpm,
   );
 

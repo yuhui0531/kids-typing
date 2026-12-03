@@ -21,7 +21,7 @@
   let pressTimer = 0;
   const pressStart = () => {
     clearTimeout(pressTimer);
-    pressTimer = window.setTimeout(() => (app.route = { name: 'parent' }), 1000);
+    pressTimer = window.setTimeout(() => (app.route = { name: 'parent', from: 'profiles' }), 1000);
   };
   const pressEnd = () => clearTimeout(pressTimer);
   let avatar = $state('');
@@ -174,7 +174,10 @@
       <footer class="foot">
         <span class="chip"><i></i>{app.family?.name}</span>
         <SyncChip />
-        <button class="quiet" onclick={() => (app.route = { name: 'parent' })}>
+        <button
+          class="cap btn small"
+          onclick={() => (app.route = { name: 'parent', from: 'profiles' })}
+        >
           <Icon name="lock" size={16} /> 家长区
         </button>
       </footer>

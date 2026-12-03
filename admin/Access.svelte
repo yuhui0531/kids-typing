@@ -101,7 +101,9 @@
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <button class="primary" disabled={busy}>{mode === 'login' ? '登录' : '保存新密码'}</button>
-  {#if mode !== 'login'}<button type="button" onclick={logout} disabled={busy}>
-      退出登录
-    </button>{/if}
 </form>
+{#if mode !== 'login'}
+  <div class="session-actions">
+    <button type="button" onclick={logout} disabled={busy}>退出登录</button>
+  </div>
+{/if}
