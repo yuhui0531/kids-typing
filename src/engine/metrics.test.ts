@@ -8,7 +8,9 @@ import {
   isSample,
   leaderboard,
   lessonBests,
+  lessonBestsById,
   lessonBoard,
+  lessonTopRuns,
   practiceTotals,
   unitCleared,
   wpm,
@@ -241,6 +243,36 @@ describe('leaderboard', () => {
     ]);
     expect(lessonBests(rows, '1-1')).toEqual(expected);
     expect(lessonBests(rows.toReversed(), '1-1')).toEqual(expected);
+  });
+
+  it('个人前三局限定成员和课程，先比得分，再按 UTC 时间取最早', () => {
+    const latest = rec('a', { score: 500, startedAt: 3 });
+    const earliest = { profileId: 'a', ...r({ score: 500, startedAt: 1 }) };
+    const second = rec('a', { score: 500, startedAt: 2 });
+    const zero = rec('a', { score: 0, refId: '1-2' });
+    const rows = [
+      latest,
+      earliest,
+      second,
+      zero,
+      rec('a', { score: 20 }),
+      rec('b', { score: 750 }),
+      rec('a', { score: 900, suspicious: true }),
+      rec('a', { score: 900, complete: false }),
+      rec('a', { score: 900, firstTryCorrect: 0 }),
+      rec('a', { score: 900, kind: 'drill' }),
+      rec('a', { score: NaN }),
+      rec('a', { score: null }),
+    ];
+    expect(lessonTopRuns(rows, '1-1', 'a')).toEqual([earliest, second, latest]);
+    expect(lessonTopRuns(rows, '1-2', 'a')).toEqual([zero]);
+    expect(lessonTopRuns(rows, '1-1', 'missing')).toEqual([]);
+    expect(lessonBestsById(rows, 'a')).toEqual(
+      new Map([
+        ['1-1', lessonBests(rows, '1-1').get('a')],
+        ['1-2', lessonBests(rows, '1-2').get('a')],
+      ]),
+    );
   });
 
   it('预聚合周前最高分和从完整记录推导的结果相同', () => {

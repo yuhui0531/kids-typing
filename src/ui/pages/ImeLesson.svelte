@@ -1,9 +1,8 @@
 <!-- 中文课：用输入法打汉字。聚焦一个输入框，按上屏的字逐字比对（整词上屏也行）；按错就停，选对才前进 -->
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { Session } from '../../engine/session';
-  import { shouldCelebrateCombo } from '../../engine/combo';
   import { imeDrillRef } from '../../engine/metrics';
   import { focusControl } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
@@ -11,6 +10,8 @@
   import { app, type Route } from '../state.svelte';
   import StatsBar from '../components/StatsBar.svelte';
   import Mascot from '../components/Mascot.svelte';
+  import ComboEffects from '../components/ComboEffects.svelte';
+  import { STAR_TRAIL, PracticeFeedback, practiceShadowMs } from '../practice-feedback.svelte';
 
   let { lesson, drill }: { lesson: Lesson; drill?: Extract<Route, { name: 'drill' }> } = $props();
 
@@ -30,6 +31,8 @@
 
   const session = new Session(text, { unit: L.unit, ime: words.map((word) => word.hanzi.length) });
   const refId = rescue ? imeDrillRef(L.id) : L.id;
+  const feedback = new PracticeFeedback(practiceShadowMs(rescue ? undefined : L.id));
+  onDestroy(() => feedback.dispose());
   const previous = app.sessions
     .filter((entry) => entry.kind === (rescue ? 'drill' : 'lesson') && entry.refId === refId)
     .at(-1);
@@ -46,13 +49,14 @@
   let box = $state<HTMLInputElement>();
   let composing = false;
   let tip = $state('');
-  let cheer = $state(0);
 
   const after = <T,>(_: number, x: T) => x;
   const cursor = $derived(after(v, session.cursor));
   const curWord = $derived(starts.findLastIndex((s) => s <= cursor));
   const accuracy = $derived(after(v, session.liveAccuracy));
-  const seconds = $derived(after(v, Math.floor(session.activeMs(now) / 1000)));
+  const score = $derived(after(v, session.liveScore));
+  const elapsed = $derived(after(v, session.activeMs(now)));
+  const shadow = $derived(feedback.shadowMs ? Math.min(1, elapsed / feedback.shadowMs) : undefined);
 
   function followWord(node: HTMLElement, active: boolean) {
     const show = (current: boolean) => {
@@ -82,7 +86,8 @@
 
   async function start() {
     unlockAudio();
-    if (phase === 'paused') session.resume(performance.now());
+    now = performance.now();
+    if (phase === 'paused') session.resume(now);
     phase = 'run';
     v++;
     await tick();
@@ -91,7 +96,8 @@
 
   function pause() {
     if (phase !== 'run') return;
-    session.pause(performance.now());
+    now = performance.now();
+    session.pause(now);
     phase = 'paused';
     void save();
   }
@@ -124,26 +130,35 @@
   /** 处理上屏的文字：逐字比对，遇到错字就停（后面的字丢掉，重新选） */
   function commit(s: string) {
     if (phase !== 'run') return;
+    // 整批上屏共用时间戳。提示音只播一次，错字优先，否则取最后一个得分词尾。
+    const t = performance.now();
+    let combo: number | undefined;
+    let wrong = false;
     for (const raw of s) {
       if (raw === ' ' || raw === '\n') continue;
       if (/[a-z]/i.test(raw)) {
         tip = '请切换到中文输入法';
-        return;
+        break;
       }
-      const res = session.press(FULL[raw] ?? raw, performance.now());
+      const res = session.press(FULL[raw] ?? raw, t);
       if (res.type === 'ignored' || res.type === 'backspaceHint') continue;
       v++;
+      now = t;
+      feedback.update(res);
       if (res.type === 'wrong') {
         if (res.firstMiss) missed.add(res.index);
-        beep('bad');
+        wrong = true;
         tip = '这个字不对，再选一次';
-        return;
+        break;
       }
       tip = '';
-      beep('ok');
-      if (shouldCelebrateCombo(res)) cheer++;
-      if (res.done) return void finish();
+      combo = res.charScore > 0 ? res.combo : (combo ?? 0);
+      if (res.done) break;
     }
+    if (wrong) beep('bad');
+    else if (combo !== undefined) beep('ok', combo);
+    if (combo !== undefined) feedback.checkShadow(session, t);
+    if (session.done) void finish();
   }
 
   function take() {
@@ -206,14 +221,22 @@
     title={rescue ? '中文加练 · 练习刚才的错字词' : `${L.id}  ${L.title}`}
     progress={cursor / text.length}
     {accuracy}
-    {seconds}
+    seconds={Math.floor(elapsed / 1000)}
+    {score}
+    {shadow}
+    animated={feedback.animated}
     sound={app.profile?.settings.sound ?? true}
     onBack={back}
     focusPractice={() => box?.focus({ preventScroll: true })}
     onSound={() => app.setSoundOn(!app.profile?.settings.sound)}
   />
   <div class="stage">
-    <Mascot {cheer} size={88} />
+    <Mascot
+      wave={feedback.wave}
+      starry={feedback.combo >= STAR_TRAIL}
+      animated={feedback.animated}
+      size={88}
+    />
     <div class="bubble" id="ime-feedback">
       {#if tip}
         {tip}
@@ -226,6 +249,7 @@
       {/if}
     </div>
   </div>
+  <ComboEffects {feedback} />
   <div class="ime-text">
     {#each words as w, i (i)}
       <span class="w" class:cur={i === curWord} use:followWord={i === curWord}>

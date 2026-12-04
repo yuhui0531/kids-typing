@@ -136,14 +136,6 @@ button.cap:active,
     transform: rotate(6deg);
   }
 }
-.mascot.cheer {
-  animation: hop 0.5s ease 2;
-}
-@keyframes hop {
-  50% {
-    transform: translateY(-14px) rotate(-4deg);
-  }
-}
 .bubble {
   position: relative;
   background: var(--card);
@@ -504,8 +496,6 @@ button.cap:active,
   color: var(--ink-soft);
 }
 .node .st {
-  position: absolute;
-  bottom: -20px;
   font-size: 13px;
   letter-spacing: -2px;
   white-space: nowrap;
@@ -669,22 +659,6 @@ button.cap:active,
   }
   75% {
     transform: translateX(6px) scale(1.18);
-  }
-}
-.combo {
-  font-family: var(--f-num);
-  font-weight: 800;
-  font-size: 22px;
-  color: var(--pinky);
-  height: 30px;
-  text-align: center;
-}
-.combo.pop {
-  animation: pop 0.45s ease;
-}
-@keyframes pop {
-  40% {
-    transform: scale(1.5);
   }
 }
 .kb-wrap {

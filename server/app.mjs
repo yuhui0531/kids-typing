@@ -109,7 +109,7 @@ export const memberOut = (m) => ({
 
 /**
  * @param {{ db: import('node:sqlite').DatabaseSync, now?: () => number, dataDir?: string,
- *   readDashboard?: Function, maxFamilies?: number, log?: Function, origins?: string[] }} opts
+ *   readDashboard?: Function, maxFamilies?: number, regPerDay?: number, log?: Function, origins?: string[] }} opts
  */
 export function createApp({
   db,
@@ -117,6 +117,7 @@ export function createApp({
   readDashboard,
   dataDir,
   maxFamilies = 10000,
+  regPerDay = 5,
   log = console.log,
   /** 允许跨站调用家庭接口的网站（孩子端在 GitHub Pages 上，接口在另一台服务器） */
   origins = [],
@@ -397,7 +398,7 @@ export function createApp({
       fail(400, 'bad input');
     if (q('SELECT COUNT(*) n FROM families').get().n >= maxFamilies) fail(507, 'server full');
     if (q('SELECT 1 FROM families WHERE account = ?').get(account)) fail(409, 'account taken');
-    if (!lim.take('reg', ip, 5, DAY)) fail(429, 'too many registrations');
+    if (!lim.take('reg', ip, regPerDay, DAY)) fail(429, 'too many registrations');
     const recovery = newCode();
     const [pw, rec] = await Promise.all([
       hashSecret(body.password),

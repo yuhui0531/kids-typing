@@ -172,7 +172,11 @@ it('拉取覆盖本人同版本的可疑标记，家庭库保留各成员的历�
   });
   const sibling = { ...profile, id: 'sibling' };
   const { profileId, perKey: _, id: _id, ...record } = session;
-  expect(lessonBests(await first.listFamilySessions(), '1-1').get(profileId)?.score).toBe(1500);
+  expect(await first.hasOutbox(session.clientId!)).toBe(true);
+  expect(await first.hasOutbox('another-run')).toBe(false);
+  expect(lessonBests(await first.listScoredLessons(profileId), '1-1').get(profileId)?.score).toBe(
+    1500,
+  );
   await first.applyPull({
     members: [profile, sibling],
     progress: [],
@@ -187,8 +191,11 @@ it('拉取覆盖本人同版本的可疑标记，家庭库保留各成员的历�
   });
   expect(await first.listSessions(profileId, 1)).toMatchObject([{ suspicious: true }]);
   const members = [profile, sibling].map((p) => ({ ...p, inBoard: true }));
-  expect(lessonBoard(members, await first.listFamilySessions(), '1-1')).toMatchObject([
+  const records = await Promise.all(members.map((p) => first.listScoredLessons(p.id, '1-1')));
+  expect(lessonBoard(members, records.flat(), '1-1')).toMatchObject([
     { memberId: sibling.id, value: 1000, rank: 1 },
     { memberId: profileId, value: 900, rank: 2 },
   ]);
+  await first.ackOutbox([{ clientId: session.clientId!, ver: session.ver! }]);
+  expect(await first.hasOutbox(session.clientId!)).toBe(false);
 });

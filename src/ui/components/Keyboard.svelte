@@ -25,6 +25,8 @@
     target = undefined,
     shift = undefined,
     flash = undefined,
+    frenzy = false,
+    animated = true,
     heat = undefined,
     hands,
   }: {
@@ -32,7 +34,9 @@
     target?: string;
     shift?: string;
     /** 按键反馈：n 变化时重新触发动画 */
-    flash?: { code: string; ok: boolean; n: number };
+    flash?: { code: string; ok: boolean; n: number; spark?: boolean };
+    frenzy?: boolean;
+    animated?: boolean;
     heat?: Record<string, number>;
     hands?: Snippet;
   } = $props();
@@ -54,7 +58,10 @@
 
 <svelte:window onkeydown={trackShift} onkeyup={trackShift} onblur={() => (shiftDown = false)} />
 
-<div class="kb" class:heat={!!heat}>
+<div class="kb" class:heat={!!heat} class:still={!animated} class:frenzy>
+  {#if frenzy && animated}
+    <div class="glow" aria-hidden="true"><i></i><i></i></div>
+  {/if}
   {#each layout as row, ri (ri)}
     {@const homeRow = hands && row[0]?.code === 'CapsLock'}
     <div
@@ -84,6 +91,11 @@
           {:else}
             {k.label}
           {/if}
+          {#if animated && flash?.spark && flash.code === k.code}
+            {#key flash.n}
+              <span class="sparks" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            {/key}
+          {/if}
         </div>
       {/each}
       {#if homeRow}
@@ -94,6 +106,84 @@
 </div>
 
 <style>
+  .kb.frenzy {
+    position: relative;
+  }
+  .glow {
+    position: absolute;
+    inset: -4px;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  .glow i {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 4px;
+    background: radial-gradient(ellipse at center, var(--ring), var(--pinky) 10%, transparent 32%);
+    animation: shimmer 1.8s linear infinite;
+  }
+  .glow i + i {
+    inset: auto 0 0;
+    animation-direction: reverse;
+  }
+  @keyframes shimmer {
+    from {
+      transform: translateX(-70%);
+    }
+    to {
+      transform: translateX(70%);
+    }
+  }
+  /* 火花沿键帽边缘散开，字母和重复按同一个目标键时的提示仍可见。 */
+  .sparks {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .sparks i {
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    border-radius: 1px;
+    background: var(--c);
+    animation: spark 320ms ease-out both;
+    --dx: -4px;
+    --dy: -5px;
+  }
+  .sparks i:nth-child(1) {
+    top: 2px;
+    left: 2px;
+  }
+  .sparks i:nth-child(2) {
+    top: 2px;
+    right: 2px;
+    --dx: 4px;
+  }
+  .sparks i:nth-child(3) {
+    bottom: 2px;
+    left: 2px;
+    --dy: 5px;
+  }
+  .sparks i:nth-child(4) {
+    bottom: 2px;
+    right: 2px;
+    --dx: 4px;
+    --dy: 5px;
+  }
+  @keyframes spark {
+    from {
+      transform: scale(0.7);
+    }
+    to {
+      opacity: 0;
+      transform: translate(var(--dx), var(--dy)) rotate(45deg);
+    }
+  }
+  .still .k {
+    animation: none;
+    transition: none;
+  }
   .legend {
     position: absolute;
     font-size: 0.72em;

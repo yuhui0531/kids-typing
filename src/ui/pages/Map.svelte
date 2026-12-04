@@ -3,6 +3,8 @@
   import { MediaQuery } from 'svelte/reactivity';
   import { buildDrill, weakKeys } from '../../engine/adaptive';
   import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
+  import { lessonBestsById } from '../../engine/metrics';
+  import { weekStart, DAY } from '../../engine/time';
   import { isCleared } from '../../engine/progress';
   import { ISLES, LESSONS, materialFor } from '../../content/lessons';
   import { GAMES } from '../../content/games';
@@ -19,12 +21,14 @@
   const pages = $derived(Math.ceil(ISLES.length / perPage));
   /** n 课在岛上的位置（%）：左右交替的之字形，从上到下铺满整座岛 */
   const spots = (n: number) =>
-    Array.from({ length: n }, (_, j) => [j % 2 ? 70 : 30, n > 1 ? 14 + (j * 76) / (n - 1) : 50]);
+    Array.from({ length: n }, (_, j) => [j % 2 ? 73 : 27, n > 1 ? 14 + (j * 76) / (n - 1) : 50]);
 
   const now = Date.now();
+  const weekFrom = weekStart(now);
   const goal = $derived(today(app.sessions, now));
   const week = $derived(weekMinutes(app.sessions, now));
   const cur = $derived(app.currentLesson);
+  const bests = $derived(lessonBestsById(app.scoredLessons, app.profile?.id ?? ''));
   let firstUnit = $state(app.currentLesson.unit);
   const page = $derived(Math.floor(firstUnit / perPage));
   // 弱项加练：U1 完成后开放
@@ -139,21 +143,36 @@
               {@const p = app.progress[l.id]}
               {@const open = app.isUnlocked(l.id)}
               {@const isCur = l.id === cur.id}
+              {@const best = bests.get(l.id)}
+              {@const stars = l.kind === 'guide' ? undefined : p?.stars}
               <button
                 class="node"
                 class:done={!isCur && isCleared(p)}
                 class:cur={isCur}
                 class:lock={!open}
                 class:quiz={l.kind === 'quiz'}
+                class:scored={best !== undefined}
                 style:left="{POS[j]![0]}%"
                 style:top="{POS[j]![1]}%"
                 disabled={!open}
                 title={l.title}
                 onclick={() => startLesson(l.id)}
               >
-                {l.kind === 'quiz' ? '考' : l.id}
-                {#if p?.stars && l.kind !== 'guide'}
-                  <span class="st">{'★'.repeat(p.stars)}{'☆'.repeat(3 - p.stars)}</span>
+                <span class="node-label">
+                  {l.kind === 'quiz' ? '考' : l.id}
+                  {#if best && best.startedAt >= weekFrom && best.startedAt < weekFrom + 7 * DAY}
+                    <span class="trophy" aria-label="本周新纪录">🏆</span>
+                  {/if}
+                </span>
+                {#if stars || best}
+                  <span class="node-meta">
+                    {#if stars}
+                      <span class="st">{'★'.repeat(stars)}{'☆'.repeat(3 - stars)}</span>
+                    {/if}
+                    {#if best}
+                      <span class="best" title="个人最佳 {best.score} 分">{best.score}分</span>
+                    {/if}
+                  </span>
                 {/if}
                 {#if p?.provisional}<span class="redo">待回炉</span>{/if}
               </button>
@@ -210,3 +229,40 @@
     </div>
   </div>
 </section>
+
+<style>
+  /* 星级和最佳分在节点内同一行，岛底和相邻课保留原来的间距。 */
+  .node {
+    align-content: center;
+    line-height: 1;
+  }
+  .node.scored {
+    min-width: 72px;
+    padding: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .scored .node-label {
+    font-size: min(15px, 4cqh);
+  }
+  .trophy {
+    font-size: 10px;
+  }
+  .node-meta {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    max-width: 100%;
+  }
+  .node-meta .st {
+    flex: none;
+    font-size: 9px;
+  }
+  .best {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font: 800 10px/1.1 var(--f-num);
+    letter-spacing: 0;
+  }
+</style>

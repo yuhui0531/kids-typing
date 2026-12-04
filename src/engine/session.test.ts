@@ -41,6 +41,24 @@ describe('Session', () => {
     expect(s.liveAccuracy).toBe(s.summary(600).accuracy);
   });
 
+  it('实时分只含字分和已获得的里程碑，乱敲即时扣分且最低为零', () => {
+    expect(new Session('f', { scored: false }).liveScore).toBeUndefined();
+    const s = new Session('f'.repeat(11), { bounty: [[0, 11]] });
+    expect(s.liveScore).toBe(0);
+    type(s, 'f'.repeat(9));
+    expect(s.liveScore).toBe(90);
+    s.press('f', 900);
+    expect(s.liveScore).toBe(152);
+    s.press('x', 1000);
+    expect(s.liveScore).toBe(152);
+    s.press('x', 1100);
+    expect(s.liveScore).toBe(142);
+    type(s, 'x'.repeat(20), 1200);
+    expect(s.liveScore).toBe(0);
+    s.press('f', 3500);
+    expect(s.summary(3500).score).toBeGreaterThan(s.liveScore!);
+  });
+
   it('连击：按错清零，记录最佳', () => {
     const s = new Session('aaaa');
     type(s, 'aa');

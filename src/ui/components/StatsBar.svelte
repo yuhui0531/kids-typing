@@ -1,8 +1,13 @@
 <!-- 练习页顶栏：返回、标题、进度、准确率、用时、音效和全屏开关 -->
 <script lang="ts">
+  import Mascot from './Mascot.svelte';
+
   let {
     title,
     progress,
+    score,
+    shadow,
+    animated = true,
     accuracy,
     seconds,
     sound,
@@ -12,6 +17,9 @@
   }: {
     title: string;
     progress: number;
+    score?: number;
+    shadow?: number;
+    animated?: boolean;
     accuracy: number | null;
     seconds: number;
     sound: boolean;
@@ -27,7 +35,7 @@
       : document.documentElement.requestFullscreen?.().catch(() => {});
 </script>
 
-<div class="pbar pagecol">
+<div class="pbar pagecol" class:scored={score !== undefined}>
   <div class="back-control">
     <button
       class="cap btn small"
@@ -39,7 +47,30 @@
     {#if progress > 0 && progress < 1}<small id="restart-note">再进会从头开始</small>{/if}
   </div>
   <div class="title">{title}</div>
-  <div class="progress"><i style:transform="scaleX({progress})"></i></div>
+  <div
+    class="progress"
+    class:race={shadow !== undefined}
+    class:animated
+    role="progressbar"
+    aria-label="练习进度"
+    aria-valuenow={Math.round(progress * 100)}
+    aria-valuetext={shadow === undefined
+      ? undefined
+      : `我 ${Math.round(progress * 100)}%，影子小八 ${Math.round(shadow * 100)}%`}
+  >
+    <i style:transform="scaleX({progress})"></i>
+    {#if shadow !== undefined}
+      <span class="runner ghost" style:transform="translateX({shadow * 100}%)" title="影子小八">
+        <Mascot size={18} animated={false} />
+      </span>
+      <span class="runner" style:transform="translateX({progress * 100}%)" title="我的小八">
+        <Mascot size={18} animated={false} />
+      </span>
+    {/if}
+  </div>
+  {#if score !== undefined}
+    <div class="acc live-score"><span>分数</span> {score}</div>
+  {/if}
   <div class="acc">
     <span class="stat-label">准确率</span>
     {accuracy === null ? '—' : `${Math.round(accuracy * 100)}%`}
@@ -70,12 +101,46 @@
 </div>
 
 <style>
+  .progress.race {
+    position: relative;
+    min-height: 26px;
+  }
+  .runner {
+    position: absolute;
+    inset: 0 18px 0 0;
+    display: flex;
+    align-items: center;
+    pointer-events: none;
+  }
+  .runner.ghost {
+    opacity: 0.48;
+  }
+  .animated .runner {
+    transition: transform 200ms linear;
+  }
+  .progress:not(.animated) i {
+    transition: none;
+  }
+  .live-score {
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .live-score span {
+    font: 700 14px var(--f-body);
+  }
   .stat-label {
     font: 700 14px var(--f-body);
   }
   @media (max-width: 700px) {
     .stat-label {
       display: none;
+    }
+    :global(#practice) .scored .progress {
+      grid-row: 3;
+      grid-column: 1 / -1;
+    }
+    .live-score {
+      grid-column: 2;
     }
   }
 

@@ -99,9 +99,14 @@ export class Repo {
     );
   }
 
-  /** 每个家庭有独立的库；每关榜读取全家的完整历史。 */
-  listFamilySessions(): Promise<SessionRec[]> {
-    return this.db.getAll('sessions');
+  /** 按成员读取有分数的历史课程，每关榜还能把查询缩到一课。 */
+  listScoredLessons(profileId: string, lessonId?: string): Promise<SessionRec[]> {
+    const prefix = lessonId === undefined ? [profileId, 'lesson'] : [profileId, 'lesson', lessonId];
+    return this.db.getAllFromIndex(
+      'sessions',
+      'byProfileScore',
+      IDBKeyRange.bound(prefix, [...prefix, []]),
+    );
   }
 
   /** 一次事务写入：会话 + 进度 + 改动过的逐键统计 */
@@ -133,6 +138,11 @@ export class Repo {
   // ---- 家庭模式：上传队列和下载结果 ----
   listOutbox(): Promise<OutboxRec[]> {
     return this.db.getAll('outbox');
+  }
+
+  /** 结算页只需查本局是否还在上传队列。 */
+  async hasOutbox(clientId: string): Promise<boolean> {
+    return (await this.db.getKey('outbox', clientId)) !== undefined;
   }
 
   /** 还没上传的练习条数 */

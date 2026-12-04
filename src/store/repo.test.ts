@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { openDb, type Profile, type SessionRec } from './db';
+import { DB_VERSION, openDb, type Profile, type SessionRec } from './db';
 import { Repo, SNAPSHOT_KEEP } from './repo';
 
 const session = (profileId: string, startedAt: number): SessionRec => ({
@@ -115,15 +115,44 @@ describe('Repo', () => {
   });
 
   it('schema：版本号写入 meta', async () => {
-    expect(await repo.getMeta('schemaVersion')).toBe(2);
+    expect(await repo.getMeta('schemaVersion')).toBe(DB_VERSION);
   });
 
   it('别的连接要升级时，本连接关闭并通知', async () => {
     let stale = false;
     await openDb({ onStale: () => (stale = true) });
     const { openDB } = await import('idb');
-    const up = await openDB('kids-typing', 3);
+    const up = await openDB('kids-typing', DB_VERSION + 1);
     expect(stale).toBe(true);
     up.close();
+  });
+
+  it('升级时为旧库中已有分数的课程建索引，过滤其他成员、无分数和加练', async () => {
+    const { openDB } = await import('idb');
+    const old = await openDB('older-family', 2, {
+      upgrade(db) {
+        db.createObjectStore('meta');
+        db.createObjectStore('sessions', { keyPath: 'id', autoIncrement: true });
+      },
+    });
+    const original = session('child', 1000);
+    const scores = [
+      { ...original, score: 0 },
+      { ...original, refId: '1-2', score: 900 },
+    ];
+    for (const row of [
+      ...scores,
+      original,
+      { ...original, score: null },
+      { ...original, kind: 'drill', score: 999 },
+      { ...original, profileId: 'sibling', score: 999 },
+    ])
+      await old.add('sessions', row);
+    old.close();
+    const migrated = new Repo(await openDb({}, 'older-family'));
+    expect(await migrated.listScoredLessons('child')).toMatchObject(scores);
+    expect(await migrated.listScoredLessons('child', '1-1')).toMatchObject([scores[0]]);
+    expect(await migrated.listScoredLessons('child', '1-3')).toEqual([]);
+    migrated.db.close();
   });
 });

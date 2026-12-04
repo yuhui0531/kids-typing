@@ -126,6 +126,7 @@ function validObs(obs) {
 function validBounty(r, text, lesson) {
   const { bounty, bountySeed, bountyWeak } = r;
   if (
+    r.scoreVer !== SCORE_VERSION ||
     !r.complete ||
     lesson?.kind !== 'lesson' ||
     lesson.ime ||
@@ -160,7 +161,7 @@ function readObservations(obs) {
   }));
 }
 
-/** 重算之前核对逐字观测、汇总和中文词边界。 */
+/** 重算之前核对逐字观测、汇总和中文词边界，区分用时无法核实的旧局。 */
 function matchesRun(r, obs, imeWords) {
   const firstMs = r.firstMs === undefined ? 0 : r.firstMs;
   if (obs.length !== r.targetChars || !num(firstMs, 0, r.durationMs) || (firstMs && !obs[0].err))
@@ -194,14 +195,16 @@ function matchesRun(r, obs, imeWords) {
   }
   // Session.activeMs 从首次按键到末字订正，已扣暂停。首字无 ms，
   // 所以首次按错至首字订正的 firstMs 加上后续 Σms 才等于有效用时。
-  return (
-    word === '' &&
-    firstTryCorrect === r.firstTryCorrect &&
-    (truncated ? r.extraErrors >= extraErrors : r.extraErrors === extraErrors) &&
-    // 下界只放行浮点误差；旧客户端不传 firstMs，首字订正过时只能核上界。
-    (elapsed + 0.000001 >= r.durationMs || (r.firstMs === undefined && obs[0].err)) &&
-    elapsed <= r.durationMs + Math.max(50, obs.length)
-  );
+  if (
+    word !== '' ||
+    firstTryCorrect !== r.firstTryCorrect ||
+    (truncated ? r.extraErrors < extraErrors : r.extraErrors !== extraErrors) ||
+    elapsed > r.durationMs + Math.max(50, obs.length)
+  )
+    return false;
+  if (elapsed + 0.000001 >= r.durationMs) return true;
+  // 旧客户端首字订正过时仍可保存练习，但不能用不完整的时间重放计分。
+  return r.scoreVer !== SCORE_VERSION && r.firstMs === undefined && obs[0].err ? 'legacy' : false;
 }
 
 /**
@@ -312,7 +315,8 @@ export function checkRecord(r, { now, memberCreatedAt }) {
   ) {
     const observations = readObservations(obs);
     const source = LESSON.get(imeDrillLessonId(refId) ?? refId);
-    if (matchesRun(r, observations, ime ? source.imeRules.words : undefined)) {
+    const matched = matchesRun(r, observations, ime ? source.imeRules.words : undefined);
+    if (matched === true) {
       const unit = source?.unit ?? CHALLENGE_UNIT;
       scored = replayRun({
         observations,
@@ -324,7 +328,7 @@ export function checkRecord(r, { now, memberCreatedAt }) {
       });
       medianMs =
         median(observations.slice(1).flatMap((o) => (o.ms === undefined ? [] : [o.ms]))) ?? null;
-    } else suspicious = true;
+    } else if (!matched) suspicious = true;
   }
   return {
     rec: {

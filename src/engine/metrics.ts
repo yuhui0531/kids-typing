@@ -281,25 +281,43 @@ export function leaderboard(
 type LessonRecord = RecLite & ({ memberId: string } | { profileId: string });
 type LessonBest = { score: number; maxCombo: number; activeMs: number; startedAt: number };
 
+const recordMember = (r: LessonRecord) => ('memberId' in r ? r.memberId : r.profileId);
+
+/** 分数取最高分那局（同分优先最早），最长连击取所有有效通关局。 */
+function collectBest(
+  bests: Map<string, LessonBest>,
+  key: string,
+  r: LessonRecord & { score: number },
+) {
+  const best = bests.get(key);
+  const maxCombo = Math.max(r.maxCombo ?? 0, best?.maxCombo ?? 0);
+  if (
+    !best ||
+    r.score > best.score ||
+    (r.score === best.score &&
+      (r.startedAt < best.startedAt ||
+        (r.startedAt === best.startedAt && r.durationMs < best.activeMs)))
+  ) {
+    bests.set(key, { score: r.score, maxCombo, activeMs: r.durationMs, startedAt: r.startedAt });
+  } else {
+    best.maxCombo = maxCombo;
+  }
+}
+
 /** 分数和用时取最高分那局（同分优先最早），最长连击取所有有效通关局。 */
 export function lessonBests(records: readonly LessonRecord[], lessonId: string) {
   const bests = new Map<string, LessonBest>();
   for (const r of records) {
-    if (r.refId !== lessonId || !rankedLesson(r)) continue;
-    const id = 'memberId' in r ? r.memberId : r.profileId;
-    const best = bests.get(id);
-    const maxCombo = Math.max(r.maxCombo ?? 0, best?.maxCombo ?? 0);
-    if (
-      !best ||
-      r.score > best.score ||
-      (r.score === best.score &&
-        (r.startedAt < best.startedAt ||
-          (r.startedAt === best.startedAt && r.durationMs < best.activeMs)))
-    ) {
-      bests.set(id, { score: r.score, maxCombo, activeMs: r.durationMs, startedAt: r.startedAt });
-    } else {
-      best.maxCombo = maxCombo;
-    }
+    if (r.refId === lessonId && rankedLesson(r)) collectBest(bests, recordMember(r), r);
+  }
+  return bests;
+}
+
+/** 地图一次聚合当前成员的各课最佳，节点按课程 ID 取值。 */
+export function lessonBestsById(records: readonly LessonRecord[], memberId: string) {
+  const bests = new Map<string, LessonBest>();
+  for (const r of records) {
+    if (recordMember(r) === memberId && rankedLesson(r)) collectBest(bests, r.refId, r);
   }
   return bests;
 }
@@ -323,4 +341,17 @@ export function lessonBoard(
       need: null,
     }));
   return rankRows(rows, (v) => v);
+}
+
+/** 单人按局排，同一成员的多次通关可以同时上榜。 */
+export function lessonTopRuns<T extends LessonRecord>(
+  records: readonly T[],
+  lessonId: string,
+  memberId: string,
+) {
+  return records
+    .filter((r) => r.refId === lessonId && recordMember(r) === memberId)
+    .filter(rankedLesson)
+    .sort((a, b) => b.score - a.score || a.startedAt - b.startedAt)
+    .slice(0, 3);
 }

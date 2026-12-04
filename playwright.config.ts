@@ -10,7 +10,7 @@ export default defineConfig({
   use: { baseURL: 'http://localhost:4174/kids-typing/', ...devices['Desktop Chrome'] },
   webServer: [
     {
-      command: `rm -rf test-results/e2e-data && npm run build:server && DATA_DIR=test-results/e2e-data PORT=8788 node dist-server/server.mjs`,
+      command: `rm -rf test-results/e2e-data && npm run build:server && DATA_DIR=test-results/e2e-data PORT=8788 REG_PER_DAY=50 node dist-server/server.mjs`,
       url: `${API}/api/health`,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

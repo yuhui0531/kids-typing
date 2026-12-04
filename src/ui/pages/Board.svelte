@@ -1,4 +1,4 @@
-<!-- 本周排行：家庭总览 + 速度/准确率/勤奋三个榜 + 每人一周打卡（family-design 6）。从服务端拿 -->
+<!-- 本周排行：家庭总览、各项领奖台、每人一周打卡。 -->
 <script lang="ts">
   import PageHeader from '../components/PageHeader.svelte';
   import { BOARD_MIN_CHARS, BOARD_MIN_SAMPLES, type BoardRow } from '../../engine/metrics';
@@ -14,6 +14,9 @@
     accuracy: BoardRow[];
     /** 老服务端没有 */
     effort?: BoardRow[];
+    score?: BoardRow[];
+    combo?: BoardRow[];
+    progress?: BoardRow[];
   };
   /** 0 = 本周，1 = 上周 */
   let back = $state(0);
@@ -59,6 +62,37 @@
   const find = (rows: BoardRow[] | undefined, id: string) => rows?.find((r) => r.memberId === id);
   const isMe = (r: BoardRow) => r.memberId === app.profile?.id;
 
+  // 新旧服务端共用领奖台，收到对应榜单才显示。
+  const rankedByScore = [
+    {
+      key: 'score',
+      t: '总分榜',
+      icon: '⭐',
+      color: 'c-sun',
+      hint: '每课只算最高分',
+      unit: '分',
+      empty: '过一关就能上榜！',
+    },
+    {
+      key: 'combo',
+      t: '最长连击榜',
+      icon: '🔥',
+      color: 'c-red',
+      hint: '这周哪一局连对最多',
+      unit: '连',
+      empty: '过一关就能上榜！',
+    },
+    {
+      key: 'progress',
+      t: '进步榜',
+      icon: '🌱',
+      color: 'c-green',
+      hint: '比这周以前多拿了几分',
+      unit: '分',
+      empty: '重玩以前过关的课，超过自己的纪录吧！',
+    },
+  ] as const;
+
   const boards = $derived(
     board
       ? [
@@ -68,6 +102,7 @@
             color: 'c-sun',
             hint: '每分钟打几个词',
             unit: '词/分',
+            empty: undefined,
             rows: board.speed,
             fmt: (v: number) => `${Math.round(v)}`,
           },
@@ -77,6 +112,7 @@
             color: 'c-green',
             hint: '一次就打对的比例',
             unit: '%',
+            empty: undefined,
             rows: board.accuracy,
             fmt: (v: number) => `${pct(v)}`,
           },
@@ -88,11 +124,16 @@
                   color: 'c-red',
                   hint: '这周练了几节课',
                   unit: '节',
+                  empty: '有 1 次有效练习就能上榜！',
                   rows: board.effort,
                   fmt: (v: number) => `${v}`,
                 },
               ]
             : []),
+          ...rankedByScore.flatMap(({ key, ...meta }) => {
+            const rows = board?.[key];
+            return rows ? [{ ...meta, rows, fmt: (v: number) => `${v}` }] : [];
+          }),
         ]
       : [],
   );
@@ -212,7 +253,7 @@
         </div>
       </section>
 
-      <!-- 三个榜 -->
+      <!-- 家庭各项领奖台 -->
       <div class="boards">
         {#each boards as b (b.t)}
           {@const ranked = b.rows.filter((r) => r.rank !== null)}
@@ -250,9 +291,8 @@
                 <span class="emoji-big" aria-hidden="true">🏝️</span>
                 <b>领奖台还空着</b>
                 <span class="ptip">
-                  {b.t === '勤奋榜'
-                    ? '有 1 次有效练习就能上榜！'
-                    : `完成 ${BOARD_MIN_SAMPLES} 节课、打够 ${BOARD_MIN_CHARS} 个字就能上榜。`}
+                  {b.empty ??
+                    `完成 ${BOARD_MIN_SAMPLES} 节课、打够 ${BOARD_MIN_CHARS} 个字就能上榜。`}
                 </span>
               </div>
             {/if}
@@ -283,9 +323,11 @@
                         <small>
                           {r.need
                             ? `再练 ${r.need} 节上榜`
-                            : r.count
-                              ? '只练了中文课'
-                              : '还没开始练'}
+                            : b.empty && b.t !== '勤奋榜'
+                              ? '还没上榜'
+                              : r.count
+                                ? '只练了中文课'
+                                : '还没开始练'}
                         </small>
                       </div>
                       {#if r.need}
@@ -370,7 +412,8 @@
 
       <p class="ptip foot">
         🔁 每周一 0 点重新开始。速度榜和准确率榜要完成 {BOARD_MIN_SAMPLES} 节课、打够 {BOARD_MIN_CHARS}
-        个字才上榜；勤奋榜练了就算。
+        个字才上榜。勤奋榜练了就算。 总分榜把本周每课的最高分加起来；最长连击榜取本周通关局中最长的一次。
+        进步榜只算以前玩过的课，把本周超过旧纪录的分数加起来。
       </p>
     {/if}
   </div>

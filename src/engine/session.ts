@@ -105,6 +105,11 @@ export class Session {
     return this.tracker.maxCombo;
   }
 
+  /** 引导课不显示实时分数。 */
+  get liveScore(): number | undefined {
+    return this.options.scored === false ? undefined : this.tracker.liveScore;
+  }
+
   get done(): boolean {
     return this.cursor >= this.target.length;
   }

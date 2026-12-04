@@ -1,13 +1,11 @@
 <!-- 练习页（课程和加练共用）。布局见 design.md 3.6。 -->
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
-  import { prefersReducedMotion } from 'svelte/motion';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { fingerFor, keyFor, type Finger } from '../../engine/fingers';
   import { hintLevel, MASTERY, shouldHighlight } from '../../engine/mastery';
   import { Session } from '../../engine/session';
   import { weakKeys } from '../../engine/adaptive';
-  import { shouldCelebrateCombo } from '../../engine/combo';
   import { attachKeyboard, focusControl, type KeyInput } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
   import {
@@ -24,6 +22,14 @@
   import TextLine from '../components/TextLine.svelte';
   import StatsBar from '../components/StatsBar.svelte';
   import Mascot from '../components/Mascot.svelte';
+  import ComboEffects from '../components/ComboEffects.svelte';
+  import {
+    FRENZY,
+    SPARK,
+    STAR_TRAIL,
+    PracticeFeedback,
+    practiceShadowMs,
+  } from '../practice-feedback.svelte';
 
   let { route }: { route: Extract<Route, { name: 'lesson' } | { name: 'drill' }> } = $props();
 
@@ -57,6 +63,9 @@
     bountySeed: seed,
     bountyWeak,
   });
+  const scored = lesson?.kind !== 'guide';
+  const feedback = new PracticeFeedback(practiceShadowMs(scored ? lesson?.id : undefined));
+  onDestroy(() => feedback.dispose());
   const previous = app.sessions
     .filter(
       (entry) =>
@@ -75,14 +84,12 @@
   let now = $state(performance.now());
   const missed = new SvelteSet<number>();
   let errN = $state(0);
-  let flash = $state<{ code: string; ok: boolean; n: number }>();
+  let flash = $state<{ code: string; ok: boolean; n: number; spark?: boolean }>();
   let handGuide: ReturnType<typeof Hands> | undefined;
   let screen: HTMLElement;
   let demoing = $state(false);
   /** 最近一次真实按键（含被忽略的键），演示只在孩子停下来时播放 */
   let lastKeyAt = $state(performance.now());
-  let cheer = $state(0);
-  let comboPop = $state(0);
   let home = $state(false);
   let toast = $state('');
   let sayWrong = $state(false);
@@ -91,7 +98,7 @@
   const after = <T,>(_: number, x: T) => x;
   const cursor = $derived(after(v, session.cursor));
   const expected = $derived(after(v, session.expected));
-  const combo = $derived(after(v, session.combo));
+  const score = $derived(after(v, session.liveScore));
   const target = $derived(expected === undefined ? undefined : keyFor(expected));
   const finger = $derived<Finger | undefined>(target ? fingerFor(target.code) : undefined);
   const level = $derived.by(() => {
@@ -113,7 +120,7 @@
   });
   // 教学演示：只调用双手，不碰 session，不计数不计分。
   const settings = $derived(app.profile?.settings);
-  const demoOn = $derived((settings?.handDemo ?? true) && !prefersReducedMotion.current);
+  const demoOn = $derived((settings?.handDemo ?? true) && feedback.animated);
   $effect(() => {
     void v;
     const idleSince = lastKeyAt; // 每次真实按键都重新计时
@@ -134,7 +141,8 @@
     target && (highlight || demoing) ? [target.code, ...(target.shift ? [target.shift] : [])] : [],
   );
   const accuracy = $derived(after(v, session.liveAccuracy));
-  const seconds = $derived(after(v, Math.floor(session.activeMs(now) / 1000)));
+  const elapsed = $derived(after(v, session.activeMs(now)));
+  const shadow = $derived(feedback.shadowMs ? Math.min(1, elapsed / feedback.shadowMs) : undefined);
 
   const FINGER_NAME: Record<string, string> = {
     pinky: '小指',
@@ -176,7 +184,8 @@
 
   function pause(to: Phase) {
     if (phase !== 'run' && phase !== 'ready') return;
-    session.pause(performance.now());
+    now = performance.now();
+    session.pause(now);
     handGuide?.releaseAll();
     phase = to;
     if (to === 'paused' || to === 'rest') void flush();
@@ -184,7 +193,8 @@
 
   async function resume() {
     unlockAudio();
-    session.resume(performance.now());
+    now = performance.now();
+    session.resume(now);
     phase = session.cursor === 0 && !startedTyping ? 'ready' : 'run';
     v++;
     if (phase === 'run') {
@@ -257,6 +267,8 @@
     if (res.type === 'backspaceHint') return showToast('不用删，直接按对的键就行 👍');
     if (res.type === 'ignored') return;
     v++;
+    now = t;
+    if (scored) feedback.update(res);
     sayWrong = res.type === 'wrong';
     if (res.type === 'wrong') {
       if (res.firstMiss) missed.add(res.index);
@@ -265,15 +277,17 @@
       beep('bad');
       return;
     }
-    flash = { code: i.code, ok: true, n: res.index };
-    beep('ok');
+    flash = {
+      code: i.code,
+      ok: true,
+      n: res.index,
+      spark: res.charScore > 0 && res.combo >= SPARK,
+    };
+    beep('ok', res.charScore > 0 ? res.combo : 0);
+    feedback.checkShadow(session, t);
     if (text[res.index] === ' ') {
       home = true;
       setTimeout(() => (home = false), 450);
-    }
-    if (shouldCelebrateCombo(res)) {
-      cheer++;
-      comboPop++;
     }
     if (res.done) return void finish();
     if (app.practiceMs + session.activeMs(t) >= REST_AFTER_MS) {
@@ -287,7 +301,8 @@
     const detach = attachKeyboard(onInput, {
       capsMatters: !/[A-Z]/.test(text),
       onPhysicalKey: (code) => {
-        if (phase === 'run' || (phase === 'ready' && code === 'Space')) handGuide?.press(code);
+        if (feedback.animated && (phase === 'run' || (phase === 'ready' && code === 'Space')))
+          handGuide?.press(code);
       },
       onPhysicalKeyUp: (code) => handGuide?.release(code),
     });
@@ -341,14 +356,22 @@
     {title}
     progress={cursor / text.length}
     {accuracy}
-    {seconds}
+    seconds={Math.floor(elapsed / 1000)}
+    {score}
+    {shadow}
+    animated={feedback.animated}
     sound={app.profile?.settings.sound ?? true}
     onBack={back}
     focusPractice={() => screen?.focus({ preventScroll: true })}
     onSound={() => app.setSoundOn(!app.profile?.settings.sound)}
   />
   <div class="stage">
-    <Mascot {cheer} size={88} />
+    <Mascot
+      wave={feedback.wave}
+      starry={feedback.combo >= STAR_TRAIL}
+      animated={feedback.animated}
+      size={88}
+    />
     <div class="bubble">
       {#if lesson?.id === '0-2'}
         摸摸 <b>F</b> 和 <b>J</b> 上的小凸点，按 {expected ? keyLabel(expected) : ''}
@@ -369,11 +392,9 @@
       {/if}
     </div>
   </div>
+  {#if scored}<ComboEffects {feedback} />{/if}
   <div class="textarea">
-    <TextLine {text} {cursor} {missed} {errN} />
-    {#key comboPop}
-      <div class="combo" class:pop={comboPop > 0}>{combo >= 5 ? `连对 ${combo} ！` : ''}</div>
-    {/key}
+    <TextLine {text} {cursor} {missed} errN={feedback.animated ? errN : 0} />
   </div>
   <div class="kb-wrap">
     {#if demoing}<div class="cap demo-tag">看小手示范 👀</div>{/if}
@@ -382,6 +403,8 @@
       target={highlight || demoing ? target?.code : undefined}
       shift={highlight || demoing ? target?.shift : undefined}
       {flash}
+      animated={feedback.animated}
+      frenzy={feedback.combo >= FRENZY}
     >
       {#snippet hands()}
         <Hands

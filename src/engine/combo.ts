@@ -147,6 +147,11 @@ export class ComboTracker {
     return { chars, milestone, accuracy, perfect, bounty, mash, total };
   }
 
+  /** 打字时只展示已经拿到的字分、里程碑和乱敲扣分。 */
+  get liveScore(): number {
+    return Math.max(0, this.chars + this.milestone + this.mash);
+  }
+
   /** 实时状态和观测重放使用同一份准确率与赏金结算。 */
   finish(
     observations: readonly KeyObservation[],

@@ -63,6 +63,23 @@ it('有效用时含首字订正，逐字 ms 不含首字且必须扣除暂停', 
   expect(check({ ...upload, obs: within }).suspicious).toBe(false);
 });
 
+it('旧客户端首字订正缺少用时仍可保存，但不重算分数或接受赏金', () => {
+  const { upload } = run('f'.repeat(60), {}, {}, (session) => {
+    session.press('x', 0);
+    return 500;
+  });
+  const legacy = { ...upload, scoreVer: undefined, firstMs: undefined };
+  expect(check(legacy)).toMatchObject({ suspicious: false, rec: { score: null } });
+  const obs = legacy.obs.map((o, i) => (i ? [o[0], o[1], 1, o[3]] : o));
+  expect(check({ ...legacy, obs })).toMatchObject({ suspicious: false, rec: { score: null } });
+  expect(check({ ...legacy, obs, scoreVer: 1 })).toMatchObject(suspicious);
+  expect(check({ ...legacy, obs, firstMs: 0 })).toMatchObject(suspicious);
+  expect(check({ ...legacy, firstMs: upload.firstMs })).toMatchObject({
+    suspicious: false,
+    rec: { score: upload.score },
+  });
+});
+
 it('中文课只接受其词表中的完整词，标点算一词，限制字数并核对 CPM', () => {
   const { upload, breakdown } = run('我爱妈妈。', { ime: [1, 1, 2, 1] }, { refId: '10-4' });
   expect(breakdown.chars).toBe(50);
@@ -113,6 +130,8 @@ it('赏金词拒绝换成其他合法整词、调换顺序或使用无效开局�
   const other = wordRanges(text).find(([start]) => bounty.every(([b]) => b !== start));
   const substituted = [...bounty.slice(1), other].sort(([a], [b]) => a - b);
   for (const changed of [
+    { scoreVer: undefined },
+    { scoreVer: 2 },
     { bountySeed: undefined },
     { bountySeed: -1 },
     { bountyWeak: undefined },

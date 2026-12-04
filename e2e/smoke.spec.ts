@@ -50,7 +50,18 @@ async function newProfileThrough11(page: Page, delay = 0) {
   const account = await register(page);
   await page.locator('.kid').first().click();
   await page.getByRole('button', { name: '开始 →' }).click();
+  await finishOrientation(page);
 
+  // 地图：空格开始当前课 1-1
+  await expect(page.locator('.node.cur')).toContainText('1-1');
+  await page.keyboard.press('Space');
+  await expect(page.locator('.pbar .title')).toContainText('1-1');
+  await page.keyboard.press('Space');
+  await typeExercise(page, delay);
+  return account;
+}
+
+async function finishOrientation(page: Page) {
   // U0：0-1 坐姿（按空格）→ 0-2 按 F J → 0-3 按空格
   await expect(page.getByText('先学坐姿和手型')).toBeVisible();
   await page.keyboard.press('Space');
@@ -60,14 +71,6 @@ async function newProfileThrough11(page: Page, delay = 0) {
   await expect(page.locator('.pbar .title')).toContainText('0-3');
   await page.keyboard.press('Space');
   await press(page, text('0-3'));
-
-  // 地图：空格开始当前课 1-1
-  await expect(page.locator('.node.cur')).toContainText('1-1');
-  await page.keyboard.press('Space');
-  await expect(page.locator('.pbar .title')).toContainText('1-1');
-  await page.keyboard.press('Space');
-  await typeExercise(page, delay);
-  return account;
 }
 
 test('新建档案 → 完成 1-1 → 星级保存', async ({ page }) => {
@@ -114,13 +117,43 @@ async function reachFourthIsland(page: Page) {
   return original;
 }
 
+/** 用实际布局框检查最佳分与星级、课和计数的间距。 */
+async function expectClearMapScores(page: Page) {
+  const map = page.locator('#map');
+  await expect(map.locator('.node .best').first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await expect
+    .poll(() =>
+      map.evaluate((root) => {
+        const obstacles = [...root.querySelectorAll('.node, .st, .isle-count')];
+        return [...root.querySelectorAll('.best')].flatMap((best) => {
+          if (best.scrollWidth > best.clientWidth) return [`分数显示不全：${best.textContent}`];
+          const r = best.getBoundingClientRect();
+          return obstacles
+            .filter((other) => {
+              if (other === best.closest('.node')) return false;
+              const b = other.getBoundingClientRect();
+              return r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top;
+            })
+            .map((other) => `${best.textContent} / ${other.textContent?.trim()}`);
+        });
+      }),
+    )
+    .toEqual([]);
+}
+
 test('进度在 4-1 时复习 1-3，连续进入 1-4、1-5，地图仍指向 4-1', async ({ page }) => {
   test.setTimeout(120_000);
   const original = await reachFourthIsland(page);
   const finish = finishLessonOn(page);
   const next = page.getByRole('button', { name: /下一课/ });
   const title = page.locator('.pbar .title');
+  await page.setViewportSize({ width: 1024, height: 768 });
   await page.getByRole('button', { name: /前面的岛/ }).click();
+  await expectClearMapScores(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectClearMapScores(page);
+  await page.setViewportSize({ width: 1024, height: 768 });
   await page.locator('.node', { hasText: '1-3' }).click();
   expect(await finish('1-3')).not.toBe(original);
   await page.getByRole('button', { name: /下一课 1-4/ }).click();
@@ -281,6 +314,44 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   await expect(page.locator('#result')).toContainText('成绩已存到云端');
   await b.locator('.me').click();
   await expect(b.getByRole('status')).toContainText('收到别的设备上的新练习');
+});
+
+test('本关家庭榜保留离线本局，补传后从队列刷新同步状态', async ({ page }) => {
+  test.setTimeout(120_000);
+  await newProfileThrough11(page, HUMAN);
+  const result = page.locator('#result');
+  await expect(result).toContainText('成绩已存到云端');
+  await page.keyboard.press('Escape');
+  await page.locator('.me').click();
+  await page.getByRole('button', { name: '新的小伙伴' }).click();
+  await page.locator('.kid').first().click();
+  await page.getByLabel('名字（可不填）').fill('第二个孩子');
+  await page.getByRole('button', { name: '开始 →' }).click();
+  await finishOrientation(page);
+  await page.locator('.me').click();
+  await page.locator('.kid:not(.add)', { hasText: '小伙伴' }).click();
+  await expect(page.locator('.node.cur')).toContainText('1-2');
+  await page.context().setOffline(true);
+  await page.getByRole('button', { name: /继续上课/ }).click();
+  await expect(page.locator('.pbar .title')).toContainText('1-2');
+  await page.keyboard.press('Space');
+  await typeExercise(page, HUMAN);
+  const board = result.locator('.ranks');
+  await expect(board.getByRole('heading')).toHaveText('本关家庭榜');
+  await expect(board.locator('li.current')).toContainText('本局待同步');
+  let releasePull = () => {};
+  const waitForUploadBadge = new Promise<void>((resolve) => (releasePull = resolve));
+  await page.route('**/api/pull?*', async (route) => {
+    await waitForUploadBadge;
+    await route.continue();
+  });
+  try {
+    await page.context().setOffline(false);
+    await expect(result).toContainText('成绩已存到云端');
+    await expect(board).not.toContainText('本局待同步');
+  } finally {
+    releasePull();
+  }
 });
 
 test('窄屏地图可用键盘查看进步并打开家长区', { tag: '@narrow' }, async ({ page }) => {

@@ -151,18 +151,17 @@ export async function pushOutbox(repo: Repo, signal?: AbortSignal): Promise<{ go
 }
 
 /**
- * 一次完整同步：先上传，再按游标下载增量写进本家庭的库。
+ * 下载增量写进本家庭的库，调用方先上传队列并刷新上传状态。
  * fresh：别的设备上新练完的记录条数（按成员）；第一次下载（换了新设备）不算。
  */
-export async function syncFamily(
+export async function pullFamily(
   repo: Repo,
   signal?: AbortSignal,
-): Promise<{ gone: string[]; fresh: Record<string, number> }> {
-  const { gone } = await pushOutbox(repo, signal);
+): Promise<Record<string, number>> {
   const since = (await repo.getMeta('pullCursor')) ?? 0;
   const p = await api<PullResult>('GET', `/api/pull?since=${since}`, undefined, signal);
   const fresh = await repo.applyPull(p);
-  return { gone: [...gone, ...p.deleted], fresh: since ? fresh : {} };
+  return since ? fresh : {};
 }
 
 /** 记录要上传的形状（观测压成数组） */

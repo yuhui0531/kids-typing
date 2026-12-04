@@ -5,7 +5,7 @@ import type { KeyStat } from '../engine/adaptive';
 import type { LessonProgress } from '../engine/progress';
 
 export const DB_NAME = 'kids-typing';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 export const familyDbName = (familyId: string) => `${DB_NAME}-f-${familyId}`;
 
 export interface Profile {
@@ -120,7 +120,11 @@ export interface Schema extends DBSchema {
   sessions: {
     key: number;
     value: SessionRec;
-    indexes: { byProfile: [string, number]; byClient: string };
+    indexes: {
+      byProfile: [string, number];
+      byClient: string;
+      byProfileScore: [string, SessionRec['kind'], string, number];
+    };
   };
   outbox: { key: string; value: OutboxRec };
   keyStats: { key: [string, string]; value: KeyStatRec };
@@ -152,6 +156,15 @@ export async function openDb(ev: DbEvents = {}, name = DB_NAME): Promise<DB> {
       if (oldVersion < 2) {
         db.createObjectStore('outbox', { keyPath: 'clientId' });
         tx.objectStore('sessions').createIndex('byClient', 'clientId');
+      }
+      if (oldVersion < 3) {
+        // 复合键含 score，缺分或 null 的旧记录不会出现在索引中。
+        tx.objectStore('sessions').createIndex('byProfileScore', [
+          'profileId',
+          'kind',
+          'refId',
+          'score',
+        ]);
       }
     },
     blocked: () => ev.onBlocked?.(),

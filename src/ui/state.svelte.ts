@@ -23,7 +23,7 @@ import {
   api,
   setFamilyHeader,
   pushOutbox,
-  syncFamily,
+  pullFamily,
   type FamilyInfo,
 } from '../store/family';
 import { MissingProfileError, Repo, type PracticeWrite } from '../store/repo';
@@ -54,6 +54,8 @@ export type Route =
   | { name: 'rain'; mode: string };
 
 export interface LessonResult {
+  /** 与保存进队列的 clientId 对应，结算页按本局核对同步状态。 */
+  runId: string;
   inputMode?: 'ime';
   retryWords?: ImeWord[];
   saveNotice?: string;
@@ -80,6 +82,7 @@ const SYNC_STALE_MS = 15000;
 const SYNC_POLL_MS = 60000;
 /** 同步失败后的重试间隔 */
 const SYNC_BACKOFF = [5000, 15000, 60000, 300000];
+const BUSY_ROUTES: readonly Route['name'][] = ['lesson', 'drill', 'rain', 'postoffice'];
 
 interface PracticeRun {
   startedAt: number;
@@ -107,6 +110,8 @@ class AppState {
   progress = $state<Record<string, LessonProgress>>({});
   keyStats = $state<Record<string, KeyStat>>({});
   sessions = $state<SessionRec[]>([]);
+  /** 当前成员完整历史中的课程分数，含上周之前的个人最佳。 */
+  scoredLessons = $state.raw<SessionRec[]>([]);
   route = $state<Route>({ name: 'profiles' });
   /** 连续玩了几局游戏（上课后清零） */
   gamesInRow = $state(0);
@@ -125,6 +130,8 @@ class AppState {
   /** 同步写进了新数据：读本地库的页面跟着刷新 */
   dataRev = $state(0);
   private syncTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 练习途中安排或降级的完整同步，离开练习就补做。 */
+  private fullSyncOnReturn = false;
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
   private syncing: Promise<void> | null = null;
   /** 同步进行中又被叫了一次：这次完了再来（'full' 优先） */
@@ -161,11 +168,13 @@ class AppState {
     this.abort.abort();
     this.abort = new AbortController();
     clearTimeout(this.syncTimer);
+    this.fullSyncOnReturn = false;
     this.profile = null;
     this.profiles = [];
     this.progress = {};
     this.keyStats = {};
     this.sessions = [];
+    this.scoredLessons = [];
     this.pinUntil = 0;
     this.syncState = 'idle';
     this.syncError = '';
@@ -317,6 +326,7 @@ class AppState {
   /** 稍等一下再完整同步，把连着的几次改动并成一次 */
   requestSync(delay = 1500) {
     if (!this.family) return;
+    if (this.busy) this.fullSyncOnReturn = true;
     clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => void this.syncNow(), delay);
   }
@@ -328,7 +338,7 @@ class AppState {
 
   /** 正在打字或玩游戏：不下载（不在打字时做整库写入） */
   get busy() {
-    return ['lesson', 'drill', 'rain', 'postoffice'].includes(this.route.name);
+    return BUSY_ROUTES.includes(this.route.name);
   }
 
   /** 启动后挂上自动同步：联网、回到前台、切到后台、前台定时 */
@@ -355,6 +365,8 @@ class AppState {
     if (kind === 'full' && this.busy) {
       kind = 'push';
       this.requestSync(10000);
+    } else if (kind === 'full') {
+      this.fullSyncOnReturn = false;
     }
     // 只上传又没有练习要传：不打扰界面（勋章、游戏成绩随下一次上传或完整同步走）
     if (kind === 'push' && !this.pending) return;
@@ -367,9 +379,13 @@ class AppState {
     this.syncState = 'syncing';
     this.syncing = (async () => {
       try {
-        const r: { gone: string[]; fresh?: Record<string, number> } =
-          kind === 'full' ? await syncFamily(repo, signal) : await pushOutbox(repo, signal);
+        const pushed = await pushOutbox(repo, signal);
+        const pending = await repo.countOutbox();
         if (repo !== this.repo) return; // 中途换了家庭
+        // 上传已确认即可更新结算文案，慢速下载不影响这一状态。
+        this.pending = pending;
+        const fresh = kind === 'full' ? await pullFamily(repo, signal) : undefined;
+        if (repo !== this.repo) return;
         if (kind === 'full') {
           this.lastSyncAt = Date.now();
           await repo.setMeta('lastSyncAt', this.lastSyncAt);
@@ -377,8 +393,8 @@ class AppState {
         this.syncState = 'ok';
         this.syncError = '';
         this.failures = 0;
-        if (kind === 'full' || r.gone.length) await this.afterDataReplaced();
-        if (r.fresh) this.announce(r.fresh);
+        if (fresh || pushed.gone.length) await this.afterDataReplaced();
+        if (fresh) this.announce(fresh);
       } catch (e) {
         if (signal.aborted || repo !== this.repo) return;
         if (await this.onApiError(e)) return;
@@ -425,9 +441,14 @@ class AppState {
   private changes?: BroadcastChannel;
   private refreshOnReturn = false;
   onRouteChange(route: Route['name']) {
-    if (this.refreshOnReturn && !['lesson', 'drill', 'rain', 'postoffice'].includes(route)) {
+    if (BUSY_ROUTES.includes(route)) return;
+    if (this.refreshOnReturn) {
       this.refreshOnReturn = false;
       void this.afterDataReplaced();
+    }
+    if (this.fullSyncOnReturn) {
+      clearTimeout(this.syncTimer);
+      void this.syncNow('full');
     }
   }
 
@@ -479,15 +500,17 @@ class AppState {
     if (!id) return;
     const sequence = ++this.reloadSequence;
     const since = weekStart(Date.now()) - 7 * 86400000;
-    const [progress, keyStats, sessions] = await Promise.all([
+    const [progress, keyStats, sessions, scoredLessons] = await Promise.all([
       this.repo!.getProgress(id),
       this.repo!.getKeyStats(id),
       this.repo!.listSessions(id, since),
+      this.repo!.listScoredLessons(id),
     ]);
     if (sequence !== this.reloadSequence || this.profile?.id !== id) return;
     this.progress = progress;
     this.keyStats = keyStats;
     this.sessions = sessions;
+    this.scoredLessons = scoredLessons;
   }
 
   async setSoundOn(on: boolean) {
@@ -606,6 +629,11 @@ class AppState {
       if (saved.progress)
         this.progress = { ...this.progress, [saved.progress.lessonId]: saved.progress };
       this.sessions = [...this.sessions.filter((s) => s.id !== saved.session.id), saved.session];
+      if (saved.session.kind === 'lesson' && saved.session.score != null)
+        this.scoredLessons = [
+          ...this.scoredLessons.filter((s) => s.id !== saved.session.id),
+          saved.session,
+        ];
       this.showProfile(saved.profile);
     }
     if (this.repo === repo) {
@@ -697,6 +725,7 @@ class AppState {
     const { observations: _, ...rest } = summary;
     return {
       ...(await this.finishExtras()),
+      runId: run.runId,
       lessonId: lesson.id,
       nextLessonId: nextLesson && this.isUnlocked(nextLesson.id) ? nextLesson.id : undefined,
       kind: 'lesson',
@@ -730,6 +759,7 @@ class AppState {
     const { observations: _, ...rest } = summary;
     return {
       ...(await this.finishExtras()),
+      runId: run.runId,
       kind: 'drill',
       rescueFor: route.rescueFor,
       nextLessonId: this.nextLesson?.id,
