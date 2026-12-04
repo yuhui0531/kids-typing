@@ -73,10 +73,16 @@ async function finishOrientation(page: Page) {
   await press(page, text('0-3'));
 }
 
-test('新建档案 → 完成 1-1 → 星级保存', async ({ page }) => {
-  await newProfileThrough11(page);
+test('完成 1-1 后保存星级、收集珊瑚并购买装扮', async ({ page }) => {
+  test.setTimeout(60000);
+  await newProfileThrough11(page, HUMAN);
   await expect(page.locator('#result')).toContainText('100%');
   await expect(page.locator('#result')).toContainText('新关卡解锁');
+  await expect(page.locator('#result')).toContainText(/本局获得 [1-9]\d* 海星币/);
+  await page.getByRole('button', { name: '修补珊瑚' }).click();
+  await page.keyboard.press('Space');
+  expect((await typeExercise(page, HUMAN)).split(' ')).toHaveLength(6);
+  await expect(page.locator('#result')).toContainText('珊瑚修好啦');
   await page.keyboard.press('Escape');
   const node = page.locator('.node', { hasText: '1-1' });
   await expect(node).toContainText('★★★');
@@ -85,6 +91,23 @@ test('新建档案 → 完成 1-1 → 星级保存', async ({ page }) => {
   await page.reload();
   await expect(page.locator('.node', { hasText: '1-1' })).toContainText('★★★');
   await expect(page.locator('.node.cur')).toContainText('1-2');
+  await page.getByRole('button', { name: /勋章/ }).click();
+  await expect(page.getByRole('region', { name: '珊瑚礁' })).toContainText('1-1');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '小八衣橱' }).click();
+  const wardrobe = page.locator('#wardrobe');
+  await expect(wardrobe.locator('.item [data-head="straw-hat"]')).toBeVisible();
+  await expect(wardrobe.locator('.item [data-keycap="coral-pink"]')).toBeVisible();
+  await page.getByRole('button', { name: '购买草帽', exact: true }).click();
+  await expect(page.getByRole('button', { name: '穿戴草帽' })).toHaveCount(0);
+  await page.getByRole('button', { name: '取消' }).click();
+  await page.getByRole('button', { name: '购买草帽' }).click();
+  await page.getByRole('button', { name: '确定购买草帽' }).click();
+  await page.getByRole('button', { name: '穿戴草帽' }).click();
+  await expect(wardrobe.locator('.wardrobe-preview [data-head="straw-hat"]')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: '小八衣橱' }).click();
+  await expect(page.getByRole('button', { name: '摘下草帽' })).toBeVisible();
 });
 
 function finishLessonOn(page: Page) {
@@ -128,6 +151,8 @@ async function expectClearMapScores(page: Page) {
         const obstacles = [...root.querySelectorAll('.node, .st, .isle-count')];
         return [...root.querySelectorAll('.best')].flatMap((best) => {
           if (best.scrollWidth > best.clientWidth) return [`分数显示不全：${best.textContent}`];
+          if (parseFloat(getComputedStyle(best).fontSize) < 11)
+            return [`分数字号过小：${best.textContent}`];
           const r = best.getBoundingClientRect();
           return obstacles
             .filter((other) => {
@@ -164,6 +189,14 @@ test('进度在 4-1 时复习 1-3，连续进入 1-4、1-5，地图仍指向 4-1
   await page.keyboard.press('Space');
   await page.getByRole('button', { name: '← 地图' }).click();
   await expect(page.locator('.node.cur')).toContainText('4-1');
+  await page.getByRole('button', { name: '今日挑战' }).click();
+  await page.keyboard.press('Space');
+  const challenge = await typeExercise(page);
+  expect(challenge.length).toBeGreaterThanOrEqual(60);
+  expect(challenge.length).toBeLessThanOrEqual(80);
+  await expect(page.getByRole('heading', { name: '今日挑战 · 个人前三局' })).toBeVisible();
+  await expect(page.locator('#result .ranks li.current')).toContainText('这一局');
+  await expect(page.locator('#result')).toContainText('新纪录！');
 });
 
 test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4-1', async ({ page }) => {
@@ -286,6 +319,7 @@ test('字母雨：按错少一颗心，消 10 个升到第 2 关', async ({ page
     await page.waitForTimeout(50);
   }
   await expect(hud).toContainText('第 2 关');
+  await expect(hud).toContainText('得分 15');
 });
 
 test('两台设备：练完自动上传，另一台登录能看到，再练小八会播报', async ({ page, browser }) => {

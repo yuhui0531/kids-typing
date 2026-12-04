@@ -4,6 +4,7 @@ import {
   activeDays,
   errorKeys,
   imeCpm,
+  inRange,
   isEffective,
   isSample,
   leaderboard,
@@ -57,6 +58,37 @@ const r = (o: Partial<RecLite>): RecLite => ({
   wpm: 20,
   cpm: 100,
   ...o,
+});
+
+it('家庭挑战榜只排 UTC+8 当天每人最高过关分，珊瑚题不进入周榜', () => {
+  const members = [
+    { id: 'a', avatar: 'cat', inBoard: true },
+    { id: 'b', avatar: 'bear', inBoard: true },
+    { id: 'c', avatar: 'fox', inBoard: false },
+  ];
+  const drill = (memberId: string, o: Partial<RecLite>) => ({
+    memberId,
+    ...r({ kind: 'drill', refId: 'challenge', ...o }),
+  });
+  const rows = [
+    drill('a', { score: 1200 }),
+    drill('a', { score: 1500 }),
+    drill('a', { score: 5000, startedAt: sunLate }),
+    drill('a', { score: 4000, suspicious: true }),
+    drill('a', { score: 3000, firstTryCorrect: 89 }),
+    drill('b', { score: 1400 }),
+    drill('c', { score: 3500 }),
+    drill('b', { score: 3500, refId: '1-1', coral: true }),
+  ];
+  const today = inRange(rows, dayStart(monEarly), dayStart(monEarly + 86400000));
+  const ranks = lessonBoard(members, today, 'challenge');
+  expect(ranks.map((row) => [row.memberId, row.value, row.rank])).toEqual([
+    ['a', 1500, 1],
+    ['b', 1400, 2],
+  ]);
+  expect(
+    leaderboard(members, today, monEarly).effort.find((row) => row.memberId === 'b')?.count,
+  ).toBe(1);
 });
 
 describe('metrics 口径', () => {

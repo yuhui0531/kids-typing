@@ -11,11 +11,15 @@
   import {
     BOUNTY_MAX_WEAK_KEYS,
     CHALLENGE_UNIT,
+    challengeText,
     LESSONS,
     pickBounty,
     seeded,
+    wordRanges,
   } from '../../content/lessons';
-  import { app, isMac, REST_AFTER_MS, type Route } from '../state.svelte';
+  import { CORAL_QUESTIONS } from '../../engine/coral';
+  import { ymd } from '../../engine/time';
+  import { app, drillRef, isMac, REST_AFTER_MS, type Route } from '../state.svelte';
   import Keyboard from '../components/Keyboard.svelte';
   import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
   import { DEMO_DELAY_MS, DEMO_REPEAT_MS } from '../../engine/fingerReach';
@@ -41,10 +45,19 @@
   const seed = Number.parseInt(run.runId.slice(0, 8), 16);
   // 每次进入课程时出题，暂停和继续使用同一份题。
   const text =
-    r.name === 'drill' ? r.text : (lesson!.gen?.(seeded(seed)).text ?? lesson!.text) || ' ';
+    r.name === 'drill'
+      ? r.challenge
+        ? challengeText(ymd(run.startedAt))
+        : r.text
+      : (lesson!.gen?.(seeded(seed)).text ?? lesson!.text) || ' ';
+  const coralWords = r.name === 'drill' && r.coralFor ? wordRanges(text) : [];
   const title =
     r.name === 'drill'
-      ? `加练 · ${r.weak.map((k) => k.toUpperCase()).join(' ')}`
+      ? r.challenge
+        ? '今日挑战'
+        : r.coralFor
+          ? '修补珊瑚'
+          : `加练 · ${r.weak.map((k) => k.toUpperCase()).join(' ')}`
       : `${lesson!.id}  ${lesson!.title}`;
   const isQuiz = lesson?.kind === 'quiz';
   const isPostureOnly = lesson?.id === '0-1';
@@ -53,13 +66,15 @@
 
   // 弱键在开局时取一次，结算复用这份快照。
   const bountyWeak = lesson ? weakKeys(app.keyStats, lesson.learned, BOUNTY_MAX_WEAK_KEYS) : [];
+  const bounty = lesson ? pickBounty(text, lesson, seed, bountyWeak) : [];
+  const refId = r.name === 'drill' ? drillRef(r) : r.lessonId;
   const session = new Session(text, {
     unit:
       lesson?.unit ??
-      (r.name === 'drill' ? LESSONS.find((l) => l.id === r.rescueFor)?.unit : undefined) ??
+      (r.name === 'drill' ? LESSONS.find((l) => l.id === refId)?.unit : undefined) ??
       CHALLENGE_UNIT,
     scored: lesson?.kind !== 'guide',
-    bounty: lesson && pickBounty(text, lesson, seed, bountyWeak),
+    bounty,
     bountySeed: seed,
     bountyWeak,
   });
@@ -70,7 +85,8 @@
     .filter(
       (entry) =>
         entry.kind === r.name &&
-        entry.refId === (r.name === 'lesson' ? r.lessonId : (r.rescueFor ?? 'daily')),
+        entry.refId === refId &&
+        !!entry.coral === (r.name === 'drill' && !!r.coralFor),
     )
     .at(-1);
   let finishing = $state(false);
@@ -99,6 +115,13 @@
   const cursor = $derived(after(v, session.cursor));
   const expected = $derived(after(v, session.expected));
   const score = $derived(after(v, session.liveScore));
+  const earned = new SvelteSet<number>();
+  // 打完词后的空格仍属于本题，保存时保留最后一题的题号。
+  const coralQuestion = $derived(
+    cursor >= text.length
+      ? coralWords.length
+      : coralWords.findIndex(([, end]) => cursor <= end) + 1,
+  );
   const target = $derived(expected === undefined ? undefined : keyFor(expected));
   const finger = $derived<Finger | undefined>(target ? fingerFor(target.code) : undefined);
   const level = $derived.by(() => {
@@ -169,12 +192,9 @@
   async function flush() {
     if (session.done || !session.cursor) return true;
     try {
-      await app.save(
-        run,
-        r.name,
-        r.name === 'drill' ? (r.rescueFor ?? 'daily') : r.lessonId,
-        session.summary(performance.now()),
-      );
+      const summary = session.summary(performance.now());
+      if (r.name === 'drill') await app.saveDrill(r, summary, run);
+      else await app.save(run, 'lesson', r.lessonId, summary);
       return true;
     } catch {
       saveError = '练习进度还没有保存，请再试一次。';
@@ -277,6 +297,9 @@
       beep('bad');
       return;
     }
+    // 引擎只会在词尾开箱，界面也只在确有新增时更新。
+    if (session.earnedBountyStarts.size > earned.size)
+      for (const start of session.earnedBountyStarts) earned.add(start);
     flash = {
       code: i.code,
       ok: true,
@@ -353,7 +376,7 @@
   inert={['ready', 'paused', 'rest', 'ime', 'caps'].includes(phase)}
 >
   <StatsBar
-    {title}
+    title={coralQuestion ? `${title} · 第 ${coralQuestion}/${CORAL_QUESTIONS} 题` : title}
     progress={cursor / text.length}
     {accuracy}
     seconds={Math.floor(elapsed / 1000)}
@@ -394,7 +417,15 @@
   </div>
   {#if scored}<ComboEffects {feedback} />{/if}
   <div class="textarea">
-    <TextLine {text} {cursor} {missed} errN={feedback.animated ? errN : 0} />
+    <TextLine
+      {text}
+      {cursor}
+      {missed}
+      {bounty}
+      {earned}
+      animated={feedback.animated}
+      errN={feedback.animated ? errN : 0}
+    />
   </div>
   <div class="kb-wrap">
     {#if demoing}<div class="cap demo-tag">看小手示范 👀</div>{/if}

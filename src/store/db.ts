@@ -3,6 +3,7 @@
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { KeyStat } from '../engine/adaptive';
 import type { LessonProgress } from '../engine/progress';
+import type { Wear } from '../engine/combo';
 
 export const DB_NAME = 'kids-typing';
 export const DB_VERSION = 3;
@@ -27,6 +28,7 @@ export interface Profile {
     demoSpeed?: 'slow' | 'mid' | 'fast';
     /** 双手不透明度 0.4~1（默认 0.75） */
     handOpacity?: number;
+    wear?: Wear;
   };
   /** 各种游戏的最好成绩（按玩法 id） */
   games?: Record<string, { level: number; score: number }>;
@@ -36,6 +38,8 @@ export interface Profile {
   inBoard?: boolean;
   joinedAt?: number;
   soundAt?: number;
+  /** 装扮独立合并，离线换装时保留家长设置。 */
+  wearAt?: number;
 }
 
 export interface ProgressRec extends LessonProgress {
@@ -65,6 +69,8 @@ export interface SessionRec {
   /** 旧记录或未结算时没有可用分数。 */
   score?: number | null;
   scoreVer?: number;
+  /** 使用课号记录修补珊瑚，区别于触发待回炉的兜底加练。 */
+  coral?: true;
   bounty?: readonly import('../engine/combo').BountyRange[];
   bountySeed?: number;
   bountyWeak?: readonly string[];

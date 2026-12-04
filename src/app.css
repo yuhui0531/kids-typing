@@ -661,6 +661,15 @@ button.cap:active,
     transform: translateX(6px) scale(1.18);
   }
 }
+[data-keycap='coral-pink'] {
+  --cap-tint: #ffc7d5;
+}
+[data-keycap='kelp-green'] {
+  --cap-tint: #bde4b6;
+}
+[data-keycap='glow-blue'] {
+  --cap-tint: #afcfff;
+}
 .kb-wrap {
   display: flex;
   flex-direction: column;

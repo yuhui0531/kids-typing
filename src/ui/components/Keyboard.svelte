@@ -19,6 +19,7 @@
 
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { app } from '../state.svelte';
 
   let {
     platform,
@@ -47,6 +48,7 @@
   }
 
   const layout = $derived(rows(platform));
+  const theme = $derived(heat ? undefined : app.profile?.settings.wear?.keycap);
   let shown = $state<{ code: string; ok: boolean } | null>(null);
   $effect(() => {
     if (!flash) return;
@@ -58,7 +60,7 @@
 
 <svelte:window onkeydown={trackShift} onkeyup={trackShift} onblur={() => (shiftDown = false)} />
 
-<div class="kb" class:heat={!!heat} class:still={!animated} class:frenzy>
+<div class="kb" class:heat={!!heat} class:still={!animated} class:frenzy data-keycap={theme}>
   {#if frenzy && animated}
     <div class="glow" aria-hidden="true"><i></i><i></i></div>
   {/if}
@@ -106,6 +108,10 @@
 </div>
 
 <style>
+  /* 保留手指分色与目标、击中和错键的高亮。 */
+  [data-keycap] .k:not(.target, .hit, .wrong) {
+    background: color-mix(in srgb, var(--c) 28%, var(--cap-tint));
+  }
   .kb.frenzy {
     position: relative;
   }

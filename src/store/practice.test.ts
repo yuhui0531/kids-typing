@@ -4,6 +4,10 @@ import { beforeEach, expect, it } from 'vitest';
 import { openDb, type SessionRec } from './db';
 import { Repo, type PracticeWrite } from './repo';
 import { lessonBests, lessonBoard } from '../engine/metrics';
+import { SHOP } from '../engine/combo';
+import { buildCoral } from '../engine/coral';
+import { LESSONS } from '../content/lessons';
+import { Session } from '../engine/session';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -93,7 +97,7 @@ it('游戏会话和最好成绩一起提交，设置和勋章不会盖掉另一�
     second.commitPractice({
       ...high,
       session: { ...high.session, runId: 'another-game' },
-      game: { mode: 'letters', score: 4, level: 1 },
+      game: { mode: 'letters', score: 25, level: 5 },
     }),
   ]);
   await Promise.all([
@@ -103,10 +107,118 @@ it('游戏会话和最好成绩一起提交，设置和勋章不会盖掉另一�
   expect((await first.listProfiles())[0]).toMatchObject({
     settings: { voice: true },
     badges: { a: expect.any(Number) },
-    games: { letters: { score: 30, level: 4 } },
+    games: { letters: { score: 30, level: 5 } },
   });
   await first.commitPractice(high);
   expect(await first.listSessions(profile.id)).toHaveLength(2);
+});
+
+it('珊瑚按首次全对的题目计数，失败不发，达到四题后只收集一次', async () => {
+  const { first, profile, result } = await setup();
+  const lesson = LESSONS.find((l) => l.id === '1-1')!;
+  const { text, weak } = buildCoral(lesson, [{ key: 'j', err: true, confusions: ['f'] }]);
+  expect(weak).toEqual(['j']);
+  expect(text.split(' ')).toHaveLength(6);
+  expect(text.split(' ').every((word) => word.includes('j'))).toBe(true);
+  const finish = async (runId: string, misses: number) => {
+    const s = new Session(text);
+    let at = 0;
+    for (const word of text.split(' ')) {
+      if (at) s.press(' ', (at += 150));
+      if (misses-- > 0) s.press('x', (at += 150));
+      for (const char of word) s.press(char, (at += 150));
+    }
+    const { observations, perKey } = s.summary(at);
+    return first.commitPractice({
+      session: { ...result.session, kind: 'drill', coral: true, runId, perKey },
+      observations,
+    });
+  };
+  expect((await finish('three-ok', 3)).profile.badges).toBeUndefined();
+  const saved = (await finish('four-ok', 2)).profile.badges?.['coral:1-1'];
+  expect(saved).toBeTypeOf('number');
+  expect((await finish('six-ok', 0)).profile.badges?.['coral:1-1']).toBe(saved);
+  expect(await first.getProgress(profile.id)).toEqual({});
+});
+
+it('多个标签页购买共用余额，拉取时保留尚未上传的穿戴', async () => {
+  const { first, second, profile, result } = await setup();
+  await first.commitPractice({ ...result, session: { ...result.session, score: 2600 } });
+  const hat = SHOP.find((item) => item.id === 'straw-hat')!;
+  const scarf = SHOP.find((item) => item.id === 'scarf')!;
+  const purchased = await Promise.all([
+    first.buyItem(profile.id, hat),
+    second.buyItem(profile.id, scarf),
+  ]);
+  expect(purchased.filter(Boolean)).toHaveLength(1);
+  const item = purchased[0] ? hat : scarf;
+  const dressed = (await first.toggleWear(profile.id, item))!;
+  await second.applyPull({
+    members: [{ ...profile, settings: { ...profile.settings, voice: true } }],
+    records: [],
+    progress: [],
+    keyStats: [],
+    deleted: [],
+    cursor: 1,
+  });
+  expect((await first.listProfiles())[0]).toMatchObject({
+    badges: { [`own:${item.id}`]: expect.any(Number) },
+    wearAt: dressed.wearAt,
+    settings: { voice: true, wear: { [item.slot]: item.id } },
+  });
+  expect((await second.toggleWear(profile.id, item))?.settings.wear).toEqual({});
+});
+
+it('家长保存服务端旧快照时保留本机衣橱、珊瑚、声音和游戏成绩', async () => {
+  const { first, second, profile, result } = await setup();
+  await first.commitPractice({ ...result, session: { ...result.session, score: 3000 } });
+  const hat = SHOP[0];
+  await first.buyItem(profile.id, hat);
+  const dressed = await first.toggleWear(profile.id, hat);
+  await first.awardBadges(profile.id, ['coral:1-1']);
+  await first.patchSettings(profile.id, { sound: false });
+  await first.commitPractice({
+    session: { ...result.session, runId: 'rain', kind: 'game', refId: 'rain:letters' },
+    observations: [],
+    game: { mode: 'letters', level: 2, score: 15 },
+  });
+  await second.mergeProfile({
+    ...profile,
+    name: '新昵称',
+    inBoard: false,
+    settings: { ...profile.settings, voice: true },
+  });
+  expect((await first.listProfiles())[0]).toMatchObject({
+    name: '新昵称',
+    inBoard: false,
+    badges: { 'own:straw-hat': expect.any(Number), 'coral:1-1': expect.any(Number) },
+    games: { letters: { level: 2, score: 15 } },
+    wearAt: dressed?.wearAt,
+    settings: { voice: true, sound: false, wear: { head: 'straw-hat' } },
+  });
+  expect(await first.getMeta('dirtyMembers')).toEqual([profile.id]);
+});
+
+it('练习先上传；服务端确认旧穿戴与拒绝的商品不会盖掉上传期间的新操作', async () => {
+  const { first, profile, result } = await setup();
+  await first.commitPractice({ ...result, session: { ...result.session, score: 5000 } });
+  const hat = SHOP[0];
+  await first.buyItem(profile.id, hat);
+  await first.toggleWear(profile.id, hat);
+  expect(await first.takeDirtyMembers()).toEqual([]);
+  await first.ackOutbox([{ clientId: result.session.runId!, ver: 1 }]);
+  const submitted = await first.takeDirtyMembers();
+  expect(submitted).toHaveLength(1);
+  const newer = await first.toggleWear(profile.id, hat);
+  const server = [{ id: profile.id, badges: {}, wearAt: 1, settings: {} }];
+  await first.confirmMemberState(submitted, server);
+  const [local] = await first.listProfiles();
+  expect(local?.badges).toEqual({});
+  expect(local).toMatchObject({ wearAt: newer?.wearAt, settings: { wear: {} } });
+  const next = await first.takeDirtyMembers();
+  expect(next).toHaveLength(1);
+  await first.confirmMemberState(next, server);
+  expect((await first.listProfiles())[0]?.wearAt).toBe(1);
 });
 
 it('分数版本、赏金区间和中文词尾进队列，拉取采用服务端重算分数', async () => {

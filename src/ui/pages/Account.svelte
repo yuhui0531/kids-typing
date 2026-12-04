@@ -296,7 +296,7 @@
     <div class="wl">
       <div class="wl-hero">
         <div class="wl-pal">
-          <Mascot size={132} />
+          <Mascot size={132} dressed={false} />
           <span class="wl-sand"></span>
           <span class="badge" aria-hidden="true">🔑</span>
         </div>

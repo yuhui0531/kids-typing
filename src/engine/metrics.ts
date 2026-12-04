@@ -1,6 +1,7 @@
 // 统计口径（family-design 第 5 节）：孩子端、家长区、排行榜、后台、Dashboard 共用这一份。
 
 import { isGamificationPass } from './combo';
+import { CHALLENGE_ID } from '../content/lessons';
 import { POSTCARD } from './postcard';
 import { isCleared, type LessonProgress, type LessonRef } from './progress';
 import { DAY, dayIndex, weekStart, weekday } from './time';
@@ -17,6 +18,7 @@ export interface RecLite {
   wpm: number;
   cpm: number;
   score?: number | null;
+  coral?: true;
   maxCombo?: number;
   medianMs?: number | null;
   /** 服务端防刷标记；本机记录没有 */
@@ -38,9 +40,10 @@ export const IME_DRILL_PREFIX = 'ime:';
 export const imeDrillRef = (lessonId: string) => IME_DRILL_PREFIX + lessonId;
 export const imeDrillLessonId = (refId: string) =>
   refId.startsWith(IME_DRILL_PREFIX) ? refId.slice(IME_DRILL_PREFIX.length) : null;
-export const isIme = (r: Pick<RecLite, 'kind' | 'refId'>) =>
+export const isIme = (r: Pick<RecLite, 'kind' | 'refId' | 'coral'>) =>
   (r.kind === 'lesson' && unitOf(r.refId) === IME_UNIT) ||
-  (r.kind === 'drill' && imeDrillLessonId(r.refId) !== null);
+  (r.kind === 'drill' &&
+    (imeDrillLessonId(r.refId) !== null || (r.coral === true && unitOf(r.refId) === IME_UNIT)));
 
 /** 判断有效练习只需要这几个字段 */
 export type EffLite = Pick<RecLite, 'kind' | 'refId' | 'durationMs' | 'complete' | 'targetChars'>;
@@ -198,11 +201,20 @@ function lessonHighs(rs: readonly { refId: string; score: number }[]): Map<strin
 
 /** 旧记录没有同一计分口径；没有重算分数的记录没有可比的连击。 */
 function rankedLesson<T extends RecLite>(r: T): r is T & { score: number } {
+  return r.kind === 'lesson' && rankedPractice(r);
+}
+
+/** 每课榜和挑战榜共用通关、有分且可信的成绩口径。 */
+function rankedPractice<T extends RecLite>(r: T): r is T & { score: number } {
+  return typeof r.score === 'number' && Number.isFinite(r.score) && isGamificationPass(r);
+}
+
+/** 按目标区分课程与挑战，普通加练和珊瑚题永远不参榜。 */
+function rankedFor<T extends RecLite>(r: T, refId: string): r is T & { score: number } {
   return (
-    r.kind === 'lesson' &&
-    typeof r.score === 'number' &&
-    Number.isFinite(r.score) &&
-    isGamificationPass(r)
+    r.refId === refId &&
+    r.kind === (refId === CHALLENGE_ID ? 'drill' : 'lesson') &&
+    rankedPractice(r)
   );
 }
 
@@ -215,7 +227,7 @@ export function leaderboard(
 ) {
   const from = weekStart(week);
   const to = from + 7 * DAY;
-  const mine = (id: string) => inRange(recs, from, to).filter((r) => r.memberId === id);
+  const mine = (id: string) => inRange(recs, from, to).filter((r) => r.memberId === id && !r.coral);
   const speed: BoardRow[] = [];
   const acc: BoardRow[] = [];
   const effort: BoardRow[] = [];
@@ -308,7 +320,7 @@ function collectBest(
 export function lessonBests(records: readonly LessonRecord[], lessonId: string) {
   const bests = new Map<string, LessonBest>();
   for (const r of records) {
-    if (r.refId === lessonId && rankedLesson(r)) collectBest(bests, recordMember(r), r);
+    if (rankedFor(r, lessonId)) collectBest(bests, recordMember(r), r);
   }
   return bests;
 }
@@ -350,8 +362,9 @@ export function lessonTopRuns<T extends LessonRecord>(
   memberId: string,
 ) {
   return records
-    .filter((r) => r.refId === lessonId && recordMember(r) === memberId)
-    .filter(rankedLesson)
+    .filter(
+      (r): r is T & { score: number } => recordMember(r) === memberId && rankedFor(r, lessonId),
+    )
     .sort((a, b) => b.score - a.score || a.startedAt - b.startedAt)
     .slice(0, 3);
 }

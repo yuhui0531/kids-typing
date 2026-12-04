@@ -52,7 +52,7 @@
     <div class="wl">
       <div class="wl-hero">
         <div class="wl-pal">
-          <Mascot size={132} />
+          <Mascot size={132} dressed={false} />
           <span class="wl-sand"></span>
         </div>
         <h1 class="wl-caps" aria-label="来练打字">
@@ -89,7 +89,7 @@
           onpointercancel={pressEnd}
           oncontextmenu={(e) => e.preventDefault()}
         >
-          <Mascot size={110} />
+          <Mascot size={110} dressed={false} />
           <span class="wl-sand"></span>
         </button>
         <div class="bubble">

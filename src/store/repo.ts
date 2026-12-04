@@ -20,6 +20,10 @@ import type {
   SessionRec,
   KeyStatRec,
 } from './db';
+import { CHALLENGE_ID } from '../content/lessons';
+import { coinsFor, SHOP, type Wear } from '../engine/combo';
+import { coralCorrect, CORAL_PASS } from '../engine/coral';
+import { isIme } from '../engine/metrics';
 
 /** A checkpoint carries every observation so a failed write can be replayed without losing keys. */
 export interface PracticeWrite {
@@ -30,6 +34,10 @@ export interface PracticeWrite {
   lesson?: { ref: LessonRef; attempt: Attempt } | { rescueFor: string };
   game?: { mode: string; level: number; score: number };
 }
+
+export type MemberStateAck = Pick<Profile, 'id' | 'badges' | 'wearAt'> & {
+  settings: Pick<Profile['settings'], 'wear'>;
+};
 
 export class MissingProfileError extends Error {
   constructor() {
@@ -62,6 +70,40 @@ async function markMember(meta: MetaStore, id: string) {
   if (!dirty.includes(id)) await meta.put([...dirty, id], 'dirtyMembers');
 }
 
+/** 复用现有计分索引，按练习种类和可选项目取记录。 */
+function scoreRange(profileId: string, kind: SessionRec['kind'], refId?: string) {
+  const prefix = refId === undefined ? [profileId, kind] : [profileId, kind, refId];
+  return IDBKeyRange.bound(prefix, [...prefix, []]);
+}
+
+/** 连击分可以破纪录，同时保留以前到过的最高关数。 */
+function gameBests(a: { level: number; score: number }, b?: { level: number; score: number }) {
+  return { level: Math.max(a.level, b?.level ?? 0), score: Math.max(a.score, b?.score ?? 0) };
+}
+
+/** 拉取与家长编辑共用合并规则，保留尚未上传的成绩、勋章和设置。 */
+function mergeMember(local: Profile | undefined, remote: Profile): Profile {
+  const games = { ...local?.games, ...remote.games };
+  for (const [k, g] of Object.entries(local?.games ?? {})) games[k] = gameBests(g, games[k]);
+  const badges = { ...local?.badges, ...remote.badges };
+  for (const [k, t] of Object.entries(local?.badges ?? {}))
+    badges[k] = Object.hasOwn(badges, k) ? Math.min(t, badges[k]!) : t;
+  const localSound = local && (local.soundAt ?? 0) > (remote.soundAt ?? 0);
+  const localWear = local && (local.wearAt ?? 0) > (remote.wearAt ?? 0);
+  return {
+    ...remote,
+    games,
+    badges,
+    settings: {
+      ...remote.settings,
+      ...(localSound && { sound: local.settings.sound }),
+      ...(localWear && { wear: local.settings.wear }),
+    },
+    ...(localSound && { soundAt: local.soundAt }),
+    ...(localWear && { wearAt: local.wearAt }),
+  };
+}
+
 export class Repo {
   constructor(readonly db: DB) {}
 
@@ -72,6 +114,68 @@ export class Repo {
 
   async updateProfile(p: Profile): Promise<void> {
     await this.db.put('profiles', p);
+  }
+
+  /** 家长区的 PATCH 只更新服务端档案字段，本机进度仍按拉取规则合并。 */
+  async mergeProfile(remote: Profile) {
+    const tx = this.db.transaction('profiles', 'readwrite');
+    const local = await tx.store.get(remote.id);
+    if (local) await tx.store.put(mergeMember(local, remote));
+    await tx.done;
+  }
+
+  /** 依赖练习记录校验的成员状态，在该成员的待上传记录清空后再发送。 */
+  async takeDirtyMembers() {
+    const tx = this.db.transaction(['meta', 'outbox', 'profiles'], 'readwrite');
+    const meta = tx.objectStore('meta');
+    const dirty = ((await meta.get('dirtyMembers')) as string[] | undefined) ?? [];
+    const pending = new Set((await tx.objectStore('outbox').getAll()).map((o) => o.memberId));
+    const profiles = tx.objectStore('profiles');
+    const ready: Profile[] = [];
+    for (const id of dirty) {
+      if (pending.has(id)) continue;
+      const profile = await profiles.get(id);
+      if (profile) ready.push(profile);
+    }
+    if (dirty.length)
+      await meta.put(
+        dirty.filter((id) => pending.has(id)),
+        'dirtyMembers',
+      );
+    await tx.done;
+    return ready;
+  }
+
+  /** 上传失败时补回标记，同时保留其他标签页新写入的标记。 */
+  async retryDirtyMembers(profiles: readonly Profile[]) {
+    const tx = this.db.transaction('meta', 'readwrite');
+    const dirty = ((await tx.store.get('dirtyMembers')) as string[] | undefined) ?? [];
+    await tx.store.put([...new Set([...dirty, ...profiles.map((p) => p.id)])], 'dirtyMembers');
+    await tx.done;
+  }
+
+  /** 确认本次提交的衣橱和珊瑚，上传期间新增的本机操作继续排队。 */
+  async confirmMemberState(submitted: readonly Profile[], confirmed: readonly MemberStateAck[]) {
+    const tx = this.db.transaction('profiles', 'readwrite');
+    for (const remote of confirmed) {
+      const sent = submitted.find((p) => p.id === remote.id);
+      const local = await tx.store.get(remote.id);
+      if (!sent || !local) continue;
+      for (const [key, time] of Object.entries(sent.badges ?? {})) {
+        if (
+          (key.startsWith('own:') || key.startsWith('coral:')) &&
+          local.badges?.[key] === time &&
+          !Object.hasOwn(remote.badges ?? {}, key)
+        )
+          delete local.badges[key];
+      }
+      if (local.wearAt === sent.wearAt) {
+        local.settings.wear = remote.settings.wear;
+        local.wearAt = remote.wearAt;
+      }
+      await tx.store.put(local);
+    }
+    await tx.done;
   }
 
   // ---- 进度 / 统计 ----
@@ -101,12 +205,29 @@ export class Repo {
 
   /** 按成员读取有分数的历史课程，每关榜还能把查询缩到一课。 */
   listScoredLessons(profileId: string, lessonId?: string): Promise<SessionRec[]> {
-    const prefix = lessonId === undefined ? [profileId, 'lesson'] : [profileId, 'lesson', lessonId];
     return this.db.getAllFromIndex(
       'sessions',
       'byProfileScore',
-      IDBKeyRange.bound(prefix, [...prefix, []]),
+      scoreRange(profileId, 'lesson', lessonId),
     );
+  }
+
+  /** 挑战榜和衣橱只读有分数的挑战记录。 */
+  listScoredChallenges(profileId: string): Promise<SessionRec[]> {
+    return this.db.getAllFromIndex(
+      'sessions',
+      'byProfileScore',
+      scoreRange(profileId, 'drill', CHALLENGE_ID),
+    );
+  }
+
+  /** 海星币需要课程与挑战的完整计分历史。 */
+  async listCoinRecords(profileId: string) {
+    const [lessons, challenges] = await Promise.all([
+      this.listScoredLessons(profileId),
+      this.listScoredChallenges(profileId),
+    ]);
+    return [...lessons, ...challenges];
   }
 
   /** 一次事务写入：会话 + 进度 + 改动过的逐键统计 */
@@ -176,23 +297,9 @@ export class Repo {
     const stores = ['profiles', 'progress', 'keyStats', 'sessions', 'outbox', 'meta'] as const;
     const tx = this.db.transaction(stores, 'readwrite');
     const pending = new Set((await tx.objectStore('outbox').getAll()).map((o) => o.memberId));
+    const profiles = tx.objectStore('profiles');
     for (const m of p.members) {
-      const cur = await tx.objectStore('profiles').get(m.id);
-      // 本机还没上传的勋章和游戏成绩：合在一起，不丢
-      const games = { ...cur?.games, ...m.games };
-      for (const [k, g] of Object.entries(cur?.games ?? {}))
-        if (!m.games?.[k] || g.score > m.games[k]!.score) games[k] = g;
-      const badges = { ...cur?.badges, ...m.badges };
-      for (const [k, t] of Object.entries(cur?.badges ?? {}))
-        badges[k] = Math.min(t, badges[k] ?? t);
-      const localSound = (cur?.soundAt ?? 0) > (m.soundAt ?? 0);
-      await tx.objectStore('profiles').put({
-        ...m,
-        games,
-        badges,
-        settings: { ...m.settings, ...(localSound && { sound: cur!.settings.sound }) },
-        ...(localSound && { soundAt: cur!.soundAt }),
-      });
+      await profiles.put(mergeMember(await profiles.get(m.id), m));
     }
     // 跳过了的进度：游标不前进，下次还会再拉到
     let skipped = false;
@@ -306,12 +413,29 @@ export class Repo {
       }
       stats = applyObservations(stats, fresh, Date.now());
       for (const key of keys) await statStore.put({ ...stats[key]!, profileId, key });
-      if (game && game.score > (profile.games?.[game.mode]?.score ?? 0)) {
-        record = true;
-        profile.games = { ...profile.games, [game.mode]: { level: game.level, score: game.score } };
-        await profiles.put(profile);
+      let profileChanged = false;
+      const coralId = `coral:${session.refId}`;
+      if (
+        session.coral &&
+        session.complete &&
+        profile.badges?.[coralId] === undefined &&
+        coralCorrect(observations, isIme(session)) >= CORAL_PASS
+      ) {
+        profile.badges = { ...profile.badges, [coralId]: Date.now() };
+        profileChanged = true;
       }
-      if (record) await markMember(tx.objectStore('meta'), profileId);
+      if (game) {
+        const best = profile.games?.[game.mode];
+        record = game.score > (best?.score ?? 0);
+        if (record || (best && game.level > best.level)) {
+          profile.games = { ...profile.games, [game.mode]: gameBests(game, best) };
+          profileChanged = true;
+        }
+      }
+      if (profileChanged) {
+        await profiles.put(profile);
+        await markMember(tx.objectStore('meta'), profileId);
+      }
       await tx.done;
 
       return {
@@ -343,10 +467,57 @@ export class Repo {
     profile.settings = { ...profile.settings, ...patch };
     profile.editedAt = Date.now();
     if (patch.sound !== undefined) profile.soundAt = profile.editedAt;
+    if (patch.wear !== undefined) profile.wearAt = Math.max(Date.now(), (profile.wearAt ?? 0) + 1);
     await store.put(profile);
     await markMember(tx.objectStore('meta'), id);
     await tx.done;
 
+    return profile;
+  }
+
+  /** 同一事务读取历史和购买标记，防止多个标签页同时用掉同一笔币。 */
+  async buyItem(id: string, item: (typeof SHOP)[number]) {
+    const tx = this.db.transaction(['profiles', 'sessions', 'meta'], 'readwrite');
+    const profiles = tx.objectStore('profiles');
+    const profile = await profiles.get(id);
+    if (!profile) throw new MissingProfileError();
+    const key = `own:${item.id}`;
+    if (profile.badges?.[key] === undefined) {
+      const scored = tx.objectStore('sessions').index('byProfileScore');
+      const [lessons, challenges] = await Promise.all([
+        scored.getAll(scoreRange(id, 'lesson')),
+        scored.getAll(scoreRange(id, 'drill', CHALLENGE_ID)),
+      ]);
+      if (coinsFor([...lessons, ...challenges], id, profile.badges) < item.price) {
+        await tx.done;
+        return undefined;
+      }
+      profile.badges = { ...profile.badges, [key]: Date.now() };
+      await profiles.put(profile);
+      await markMember(tx.objectStore('meta'), id);
+    }
+    await tx.done;
+    return profile;
+  }
+
+  /** 只在最新档案上穿戴已拥有的物品，点击当前装扮即可摘下。 */
+  async toggleWear(id: string, item: (typeof SHOP)[number]) {
+    const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
+    const profiles = tx.objectStore('profiles');
+    const profile = await profiles.get(id);
+    if (!profile) throw new MissingProfileError();
+    if (profile.badges?.[`own:${item.id}`] === undefined) {
+      await tx.done;
+      return undefined;
+    }
+    const wear: Wear = { ...profile.settings.wear };
+    if (wear[item.slot] === item.id) delete wear[item.slot];
+    else Object.assign(wear, { [item.slot]: item.id });
+    profile.settings.wear = wear;
+    profile.wearAt = Math.max(Date.now(), (profile.wearAt ?? 0) + 1);
+    await profiles.put(profile);
+    await markMember(tx.objectStore('meta'), id);
+    await tx.done;
     return profile;
   }
 

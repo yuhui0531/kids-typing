@@ -147,9 +147,9 @@ export class ComboTracker {
     return { chars, milestone, accuracy, perfect, bounty, mash, total };
   }
 
-  /** 打字时只展示已经拿到的字分、里程碑和乱敲扣分。 */
-  get liveScore(): number {
-    return Math.max(0, this.chars + this.milestone + this.mash);
+  /** 打字时只展示已经结算的字分、里程碑、赏金和乱敲扣分。 */
+  liveScore(bounty: number): number {
+    return Math.max(0, this.chars + this.milestone + this.mash + bounty);
   }
 
   /** 实时状态和观测重放使用同一份准确率与赏金结算。 */
@@ -256,6 +256,9 @@ export const SHOP = [
   { id: 'glow-blue', name: '夜光蓝', slot: 'keycap', price: 120 },
 ] as const;
 
+type ShopItem = (typeof SHOP)[number];
+export type Wear = { [Slot in ShopItem['slot']]?: Extract<ShopItem, { slot: Slot }>['id'] };
+
 interface PassRecord {
   kind: 'lesson' | 'drill' | 'game';
   refId: string;
@@ -279,33 +282,49 @@ export function isGamificationPass(r: PassRecord): boolean {
   return !!lesson && lesson.kind !== 'guide' && lessonStars(lesson, { ...r, accuracy: acc }) > 0;
 }
 
-type CoinRecord = PassRecord & { startedAt: number; score?: number | null } & (
+type CoinRecord = PassRecord & { startedAt: number; score?: number | null; clientId?: string } & (
     { profileId: string } | { memberId: string }
   );
 
-/** 从通关记录和拥有标记推导余额，按 UTC+8 和每课分别计次。 */
-export function coinsFor(
-  records: readonly CoinRecord[],
-  memberId: string,
-  badges: Readonly<Record<string, number>> = {},
-): number {
+/** 按 UTC+8 和每课分别计次，衣橱余额和结算页共用发币顺序。 */
+function* coinAwards(records: readonly CoinRecord[], memberId: string) {
   const mine = records.filter((r) => ('profileId' in r ? r.profileId : r.memberId) === memberId);
   const passed = new Set<string>();
   const daily = new Map<string, number>();
-  let balance = 0;
   // 同毫秒开始时按分数排定先后，避免不同设备的记录顺序改变余额。
   for (const r of mine.sort(
-    (a, b) => a.startedAt - b.startedAt || (a.score ?? 0) - (b.score ?? 0),
+    (a, b) =>
+      a.startedAt - b.startedAt ||
+      (a.score ?? 0) - (b.score ?? 0) ||
+      (a.clientId ?? '').localeCompare(b.clientId ?? ''),
   )) {
     if (typeof r.score !== 'number' || !Number.isFinite(r.score) || !isGamificationPass(r))
       continue;
     const key = `${dayIndex(r.startedAt)}:${r.refId}`;
     const count = daily.get(key) ?? 0;
     const coins = Math.floor(r.score / 100);
-    balance += count >= 2 ? Math.floor(coins / 5) : passed.has(r.refId) ? coins : 2 * coins;
+    const award = count >= 2 ? Math.floor(coins / 5) : passed.has(r.refId) ? coins : 2 * coins;
     passed.add(r.refId);
     daily.set(key, count + 1);
+    yield { clientId: r.clientId, award };
   }
+}
+
+/** 从通关记录和拥有标记推导余额，离线跨设备超支时显示零。 */
+export function coinsFor(
+  records: readonly CoinRecord[],
+  memberId: string,
+  badges: Readonly<Record<string, number>> = {},
+): number {
+  let balance = 0;
+  for (const { award } of coinAwards(records, memberId)) balance += award;
   for (const item of SHOP) if (badges[`own:${item.id}`] !== undefined) balance -= item.price;
   return Math.max(0, balance);
+}
+
+/** 返回指定局实际发放的币数，不受已购商品影响。 */
+export function coinsForRun(records: readonly CoinRecord[], memberId: string, runId: string) {
+  for (const { clientId, award } of coinAwards(records, memberId))
+    if (clientId === runId) return award;
+  return 0;
 }

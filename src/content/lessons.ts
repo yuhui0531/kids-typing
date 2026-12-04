@@ -474,13 +474,13 @@ export function materialFor(learned: Iterable<string>): string[] {
 }
 
 /** 往返练习：新键 ↔ 同手基准键，如 dfd、kjk；f/j 自己就是 fjf、jfj */
-function roundTrip(k: string): string {
+export function roundTrip(k: string): string {
   const h = homeOf(k);
   return k === h ? `${k}${h === 'f' ? 'j' : 'f'}${k}` : `${k}${h}${k}`;
 }
 
 /** 素材太少时的补充：新键与已学键的两三键组合 */
-function combos(newKeys: string[], learned: string[]): string[] {
+export function combos(newKeys: string[], learned: string[]): string[] {
   const out: string[] = [];
   for (const n of newKeys)
     for (const k of learned) if (k !== ' ' && k !== n) out.push(`${n}${k}`, `${k}${n}${k}`);

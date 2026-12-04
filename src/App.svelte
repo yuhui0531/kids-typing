@@ -13,6 +13,7 @@
   import Rain from './ui/pages/Rain.svelte';
   import Games from './ui/pages/Games.svelte';
   import Badges from './ui/pages/Badges.svelte';
+  import Wardrobe from './ui/pages/Wardrobe.svelte';
   import Account from './ui/pages/Account.svelte';
   import Board from './ui/pages/Board.svelte';
   import Mascot from './ui/components/Mascot.svelte';
@@ -55,8 +56,8 @@
     {:else if r.name === 'map'}<Map />
     {:else if r.name === 'lesson' && LESSONS.find((l) => l.id === r.lessonId)?.ime}
       <ImeLesson lesson={LESSONS.find((l) => l.id === r.lessonId)!} />
-    {:else if r.name === 'drill' && r.ime && r.rescueFor}
-      <ImeLesson lesson={LESSONS.find((l) => l.id === r.rescueFor)!} drill={r} />
+    {:else if r.name === 'drill' && r.ime && (r.coralFor || r.rescueFor)}
+      <ImeLesson lesson={LESSONS.find((l) => l.id === (r.coralFor ?? r.rescueFor))!} drill={r} />
     {:else if r.name === 'lesson' || r.name === 'drill'}<Lesson route={r} />
     {:else if r.name === 'result'}<Result result={r.result} />
     {:else if r.name === 'progress'}<Progress />
@@ -64,6 +65,7 @@
     {:else if r.name === 'postoffice'}<PostOffice />
     {:else if r.name === 'games'}<Games />
     {:else if r.name === 'badges'}<Badges />
+    {:else if r.name === 'wardrobe'}<Wardrobe />
     {:else if r.name === 'account'}<Account />
     {:else if r.name === 'board'}<Board />
     {:else if r.name === 'rain'}<Rain mode={r.mode} />
@@ -71,7 +73,7 @@
   {/key}
   {#if app.notice && !app.busy}
     <div class="cap notice" role="status">
-      <Mascot cheer={1} size={56} />
+      <Mascot cheer={1} size={56} dressed={false} />
       {app.notice}
     </div>
   {/if}

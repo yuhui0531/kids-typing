@@ -39,6 +39,13 @@ export const MEDALS = [
   { level: 10, icon: '🥇' },
 ] as const;
 
+/** 字母雨每段连击到达这些里程碑时额外加分。 */
+export const RAIN_COMBO_BONUS: Readonly<Partial<Record<number, number>>> = {
+  10: 5,
+  25: 10,
+  50: 20,
+};
+
 /** 数学题：第 1–2 关 10 以内加法，3–4 关 20 以内加法，5–6 关加上减法，7 关起两位数加减 */
 export function mathItem(level: number, rng: Rng): RainItem {
   const minus = level >= 5 && rng() < 0.5;

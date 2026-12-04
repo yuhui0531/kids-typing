@@ -3,17 +3,17 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { Session } from '../../engine/session';
-  import { imeDrillRef } from '../../engine/metrics';
+  import { CORAL_QUESTIONS } from '../../engine/coral';
   import { focusControl } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
   import type { Lesson } from '../../content/lessons';
-  import { app, type Route } from '../state.svelte';
+  import { app, drillRef, type DrillRoute } from '../state.svelte';
   import StatsBar from '../components/StatsBar.svelte';
   import Mascot from '../components/Mascot.svelte';
   import ComboEffects from '../components/ComboEffects.svelte';
   import { STAR_TRAIL, PracticeFeedback, practiceShadowMs } from '../practice-feedback.svelte';
 
-  let { lesson, drill }: { lesson: Lesson; drill?: Extract<Route, { name: 'drill' }> } = $props();
+  let { lesson, drill }: { lesson: Lesson; drill?: DrillRoute } = $props();
 
   // svelte-ignore state_referenced_locally
   const L = lesson;
@@ -30,11 +30,16 @@
   const PUNCT_KEY: Record<string, string> = { '，': ',', '。': '.', '？': '?', '！': '!' };
 
   const session = new Session(text, { unit: L.unit, ime: words.map((word) => word.hanzi.length) });
-  const refId = rescue ? imeDrillRef(L.id) : L.id;
+  const refId = rescue ? drillRef(rescue) : L.id;
   const feedback = new PracticeFeedback(practiceShadowMs(rescue ? undefined : L.id));
   onDestroy(() => feedback.dispose());
   const previous = app.sessions
-    .filter((entry) => entry.kind === (rescue ? 'drill' : 'lesson') && entry.refId === refId)
+    .filter(
+      (entry) =>
+        entry.kind === (rescue ? 'drill' : 'lesson') &&
+        entry.refId === refId &&
+        !!entry.coral === !!rescue?.coralFor,
+    )
     .at(-1);
   const run = app.newRun();
   let finishing = $state(false);
@@ -69,14 +74,9 @@
   async function save() {
     if (session.done || !session.cursor) return true;
     try {
-      await app.save(
-        run,
-        rescue ? 'drill' : 'lesson',
-        refId,
-        session.summary(performance.now()),
-        undefined,
-        false,
-      );
+      const summary = session.summary(performance.now());
+      if (rescue) await app.saveDrill(rescue, summary, run);
+      else await app.save(run, 'lesson', refId, summary, undefined, false);
       return true;
     } catch {
       saveError = '练习进度还没有保存，请再试一次。';
@@ -112,7 +112,7 @@
       const route = app.route;
       const result = rescue
         ? await app.finishDrill(rescue, summary, run)
-        : await app.finishLesson(L, summary, run);
+        : await app.finishLesson(L, summary, run, words);
       result.inputMode = 'ime';
       if (result.needRescue)
         result.retryWords = words.filter((word, i) =>
@@ -218,7 +218,11 @@
   inert={phase === 'ready' || phase === 'paused'}
 >
   <StatsBar
-    title={rescue ? '中文加练 · 练习刚才的错字词' : `${L.id}  ${L.title}`}
+    title={rescue?.coralFor
+      ? `修补珊瑚 · 第 ${curWord + 1}/${CORAL_QUESTIONS} 题`
+      : rescue
+        ? '中文加练 · 练习刚才的错字词'
+        : `${L.id}  ${L.title}`}
     progress={cursor / text.length}
     {accuracy}
     seconds={Math.floor(elapsed / 1000)}

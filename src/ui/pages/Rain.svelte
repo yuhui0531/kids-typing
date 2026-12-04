@@ -2,9 +2,10 @@
      按错或漏掉都少一颗心，心没了结束；每局最长 3 分钟；连玩 2 局后提示去上课 -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { attachKeyboard, focusControl, type KeyInput } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
-  import { GAMES, MEDALS, type RainItem } from '../../content/games';
+  import { GAMES, MEDALS, RAIN_COMBO_BONUS, type RainItem } from '../../content/games';
   import type { Badge } from '../../content/badges';
   import NewBadges from '../components/NewBadges.svelte';
   import { app } from '../state.svelte';
@@ -17,6 +18,10 @@
   const MAX_MS = 3 * 60000;
   const LIVES = 5;
   const best = app.profile?.games?.[game.id];
+  const letterRain = game.id === 'letters';
+  const reduced = $derived(
+    app.profile?.settings.animations === false || prefersReducedMotion.current,
+  );
 
   interface Drop {
     id: number;
@@ -30,6 +35,11 @@
   let drops = $state<Drop[]>([]);
   let lockId = $state<number>();
   let score = $state(0);
+  let cleared = $state(0);
+  let combo = $state(0);
+  let maxCombo = $state(0);
+  let comboReward = $state<{ at: number; bonus: number }>();
+  let comboTimer: ReturnType<typeof setTimeout> | undefined;
   let missed = $state(0);
   let phase = $state<'ready' | 'run' | 'paused' | 'saving' | 'saveError' | 'over'>('ready');
   let exitAfterSave = false;
@@ -47,7 +57,7 @@
   const startedAt = Date.now();
   const runId = crypto.randomUUID();
 
-  const level = $derived(Math.floor(score / game.perLevel) + 1);
+  const level = $derived(Math.floor(cleared / game.perLevel) + 1);
   const medal = $derived([...MEDALS].reverse().find((m) => level >= m.level));
 
   function say(t: string, ms = 1400) {
@@ -57,6 +67,7 @@
 
   function lose() {
     missed++;
+    combo = 0;
     beep('bad');
   }
 
@@ -107,7 +118,15 @@
     phase = 'saving';
     cancelAnimationFrame(raf);
     try {
-      ({ record, badges } = await app.saveGame(game.id, startedAt, elapsed, score, level, runId));
+      ({ record, badges } = await app.saveGame(
+        game.id,
+        startedAt,
+        elapsed,
+        score,
+        level,
+        runId,
+        maxCombo,
+      ));
       app.gamesInRow++;
       phase = 'over';
       if (exit) app.route = { name: 'games' };
@@ -120,7 +139,19 @@
     d.pop = true;
     lockId = undefined;
     const before = level;
+    cleared++;
     score++;
+    if (letterRain) {
+      combo++;
+      maxCombo = Math.max(maxCombo, combo);
+      const bonus = RAIN_COMBO_BONUS[combo];
+      if (bonus) {
+        score += bonus;
+        comboReward = { at: cleared, bonus };
+        clearTimeout(comboTimer);
+        comboTimer = setTimeout(() => (comboReward = undefined), 1000);
+      }
+    }
     beep('pop');
     if (level > before) {
       cheer++;
@@ -186,6 +217,7 @@
     return () => {
       detach();
       cancelAnimationFrame(raf);
+      clearTimeout(comboTimer);
     };
   });
 </script>
@@ -196,7 +228,17 @@
     <div class="title">{game.icon} {game.title}</div>
     <div class="spacer"></div>
     <div class="acc">第 {level} 关 {medal?.icon ?? ''}</div>
-    <div class="acc">得分 {score}</div>
+    <div class="acc rain-score">
+      得分 {score}
+      {#if combo > 0}
+        <small class="rain-combo">连对 {combo}</small>
+      {/if}
+      {#if comboReward}
+        {#key comboReward.at}
+          <small class="combo-reward" class:flash={!reduced}>连击！ +{comboReward.bonus}</small>
+        {/key}
+      {/if}
+    </div>
     <div class="acc">
       {'❤️'.repeat(Math.max(0, LIVES - missed))}{'🤍'.repeat(Math.min(LIVES, missed))}
     </div>
@@ -276,6 +318,7 @@
       <h2 class="h2" tabindex="-1" use:focusControl>
         {record ? '🎉 新纪录！' : ''}到了第 {level} 关，得了 {score} 分
       </h2>
+      {#if letterRain}<p>最高连击 {maxCombo}</p>{/if}
       <div class="medals big">
         {#each MEDALS as m (m.level)}
           <span class:got={level >= m.level}>{m.icon}</span>
@@ -304,6 +347,37 @@
 {/if}
 
 <style>
+  .rain-combo {
+    font-weight: 800;
+    color: var(--ink-soft);
+  }
+  .rain-score {
+    position: relative;
+  }
+  .combo-reward {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 1;
+    white-space: nowrap;
+    pointer-events: none;
+    color: var(--ink);
+    background: #ffe5a0;
+    border-radius: 8px;
+    padding: 1px 5px;
+  }
+  .combo-reward.flash {
+    animation: combo-flash 320ms ease-out both;
+  }
+  @keyframes combo-flash {
+    from {
+      transform: scale(0.85);
+      opacity: 0.45;
+    }
+    45% {
+      transform: scale(1.1);
+    }
+  }
   .score-sheet {
     max-width: min(760px, 100%);
   }

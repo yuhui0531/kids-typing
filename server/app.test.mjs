@@ -652,14 +652,145 @@ describe('上传和下载', () => {
       members: [
         {
           id: f.member.id,
-          games: { letters: { level: 2, score: 20 } },
+          games: { letters: { level: 4, score: 20 } },
           badges: { 'first-lesson': T - 5000 },
         },
       ],
     });
     const m = (await f.c.call('GET', '/api/pull')).body.members[0];
-    expect(m.games.letters.score).toBe(30);
+    expect(m.games.letters).toEqual({ level: 4, score: 30 });
     expect(m.badges['first-lesson']).toBe(T - 5000);
+  });
+
+  it('衣橱购买与穿戴通过成员同步，旧装扮不会盖掉摘下操作', async () => {
+    const f = await family();
+    const id = f.member.id;
+    const path = `/api/members/${id}`;
+    const sync = (wear, wearAt, badges = {}) =>
+      f.c.call('POST', '/api/sync', { members: [{ id, wear, wearAt, badges }] });
+    const pulled = async () => (await f.c.call('GET', '/api/pull')).body.members[0];
+    expect((await f.c.call('PATCH', path, { settings: { wear: { head: 'scarf' } } })).status).toBe(
+      400,
+    );
+    await sync({ head: 'straw-hat' }, T - 100);
+    expect((await pulled()).settings.wear).toBeUndefined();
+    const lesson = LESSONS.find((l) => l.id === '1-1');
+    const { upload } = scoredRec(id, lesson.text, { unit: 1 });
+    await f.c.call('POST', '/api/sync', { records: [upload] });
+    await sync({ head: 'straw-hat' }, T - 100, { 'own:straw-hat': T - 500 });
+    expect(await pulled()).toMatchObject({
+      settings: { wear: { head: 'straw-hat' } },
+      wearAt: T - 100,
+      badges: { 'own:straw-hat': T - 500 },
+    });
+    expect((await f.c.call('PATCH', path, { settings: { voice: true } })).status).toBe(200);
+    await sync({}, T - 50);
+    await sync({ head: 'straw-hat' }, T - 90);
+    expect(await pulled()).toMatchObject({ settings: { voice: true, wear: {} }, wearAt: T - 50 });
+    expect(
+      (await f.c.call('PATCH', path, { settings: { wear: { head: 'straw-hat' } } })).status,
+    ).toBe(200);
+    expect((await pulled()).settings.wear).toEqual({ head: 'straw-hat' });
+  });
+
+  it('只同步白名单勋章，用本成员重算分数扣币并校验珊瑚的两条记录', async () => {
+    const f = await family();
+    const id = f.member.id;
+    const sync = async (badges, records = [], wear) =>
+      (await f.c.call('POST', '/api/sync', { records, members: [{ id, badges, wear, wearAt: T }] }))
+        .body.members[0];
+    const rejected = await sync(
+      {
+        ['__proto__']: T,
+        toString: T,
+        'made-up': T,
+        'first-lesson': T,
+        'own:crown': T,
+        'own:unknown': T,
+        'coral:1-1': T,
+        'coral:0-1': T,
+      },
+      [],
+      { head: 'crown' },
+    );
+    expect(rejected.badges).toEqual({ 'first-lesson': T });
+    expect(rejected.settings.wear).toBeUndefined();
+
+    const lesson = LESSONS.find((l) => l.id === '1-1');
+    const prior = scoredRec(id, lesson.text, { unit: 1 }, { score: 50000 }).upload;
+    const coral = scoredRec(
+      id,
+      'fj jf ff jj fj jf',
+      { unit: 1 },
+      { kind: 'drill', refId: '1-1', coral: true, startedAt: T - 1800000 },
+    ).upload;
+    const collected = { 'coral:1-1': T };
+    expect((await sync(collected, [coral])).badges).not.toHaveProperty('coral:1-1');
+    // 珊瑚证据与通关记录可以在同次同步到达；同批购买共用可用余额。
+    const accepted = await sync({ ...collected, 'own:straw-hat': T - 1, 'own:scarf': T }, [prior], {
+      head: 'straw-hat',
+      prop: 'scarf',
+    });
+    expect(accepted.badges).toEqual({ 'first-lesson': T, 'own:straw-hat': T - 1, ...collected });
+    expect(accepted.settings.wear).toBeUndefined();
+    expect(
+      (await sync({ 'own:straw-hat': T - 2 }, [], { head: 'straw-hat' })).badges,
+    ).toHaveProperty('own:straw-hat', T - 2);
+    expect((await sync({ 'own:crown': T })).badges).not.toHaveProperty('own:crown');
+  });
+
+  it('珊瑚记录完成但首次答对不足四题时不能收集，旧设备时间不能盖过新穿戴', async () => {
+    const f = await family();
+    const id = f.member.id;
+    const lesson = LESSONS.find((l) => l.id === '1-1');
+    const pass = scoredRec(id, lesson.text, { unit: 1 }).upload;
+    const coral = scoredRec(
+      id,
+      'fj jf ff jj fj jf',
+      { unit: 1 },
+      { kind: 'drill', refId: '1-1', coral: true, startedAt: T - 1800000 },
+    ).upload;
+    for (const i of [0, 3, 6]) {
+      coral.obs[i][1] = 1;
+      coral.obs[i][3] = ['x'];
+    }
+    coral.perKey = {};
+    coral.firstTryCorrect -= 3;
+    coral.accuracy = coral.firstTryCorrect / coral.targetChars;
+    const first = (
+      await f.c.call('POST', '/api/sync', {
+        records: [pass, coral],
+        members: [
+          {
+            id,
+            badges: { 'coral:1-1': T, 'own:straw-hat': T },
+            wear: { head: 'straw-hat' },
+            wearAt: T + 600000,
+          },
+        ],
+      })
+    ).body;
+    expect(first.accepted).toHaveLength(2);
+    expect(first.members[0]).toMatchObject({
+      wearAt: T,
+      settings: { wear: { head: 'straw-hat' } },
+    });
+    expect(first.members[0].badges).not.toHaveProperty('coral:1-1');
+    const now = T;
+    try {
+      T += 100;
+      const next = (
+        await f.c.call('POST', '/api/sync', {
+          members: [
+            { id, wear: {}, wearAt: T },
+            { id, wear: { head: 'straw-hat' }, wearAt: now - 1 },
+          ],
+        })
+      ).body.members.at(-1);
+      expect(next).toMatchObject({ wearAt: T, settings: { wear: {} } });
+    } finally {
+      T = now;
+    }
   });
 });
 

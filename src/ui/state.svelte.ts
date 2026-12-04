@@ -1,6 +1,7 @@
 import { POSTCARD, totals, type MailDraft } from '../engine/postcard';
 import { imeDrillRef } from '../engine/metrics';
-import { SCORE_VERSION } from '../engine/combo';
+import { isGamificationPass, SCORE_VERSION, type SHOP } from '../engine/combo';
+import { buildCoral, coralCorrect, CORAL_PASS } from '../engine/coral';
 import type { ImeWord } from '../content/words';
 // 全局状态：当前档案、进度、逐键统计、近期记录、路由。所有写入经 Repo。
 
@@ -8,7 +9,7 @@ import { type KeyStat } from '../engine/adaptive';
 import { isCleared, isUnlocked, type LessonProgress } from '../engine/progress';
 import { lessonStars } from '../engine/scoring';
 import type { SessionSummary } from '../engine/session';
-import { LESSONS, type Lesson } from '../content/lessons';
+import { CHALLENGE_ID, LESSONS, type Lesson } from '../content/lessons';
 import {
   dropFamilyDb,
   familyDbName,
@@ -31,12 +32,31 @@ import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
 import { weekStart } from '../engine/goal';
 
+/** 三种加练共用练习页；每日挑战在创建本局后才按日期出题。 */
+export type DrillRoute =
+  | {
+      name: 'drill';
+      text: string;
+      weak: string[];
+      rescueFor?: string;
+      coralFor?: string;
+      ime?: ImeWord[];
+      challenge?: false;
+    }
+  | { name: 'drill'; challenge: true; rescueFor?: never; coralFor?: never; ime?: never };
+
+/** 暂存和结算用同一个记录编号。 */
+export function drillRef(route: DrillRoute) {
+  if (route.challenge) return CHALLENGE_ID;
+  if (route.ime && route.rescueFor) return imeDrillRef(route.rescueFor);
+  return route.coralFor ?? route.rescueFor ?? 'daily';
+}
+
 export type Route =
   | { name: 'profiles' }
   | { name: 'map' }
   | { name: 'lesson'; lessonId: string }
-  /** 加练：rescueFor = 连续失败后的兜底加练 */
-  | { name: 'drill'; text: string; weak: string[]; rescueFor?: string; ime?: ImeWord[] }
+  | DrillRoute
   | { name: 'result'; result: LessonResult }
   /** memberId：家长从周报点进来看某个成员（只读，返回家长区） */
   | { name: 'progress'; memberId?: string; parentFrom?: 'profiles' | 'map' }
@@ -51,6 +71,7 @@ export type Route =
   | { name: 'postoffice' }
   | { name: 'games' }
   | { name: 'badges' }
+  | { name: 'wardrobe' }
   | { name: 'rain'; mode: string };
 
 export interface LessonResult {
@@ -64,6 +85,9 @@ export interface LessonResult {
   nextLessonId?: string;
   kind: 'lesson' | 'drill';
   rescueFor?: string;
+  challengeAt?: number;
+  coralDrill?: DrillRoute;
+  coralCorrect?: number;
   summary: Omit<SessionSummary, 'observations'>;
   stars: number;
   passed: boolean;
@@ -393,7 +417,7 @@ class AppState {
         this.syncState = 'ok';
         this.syncError = '';
         this.failures = 0;
-        if (fresh || pushed.gone.length) await this.afterDataReplaced();
+        if (fresh || pushed.gone.length || pushed.confirmed) await this.afterDataReplaced();
         if (fresh) this.announce(fresh);
       } catch (e) {
         if (signal.aborted || repo !== this.repo) return;
@@ -554,6 +578,23 @@ class AppState {
     this.requestSync(0);
   }
 
+  /** 衣橱在本机更新，购买和穿戴随现有成员状态队列上传。 */
+  async updateWardrobe(item: (typeof SHOP)[number], action: 'buy' | 'wear') {
+    const repo = this.repo;
+    const id = this.profile?.id;
+    if (!repo || !id) return false;
+    const updated = await (action === 'buy' ? repo.buyItem(id, item) : repo.toggleWear(id, item));
+    if (repo !== this.repo) return false;
+    if (!updated) {
+      await this.afterDataReplaced();
+      return false;
+    }
+    this.showProfile(updated);
+    this.changes?.postMessage(true);
+    this.requestSync(0);
+    return true;
+  }
+
   newRun(): PracticeRun {
     return { runId: crypto.randomUUID(), startedAt: Date.now(), profileId: this.profile!.id };
   }
@@ -651,6 +692,7 @@ class AppState {
     summary: SessionSummary,
     lesson?: PracticeWrite['lesson'],
     trackKeys = true,
+    coral?: true,
   ) {
     const {
       activeMs,
@@ -670,6 +712,7 @@ class AppState {
         ...metrics,
         ...(score !== undefined && { score, scoreVer: SCORE_VERSION }),
         ...(summary.complete && bounty?.length && { bounty, bountySeed, bountyWeak }),
+        ...(coral && { coral }),
         medianMs: medianMs ?? null,
         kind,
         refId,
@@ -679,6 +722,19 @@ class AppState {
       trackKeys,
       lesson,
     });
+  }
+
+  /** 离开时只写练习快照，完成时才处理珊瑚奖励或兜底进度。 */
+  saveDrill(route: DrillRoute, summary: SessionSummary, run: PracticeRun) {
+    return this.save(
+      run,
+      'drill',
+      drillRef(route),
+      summary,
+      summary.complete && route.rescueFor ? { rescueFor: route.rescueFor } : undefined,
+      !route.ime,
+      route.coralFor ? true : undefined,
+    );
   }
 
   private async finishExtras() {
@@ -702,6 +758,7 @@ class AppState {
     lesson: Lesson,
     summary: SessionSummary,
     run: PracticeRun,
+    ime?: readonly ImeWord[],
   ): Promise<LessonResult> {
     const reviewing = lesson.id !== this.nextLesson?.id;
     const stars = lessonStars(lesson, summary);
@@ -723,12 +780,21 @@ class AppState {
       ? LESSONS[LESSONS.findIndex((l) => l.id === lesson.id) + 1]
       : this.nextLesson;
     const { observations: _, ...rest } = summary;
+    const coralDrill: DrillRoute | undefined =
+      stars > 0 && lesson.kind !== 'guide'
+        ? {
+            name: 'drill',
+            coralFor: lesson.id,
+            ...buildCoral(lesson, summary.observations, ime),
+          }
+        : undefined;
     return {
       ...(await this.finishExtras()),
       runId: run.runId,
       lessonId: lesson.id,
       nextLessonId: nextLesson && this.isUnlocked(nextLesson.id) ? nextLesson.id : undefined,
       kind: 'lesson',
+      coralDrill,
       summary: rest,
       stars,
       passed: lesson.kind === 'guide' || stars > 0,
@@ -745,16 +811,8 @@ class AppState {
     run: PracticeRun,
   ): Promise<LessonResult> {
     const wasUnlocked = new Set(LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id));
-    const refId =
-      route.ime && route.rescueFor ? imeDrillRef(route.rescueFor) : (route.rescueFor ?? 'daily');
-    const { newlyCleared } = await this.save(
-      run,
-      'drill',
-      refId,
-      summary,
-      route.rescueFor ? { rescueFor: route.rescueFor } : undefined,
-      !route.ime,
-    );
+    const saved = await this.saveDrill(route, summary, run);
+    const correct = route.coralFor ? coralCorrect(summary.observations, !!route.ime) : undefined;
     this.practiceMs += summary.activeMs;
     const { observations: _, ...rest } = summary;
     return {
@@ -762,12 +820,16 @@ class AppState {
       runId: run.runId,
       kind: 'drill',
       rescueFor: route.rescueFor,
+      ...(route.challenge && { challengeAt: run.startedAt }),
+      ...(correct !== undefined && { coralCorrect: correct, coralDrill: route }),
       nextLessonId: this.nextLesson?.id,
       summary: rest,
       stars: 0,
-      passed: true,
+      passed: route.challenge
+        ? isGamificationPass(saved.session)
+        : (correct ?? CORAL_PASS) >= CORAL_PASS,
       needRescue: false,
-      unlocked: newlyCleared
+      unlocked: saved.newlyCleared
         ? LESSONS.find((l) => this.isUnlocked(l.id) && !wasUnlocked.has(l.id))
         : undefined,
     };
@@ -806,6 +868,7 @@ class AppState {
     score: number,
     level: number,
     runId?: string,
+    maxCombo = 0,
   ) {
     const saved = await this.commit({
       session: {
@@ -822,7 +885,7 @@ class AppState {
         accuracy: 1,
         cpm: durationMs ? score / (durationMs / 60000) : 0,
         wpm: 0,
-        maxCombo: 0,
+        maxCombo,
         perKey: {},
       },
       observations: [],

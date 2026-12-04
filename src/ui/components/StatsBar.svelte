@@ -61,10 +61,10 @@
     <i style:transform="scaleX({progress})"></i>
     {#if shadow !== undefined}
       <span class="runner ghost" style:transform="translateX({shadow * 100}%)" title="影子小八">
-        <Mascot size={18} animated={false} />
+        <Mascot size={18} animated={false} dressed={false} />
       </span>
       <span class="runner" style:transform="translateX({progress * 100}%)" title="我的小八">
-        <Mascot size={18} animated={false} />
+        <Mascot size={18} animated={false} dressed={false} />
       </span>
     {/if}
   </div>

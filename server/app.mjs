@@ -17,9 +17,12 @@ import {
 } from './security.mjs';
 import { applyRecord, checkRecord, recordOut } from './records.mjs';
 import { leaderboard } from '../src/engine/metrics';
-import { isGamificationPass } from '../src/engine/combo';
+import { coinsFor, isGamificationPass, SHOP } from '../src/engine/combo';
+import { CORAL_PASS } from '../src/engine/coral';
 import { parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
+import { BADGES } from '../src/content/badges';
+import { LESSONS } from '../src/content/lessons';
 import { adminRoutes } from './admin.mjs';
 
 const DAY = 86400000;
@@ -69,6 +72,30 @@ const normAccount = (s) =>
 const okPassword = (p) => typeof p === 'string' && p.length >= 8 && p.length <= 128;
 const okAvatar = (a) => typeof a === 'string' && /^[a-z0-9_-]{1,32}$/i.test(a);
 const okNick = (n) => n === undefined || n === null || str(n, 0, 20);
+const medalIds = new Set(BADGES.map((badge) => badge.id));
+const shopBadge = new Map(SHOP.map((item) => [`own:${item.id}`, item]));
+const coralBadge = new Map(
+  LESSONS.filter((lesson) => lesson.kind !== 'guide').map((lesson) => [
+    `coral:${lesson.id}`,
+    lesson.id,
+  ]),
+);
+
+/** 穿戴槽只接受衣橱中同一类别的物品，空对象表示全部摘下。 */
+function checkWear(wear) {
+  return (
+    !!wear &&
+    typeof wear === 'object' &&
+    !Array.isArray(wear) &&
+    Object.entries(wear).every(([slot, id]) =>
+      SHOP.some((item) => item.slot === slot && item.id === id),
+    )
+  );
+}
+
+/** 上传装扮之前确认同一档案已拥有这些物品。 */
+const hasWearItems = (wear, badges) =>
+  Object.values(wear).every((id) => Object.hasOwn(badges, `own:${id}`));
 
 const SETTINGS = {
   sound: (v) => typeof v === 'boolean',
@@ -78,12 +105,13 @@ const SETTINGS = {
   handDemo: (v) => typeof v === 'boolean',
   demoSpeed: (v) => ['slow', 'mid', 'fast'].includes(v),
   handOpacity: (v) => typeof v === 'number' && v >= 0.4 && v <= 1,
+  wear: checkWear,
 };
 function checkSettings(s) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
   const out = {};
   for (const [k, v] of Object.entries(s)) {
-    if (!SETTINGS[k]?.(v)) return null;
+    if (!Object.hasOwn(SETTINGS, k) || !SETTINGS[k](v)) return null;
     out[k] = v;
   }
   return out;
@@ -105,6 +133,7 @@ export const memberOut = (m) => ({
   badges: JSON.parse(m.badges_json),
   inBoard: !!m.in_board,
   soundAt: m.sound_at,
+  wearAt: m.wear_at,
 });
 
 /**
@@ -256,29 +285,37 @@ export function createApp({
     'INSERT OR REPLACE INTO key_stats (member_id, key, stat_json, updated_at) VALUES (?,?,?,?)',
   );
   const getRec = q(
-    'SELECT ver, applied, complete FROM records WHERE member_id = ? AND client_id = ?',
+    'SELECT ver, applied, complete, kind, ref_id, coral FROM records WHERE member_id = ? AND client_id = ?',
   );
 
   /** 写一条已校验的记录（upsert，只接受更高版本）；返回 'accepted' | 'stale' */
   function storeRecord(familyId, memberId, c) {
     const cur = getRec.get(memberId, c.rec.clientId);
     // 已经结算过的记录不再接受未完成的版本
-    if (cur && (cur.ver >= c.rec.ver || (cur.complete && !c.rec.complete))) return 'stale';
     const r = c.rec;
+    if (
+      cur &&
+      (cur.ver >= r.ver ||
+        (cur.complete && !r.complete) ||
+        cur.kind !== r.kind ||
+        cur.ref_id !== r.refId ||
+        !!cur.coral !== !!r.coral)
+    )
+      return 'stale';
     const t = clock();
     // 可疑记录不更新 progress / keyStats
     const willApply = !cur?.applied && r.complete && !c.suspicious;
     q(
       `INSERT INTO records (member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms,
         complete, target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, median_ms, max_combo,
-        suspicious, applied, legacy_key, received_at, updated_at, postcard_json, score, bounty_json)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        suspicious, applied, legacy_key, received_at, updated_at, postcard_json, score, bounty_json, coral, coral_correct)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(member_id, client_id) DO UPDATE SET ver=excluded.ver, started_at=excluded.started_at,
         duration_ms=excluded.duration_ms, complete=excluded.complete, target_chars=excluded.target_chars,
         first_try_correct=excluded.first_try_correct, extra_errors=excluded.extra_errors,
         accuracy=excluded.accuracy, cpm=excluded.cpm, wpm=excluded.wpm, median_ms=excluded.median_ms,
         max_combo=excluded.max_combo, suspicious=excluded.suspicious, postcard_json=excluded.postcard_json,
-        score=excluded.score, bounty_json=excluded.bounty_json,
+        score=excluded.score, bounty_json=excluded.bounty_json, coral_correct=excluded.coral_correct,
         applied=max(records.applied, excluded.applied), updated_at=excluded.updated_at`,
     ).run(
       memberId,
@@ -308,6 +345,8 @@ export function createApp({
       r.bounty
         ? JSON.stringify({ bounty: r.bounty, bountySeed: r.bountySeed, bountyWeak: r.bountyWeak })
         : null,
+      r.coral ? 1 : 0,
+      c.coralAnswers ?? 0,
     );
     // obs 用来算分和 keyStats，不落库。
     q('INSERT OR REPLACE INTO record_keys (member_id, client_id, per_key_json) VALUES (?,?,?)').run(
@@ -357,15 +396,54 @@ export function createApp({
           continue;
         if (g.score < 0 || g.score > 100000 || g.level < 0 || g.level > 1000) continue;
         const cur = games[k];
-        if (!cur || g.score > cur.score || (g.score === cur.score && g.level > cur.level))
-          games[k] = { level: g.level, score: g.score };
+        games[k] = {
+          level: Math.max(g.level, cur?.level ?? 0),
+          score: Math.max(g.score, cur?.score ?? 0),
+        };
       }
     const badges = JSON.parse(m.badges_json);
-    if (s.badges && typeof s.badges === 'object')
-      for (const [k, t] of Object.entries(s.badges)) {
-        if (k.length > 40 || !Number.isInteger(t) || t < 0 || t > now() + 300000) continue;
-        badges[k] = Math.min(t, badges[k] ?? t);
+    if (s.badges && typeof s.badges === 'object') {
+      // 同批按获得时间结算，先写入的物品会占用后续物品的预算。
+      const entries = Object.entries(s.badges)
+        .filter(([, t]) => Number.isInteger(t) && t >= 0 && t <= now() + 300000)
+        .sort(([a, at], [b, bt]) => at - bt || a.localeCompare(b));
+      let balance;
+      for (const [k, t] of entries) {
+        const item = shopBadge.get(k);
+        const lessonId = coralBadge.get(k);
+        if (!medalIds.has(k) && !item && !lessonId) continue;
+        if (Object.hasOwn(badges, k)) {
+          badges[k] = Math.min(t, badges[k]);
+          continue;
+        }
+        if (item) {
+          balance ??= coinsFor(
+            q(
+              'SELECT * FROM records WHERE member_id=? AND complete=1 AND suspicious=0 AND score IS NOT NULL',
+            )
+              .all(m.id)
+              .map(recordOut),
+            m.id,
+            badges,
+          );
+          if (balance < item.price) continue;
+          balance -= item.price;
+        }
+        if (lessonId) {
+          const evidence = q(
+            'SELECT * FROM records WHERE member_id=? AND ref_id=? AND complete=1 AND suspicious=0',
+          ).all(m.id, lessonId);
+          if (
+            !evidence.some((r) => isGamificationPass(recordOut(r))) ||
+            !evidence.some(
+              (r) => r.kind === 'drill' && r.coral === 1 && r.coral_correct >= CORAL_PASS,
+            )
+          )
+            continue;
+        }
+        badges[k] = t;
       }
+    }
     // 音效开关孩子自己改，单独一个时间戳，不和家长设置互相覆盖
     const settings = JSON.parse(m.settings_json);
     let soundAt = m.sound_at;
@@ -373,13 +451,27 @@ export function createApp({
       settings.sound = s.sound;
       soundAt = Math.min(s.soundAt, now());
     }
+    // 连同拥有标记上传，穿戴和家长设置分别合并。
+    const serverNow = now();
+    let wearAt = Math.min(m.wear_at, serverNow);
+    const incomingWearAt = Number.isInteger(s.wearAt) ? Math.min(s.wearAt, serverNow) : 0;
+    if (incomingWearAt > wearAt && checkWear(s.wear) && hasWearItems(s.wear, badges)) {
+      settings.wear = s.wear;
+      wearAt = incomingWearAt;
+    }
     const gj = JSON.stringify(games);
     const bj = JSON.stringify(badges);
     const sj = JSON.stringify(settings);
-    if (gj !== m.games_json || bj !== m.badges_json || sj !== m.settings_json)
+    if (
+      gj !== m.games_json ||
+      bj !== m.badges_json ||
+      sj !== m.settings_json ||
+      wearAt !== m.wear_at
+    )
       q(
-        'UPDATE members SET games_json=?, badges_json=?, settings_json=?, sound_at=?, updated_at=? WHERE id=?',
-      ).run(gj, bj, sj, soundAt, clock(), m.id);
+        'UPDATE members SET games_json=?, badges_json=?, settings_json=?, sound_at=?, wear_at=?, updated_at=? WHERE id=?',
+      ).run(gj, bj, sj, soundAt, wearAt, clock(), m.id);
+    return { id: m.id, badges, settings: { wear: settings.wear }, wearAt };
   }
 
   // ---------- 路由 ----------
@@ -612,11 +704,12 @@ export function createApp({
     if (body.avatar !== undefined && !okAvatar(body.avatar)) fail(400, 'bad input');
     if (!okNick(body.nickname)) fail(400, 'bad input');
     const patch = body.settings === undefined ? {} : checkSettings(body.settings);
-    if (!patch) fail(400, 'bad settings');
+    if (!patch || (patch.wear && !hasWearItems(patch.wear, JSON.parse(m.badges_json))))
+      fail(400, 'bad settings');
     if (body.inBoard !== undefined && typeof body.inBoard !== 'boolean') fail(400, 'bad input');
     const t = clock();
     q(
-      'UPDATE members SET nickname=?, avatar=?, settings_json=?, in_board=?, edited_at=?, updated_at=? WHERE id=?',
+      'UPDATE members SET nickname=?, avatar=?, settings_json=?, in_board=?, edited_at=?, updated_at=?, wear_at=? WHERE id=?',
     ).run(
       body.nickname === undefined ? m.nickname : body.nickname?.trim() || null,
       body.avatar ?? m.avatar,
@@ -624,6 +717,7 @@ export function createApp({
       body.inBoard === undefined ? m.in_board : body.inBoard ? 1 : 0,
       now(),
       t,
+      patch.wear ? now() : m.wear_at,
       m.id,
     );
     return { body: memberOut(q('SELECT * FROM members WHERE id = ?').get(m.id)) };
@@ -715,6 +809,7 @@ export function createApp({
     const gone = new Set();
     const accepted = [];
     const dropped = [];
+    const merged = [];
     // 频率：每个成员每小时最多接受 60 条新记录
     const fresh = new Map();
     for (const r of records) {
@@ -751,11 +846,11 @@ export function createApp({
       for (const s of states) {
         const mid = String(s?.id ?? '');
         const m = members.get(mid);
-        if (m) mergeMemberState(q('SELECT * FROM members WHERE id = ?').get(mid), s);
+        if (m) merged.push(mergeMemberState(q('SELECT * FROM members WHERE id = ?').get(mid), s));
         else if (deleted.has(mid)) gone.add(mid);
       }
     });
-    return { body: { accepted, dropped, gone: [...gone] } };
+    return { body: { accepted, dropped, gone: [...gone], members: merged } };
   });
 
   route('GET', '/api/pull', ({ req, url }) => {

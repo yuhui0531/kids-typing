@@ -2,7 +2,7 @@
 
 import { MAX_UPLOADED_CONFUSIONS } from '../engine/combo';
 import type { KeyStatRec, Profile, ProgressRec, SessionRec } from './db';
-import type { Repo } from './repo';
+import type { MemberStateAck, Repo } from './repo';
 
 export interface FamilyInfo {
   id: string;
@@ -100,7 +100,10 @@ const BATCH = 20;
  * 只上传：队列里的练习记录（每批 20 条）和要上传状态的成员。练习中也可以调（只发请求、删已确认的队列项）。
  * 返回服务端说已删除的成员（本机已清掉）。
  */
-export async function pushOutbox(repo: Repo, signal?: AbortSignal): Promise<{ gone: string[] }> {
+export async function pushOutbox(
+  repo: Repo,
+  signal?: AbortSignal,
+): Promise<{ gone: string[]; confirmed?: boolean }> {
   const gone = new Set<string>();
   const queue = await repo.listOutbox();
   for (let i = 0; i < queue.length; i += BATCH) {
@@ -123,31 +126,37 @@ export async function pushOutbox(repo: Repo, signal?: AbortSignal): Promise<{ go
     ]);
     for (const id of r.gone) gone.add(id);
   }
-  const dirty = (await repo.getMeta('dirtyMembers')) ?? [];
-  if (dirty.length) {
-    // 先清标记再上传：上传期间又变脏的成员会重新标上，不会被误清；失败时补回
-    await repo.setMeta('dirtyMembers', []);
-    const profiles = await repo.listProfiles();
-    const members = profiles
-      .filter((p) => dirty.includes(p.id))
-      .map((p) => ({
-        id: p.id,
-        games: p.games ?? {},
-        badges: p.badges ?? {},
-        sound: p.settings.sound,
-        soundAt: p.soundAt ?? 0,
-      }));
+  const profiles = await repo.takeDirtyMembers();
+  let confirmed = false;
+  if (profiles.length) {
+    const members = profiles.map((p) => ({
+      id: p.id,
+      games: p.games ?? {},
+      badges: p.badges ?? {},
+      sound: p.settings.sound,
+      soundAt: p.soundAt ?? 0,
+      wear: p.settings.wear,
+      wearAt: p.wearAt,
+    }));
     try {
-      const r = await api<{ gone: string[] }>('POST', '/api/sync', { members }, signal);
+      const r = await api<{ gone: string[]; members?: MemberStateAck[] }>(
+        'POST',
+        '/api/sync',
+        { members },
+        signal,
+      );
+      if (r.members?.length) {
+        await repo.confirmMemberState(profiles, r.members);
+        confirmed = true;
+      }
       for (const id of r.gone) gone.add(id);
     } catch (e) {
-      const now = (await repo.getMeta('dirtyMembers')) ?? [];
-      await repo.setMeta('dirtyMembers', [...new Set([...now, ...dirty])]);
+      await repo.retryDirtyMembers(profiles);
       throw e;
     }
   }
   for (const id of gone) await repo.dropProfile(id);
-  return { gone: [...gone] };
+  return { gone: [...gone], confirmed };
 }
 
 /**

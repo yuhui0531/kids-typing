@@ -4,6 +4,7 @@ import { applyAttempt, applyRescueDone } from '../src/engine/progress';
 import { imeDrillLessonId, isIme } from '../src/engine/metrics';
 import { cpm, lessonStars, median } from '../src/engine/scoring';
 import { MAX_UPLOADED_CONFUSIONS, replayRun, SCORE_VERSION } from '../src/engine/combo';
+import { coralCorrect, CORAL_QUESTIONS } from '../src/engine/coral';
 import {
   BOUNTY_MAX_WEAK_KEYS,
   CHALLENGE_ID,
@@ -30,9 +31,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 
 /** 课程的期望长度区间；加练和随机课只给区间 */
-function lengthRange(kind, refId) {
+function lengthRange(kind, refId, coral, ime) {
   const l = LESSON.get(imeDrillLessonId(refId) ?? refId);
-  if (l?.imeRules && isIme({ kind, refId })) return [1, l.imeRules.maxChars];
+  if (coral && ime)
+    return [
+      CORAL_QUESTIONS,
+      CORAL_QUESTIONS * Math.max(...[...l.imeRules.words].map((w) => w.length)),
+    ];
+  if (l?.imeRules && ime) return [1, l.imeRules.maxChars];
   if (kind === 'drill') return [1, 2000];
   if (l.unit >= 1 && l.unit <= 7) return [TEXT_MIN, TEXT_MAX];
   if (l.gen) return [20, TEXT_MAX + 20];
@@ -230,6 +236,12 @@ export function checkRecord(r, { now, memberCreatedAt }) {
   } else if (kind === 'game') {
     if (!GAME_IDS.has(refId)) return { reason: 'bad refId' };
   } else return { reason: 'bad kind' };
+  const coralLesson = LESSON.get(refId);
+  if (
+    r.coral !== undefined &&
+    (r.coral !== true || kind !== 'drill' || !coralLesson || coralLesson.kind === 'guide')
+  )
+    return { reason: 'bad coral' };
   if (
     !int(r.startedAt, 0, now + 5 * 60000) ||
     r.startedAt < memberCreatedAt - 86400000 ||
@@ -276,7 +288,7 @@ export function checkRecord(r, { now, memberCreatedAt }) {
     if (r.targetChars > 0 && Math.abs(r.accuracy - r.firstTryCorrect / r.targetChars) > 0.01)
       return { reason: 'accuracy mismatch' };
     if (r.complete) {
-      const [lo, hi] = lengthRange(kind, refId);
+      const [lo, hi] = lengthRange(kind, refId, r.coral, ime);
       if (r.targetChars < lo || r.targetChars > hi) return { reason: 'length mismatch' };
       // 中文整词上屏，只核对字速汇总；引导课和明信片不核对英文语速。
       if (ime) {
@@ -299,11 +311,13 @@ export function checkRecord(r, { now, memberCreatedAt }) {
       }
     }
   } else {
-    // 游戏：targetChars = 得分。每分钟 200 分以上不可能
+    // 字母雨仍按消掉数升级，含连击奖励的最高可达速率也低于每分钟 200 分。
+    suspicious ||= r.maxCombo > r.targetChars;
     suspicious ||=
       r.durationMs > 0 ? r.targetChars / (r.durationMs / 60000) > 200 : r.targetChars > 0;
   }
   let scored;
+  let coralAnswers = 0;
   let medianMs = r.medianMs ?? null;
   if (
     r.complete &&
@@ -318,6 +332,7 @@ export function checkRecord(r, { now, memberCreatedAt }) {
     const matched = matchesRun(r, observations, ime ? source.imeRules.words : undefined);
     if (matched === true) {
       const unit = source?.unit ?? CHALLENGE_UNIT;
+      if (r.coral) coralAnswers = coralCorrect(observations, ime);
       scored = replayRun({
         observations,
         unit,
@@ -336,6 +351,7 @@ export function checkRecord(r, { now, memberCreatedAt }) {
       ver: r.ver,
       kind,
       refId,
+      ...(r.coral && { coral: true }),
       startedAt: r.startedAt,
       durationMs: r.durationMs,
       complete: r.complete,
@@ -354,6 +370,7 @@ export function checkRecord(r, { now, memberCreatedAt }) {
     perKey,
     obs,
     suspicious,
+    coralAnswers,
   };
 }
 
@@ -375,6 +392,7 @@ export function applyRecord(rec, obs, progressOf, keyStats, now) {
     out.lesson = [l.id, next];
   } else if (
     rec.kind === 'drill' &&
+    !rec.coral &&
     rec.refId !== POSTCARD &&
     rec.refId !== 'daily' &&
     rec.refId !== CHALLENGE_ID
@@ -398,6 +416,7 @@ export function applyRecord(rec, obs, progressOf, keyStats, now) {
 export function recordOut(r) {
   const bounty = r.bounty_json && JSON.parse(r.bounty_json);
   return {
+    ...(r.coral && { coral: true }),
     ...(r.postcard_json && { postcard: JSON.parse(r.postcard_json) }),
     ...(Array.isArray(bounty) ? { bounty } : bounty),
     score: r.score ?? null,

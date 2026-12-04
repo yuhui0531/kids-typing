@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coinsFor, ComboTracker, scoreRun, SHOP } from './combo';
+import { coinsFor, coinsForRun, ComboTracker, scoreRun, SHOP } from './combo';
 import type { KeyObservation } from './session';
 
 const key = (k = 'a', ms?: number, confusions: string[] = []): KeyObservation => ({
@@ -197,5 +197,40 @@ describe('海星币', () => {
     expect(
       coinsFor([record(boundary, { score: 0 }), record(boundary + 1), record(boundary + 2)], 'a'),
     ).toBe(13);
+  });
+
+  it('单局按开始时间、同毫秒的分数和编号发币，跨日恢复全额', () => {
+    const rows = [
+      record(boundary - 1, { clientId: 'b' }),
+      record(boundary - 1, { clientId: 'a' }),
+      record(boundary - 1, { clientId: 'c', score: 1590 }),
+      record(boundary, { clientId: 'next-day' }),
+      record(boundary, { clientId: 'challenge', kind: 'drill', refId: 'challenge' }),
+      record(boundary, { clientId: 'zero', score: 99 }),
+      record(boundary, { clientId: 'suspect', suspicious: true }),
+      record(boundary, { clientId: 'other', profileId: 'b' }),
+      record(boundary, {
+        clientId: 'failed',
+        kind: 'drill',
+        refId: 'challenge',
+        firstTryCorrect: 89,
+      }),
+      record(boundary, { clientId: 'old', score: null }),
+    ];
+    expect(
+      [
+        'a',
+        'b',
+        'c',
+        'next-day',
+        'challenge',
+        'zero',
+        'suspect',
+        'other',
+        'failed',
+        'old',
+        'missing',
+      ].map((id) => coinsForRun(rows, 'a', id)),
+    ).toEqual([22, 11, 3, 11, 22, 0, 0, 0, 0, 0, 0]);
   });
 });

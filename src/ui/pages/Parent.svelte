@@ -117,7 +117,7 @@
   async function patchMember(id: string, body: { nickname?: string; inBoard?: boolean }) {
     try {
       const p = await api<import('../../store/db').Profile>('PATCH', `/api/members/${id}`, body);
-      await repo.updateProfile(p);
+      await repo.mergeProfile(p);
       app.profiles = await repo.listProfiles();
       if (app.profile?.id === id) app.profile = app.profiles.find((x) => x.id === id) ?? null;
     } catch (e) {

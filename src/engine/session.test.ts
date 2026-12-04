@@ -59,6 +59,26 @@ describe('Session', () => {
     expect(s.summary(3500).score).toBeGreaterThan(s.liveScore!);
   });
 
+  it('首次按对才开实时宝箱，超时离开不发赏金', () => {
+    const s = new Session('fj fj', {
+      unit: 2,
+      bounty: [
+        [0, 2],
+        [3, 5],
+      ],
+    });
+    s.press('f', 0);
+    expect(s.earnedBountyStarts.size).toBe(0);
+    s.press('j', 200);
+    expect(s.earnedBountyStarts).toEqual(new Set([0]));
+    expect(s.liveScore).toBe(170);
+    s.press(' ', 300);
+    s.press('f', 2200);
+    s.press('j', 2400);
+    expect(s.earnedBountyStarts).toEqual(new Set([0]));
+    expect(s.summary(2400).breakdown?.bounty).toBe(150);
+  });
+
   it('连击：按错清零，记录最佳', () => {
     const s = new Session('aaaa');
     type(s, 'aa');

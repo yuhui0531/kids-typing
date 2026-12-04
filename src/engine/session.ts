@@ -1,7 +1,14 @@
 // 练习状态机："按错就停"。输入是已经过 input 层过滤的按键（event.key + 时间戳）。
 
 import { accuracy, cpm, median, wpm } from './scoring';
-import { ComboTracker, type BountyRange, type ComboEvent, type ScoreBreakdown } from './combo';
+import {
+  BOUNTY_BONUS,
+  ComboTracker,
+  earnedBounties,
+  type BountyRange,
+  type ComboEvent,
+  type ScoreBreakdown,
+} from './combo';
 
 export type PressResult =
   | ({ type: 'correct'; index: number; done: boolean } & ComboEvent)
@@ -80,6 +87,7 @@ export class Session {
   private missed = false;
   private confusions: string[] = [];
   readonly observations: KeyObservation[] = [];
+  readonly earnedBountyStarts = new Set<number>();
 
   constructor(
     target: string,
@@ -107,7 +115,9 @@ export class Session {
 
   /** 引导课不显示实时分数。 */
   get liveScore(): number | undefined {
-    return this.options.scored === false ? undefined : this.tracker.liveScore;
+    return this.options.scored === false
+      ? undefined
+      : this.tracker.liveScore(this.earnedBountyStarts.size * BOUNTY_BONUS);
   }
 
   get done(): boolean {
@@ -179,6 +189,10 @@ export class Session {
     this.wrongsOnCurrent = 0;
     this.currentSince = t;
     this.cursor++;
+    // 离开赏金词的一刻就结算，和服务端重放共用达成条件。
+    const bounty = this.options.bounty?.find(([, end]) => end === this.cursor);
+    if (bounty && earnedBounties(this.observations, [bounty], this.options.unit ?? 0).length)
+      this.earnedBountyStarts.add(bounty[0]);
     const event = this.visibleEvent(this.tracker.correct(observation));
     if (this.done) this.finishedAt = now;
     return { type: 'correct', index, done: this.done, ...event };

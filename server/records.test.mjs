@@ -3,13 +3,110 @@ import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { challengeText, LESSONS, pickBounty, wordRanges } from '../src/content/lessons';
 import { Session } from '../src/engine/session';
+import { buildCoral } from '../src/engine/coral';
 import { ymd } from '../src/engine/time';
 import { uploadShape } from '../src/store/family';
-import { checkRecord, recordOut } from './records.mjs';
+import { applyRecord, checkRecord, recordOut } from './records.mjs';
+import { GAMES, RAIN_COMBO_BONUS } from '../src/content/games';
 
 const startedAt = Date.UTC(2026, 10, 30, 2);
 const check = (record) => checkRecord(record, { now: startedAt, memberCreatedAt: startedAt });
 const suspicious = { suspicious: true, rec: { score: null } };
+
+it('字母雨按消掉数升级，即使叠满连击奖励仍低于每分钟 200 分', () => {
+  const letters = GAMES.find((g) => g.id === 'letters');
+  const maxBonusRate = Math.max(
+    ...Object.keys(RAIN_COMBO_BONUS).map((key) => {
+      const n = Number(key);
+      const sum = Object.entries(RAIN_COMBO_BONUS).reduce(
+        (total, [at, bonus]) => total + (Number(at) <= n ? bonus : 0),
+        0,
+      );
+      return sum / n;
+    }),
+  );
+  // 以每个字母出现即消掉的速度计算上界，且每个字母都按最高连击收益估算。
+  let ms = 0;
+  for (let n = 1; ms <= 180000; n++) {
+    if (n >= 10) expect(((n * (1 + maxBonusRate)) / ms) * 60000).toBeLessThan(200);
+    ms += letters.spawnEvery(Math.floor((n - 1) / letters.perLevel) + 1);
+  }
+  const game = {
+    ...run('fj').upload,
+    kind: 'game',
+    refId: 'rain:letters',
+    obs: [],
+    perKey: {},
+    targetChars: 15,
+    firstTryCorrect: 15,
+    maxCombo: 10,
+    accuracy: 1,
+    durationMs: 13500,
+  };
+  expect(check(game)).toMatchObject({ suspicious: false, rec: { maxCombo: 10 } });
+  expect(check({ ...game, durationMs: 4000 })).toMatchObject({ suspicious: true });
+  expect(check({ ...game, maxCombo: 16 })).toMatchObject({ suspicious: true });
+  expect(check({ ...game, targetChars: 0, firstTryCorrect: 0 })).toMatchObject({
+    suspicious: true,
+  });
+});
+
+it('珊瑚题用课号保存为加练，上传后只更新熟练度', () => {
+  const { upload } = run(
+    'fj jf fj jf fj jf',
+    { unit: 1 },
+    {
+      kind: 'drill',
+      refId: '1-1',
+      coral: true,
+    },
+  );
+  const checked = check(upload);
+  expect(checked).toMatchObject({
+    suspicious: false,
+    coralAnswers: 6,
+    rec: { coral: true, score: upload.score },
+  });
+  expect(check({ ...upload, refId: '0-1' })).toEqual({ reason: 'bad coral' });
+  const short = run('f j f j f j', { unit: 1 }, { kind: 'drill', refId: '1-1', coral: true });
+  expect(check(short.upload)).toMatchObject({ coralAnswers: 0 });
+  const result = applyRecord(
+    checked.rec,
+    checked.obs,
+    () => undefined,
+    () => undefined,
+    startedAt,
+  );
+  expect(result.lesson).toBeUndefined();
+  expect(result.keyStats.f.n).toBe(6);
+});
+
+it.each(LESSONS.filter((lesson) => lesson.ime))(
+  '$id 中文珊瑚按本课词表和六个词尾重放，仍用原课号保存',
+  (lesson) => {
+    const words = buildCoral(lesson, []).ime.map((word) => word.hanzi);
+    const { upload } = run(
+      words.join(''),
+      { unit: lesson.unit, ime: words.map((word) => word.length) },
+      { kind: 'drill', refId: lesson.id, coral: true },
+    );
+    const checked = check(upload);
+    expect(checked).toMatchObject({
+      suspicious: false,
+      coralAnswers: 6,
+      rec: { coral: true, score: upload.score, maxCombo: 6 },
+    });
+    expect(
+      applyRecord(
+        checked.rec,
+        checked.obs,
+        () => undefined,
+        () => undefined,
+        startedAt,
+      ),
+    ).toEqual({});
+  },
+);
 
 /** 按真实练习时间生成观测；before 可模拟首字错误和暂停。 */
 function run(text, options = {}, fields = {}, before = () => 0) {

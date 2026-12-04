@@ -3,12 +3,14 @@
   import { MediaQuery } from 'svelte/reactivity';
   import { buildDrill, weakKeys } from '../../engine/adaptive';
   import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
-  import { lessonBestsById } from '../../engine/metrics';
+  import { lessonBestsById, unitCleared } from '../../engine/metrics';
   import { weekStart, DAY } from '../../engine/time';
   import { isCleared } from '../../engine/progress';
-  import { ISLES, LESSONS, materialFor } from '../../content/lessons';
+  import { CHALLENGE_UNIT, ISLES, LESSONS, materialFor } from '../../content/lessons';
   import { GAMES } from '../../content/games';
   import { BADGES } from '../../content/badges';
+  import { coinsFor } from '../../engine/combo';
+  import type { SessionRec } from '../../store/db';
   import { unlockAudio } from '../../audio/sound';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
@@ -33,10 +35,42 @@
   const page = $derived(Math.floor(firstUnit / perPage));
   // 弱项加练：U1 完成后开放
   const drillOpen = $derived(isCleared(app.progress['1-6']));
+  const challengeOpen = $derived(unitCleared(CHALLENGE_UNIT, LESSONS, app.progress));
   const unlockedGames = $derived(
     GAMES.filter((g) => isCleared(app.progress[g.unlockAfter])).length,
   );
   const weak = $derived(weakKeys(app.keyStats, app.learnedKeys, 2));
+  let challenges = $state.raw<SessionRec[]>();
+  const balance = $derived(
+    challenges && app.profile
+      ? coinsFor([...app.scoredLessons, ...challenges], app.profile.id, app.profile.badges)
+      : undefined,
+  );
+  const badgeCount = $derived(
+    BADGES.filter((b) => Object.hasOwn(app.profile?.badges ?? {}, b.id)).length,
+  );
+
+  // 课程分数已在地图内存中，补读挑战记录即可计算总余额。
+  $effect(() => {
+    const id = app.profile?.id;
+    const repo = app.repo;
+    void app.dataRev;
+    if (!id || !repo) return;
+    let live = true;
+    void repo.listScoredChallenges(id).then(
+      (rows) => {
+        if (live) challenges = rows;
+      },
+      () => {
+        if (live) challenges = undefined;
+      },
+    );
+    return () => (live = false);
+  });
+
+  /** 节点保留完整分数的提示，大分数在节点内用千分缩写。 */
+  const shortScore = (score: number) =>
+    score < 10000 ? String(score) : `${Number((score / 1000).toFixed(1))}k`;
 
   function startLesson(id: string) {
     unlockAudio();
@@ -92,8 +126,7 @@
     </div>
     <div class="spacer"></div>
     <button class="cap btn small" onclick={() => (app.route = { name: 'badges' })}>
-      <Icon name="medal" size={20} /> 勋章 {Object.keys(app.profile?.badges ?? {})
-        .length}/{BADGES.length}
+      <Icon name="medal" size={20} /> 勋章 {badgeCount}/{BADGES.length}
     </button>
     <button class="cap btn small" onclick={() => (app.route = { name: 'board' })}>
       <Icon name="medal" size={20} /> 本周排行
@@ -170,7 +203,9 @@
                       <span class="st">{'★'.repeat(stars)}{'☆'.repeat(3 - stars)}</span>
                     {/if}
                     {#if best}
-                      <span class="best" title="个人最佳 {best.score} 分">{best.score}分</span>
+                      <span class="best" title="个人最佳 {best.score} 分">
+                        {shortScore(best.score)}
+                      </span>
                     {/if}
                   </span>
                 {/if}
@@ -193,6 +228,18 @@
       </button>
     {/if}
     <div class="dock">
+      {#if challengeOpen}
+        <button
+          class="cap btn sun"
+          onclick={() => (app.route = { name: 'drill', challenge: true })}
+        >
+          今日挑战
+        </button>
+      {/if}
+      <button class="cap btn" onclick={() => (app.route = { name: 'wardrobe' })}>
+        <span><span aria-hidden="true">👒</span> 小八衣橱</span>
+        <span class="hint">{balance === undefined ? '给小八换装' : `海星币 ${balance}`}</span>
+      </button>
       {#if drillOpen && weak.length}
         <button class="cap btn sun" onclick={startDrill}>
           🎯 今日加练<span class="hint">
@@ -231,13 +278,14 @@
 </section>
 
 <style>
-  /* 星级和最佳分在节点内同一行，岛底和相邻课保留原来的间距。 */
+  /* 把分数放在星级下面，窄屏也为航线和课程节点保留足够高度。 */
   .node {
     align-content: center;
     line-height: 1;
   }
   .node.scored {
-    min-width: 72px;
+    min-width: 54px;
+    min-height: 46px;
     padding: 0;
     grid-template-columns: minmax(0, 1fr);
   }
@@ -248,21 +296,24 @@
     font-size: 10px;
   }
   .node-meta {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
+    display: grid;
+    justify-items: center;
     max-width: 100%;
   }
   .node-meta .st {
-    flex: none;
+    letter-spacing: -1px;
     font-size: 9px;
   }
   .best {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font: 800 10px/1.1 var(--f-num);
+    font: 800 11px/1.1 var(--f-num);
     letter-spacing: 0;
+  }
+  @media (max-width: 700px) {
+    .isles {
+      flex: 1 0 auto;
+    }
+    .isle {
+      min-height: 320px;
+    }
   }
 </style>

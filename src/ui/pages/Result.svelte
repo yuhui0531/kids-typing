@@ -1,12 +1,14 @@
 <!-- 结算页：星星、成绩、新解锁；空格 = 主按钮，R = 再练一次 -->
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
-  import { lessonBests, lessonBoard, lessonTopRuns } from '../../engine/metrics';
-  import { monthDay } from '../../engine/time';
-  import type { ScoreBreakdown } from '../../engine/combo';
+  import { inRange, lessonBests, lessonBoard, lessonTopRuns } from '../../engine/metrics';
+  import { dayStart, DAY, monthDay } from '../../engine/time';
+  import { coinsForRun, type ScoreBreakdown } from '../../engine/combo';
+  import { CORAL_PASS, CORAL_QUESTIONS } from '../../engine/coral';
   import type { SessionRec } from '../../store/db';
   import { buildDrill } from '../../engine/adaptive';
-  import { LESSONS, materialFor } from '../../content/lessons';
+  import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS, materialFor } from '../../content/lessons';
+  import { passLine } from '../../engine/scoring';
   import { app, type LessonResult, type Route } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
   import Stars from '../components/Stars.svelte';
@@ -18,7 +20,11 @@
 
   // svelte-ignore state_referenced_locally
   const res = result;
-  const nextLessonId = res.nextLessonId;
+  const challenge = res.challengeAt !== undefined;
+  const challengePass = Math.round(passLine(CHALLENGE_UNIT) * 100);
+  const from = challenge ? dayStart(res.challengeAt!) : 0;
+  const boardRef = challenge ? CHALLENGE_ID : res.lessonId;
+  const nextLessonId = challenge ? undefined : res.nextLessonId;
   const lesson = LESSONS.find((l) => l.id === (res.lessonId ?? res.rescueFor));
   const s = res.summary;
   const secs = Math.round(s.activeMs / 1000);
@@ -48,6 +54,7 @@
     !app.family || participants.length < 2 || !participants.some((p) => p.id === me),
   );
   let familyRecords = $state.raw<SessionRec[]>([]);
+  let coinRecords = $state.raw<SessionRec[]>([]);
   let pendingRun = $state<boolean>();
   let reading = $state(true);
   let readFailed = $state(false);
@@ -55,7 +62,8 @@
   // 结算已经落盘后读取记录；同步回来时，用服务端重算的成绩更新排行。
   $effect(() => {
     const repo = app.repo;
-    const members = personal ? [] : participants;
+    const members = personal || !boardRef ? [] : participants;
+    const id = me;
     void app.dataRev;
     void app.pending;
     void app.syncState;
@@ -66,13 +74,17 @@
     let live = true;
     void Promise.all([
       Promise.all(
-        members.map((p) => (res.lessonId ? repo.listScoredLessons(p.id, res.lessonId) : [])),
+        members.map((p) =>
+          challenge ? repo.listScoredChallenges(p.id) : repo.listScoredLessons(p.id, boardRef),
+        ),
       ),
+      boardRef && s.breakdown ? repo.listCoinRecords(id) : [],
       repo.hasOutbox(res.runId),
     ])
-      .then(([records, pending]) => {
+      .then(([records, coins, pending]) => {
         if (!live) return;
         familyRecords = records.flat();
+        coinRecords = coins;
         pendingRun = pending;
         readFailed = false;
       })
@@ -85,24 +97,26 @@
     return () => (live = false);
   });
 
+  const own = $derived(challenge ? inRange(coinRecords, from, from + DAY) : app.scoredLessons);
   const best = $derived.by(() => {
-    if (!res.lessonId || !res.passed) return;
-    const own = app.scoredLessons;
+    if (!boardRef || !res.passed || (challenge && (reading || readFailed))) return;
     const current = own.filter((r) => r.clientId === res.runId);
-    const score = lessonBests(current, res.lessonId).get(me)?.score;
+    const score = lessonBests(current, boardRef).get(me)?.score;
     const previous = lessonBests(
       own.filter((r) => r.clientId !== res.runId),
-      res.lessonId,
+      boardRef,
     ).get(me)?.score;
     if (score !== undefined && (previous === undefined || score > previous))
       return { gain: previous === undefined ? undefined : score - previous };
   });
 
-  const mine = $derived(res.lessonId ? lessonTopRuns(app.scoredLessons, res.lessonId, me) : []);
+  const coins = $derived(coinsForRun(coinRecords, me, res.runId));
+  const mine = $derived(boardRef ? lessonTopRuns(own, boardRef, me) : []);
   const ranks = $derived.by(() => {
-    if (!res.lessonId || personal) return [];
+    if (!boardRef || personal) return [];
     // 本局落盘后即可参榜，下载回来的可疑记录由 lessonBoard 排除。
-    return lessonBoard(participants, familyRecords, res.lessonId).filter((r) => r.rank !== null);
+    const records = challenge ? inRange(familyRecords, from, from + DAY) : familyRecords;
+    return lessonBoard(participants, records, boardRef).filter((r) => r.rank !== null);
   });
   const myRow = $derived(ranks.find((r) => r.memberId === me));
   const visibleRanks = $derived(ranks.filter((r, i) => i < 3 || r.memberId === me));
@@ -113,16 +127,23 @@
     return next ? next.value! - score : undefined;
   });
 
-  const headline =
-    res.kind === 'drill'
-      ? '加练完成！'
-      : res.needRescue
-        ? lesson?.ime
-          ? '先练练刚才选错的字词'
-          : '这课有点难，先练练弱键'
-        : res.stars === 3 && s.accuracy >= 1
-          ? '太棒了，满分！'
-          : ['差一点点，再来一次！', '过关啦！', '真厉害！', '太棒了，三颗星！'][res.stars]!;
+  const headline = challenge
+    ? res.passed
+      ? '挑战过关啦！'
+      : '挑战完成！'
+    : res.coralCorrect !== undefined
+      ? res.passed
+        ? '珊瑚修好啦！'
+        : '再试一次，就能修好珊瑚'
+      : res.kind === 'drill'
+        ? '加练完成！'
+        : res.needRescue
+          ? lesson?.ime
+            ? '先练练刚才选错的字词'
+            : '这课有点难，先练练弱键'
+          : res.stars === 3 && s.accuracy >= 1
+            ? '太棒了，满分！'
+            : ['差一点点，再来一次！', '过关啦！', '真厉害！', '太棒了，三颗星！'][res.stars]!;
 
   function rescueDrill(): Route {
     if (lesson?.ime) {
@@ -148,18 +169,26 @@
     return { name: 'drill', text, weak, rescueFor: lesson!.id };
   }
 
-  const primary: { label: string; go: () => Route } = res.needRescue
-    ? { label: '去加练 →', go: rescueDrill }
-    : res.kind === 'lesson' && !res.passed
-      ? { label: '↻ 再来一次', go: () => ({ name: 'lesson', lessonId: lesson!.id }) }
-      : nextLessonId
-        ? {
-            label: `下一课 ${nextLessonId} →`,
-            go: () => ({ name: 'lesson', lessonId: nextLessonId }),
-          }
-        : { label: '回地图', go: () => ({ name: 'map' }) };
-  const retry: Route | undefined =
-    res.kind === 'lesson' && res.passed ? { name: 'lesson', lessonId: lesson!.id } : undefined;
+  const repairAgain = !res.passed && res.coralCorrect !== undefined ? res.coralDrill : undefined;
+  const primary: { label: string; go: () => Route } = repairAgain
+    ? { label: '↻ 再试一次', go: () => repairAgain }
+    : res.needRescue
+      ? { label: '去加练 →', go: rescueDrill }
+      : res.kind === 'lesson' && !res.passed
+        ? { label: '↻ 再来一次', go: () => ({ name: 'lesson', lessonId: lesson!.id }) }
+        : nextLessonId
+          ? {
+              label: `下一课 ${nextLessonId} →`,
+              go: () => ({ name: 'lesson', lessonId: nextLessonId }),
+            }
+          : { label: '回地图', go: () => ({ name: 'map' }) };
+  const retry: Route | undefined = challenge
+    ? { name: 'drill', challenge: true }
+    : res.kind === 'lesson' && res.passed
+      ? { name: 'lesson', lessonId: lesson!.id }
+      : undefined;
+  const coralFor = res.kind === 'lesson' ? res.coralDrill?.coralFor : undefined;
+  const canRepair = $derived(coralFor && app.profile?.badges?.[`coral:${coralFor}`] === undefined);
 
   function onkeydown(e: KeyboardEvent) {
     if (e.repeat) return;
@@ -167,7 +196,8 @@
       if (e.target instanceof HTMLButtonElement) return;
       e.preventDefault();
       app.route = primary.go();
-    } else if ((e.key === 'r' || e.key === 'R') && retry) app.route = retry;
+    } else if ((e.key === 'r' || e.key === 'R') && (repairAgain ?? retry))
+      app.route = (repairAgain ?? retry)!;
     else if (e.key === 'Escape') app.route = { name: 'map' };
   }
 </script>
@@ -185,6 +215,9 @@
     </div>
     <div class="h1">{headline}</div>
     {#if res.kind === 'lesson'}<Stars n={res.stars} />{/if}
+    {#if res.coralCorrect !== undefined}
+      <p>首次答对了 {res.coralCorrect}/{CORAL_QUESTIONS} 题 · 答对 {CORAL_PASS} 题就能修好</p>
+    {/if}
     <div class="tiles">
       <div class="cap tile">
         <div class="v">{Math.round(s.accuracy * 100)}%</div>
@@ -211,8 +244,13 @@
             🏆 新纪录！{best.gain === undefined ? '' : `比上次多 ${best.gain} 分`}
           </b>
         {/if}
-        {#if res.kind === 'lesson' && !res.passed}
+        {#if challenge && !res.passed}
+          <p class="muted">准确率到 {challengePass}% 就能过关拿海星币！</p>
+        {:else if boardRef && !res.passed}
           <p class="muted">过关后才记录成绩</p>
+        {/if}
+        {#if boardRef && res.passed && !reading && !readFailed && coins > 0}
+          <b class="record">本局获得 {coins} 海星币</b>
         {/if}
         <dl class="score-parts">
           {#each scoreParts as [key, label] (key)}
@@ -227,10 +265,20 @@
         </dl>
       </section>
     {/if}
-    {#if res.lessonId}
+    {#if boardRef}
       <section class="result-panel ranks">
-        <h2>{personal ? '个人前三局' : '本关家庭榜'}</h2>
-        {#if personal && mine.length}
+        <h2>
+          {challenge
+            ? personal
+              ? '今日挑战 · 个人前三局'
+              : '今日家庭挑战榜'
+            : personal
+              ? '个人前三局'
+              : '本关家庭榜'}
+        </h2>
+        {#if personal && challenge && (reading || readFailed)}
+          <p class="muted">{reading ? '正在读取成绩…' : '暂时读不出成绩'}</p>
+        {:else if personal && mine.length}
           <ol>
             {#each mine as entry, index (entry.clientId ?? entry.id ?? index)}
               {@const { month, day } = monthDay(entry.startedAt)}
@@ -295,6 +343,10 @@
       </div>
     {/if}
     <div class="actions">
+      {#if canRepair && res.coralDrill}
+        {@const drill = res.coralDrill}
+        <button class="cap btn" onclick={() => (app.route = drill)}>修补珊瑚</button>
+      {/if}
       {#if primary.label !== '回地图'}
         <button class="cap btn" onclick={() => (app.route = { name: 'map' })}>回地图</button>
       {/if}
