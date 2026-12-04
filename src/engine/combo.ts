@@ -1,0 +1,306 @@
+// 连击、计分和海星币规则，由客户端与服务端共用。
+import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS } from '../content/lessons';
+import { accuracy, lessonStars, passLine } from './scoring';
+import type { KeyObservation } from './session';
+import { dayIndex } from './time';
+
+export const SCORE_VERSION = 1;
+export const COMBO_WINDOWS = { early: Infinity, middle: 3000, late: 2000, ime: 5000 } as const;
+export const COMBO_TIERS = [
+  [50, 2],
+  [25, 1.5],
+  [10, 1.2],
+  [0, 1],
+] as const;
+export const MILESTONES: Readonly<Partial<Record<number, number>>> = {
+  10: 50,
+  25: 100,
+  50: 200,
+  100: 400,
+};
+export const SHIELD_CHARGE = 20;
+export const SHIELD_LIMIT = 2;
+export const BOUNTY_WINDOW = 1800;
+export const BOUNTY_BONUS = 150;
+/** 单字错键上传上限；乱敲总数另有汇总字段。 */
+export const MAX_UPLOADED_CONFUSIONS = 1000;
+const CHAR_POINTS = 10;
+const ACCURACY_POINTS = 300;
+const PERFECT_BONUS = 500;
+const MASH_PENALTY = 10;
+
+export type BountyRange = readonly [start: number, end: number];
+
+export interface ScoreBreakdown {
+  chars: number;
+  milestone: number;
+  accuracy: number;
+  perfect: number;
+  bounty: number;
+  mash: number;
+  total: number;
+}
+
+export interface ComboEvent {
+  combo: number;
+  multiplier: (typeof COMBO_TIERS)[number][1];
+  charScore: number;
+  milestone?: number;
+  milestoneBonus: number;
+  shields: number;
+  shieldChange: -1 | 0 | 1;
+  timedOut: boolean;
+  broken: boolean;
+}
+
+/** 订正错字或还在输入一个词时，停在整十连击不会再次庆祝。 */
+export function shouldCelebrateCombo({ combo, charScore }: ComboEvent): boolean {
+  return charScore > 0 && combo > 0 && combo % 10 === 0;
+}
+
+/** 一个词里的错字和等待逐字累计，到词末才加连击；非中文每个字就是一个单位。 */
+export class ComboTracker {
+  combo = 0;
+  maxCombo = 0;
+  shields = 0;
+  private charge = 0;
+  private chars = 0;
+  private milestone = 0;
+  private mash = 0;
+  private awarded = new Set<number>();
+  private unitMissed = false;
+  private unitChars = 0;
+  private unitMs = 0;
+  private completedUnits = 0;
+  private readonly window: number;
+
+  constructor(
+    private readonly unit = 0,
+    private readonly ime = false,
+  ) {
+    this.window = ime
+      ? COMBO_WINDOWS.ime
+      : unit <= 1
+        ? COMBO_WINDOWS.early
+        : unit <= 3
+          ? COMBO_WINDOWS.middle
+          : COMBO_WINDOWS.late;
+  }
+
+  /** 首错立即消耗护盾或断连，同一计分单位其余错字只可能产生乱敲扣分。 */
+  miss(firstMiss: boolean, extraErrors = firstMiss ? 0 : 1): ComboEvent {
+    this.mash -= extraErrors * MASH_PENALTY;
+    if (!firstMiss || this.unitMissed) return this.event();
+    this.unitMissed = true;
+    if (this.shields > 0) {
+      this.shields--;
+      return this.event({ shieldChange: -1 });
+    }
+    this.combo = 0;
+    this.charge = 0;
+    return this.event({ broken: true });
+  }
+
+  /** 词末或非中文的当前字结算，首个计分单位不判超时。 */
+  correct({ ms, wordEnd }: Pick<KeyObservation, 'key' | 'ms' | 'wordEnd'>): ComboEvent {
+    // 中文标点在素材里是独立的单字词，也计一字分。
+    this.unitChars++;
+    this.unitMs += ms ?? 0;
+    if (this.ime && !wordEnd) return this.event();
+
+    const timedOut = !this.unitMissed && this.completedUnits > 0 && this.unitMs > this.window;
+    const size = this.unitChars;
+    const missed = this.unitMissed;
+    this.unitChars = this.unitMs = 0;
+    this.unitMissed = false;
+    this.completedUnits++;
+    if (missed) return this.event();
+
+    if (timedOut) this.combo = Math.floor(this.combo / 2);
+    this.combo++;
+    this.maxCombo = Math.max(this.combo, this.maxCombo);
+    const event = this.event({ timedOut });
+    event.charScore = Math.round(size * CHAR_POINTS * event.multiplier);
+    this.chars += event.charScore;
+    const bonus = MILESTONES[this.combo];
+    if (bonus !== undefined && !this.awarded.has(this.combo)) {
+      this.awarded.add(this.combo);
+      this.milestone += bonus;
+      event.milestone = this.combo;
+      event.milestoneBonus = bonus;
+    }
+    // 满盾时暂停充能，耗盾后的下一次连对才开始累计。
+    if (this.shields < SHIELD_LIMIT && ++this.charge === SHIELD_CHARGE) {
+      this.charge = 0;
+      event.shields = ++this.shields;
+      event.shieldChange = 1;
+    }
+    return event;
+  }
+
+  /** 结算时加上准确率和赏金；可重复读取。 */
+  breakdown(acc: number, bounty = 0): ScoreBreakdown {
+    const accuracy = Math.round(acc * ACCURACY_POINTS);
+    const perfect = acc === 1 ? PERFECT_BONUS : 0;
+    const { chars, milestone, mash } = this;
+    const total = Math.max(0, chars + milestone + accuracy + perfect + bounty + mash);
+    return { chars, milestone, accuracy, perfect, bounty, mash, total };
+  }
+
+  /** 实时状态和观测重放使用同一份准确率与赏金结算。 */
+  finish(
+    observations: readonly KeyObservation[],
+    bounty: readonly BountyRange[] = [],
+  ): ScoreBreakdown {
+    const first = observations.filter((o) => !o.err).length;
+    return this.breakdown(
+      accuracy(first, observations.length),
+      earnedBounties(observations, bounty, this.unit).length * BOUNTY_BONUS,
+    );
+  }
+
+  private event(changes: Partial<ComboEvent> = {}): ComboEvent {
+    const multiplier = COMBO_TIERS.find(([min]) => this.combo >= min)![1];
+    return {
+      combo: this.combo,
+      multiplier,
+      charScore: 0,
+      milestoneBonus: 0,
+      shields: this.shields,
+      shieldChange: 0,
+      timedOut: false,
+      broken: false,
+      ...changes,
+    };
+  }
+}
+
+/** 返回已达成的赏金词；首字无等待时长，视为未超时。 */
+export function earnedBounties(
+  observations: readonly KeyObservation[],
+  ranges: readonly BountyRange[],
+  unit: number,
+): BountyRange[] {
+  return ranges.filter(
+    ([start, end]) =>
+      start >= 0 &&
+      end > start &&
+      end <= observations.length &&
+      observations
+        .slice(start, end)
+        .every(
+          (o, i) =>
+            !o.err && (unit <= 1 || (o.ms === undefined ? start + i === 0 : o.ms <= BOUNTY_WINDOW)),
+        ),
+  );
+}
+
+interface ScoreInput {
+  observations: readonly KeyObservation[];
+  complete: boolean;
+  enabled?: boolean;
+  unit?: number;
+  ime?: boolean;
+  bounty?: readonly BountyRange[];
+  /** 观测错键截断后，服务端用已核对的汇总补齐乱敲扣分。 */
+  extraErrors?: number;
+}
+
+/** 服务端重放逐字观测，同时得到权威最长连击。 */
+export function replayRun({
+  observations,
+  complete,
+  enabled = true,
+  unit = 0,
+  ime = false,
+  bounty,
+  extraErrors,
+}: ScoreInput) {
+  const tracker = new ComboTracker(unit, ime);
+  if (!complete || !enabled) return { breakdown: tracker.breakdown(0), maxCombo: 0 };
+  let observedErrors = 0;
+  for (const o of observations) {
+    if (o.err) {
+      const extra = Math.max(0, o.confusions.length - 1);
+      observedErrors += extra;
+      tracker.miss(true, extra);
+    }
+    tracker.correct(o);
+  }
+  if (extraErrors !== undefined && extraErrors > observedErrors)
+    tracker.miss(false, extraErrors - observedErrors);
+  return { breakdown: tracker.finish(observations, bounty), maxCombo: tracker.maxCombo };
+}
+
+/** 纯函数结算完整练习，未完成、引导课和空记录返回零分。 */
+export function scoreRun(input: ScoreInput): ScoreBreakdown {
+  return replayRun(input).breakdown;
+}
+
+export const SHOP = [
+  { id: 'straw-hat', name: '草帽', slot: 'head', price: 30 },
+  { id: 'crown', name: '皇冠', slot: 'head', price: 150 },
+  { id: 'bow', name: '蝴蝶结', slot: 'head', price: 50 },
+  { id: 'goggles', name: '潜水镜', slot: 'head', price: 80 },
+  { id: 'scarf', name: '小围巾', slot: 'prop', price: 40 },
+  { id: 'star-wand', name: '星星魔杖', slot: 'prop', price: 100 },
+  { id: 'headphones', name: '耳机', slot: 'prop', price: 120 },
+  { id: 'swim-ring', name: '泳圈', slot: 'prop', price: 70 },
+  { id: 'coral-pink', name: '珊瑚粉', slot: 'keycap', price: 120 },
+  { id: 'kelp-green', name: '海藻绿', slot: 'keycap', price: 120 },
+  { id: 'glow-blue', name: '夜光蓝', slot: 'keycap', price: 120 },
+] as const;
+
+interface PassRecord {
+  kind: 'lesson' | 'drill' | 'game';
+  refId: string;
+  complete: boolean;
+  targetChars: number;
+  firstTryCorrect: number;
+  wpm: number;
+  cpm: number;
+  medianMs?: number | null;
+  suspicious?: boolean;
+}
+
+const lessons = new Map(LESSONS.map((lesson) => [lesson.id, lesson]));
+
+/** 游戏化榜单和海星币沿用课程星级口径；挑战沿用 U2 通过线。 */
+export function isGamificationPass(r: PassRecord): boolean {
+  if (!r.complete || r.suspicious || r.targetChars <= 0) return false;
+  const acc = accuracy(r.firstTryCorrect, r.targetChars);
+  if (r.kind === 'drill' && r.refId === CHALLENGE_ID) return acc >= passLine(CHALLENGE_UNIT);
+  const lesson = r.kind === 'lesson' ? lessons.get(r.refId) : undefined;
+  return !!lesson && lesson.kind !== 'guide' && lessonStars(lesson, { ...r, accuracy: acc }) > 0;
+}
+
+type CoinRecord = PassRecord & { startedAt: number; score?: number | null } & (
+    { profileId: string } | { memberId: string }
+  );
+
+/** 从通关记录和拥有标记推导余额，按 UTC+8 和每课分别计次。 */
+export function coinsFor(
+  records: readonly CoinRecord[],
+  memberId: string,
+  badges: Readonly<Record<string, number>> = {},
+): number {
+  const mine = records.filter((r) => ('profileId' in r ? r.profileId : r.memberId) === memberId);
+  const passed = new Set<string>();
+  const daily = new Map<string, number>();
+  let balance = 0;
+  // 同毫秒开始时按分数排定先后，避免不同设备的记录顺序改变余额。
+  for (const r of mine.sort(
+    (a, b) => a.startedAt - b.startedAt || (a.score ?? 0) - (b.score ?? 0),
+  )) {
+    if (typeof r.score !== 'number' || !Number.isFinite(r.score) || !isGamificationPass(r))
+      continue;
+    const key = `${dayIndex(r.startedAt)}:${r.refId}`;
+    const count = daily.get(key) ?? 0;
+    const coins = Math.floor(r.score / 100);
+    balance += count >= 2 ? Math.floor(coins / 5) : passed.has(r.refId) ? coins : 2 * coins;
+    passed.add(r.refId);
+    daily.set(key, count + 1);
+  }
+  for (const item of SHOP) if (badges[`own:${item.id}`] !== undefined) balance -= item.price;
+  return Math.max(0, balance);
+}

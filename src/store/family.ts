@@ -1,5 +1,6 @@
 // 家庭平台：/api 接口调用，以及"上传队列 → 下载增量"的同步（family-design 3.2、4.1）。
 
+import { MAX_UPLOADED_CONFUSIONS } from '../engine/combo';
 import type { KeyStatRec, Profile, ProgressRec, SessionRec } from './db';
 import type { Repo } from './repo';
 
@@ -167,13 +168,26 @@ export async function syncFamily(
 /** 记录要上传的形状（观测压成数组） */
 export function uploadShape(
   rec: SessionRec & { clientId: string; ver: number },
-  obs: readonly { key: string; err: boolean; ms?: number; confusions: readonly string[] }[],
+  obs: readonly {
+    key: string;
+    err: boolean;
+    ms?: number;
+    confusions: readonly string[];
+    wordEnd?: true;
+  }[],
 ) {
   const { id: _id, profileId, suspicious: _s, ...rest } = rec;
   return {
     ...rest,
     memberId: profileId,
     medianMs: rec.medianMs ?? null,
-    obs: obs.map((o) => [o.key, o.err ? 1 : 0, o.ms ?? null, [...o.confusions]]),
+    // 中文词尾追加标记；普通字符沿用原有四项。
+    obs: obs.map((o) => [
+      o.key,
+      o.err ? 1 : 0,
+      o.ms ?? null,
+      o.confusions.slice(0, MAX_UPLOADED_CONFUSIONS),
+      ...(o.wordEnd ? [1] : []),
+    ]),
   };
 }

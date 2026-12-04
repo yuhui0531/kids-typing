@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Session } from './session';
+import { scoreRun, shouldCelebrateCombo } from './combo';
 
 const type = (s: Session, keys: string, t0 = 0, step = 100) =>
   [...keys].map((k, i) => s.press(k, t0 + i * step));
@@ -45,7 +46,7 @@ describe('Session', () => {
     type(s, 'aa');
     s.press('x', 300);
     const r = s.press('a', 400);
-    expect(r).toMatchObject({ combo: 1 });
+    expect(r).toMatchObject({ combo: 0, charScore: 0 });
     expect(s.maxCombo).toBe(2);
   });
 
@@ -102,11 +103,110 @@ describe('Session', () => {
     expect(sum).toMatchObject({ activeMs: 0, accuracy: 0, wpm: 0, cpm: 0, complete: false });
   });
 
+  it('引导课保留练习数据但没有实时或结算分数', () => {
+    const s = new Session('a', { scored: false });
+    expect(s.press('a', 0)).toMatchObject({ combo: 1, charScore: 0 });
+    expect(s.summary(0)).toMatchObject({ complete: true, accuracy: 1 });
+    expect(s.summary(0).score).toBeUndefined();
+  });
+
+  it('非计分练习的正确和错误事件都隐藏游戏化反馈', () => {
+    const s = new Session('a'.repeat(23), { unit: 2, scored: false });
+    const hidden = {
+      charScore: 0,
+      milestoneBonus: 0,
+      shieldChange: 0,
+      timedOut: false,
+      broken: false,
+    };
+    const hits = type(s, 'a'.repeat(20));
+    expect(hits[9]).toMatchObject({ ...hidden, combo: 10 });
+    expect(hits[9]).not.toHaveProperty('milestone');
+    expect(hits[19]).toMatchObject({ ...hidden, combo: 20 });
+    expect(s.press('x', 2000)).toMatchObject({ ...hidden, type: 'wrong' }); // 耗盾。
+    s.press('a', 2100);
+    expect(s.press('a', 5201)).toMatchObject({ ...hidden, combo: 11 }); // 超时。
+    expect(s.press('x', 5300)).toMatchObject({ ...hidden, combo: 0 }); // 断连。
+    const tenth = hits[9]!;
+    expect(tenth.type === 'correct' && shouldCelebrateCombo(tenth)).toBe(false);
+  });
+
+  it('到整十连才庆祝，零连、盾后订正和中文词中间均不触发', () => {
+    const celebrated = (event: ReturnType<Session['press']>) =>
+      event.type === 'correct' && shouldCelebrateCombo(event);
+    const english = new Session('a'.repeat(22));
+    english.press('x', 0);
+    expect(celebrated(english.press('a', 100))).toBe(false);
+    const hits = type(english, 'a'.repeat(20), 200);
+    expect(hits.filter(celebrated)).toEqual([hits[9], hits[19]]);
+    english.press('x', 2200);
+    expect(celebrated(english.press('a', 2300))).toBe(false);
+
+    const chinese = new Session('你好'.repeat(11), { ime: Array<number>(11).fill(2) });
+    const words = type(chinese, '你好'.repeat(11));
+    expect(words.filter(celebrated)).toEqual([words[19]]);
+  });
+
   it('perKey 汇总', () => {
     const s = new Session('ff');
     s.press('f', 0);
     s.press('j', 100);
     s.press('f', 300);
     expect(s.summary(300).perKey).toEqual({ f: { n: 2, err: 1, medianMs: 300 } });
+  });
+
+  it('首错用盾、多错不重复耗盾，超时减半后再加一，与重放一致', () => {
+    const s = new Session('a'.repeat(22), { unit: 2 });
+    const hits = type(s, 'a'.repeat(20));
+    expect(hits[9]).toMatchObject({ combo: 10, charScore: 12, milestone: 10, milestoneBonus: 50 });
+    expect(hits[19]).toMatchObject({ shields: 1, shieldChange: 1 });
+    expect(s.press('x', 2000)).toMatchObject({
+      combo: 20,
+      shields: 0,
+      shieldChange: -1,
+      broken: false,
+    });
+    expect(s.press('x', 2100)).toMatchObject({ combo: 20, shields: 0, shieldChange: 0 });
+    expect(s.press('a', 2200)).toMatchObject({ combo: 20, charScore: 0 });
+    expect(s.summary(2200).score).toBeUndefined();
+    expect(s.press('a', 5201)).toMatchObject({
+      combo: 11,
+      timedOut: true,
+      charScore: 12,
+      done: true,
+    });
+    const sum = s.summary(5201);
+    expect(sum.breakdown).toEqual(
+      scoreRun({ unit: 2, observations: sum.observations, complete: true }),
+    );
+    expect(sum).toMatchObject({
+      maxCombo: 20,
+      firstTryCorrect: 21,
+      extraErrors: 1,
+      score: sum.breakdown!.total,
+    });
+  });
+
+  it('中文词尾才增加连击，错在词中间只断一次，仍逐字统计准确率', () => {
+    const s = new Session('你好小猫妈妈', { unit: 10, ime: [2, 2, 2] });
+    expect(s.press('你', 0)).toMatchObject({ combo: 0, charScore: 0 });
+    expect(s.press('好', 0)).toMatchObject({ combo: 1, charScore: 20 });
+    expect(s.press('小', 1000)).toMatchObject({ combo: 1, charScore: 0 });
+    expect(s.press('狗', 1100)).toMatchObject({ combo: 0, broken: true });
+    expect(s.press('猫', 1200)).toMatchObject({ combo: 0, charScore: 0 });
+    type(s, '妈妈', 3000);
+    const sum = s.summary(3100);
+    expect(sum.observations.map((o) => o.wordEnd)).toEqual([
+      undefined,
+      true,
+      undefined,
+      true,
+      undefined,
+      true,
+    ]);
+    expect(sum).toMatchObject({ maxCombo: 1, firstTryCorrect: 5, breakdown: { chars: 40 } });
+    expect(sum.breakdown).toEqual(
+      scoreRun({ unit: 10, ime: true, observations: sum.observations, complete: true }),
+    );
   });
 });

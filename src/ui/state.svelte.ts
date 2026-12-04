@@ -1,11 +1,12 @@
 import { POSTCARD, totals, type MailDraft } from '../engine/postcard';
 import { imeDrillRef } from '../engine/metrics';
+import { SCORE_VERSION } from '../engine/combo';
 import type { ImeWord } from '../content/words';
 // 全局状态：当前档案、进度、逐键统计、近期记录、路由。所有写入经 Repo。
 
 import { type KeyStat } from '../engine/adaptive';
 import { isCleared, isUnlocked, type LessonProgress } from '../engine/progress';
-import { IME_THREE_STAR_CPM, stars as starsFor, threeStarWpm } from '../engine/scoring';
+import { lessonStars } from '../engine/scoring';
 import type { SessionSummary } from '../engine/session';
 import { LESSONS, type Lesson } from '../content/lessons';
 import {
@@ -623,17 +624,31 @@ class AppState {
     lesson?: PracticeWrite['lesson'],
     trackKeys = true,
   ) {
-    const { activeMs, observations, correctChars: _, medianMs, ...metrics } = summary;
+    const {
+      activeMs,
+      observations,
+      correctChars: _,
+      medianMs,
+      breakdown: _breakdown,
+      score,
+      bounty,
+      bountySeed,
+      bountyWeak,
+      ...metrics
+    } = summary;
     return this.commit({
       session: {
         ...run,
         ...metrics,
+        ...(score !== undefined && { score, scoreVer: SCORE_VERSION }),
+        ...(summary.complete && bounty?.length && { bounty, bountySeed, bountyWeak }),
         medianMs: medianMs ?? null,
         kind,
         refId,
         durationMs: activeMs,
       },
-      observations: trackKeys ? [...observations] : [],
+      observations: trackKeys || score !== undefined ? [...observations] : [],
+      trackKeys,
       lesson,
     });
   }
@@ -661,12 +676,7 @@ class AppState {
     run: PracticeRun,
   ): Promise<LessonResult> {
     const reviewing = lesson.id !== this.nextLesson?.id;
-    const stars = starsFor(
-      lesson.unit,
-      summary.accuracy,
-      lesson.kind === 'quiz' && !lesson.ime ? summary.medianMs : undefined,
-      lesson.ime ? summary.cpm >= IME_THREE_STAR_CPM : summary.wpm >= threeStarWpm(lesson.unit),
-    );
+    const stars = lessonStars(lesson, summary);
     const wasUnlocked = new Set(LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id));
     const { needRescue, newlyCleared } = await this.save(
       run,

@@ -17,6 +17,7 @@ import {
 } from './security.mjs';
 import { applyRecord, checkRecord, recordOut } from './records.mjs';
 import { leaderboard } from '../src/engine/metrics';
+import { isGamificationPass } from '../src/engine/combo';
 import { parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 import { adminRoutes } from './admin.mjs';
@@ -126,6 +127,24 @@ export function createApp({
   const clock = () => (last = Math.max(now(), last + 1));
 
   const q = (sql) => db.prepare(sql);
+  // SQL 聚合前沿用纯函数的通关口径（包括英文小考的反应时间门槛）。
+  db.function(
+    'lesson_gamification_pass',
+    { deterministic: true },
+    (refId, targetChars, firstTryCorrect, wpm, cpm, medianMs) =>
+      Number(
+        isGamificationPass({
+          kind: 'lesson',
+          refId,
+          complete: true,
+          targetChars,
+          firstTryCorrect,
+          wpm,
+          cpm,
+          medianMs,
+        }),
+      ),
+  );
   const audit = (actorType, actorId, action, targetType, targetId, reason = null) =>
     q(
       'INSERT INTO audit (at, actor_type, actor_id, action, target_type, target_id, reason) VALUES (?,?,?,?,?,?,?)',
@@ -251,13 +270,14 @@ export function createApp({
     q(
       `INSERT INTO records (member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms,
         complete, target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, median_ms, max_combo,
-        suspicious, applied, legacy_key, received_at, updated_at, postcard_json)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        suspicious, applied, legacy_key, received_at, updated_at, postcard_json, score, bounty_json)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(member_id, client_id) DO UPDATE SET ver=excluded.ver, started_at=excluded.started_at,
         duration_ms=excluded.duration_ms, complete=excluded.complete, target_chars=excluded.target_chars,
         first_try_correct=excluded.first_try_correct, extra_errors=excluded.extra_errors,
         accuracy=excluded.accuracy, cpm=excluded.cpm, wpm=excluded.wpm, median_ms=excluded.median_ms,
         max_combo=excluded.max_combo, suspicious=excluded.suspicious, postcard_json=excluded.postcard_json,
+        score=excluded.score, bounty_json=excluded.bounty_json,
         applied=max(records.applied, excluded.applied), updated_at=excluded.updated_at`,
     ).run(
       memberId,
@@ -283,8 +303,12 @@ export function createApp({
       t,
       t,
       r.postcard ? JSON.stringify(r.postcard) : null,
+      r.score,
+      r.bounty
+        ? JSON.stringify({ bounty: r.bounty, bountySeed: r.bountySeed, bountyWeak: r.bountyWeak })
+        : null,
     );
-    // obs 只用来算 keyStats，不落库
+    // obs 用来算分和 keyStats，不落库。
     q('INSERT OR REPLACE INTO record_keys (member_id, client_id, per_key_json) VALUES (?,?,?)').run(
       memberId,
       r.clientId,
@@ -789,7 +813,14 @@ export function createApp({
     )
       .all(ctx.fam.id, from, from + 7 * DAY)
       .map(recordOut);
-    return { body: leaderboard(members, recs, from) };
+    const prevHighs = q(
+      `SELECT member_id AS memberId, ref_id AS refId, MAX(score) AS score FROM records
+        WHERE family_id = ? AND started_at < ? AND kind = 'lesson' AND score IS NOT NULL
+          AND complete = 1 AND suspicious = 0
+          AND lesson_gamification_pass(ref_id, target_chars, first_try_correct, wpm, cpm, median_ms) = 1
+        GROUP BY member_id, ref_id`,
+    ).all(ctx.fam.id, from);
+    return { body: leaderboard(members, recs, from, prevHighs) };
   });
 
   const admin = adminRoutes({

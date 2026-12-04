@@ -3,6 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, expect, it } from 'vitest';
 import { openDb, type SessionRec } from './db';
 import { Repo, type PracticeWrite } from './repo';
+import { lessonBests, lessonBoard } from '../engine/metrics';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -106,4 +107,88 @@ it('游戏会话和最好成绩一起提交，设置和勋章不会盖掉另一�
   });
   await first.commitPractice(high);
   expect(await first.listSessions(profile.id)).toHaveLength(2);
+});
+
+it('分数版本、赏金区间和中文词尾进队列，拉取采用服务端重算分数', async () => {
+  const { first, profile, result } = await setup();
+  const bounty = [
+    [0, 1],
+    [2, 3],
+    [4, 5],
+  ] as const;
+  const write = await first.commitPractice({
+    ...result,
+    session: {
+      ...result.session,
+      score: 1230,
+      scoreVer: 1,
+      bounty,
+      bountySeed: 17,
+      bountyWeak: ['f'],
+    },
+  });
+  expect((await first.listOutbox())[0]?.rec).toMatchObject({
+    score: 1230,
+    scoreVer: 1,
+    bounty,
+    bountySeed: 17,
+    bountyWeak: ['f'],
+  });
+  const { profileId, perKey, ...record } = write.session;
+  await first.applyPull({
+    members: [],
+    records: [{ ...record, memberId: profileId, score: 1200 }],
+    progress: [],
+    keyStats: [],
+    deleted: [],
+    cursor: 1,
+  });
+  expect((await first.listSessions(profile.id))[0]).toMatchObject({
+    score: 1200,
+    scoreVer: 1,
+    bounty,
+    perKey,
+  });
+  await first.commitPractice({
+    session: { ...result.session, runId: 'ime-run', refId: '10-2', score: 820, scoreVer: 1 },
+    observations: [
+      { key: '妈', err: false, confusions: [] },
+      { key: '妈', err: false, ms: 0, confusions: [], wordEnd: true },
+    ],
+    trackKeys: false,
+  });
+  expect((await first.listOutbox()).find((x) => x.clientId === 'ime-run')?.rec.obs).toEqual([
+    ['妈', 0, null, []],
+    ['妈', 0, 0, [], 1],
+  ]);
+  expect((await first.getKeyStats(profile.id))['妈']).toBeUndefined();
+});
+
+it('拉取覆盖本人同版本的可疑标记，家庭库保留各成员的历史供每关榜推导', async () => {
+  const { first, profile, result } = await setup();
+  const { session } = await first.commitPractice({
+    ...result,
+    session: { ...result.session, score: 1500 },
+  });
+  const sibling = { ...profile, id: 'sibling' };
+  const { profileId, perKey: _, id: _id, ...record } = session;
+  expect(lessonBests(await first.listFamilySessions(), '1-1').get(profileId)?.score).toBe(1500);
+  await first.applyPull({
+    members: [profile, sibling],
+    progress: [],
+    keyStats: [],
+    records: [
+      { ...record, memberId: profileId, suspicious: true },
+      { ...record, memberId: profileId, clientId: 'earlier', score: 900, startedAt: 0 },
+      { ...record, memberId: sibling.id, clientId: 'sibling-run', score: 1000, startedAt: 0 },
+    ],
+    deleted: [],
+    cursor: 1,
+  });
+  expect(await first.listSessions(profileId, 1)).toMatchObject([{ suspicious: true }]);
+  const members = [profile, sibling].map((p) => ({ ...p, inBoard: true }));
+  expect(lessonBoard(members, await first.listFamilySessions(), '1-1')).toMatchObject([
+    { memberId: sibling.id, value: 1000, rank: 1 },
+    { memberId: profileId, value: 900, rank: 2 },
+  ]);
 });

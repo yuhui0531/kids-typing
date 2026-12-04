@@ -6,9 +6,17 @@
   import { fingerFor, keyFor, type Finger } from '../../engine/fingers';
   import { hintLevel, MASTERY, shouldHighlight } from '../../engine/mastery';
   import { Session } from '../../engine/session';
+  import { weakKeys } from '../../engine/adaptive';
+  import { shouldCelebrateCombo } from '../../engine/combo';
   import { attachKeyboard, focusControl, type KeyInput } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
-  import { LESSONS } from '../../content/lessons';
+  import {
+    BOUNTY_MAX_WEAK_KEYS,
+    CHALLENGE_UNIT,
+    LESSONS,
+    pickBounty,
+    seeded,
+  } from '../../content/lessons';
   import { app, isMac, REST_AFTER_MS, type Route } from '../state.svelte';
   import Keyboard from '../components/Keyboard.svelte';
   import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
@@ -23,8 +31,11 @@
   // svelte-ignore state_referenced_locally
   const r = route;
   const lesson = r.name === 'lesson' ? LESSONS.find((l) => l.id === r.lessonId)! : undefined;
+  const run = app.newRun();
+  const seed = Number.parseInt(run.runId.slice(0, 8), 16);
   // 每次进入课程时出题，暂停和继续使用同一份题。
-  const text = r.name === 'drill' ? r.text : (lesson!.gen?.().text ?? lesson!.text) || ' ';
+  const text =
+    r.name === 'drill' ? r.text : (lesson!.gen?.(seeded(seed)).text ?? lesson!.text) || ' ';
   const title =
     r.name === 'drill'
       ? `加练 · ${r.weak.map((k) => k.toUpperCase()).join(' ')}`
@@ -34,7 +45,18 @@
   const platform = isMac ? 'mac' : 'win';
   const isIpad = /iPad/.test(navigator.userAgent) || (isMac && navigator.maxTouchPoints > 1);
 
-  const session = new Session(text);
+  // 弱键在开局时取一次，结算复用这份快照。
+  const bountyWeak = lesson ? weakKeys(app.keyStats, lesson.learned, BOUNTY_MAX_WEAK_KEYS) : [];
+  const session = new Session(text, {
+    unit:
+      lesson?.unit ??
+      (r.name === 'drill' ? LESSONS.find((l) => l.id === r.rescueFor)?.unit : undefined) ??
+      CHALLENGE_UNIT,
+    scored: lesson?.kind !== 'guide',
+    bounty: lesson && pickBounty(text, lesson, seed, bountyWeak),
+    bountySeed: seed,
+    bountyWeak,
+  });
   const previous = app.sessions
     .filter(
       (entry) =>
@@ -42,7 +64,6 @@
         entry.refId === (r.name === 'lesson' ? r.lessonId : (r.rescueFor ?? 'daily')),
     )
     .at(-1);
-  const run = app.newRun();
   let finishing = $state(false);
   let saveError = $state('');
   let leaving = $state(false);
@@ -250,7 +271,7 @@
       home = true;
       setTimeout(() => (home = false), 450);
     }
-    if (res.combo % 10 === 0) {
+    if (shouldCelebrateCombo(res)) {
       cheer++;
       comboPop++;
     }

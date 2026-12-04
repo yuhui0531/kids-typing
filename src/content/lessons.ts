@@ -2,6 +2,7 @@
 // U4–U10 从各课的词组、完整句子或故事素材中抽题，中文课带拼音提示。
 
 import { fingerFor, keyFor } from '../engine/fingers';
+import type { BountyRange } from '../engine/combo';
 import type { LessonRef } from '../engine/progress';
 import {
   CN_CHARS,
@@ -36,6 +37,8 @@ export interface Lesson extends LessonRef {
   text: string;
   /** 中文课：要用输入法打的词（汉字 + 拼音提示），text 是它们连起来 */
   ime?: ImeWord[];
+  /** 中文课的实际出题词表和字数上限，供服务端校验。 */
+  imeRules?: { words: ReadonlySet<string>; maxChars: number };
   /** 每次上课随机出题；text / ime 只是一份固定样例 */
   gen?: (rng?: Rng) => Generated;
 }
@@ -111,20 +114,23 @@ const passage =
     text: parts.map((choices) => choices[Math.floor(rng() * choices.length)]).join(' '),
   });
 
-/** 中文课：随机抽词或句子，总字数约 target */
-const cn =
-  (pool: readonly ImeWord[][], target: number) =>
-  (rng: Rng = Math.random): Generated => {
-    const ime = fill(
-      pool,
-      (s) => s.reduce((n, w) => n + w.hanzi.length, 0),
-      0,
-      target,
-      40,
-      rng,
-    ).flat();
+/** 中文课出题和校验共用素材；变长素材最多在达标前一字抽到最长组。 */
+function cn(pool: readonly ImeWord[][], target: number) {
+  const len = (s: readonly ImeWord[]) => s.reduce((n, w) => n + w.hanzi.length, 0);
+  const lengths = pool.map(len);
+  const longest = Math.max(...lengths);
+  const maxChars = Math.min(
+    40,
+    lengths.every((n) => n === longest)
+      ? Math.ceil(target / longest) * longest
+      : target - 1 + longest,
+  );
+  const gen = (rng: Rng = Math.random): Generated => {
+    const ime = fill(pool, len, 0, target, maxChars, rng).flat();
     return { text: ime.map((w) => w.hanzi).join(''), ime };
   };
+  return { gen, imeRules: { words: new Set(pool.flat().map((w) => w.hanzi)), maxChars } };
+}
 
 /** 地图上每个单元一座岛 */
 export const ISLES = [
@@ -154,6 +160,7 @@ interface Def {
   /** 手写练习文本 */
   text?: string;
   gen?: Lesson['gen'];
+  imeRules?: Lesson['imeRules'];
   kind?: Lesson['kind'];
 }
 
@@ -422,7 +429,7 @@ const UNITS: Def[][] = [
     {
       id: '10-1',
       title: '打单字',
-      gen: cn(
+      ...cn(
         CN_CHARS.map((w) => [w]),
         12,
       ),
@@ -430,7 +437,7 @@ const UNITS: Def[][] = [
     {
       id: '10-2',
       title: '打词语',
-      gen: cn(
+      ...cn(
         CN_WORDS.map((w) => [w]),
         16,
       ),
@@ -438,18 +445,18 @@ const UNITS: Def[][] = [
     {
       id: '10-3',
       title: '打长词语',
-      gen: cn(
+      ...cn(
         CN_LONG.map((w) => [w]),
         18,
       ),
     },
-    { id: '10-4', title: '打短句', gen: cn(CN_SENTENCES, 16) },
-    { id: '10-5', title: '打一段话', gen: cn(CN_SENTENCES, 28) },
+    { id: '10-4', title: '打短句', ...cn(CN_SENTENCES, 16) },
+    { id: '10-5', title: '打一段话', ...cn(CN_SENTENCES, 28) },
     {
       id: '10-6',
       title: '中文小考',
       kind: 'quiz',
-      gen: cn(CN_SENTENCES, 24),
+      ...cn(CN_SENTENCES, 24),
     },
   ],
 ];
@@ -545,6 +552,7 @@ function build(): Lesson[] {
         learned: [...learned],
         text: def.text ?? '',
         ...(gen && { gen, ...gen(seeded(lessons.length)) }),
+        ...(def.imeRules && { imeRules: def.imeRules }),
       });
     }
   });
@@ -552,3 +560,49 @@ function build(): Lesson[] {
 }
 
 export const LESSONS: readonly Lesson[] = build();
+
+export const BOUNTY_MIN_WORDS = 3;
+export const BOUNTY_MAX_WORDS = 5;
+export const BOUNTY_MAX_WEAK_KEYS = 5;
+export const CHALLENGE_ID = 'challenge';
+export const CHALLENGE_UNIT = 2;
+const CHALLENGE_CHARS = 80;
+const challengeGenerator = LESSONS.find((l) => l.unit === CHALLENGE_UNIT && l.id === '2-6')!.gen!;
+
+/** 与出题器一致，用空白划分练习词，保留词上一起练的标点。区间左闭右开。 */
+export function wordRanges(text: string): BountyRange[] {
+  return Array.from(text.matchAll(/\S+/g), (m) => [m.index, m.index + m[0].length]);
+}
+
+/** 优先挑包含新键、弱键的词，同等优先级用本局种子挑选。 */
+export function pickBounty(
+  text: string,
+  lesson: Lesson,
+  seed: number,
+  weakKeys: readonly string[],
+): BountyRange[] {
+  if (lesson.kind !== 'lesson' || lesson.ime) return [];
+  const ranges = wordRanges(text);
+  if (ranges.length < BOUNTY_MIN_WORDS) return [];
+  const rng = seeded(seed);
+  const count = BOUNTY_MIN_WORDS + Math.floor(rng() * (BOUNTY_MAX_WORDS - BOUNTY_MIN_WORDS + 1));
+  return ranges
+    .map((range) => {
+      const word = text.slice(...range);
+      const priority =
+        Number(lesson.newKeys.some((k) => word.includes(k))) +
+        Number(weakKeys.some((k) => word.includes(k)));
+      return { range, priority, tie: rng() };
+    })
+    .sort((a, b) => b.priority - a.priority || a.tie - b.tie)
+    .slice(0, count)
+    .map(({ range }) => range)
+    .sort(([a], [b]) => a - b);
+}
+
+/** 日期按 UTC+8 传入；用 U2 复习题的完整词拼到 80 字以内。 */
+export function challengeText(dateYmd: string): string {
+  const { text } = challengeGenerator(seeded(Number(dateYmd.replaceAll('-', ''))));
+  const end = wordRanges(text).findLast((range) => range[1] <= CHALLENGE_CHARS)?.[1];
+  return text.slice(0, end ?? 0).trim();
+}

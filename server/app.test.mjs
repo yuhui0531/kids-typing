@@ -11,7 +11,10 @@ import { initAdmin } from './admin.mjs';
 import { replayTombstones } from './main.mjs';
 import { makeBottle } from '../src/content/bottle';
 import { POSTCARD, newMail, PARTS, totals, typeMail } from '../src/engine/postcard';
-import { LESSONS } from '../src/content/lessons';
+import { LESSONS, challengeText, pickBounty } from '../src/content/lessons';
+import { Session } from '../src/engine/session';
+import { weekStart, ymd } from '../src/engine/time';
+import { uploadShape } from '../src/store/family';
 
 const L = LESSONS.find((l) => l.id === '1-1').text.length;
 
@@ -113,10 +116,59 @@ const rec = (memberId, o = {}) => ({
   obs: Array.from({ length: L }, (_, i) => [
     i < 10 ? 'j' : 'f',
     i < 2 || (i >= 5 && i < 8) ? 1 : 0,
-    300,
-    [],
+    i === 0 ? null : 60000.5 / (L - 1),
+    i === 0 ? ['x', 'x', 'x', 'x'] : i < 2 || (i >= 5 && i < 8) ? ['x'] : [],
   ]),
   ...o,
+});
+
+/** 用练习引擎和真实上传编码生成记录，用于前后端交叉验证。 */
+function scoredRec(memberId, text, options, fields = {}, mistake) {
+  const s = new Session(text, options);
+  for (let i = 0; i < text.length; i++) {
+    const t = i * 250;
+    if (i === mistake) s.press('x', t);
+    s.press(text[i], t);
+  }
+  const { activeMs, observations, breakdown, correctChars, ...summary } = s.summary(Infinity);
+  const row = rec(memberId, { ...summary, durationMs: activeMs, scoreVer: 1, ...fields });
+  return {
+    local: summary,
+    upload: uploadShape({ ...row, profileId: memberId }, observations),
+  };
+}
+
+it('旧 SQLite 库重复打开只迁移一次，保留原记录并让旧分数为空', async () => {
+  const file = join(dir, 'old-records.db');
+  const old = openDb(file);
+  try {
+    old.exec(`ALTER TABLE records DROP COLUMN score;
+      ALTER TABLE records DROP COLUMN bounty_json;
+      INSERT INTO records (
+        member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms, complete,
+        target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, max_combo, received_at, updated_at
+      ) VALUES ('child', 'old', 'family', 1, 'lesson', '1-1', 1, 60000, 1, 100, 95, 0, .95, 100, 20, 30, 2, 2);`);
+  } finally {
+    old.close();
+  }
+  for (let i = 0; i < 2; i++) {
+    const migrated = openDb(file);
+    try {
+      expect(migrated.prepare('SELECT client_id, score, bounty_json FROM records').get()).toEqual({
+        client_id: 'old',
+        score: null,
+        bounty_json: null,
+      });
+      expect(
+        migrated
+          .prepare('PRAGMA table_info(records)')
+          .all()
+          .find((c) => c.name === 'score')?.type,
+      ).toBe('INTEGER');
+    } finally {
+      migrated.close();
+    }
+  }
 });
 
 describe('账户', () => {
@@ -290,6 +342,163 @@ describe('越权', () => {
 });
 
 describe('上传和下载', () => {
+  it('服务器重算赏金词、分数和连击，覆盖客户端宣称的分数，旧记录留空', async () => {
+    const f = await family();
+    const lesson = LESSONS.find((l) => l.id === '1-1');
+    const bounty = pickBounty(lesson.text, lesson, 17, []);
+    const { local, upload } = scoredRec(
+      f.member.id,
+      lesson.text,
+      { unit: 1, bounty, bountySeed: 17, bountyWeak: [] },
+      {
+        score: 99999,
+        maxCombo: 99999,
+      },
+    );
+    const legacy = rec(f.member.id, { obs: [], startedAt: T - 2 * 3600000 });
+    const { body } = await f.c.call('POST', '/api/sync', { records: [upload, legacy] });
+    expect(body.dropped).toEqual([]);
+    const pull = (await f.c.call('GET', '/api/pull')).body;
+    const scored = pull.records.find((r) => r.clientId === upload.clientId);
+    expect(scored).toMatchObject({
+      score: local.score,
+      scoreVer: 1,
+      bounty,
+      bountySeed: 17,
+      bountyWeak: [],
+      maxCombo: local.maxCombo,
+      suspicious: false,
+    });
+    expect(pull.records.find((r) => r.clientId === legacy.clientId).score).toBeNull();
+    expect(pull.progress[0]).not.toHaveProperty('bestScore');
+    expect(pull.progress[0]).not.toHaveProperty('bestCombo');
+    expect(pull.progress[0]).not.toHaveProperty('bestMs');
+  });
+
+  it('拒绝少于三处、同词重复、跨词和小考的赏金区间', async () => {
+    const f = await family();
+    const lesson = LESSONS.find((l) => l.id === '1-1');
+    const bounty = pickBounty(lesson.text, lesson, 17, []);
+    const { upload } = scoredRec(f.member.id, lesson.text, {
+      unit: 1,
+      bounty,
+      bountySeed: 17,
+      bountyWeak: [],
+    });
+    const { body } = await f.c.call('POST', '/api/sync', {
+      records: [
+        { ...upload, bounty: bounty.slice(0, 2) },
+        { ...upload, bounty: [bounty[0], bounty[0], bounty[2]] },
+        { ...upload, bounty: [[bounty[0][0], bounty[1][1]], bounty[1], bounty[2]] },
+        { ...upload, refId: '1-7' },
+      ],
+    });
+    expect(body.dropped.map((d) => d.reason)).toEqual(Array(4).fill('bad bounty'));
+  });
+
+  it('每日挑战按 UTC+8 开始日校验长度与观测，不写课程进度', async () => {
+    const f = await family();
+    const startedAt = weekStart(T) - 1;
+    const text = challengeText(ymd(startedAt));
+    const fields = { kind: 'drill', refId: 'challenge', startedAt };
+    const { local, upload } = scoredRec(f.member.id, text, { unit: 2 }, fields);
+    const tomorrow = scoredRec(f.member.id, challengeText(ymd(startedAt + 1)), { unit: 2 }, fields);
+    const { body } = await f.c.call('POST', '/api/sync', {
+      records: [
+        { ...upload, targetChars: 81, accuracy: 80 / 81 },
+        tomorrow.upload,
+        { ...upload, obs: upload.obs.slice(0, -1) },
+        upload,
+      ],
+    });
+    expect(body.dropped.map((d) => d.reason)).toEqual([
+      'length mismatch',
+      'challenge mismatch',
+      'challenge mismatch',
+    ]);
+    expect(body.accepted).toHaveLength(1);
+    const pull = (await f.c.call('GET', '/api/pull')).body;
+    expect(pull.records[0]).toMatchObject({
+      kind: 'drill',
+      refId: 'challenge',
+      score: local.score,
+      suspicious: false,
+    });
+    expect(pull.progress).toEqual([]);
+  });
+
+  it('中文随词尾重放，保留逐字准确率，不写逐键熟练度', async () => {
+    const f = await family();
+    const { local, upload } = scoredRec(
+      f.member.id,
+      '妈妈你好小猫',
+      { unit: 10, ime: [2, 2, 2] },
+      {
+        refId: '10-2',
+        maxCombo: 99,
+      },
+    );
+    const { body } = await f.c.call('POST', '/api/sync', { records: [upload] });
+    expect(body.dropped).toEqual([]);
+    const pull = (await f.c.call('GET', '/api/pull')).body;
+    expect(pull.records[0]).toMatchObject({
+      score: 860,
+      maxCombo: 3,
+      accuracy: 1,
+      suspicious: false,
+    });
+    expect(pull.records[0].score).toBe(local.score);
+    expect(pull.keyStats).toEqual([]);
+  });
+
+  it('周榜使用周前的最高分作为进步基线，缺少或不一致的观测不能上新榜', async () => {
+    const f = await family();
+    const text = LESSONS.find((l) => l.id === '1-1').text;
+    const beforeWeek = scoredRec(
+      f.member.id,
+      text,
+      { unit: 1 },
+      { startedAt: weekStart(T) - 1 },
+      0,
+    );
+    const earlier = scoredRec(
+      f.member.id,
+      text,
+      { unit: 1 },
+      { startedAt: weekStart(T) - 3600000 },
+    );
+    const lower = scoredRec(f.member.id, text, { unit: 1 }, { startedAt: weekStart(T) - 7200000 });
+    const thisWeek = scoredRec(f.member.id, text, { unit: 1 });
+    const invalid = rec(f.member.id, {
+      obs: thisWeek.upload.obs.slice(0, -1),
+      startedAt: T - 3 * 3600000,
+    });
+    const { body } = await f.c.call('POST', '/api/sync', {
+      records: [beforeWeek.upload, earlier.upload, lower.upload, thisWeek.upload, invalid],
+    });
+    expect(body.dropped).toEqual([]);
+    // 同一门课的更高历史分若未通关，聚合前就应被滤除。
+    db.prepare('UPDATE records SET first_try_correct = 0, score = 99999 WHERE client_id = ?').run(
+      earlier.upload.clientId,
+    );
+    db.prepare('UPDATE records SET score = ? WHERE client_id = ?').run(
+      beforeWeek.local.score - 100,
+      lower.upload.clientId,
+    );
+    const pull = (await f.c.call('GET', '/api/pull')).body;
+    expect(pull.records.find((r) => r.clientId === invalid.clientId)).toMatchObject({
+      score: null,
+      suspicious: true,
+    });
+    const b = (await f.c.call('GET', '/api/leaderboard')).body;
+    expect(b.score[0]).toMatchObject({ value: thisWeek.local.score, rank: 1, count: 2 });
+    expect(b.combo[0]).toMatchObject({ value: thisWeek.local.maxCombo, rank: 1 });
+    expect(b.progress[0]).toMatchObject({
+      value: thisWeek.local.score - beforeWeek.local.score,
+      rank: 1,
+    });
+  });
+
   it('两台设备各练一次，attempts 和 keyStats 正确累加；重传幂等；结算后不接受未完成版本', async () => {
     const f = await family();
     const d2 = client();
@@ -676,7 +885,11 @@ describe('管理员', () => {
     const chinese = rec(f.member.id, {
       kind: 'drill',
       refId: 'ime:10-1',
-      durationMs: 200,
+      startedAt: T - 1800000,
+      targetChars: 2,
+      firstTryCorrect: 2,
+      accuracy: 1,
+      durationMs: (2 * 60000) / 321,
       cpm: 321,
       wpm: 64.2,
       obs: [],
@@ -696,8 +909,8 @@ describe('管理员', () => {
     expect(list.sum.wpm).toBeCloseTo(legacy.wpm);
     expect(list.rows.find((r) => r.refId === 'ime:10-1')).toMatchObject({
       suspicious: false,
-      cpm: 321,
     });
+    expect(list.rows.find((r) => r.refId === 'ime:10-1').cpm).toBeCloseTo(321);
     const pull = (await f.c.call('GET', '/api/pull')).body;
     expect(pull.progress.map((p) => p.lessonId)).toEqual(['10-1']);
   });

@@ -1,0 +1,161 @@
+// 练习上传校验直接用真实 Session 和上传编码，不需要监听端口。
+import { randomUUID } from 'node:crypto';
+import { expect, it } from 'vitest';
+import { challengeText, LESSONS, pickBounty, wordRanges } from '../src/content/lessons';
+import { Session } from '../src/engine/session';
+import { ymd } from '../src/engine/time';
+import { uploadShape } from '../src/store/family';
+import { checkRecord, recordOut } from './records.mjs';
+
+const startedAt = Date.UTC(2026, 10, 30, 2);
+const check = (record) => checkRecord(record, { now: startedAt, memberCreatedAt: startedAt });
+const suspicious = { suspicious: true, rec: { score: null } };
+
+/** 按真实练习时间生成观测；before 可模拟首字错误和暂停。 */
+function run(text, options = {}, fields = {}, before = () => 0) {
+  const session = new Session(text, options);
+  const start = before(session);
+  for (let i = 0; i < text.length; i++) session.press(text[i], start + i * 250);
+  const { activeMs, correctChars: _, breakdown, observations, ...summary } = session.summary(0);
+  return {
+    breakdown,
+    upload: uploadShape(
+      {
+        ...summary,
+        profileId: 'child',
+        clientId: randomUUID(),
+        ver: 1,
+        kind: 'lesson',
+        refId: '1-1',
+        startedAt,
+        durationMs: activeMs,
+        scoreVer: 1,
+        ...fields,
+      },
+      observations,
+    ),
+  };
+}
+
+it('有效用时含首字订正，逐字 ms 不含首字且必须扣除暂停', () => {
+  const { upload } = run('f'.repeat(60), {}, {}, (session) => {
+    session.press('x', 0);
+    session.pause(25);
+    session.resume(1025);
+    return 1175;
+  });
+  expect(upload.firstMs).toBe(175);
+  expect(upload.obs[0][2]).toBeNull();
+  expect(upload.obs.slice(1).every((o) => o[2] === 250)).toBe(true);
+  expect(check(upload)).toMatchObject({ suspicious: false, rec: { score: upload.score } });
+  expect(check({ ...upload, firstMs: undefined })).toMatchObject(suspicious);
+  expect(check({ ...upload, firstMs: 176, obs: [] })).toMatchObject(suspicious);
+  for (const [index, ms] of [
+    [0, 0],
+    [2, null],
+    [2, 249],
+    [2, 311],
+  ]) {
+    const obs = upload.obs.map((o, i) => (i === index ? [o[0], o[1], ms, o[3]] : o));
+    expect(check({ ...upload, obs })).toMatchObject(suspicious);
+  }
+  const within = upload.obs.map((o, i) => (i === 2 ? [o[0], o[1], 310, o[3]] : o));
+  expect(check({ ...upload, obs: within }).suspicious).toBe(false);
+});
+
+it('中文课只接受其词表中的完整词，标点算一词，限制字数并核对 CPM', () => {
+  const { upload, breakdown } = run('我爱妈妈。', { ime: [1, 1, 2, 1] }, { refId: '10-4' });
+  expect(breakdown.chars).toBe(50);
+  expect(check(upload)).toMatchObject({
+    suspicious: false,
+    rec: { score: upload.score, maxCombo: 4, cpm: upload.cpm },
+  });
+  const { upload: foreign } = run('我爱火星。', { ime: [1, 1, 2, 1] }, { refId: '10-4' });
+  expect(check(foreign)).toMatchObject(suspicious);
+  const merged = upload.obs.map((o, i) => (i === 0 ? o.slice(0, 4) : o));
+  expect(check({ ...upload, obs: merged })).toMatchObject(suspicious);
+  const missingEnd = [...upload.obs.slice(0, -1), upload.obs.at(-1).slice(0, 4)];
+  expect(check({ ...upload, obs: missingEnd })).toMatchObject(suspicious);
+  const { upload: overlong } = run('我'.repeat(13), { ime: Array(13).fill(1) }, { refId: '10-1' });
+  expect(check(overlong)).toEqual({ reason: 'length mismatch' });
+  expect(check({ ...upload, cpm: upload.cpm * 1.1 })).toMatchObject({
+    suspicious: false,
+    rec: { cpm: upload.cpm },
+  });
+  expect(check({ ...upload, cpm: upload.cpm * 1.101 })).toMatchObject(suspicious);
+  expect(check({ ...upload, cpm: upload.cpm * 0.899 })).toMatchObject(suspicious);
+});
+
+it('完成的每日挑战拒收空观测或正确前缀，未完成允许正确前缀', () => {
+  const text = challengeText(ymd(startedAt));
+  const { upload } = run(text, { unit: 2 }, { kind: 'drill', refId: 'challenge' });
+  expect(check(upload)).toMatchObject({ suspicious: false, rec: { score: upload.score } });
+  const prefix = upload.obs.slice(0, -1);
+  expect(check({ ...upload, obs: prefix })).toEqual({ reason: 'challenge mismatch' });
+  expect(check({ ...upload, obs: [] })).toEqual({ reason: 'challenge mismatch' });
+  expect(check({ ...upload, obs: prefix, complete: false })).toMatchObject({
+    suspicious: false,
+    rec: { score: null },
+  });
+});
+
+it('赏金词拒绝换成其他合法整词、调换顺序或使用无效开局参数', () => {
+  const lesson = LESSONS.find((l) => l.id === '1-1');
+  const { text } = lesson;
+  const bountySeed = 17;
+  const bountyWeak = ['f'];
+  const bounty = pickBounty(text, lesson, bountySeed, bountyWeak);
+  const { upload } = run(text, { unit: 1, bounty, bountySeed, bountyWeak });
+  expect(check(upload)).toMatchObject({
+    suspicious: false,
+    rec: { bounty, bountySeed, bountyWeak },
+  });
+  const other = wordRanges(text).find(([start]) => bounty.every(([b]) => b !== start));
+  const substituted = [...bounty.slice(1), other].sort(([a], [b]) => a - b);
+  for (const changed of [
+    { bountySeed: undefined },
+    { bountySeed: -1 },
+    { bountyWeak: undefined },
+    { bountyWeak: ['q'] },
+    { bountyWeak: Array(6).fill('f') },
+    { bountyWeak: ['f', 'f'] },
+    { bounty: substituted },
+    { bounty: bounty.toReversed() },
+    { bounty: undefined },
+  ])
+    expect(check({ ...upload, ...changed })).toEqual({ reason: 'bad bounty' });
+});
+
+it('下载保留可疑标记和开局参数，并能读取旧的赏金位置数组', () => {
+  const bounty = [[0, 2]];
+  const newBounty = { bounty, bountySeed: 17, bountyWeak: ['f'] };
+  expect(recordOut({ suspicious: 1, bounty_json: JSON.stringify(newBounty) })).toMatchObject({
+    suspicious: true,
+    ...newBounty,
+  });
+  expect(recordOut({ bounty_json: JSON.stringify(bounty) })).toMatchObject({ bounty });
+});
+
+it('每字最多上传 1000 个错键，截断时按汇总完整扣除乱敲分', () => {
+  const { upload, breakdown } = run(
+    'a'.repeat(610),
+    { unit: 2 },
+    { kind: 'drill', refId: 'daily' },
+    (session) => {
+      for (let i = 0; i < 1005; i++) session.press('x', 0);
+      return 0;
+    },
+  );
+  expect(breakdown.total).toBeGreaterThan(0);
+  expect(upload.obs[0][3]).toHaveLength(1000);
+  expect(upload.extraErrors).toBe(1004);
+  expect(check(upload)).toMatchObject({ suspicious: false, rec: { score: breakdown.total } });
+  expect(check({ ...upload, extraErrors: 998 })).toMatchObject(suspicious);
+  const oversized = [[...upload.obs[0].slice(0, 3), Array(1001).fill('x')], ...upload.obs.slice(1)];
+  expect(check({ ...upload, obs: oversized })).toEqual({ reason: 'bad keys' });
+  const notTruncated = [
+    [...upload.obs[0].slice(0, 3), Array(999).fill('x')],
+    ...upload.obs.slice(1),
+  ];
+  expect(check({ ...upload, obs: notTruncated })).toMatchObject(suspicious);
+});

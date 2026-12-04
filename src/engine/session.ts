@@ -1,10 +1,17 @@
 // 练习状态机："按错就停"。输入是已经过 input 层过滤的按键（event.key + 时间戳）。
 
 import { accuracy, cpm, median, wpm } from './scoring';
+import { ComboTracker, type BountyRange, type ComboEvent, type ScoreBreakdown } from './combo';
 
 export type PressResult =
-  | { type: 'correct'; index: number; combo: number; done: boolean }
-  | { type: 'wrong'; index: number; expected: string; pressed: string; firstMiss: boolean }
+  | ({ type: 'correct'; index: number; done: boolean } & ComboEvent)
+  | ({
+      type: 'wrong';
+      index: number;
+      expected: string;
+      pressed: string;
+      firstMiss: boolean;
+    } & ComboEvent)
   | { type: 'backspaceHint' } // 第一次按 Backspace：提示"不用删，直接按对的键"
   | { type: 'ignored' };
 
@@ -15,6 +22,18 @@ export interface KeyObservation {
   /** 从轮到这个字符到按对它的毫秒数；第一个字符没有 */
   ms?: number;
   confusions: string[];
+  /** 中文课词尾，用来重放整词的等待、失误和倍率。 */
+  wordEnd?: true;
+}
+
+export interface SessionOptions {
+  unit?: number;
+  /** 中文词在目标字符串中的各段长度（UTF-16）。 */
+  ime?: readonly number[];
+  bounty?: readonly BountyRange[];
+  bountySeed?: number;
+  bountyWeak?: readonly string[];
+  scored?: boolean;
 }
 
 export interface SessionSummary {
@@ -24,6 +43,8 @@ export interface SessionSummary {
   correctChars: number;
   complete: boolean;
   activeMs: number;
+  /** 首次按键到首字订正的有效用时；首字一次按对时为零，可省略。 */
+  firstMs?: number;
   accuracy: number;
   cpm: number;
   wpm: number;
@@ -31,6 +52,11 @@ export interface SessionSummary {
   medianMs?: number;
   perKey: Record<string, { n: number; err: number; medianMs?: number }>;
   observations: KeyObservation[];
+  score?: number;
+  breakdown?: ScoreBreakdown;
+  bounty?: readonly BountyRange[];
+  bountySeed?: number;
+  bountyWeak?: readonly string[];
 }
 
 const IGNORED_KEYS = new Set(['Shift', 'CapsLock', 'Control', 'Alt', 'Meta']);
@@ -38,8 +64,8 @@ const IGNORED_KEYS = new Set(['Shift', 'CapsLock', 'Control', 'Alt', 'Meta']);
 export class Session {
   readonly target: string;
   cursor = 0;
-  combo = 0;
-  maxCombo = 0;
+  private readonly tracker: ComboTracker;
+  private readonly wordEnds = new Set<number>();
   extraErrors = 0;
   /** 当前字符已按错次数（供 mastery 判断提示） */
   wrongsOnCurrent = 0;
@@ -49,14 +75,34 @@ export class Session {
   private pausedAt?: number;
   private pausedMs = 0;
   private finishedAt?: number;
+  private firstMs = 0;
   private currentSince?: number;
   private missed = false;
   private confusions: string[] = [];
   readonly observations: KeyObservation[] = [];
 
-  constructor(target: string) {
+  constructor(
+    target: string,
+    private readonly options: SessionOptions = {},
+  ) {
     if (target.length === 0) throw new Error('empty target');
     this.target = target;
+    this.tracker = new ComboTracker(options.unit, options.ime !== undefined);
+    let end = 0;
+    for (const length of options.ime ?? []) {
+      if (!Number.isInteger(length) || length <= 0) throw new Error('invalid IME word length');
+      end += length;
+      this.wordEnds.add(end);
+    }
+    if (options.ime && end !== target.length) throw new Error('IME words must cover the target');
+  }
+
+  get combo(): number {
+    return this.tracker.combo;
+  }
+
+  get maxCombo(): number {
+    return this.tracker.maxCombo;
   }
 
   get done(): boolean {
@@ -103,26 +149,48 @@ export class Session {
       else this.extraErrors++;
       this.confusions.push(key);
       this.wrongsOnCurrent++;
-      this.combo = 0;
-      return { type: 'wrong', index, expected, pressed: key, firstMiss };
+      return {
+        type: 'wrong',
+        index,
+        expected,
+        pressed: key,
+        firstMiss,
+        ...this.visibleEvent(this.tracker.miss(firstMiss)),
+      };
     }
 
     if (!this.missed) this.firstTryCorrect++;
-    this.observations.push({
+    if (index === 0) this.firstMs = t;
+    const observation: KeyObservation = {
       key: expected,
       err: this.missed,
       ms: index === 0 ? undefined : t - this.currentSince!,
       confusions: this.confusions,
-    });
+      ...(this.wordEnds.has(index + 1) && { wordEnd: true }),
+    };
+    this.observations.push(observation);
     this.missed = false;
     this.confusions = [];
     this.wrongsOnCurrent = 0;
     this.currentSince = t;
     this.cursor++;
-    this.combo++;
-    this.maxCombo = Math.max(this.maxCombo, this.combo);
+    const event = this.visibleEvent(this.tracker.correct(observation));
     if (this.done) this.finishedAt = now;
-    return { type: 'correct', index, combo: this.combo, done: this.done };
+    return { type: 'correct', index, done: this.done, ...event };
+  }
+
+  /** 引导课保留连击统计，隐藏游戏化事件。 */
+  private visibleEvent(event: ComboEvent): ComboEvent {
+    if (this.options.scored !== false) return event;
+    delete event.milestone;
+    return {
+      ...event,
+      charScore: 0,
+      milestoneBonus: 0,
+      shieldChange: 0,
+      timedOut: false,
+      broken: false,
+    };
   }
 
   pause(now: number): void {
@@ -159,6 +227,10 @@ export class Session {
     }
     for (const k in perKey) perKey[k]!.medianMs = median(perKeyMs[k] ?? []);
     const allMs = this.observations.flatMap((o) => (o.ms === undefined ? [] : [o.ms]));
+    const acc = accuracy(this.firstTryCorrect, this.target.length);
+    const { bounty, bountySeed, bountyWeak, scored = true } = this.options;
+    const breakdown =
+      this.done && scored ? this.tracker.finish(this.observations, bounty) : undefined;
     return {
       targetChars: this.target.length,
       firstTryCorrect: this.firstTryCorrect,
@@ -166,13 +238,16 @@ export class Session {
       correctChars: this.cursor,
       complete: this.done,
       activeMs,
-      accuracy: accuracy(this.firstTryCorrect, this.target.length),
+      ...(this.firstMs > 0 && { firstMs: this.firstMs }),
+      accuracy: acc,
       cpm: cpm(this.cursor, activeMs),
       wpm: wpm(this.cursor, activeMs),
       maxCombo: this.maxCombo,
       medianMs: median(allMs),
       perKey,
       observations: this.observations,
+      ...(breakdown && { score: breakdown.total, breakdown }),
+      ...(bounty?.length && { bounty, bountySeed, bountyWeak }),
     };
   }
 }

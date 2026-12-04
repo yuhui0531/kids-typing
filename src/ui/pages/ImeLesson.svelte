@@ -3,6 +3,7 @@
   import { onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { Session } from '../../engine/session';
+  import { shouldCelebrateCombo } from '../../engine/combo';
   import { imeDrillRef } from '../../engine/metrics';
   import { focusControl } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
@@ -27,7 +28,7 @@
   const FULL: Record<string, string> = { ',': '，', '.': '。', '?': '？', '!': '！' };
   const PUNCT_KEY: Record<string, string> = { '，': ',', '。': '.', '？': '?', '！': '!' };
 
-  const session = new Session(text);
+  const session = new Session(text, { unit: L.unit, ime: words.map((word) => word.hanzi.length) });
   const refId = rescue ? imeDrillRef(L.id) : L.id;
   const previous = app.sessions
     .filter((entry) => entry.kind === (rescue ? 'drill' : 'lesson') && entry.refId === refId)
@@ -140,7 +141,7 @@
       }
       tip = '';
       beep('ok');
-      if (res.combo % 10 === 0) cheer++;
+      if (shouldCelebrateCombo(res)) cheer++;
       if (res.done) return void finish();
     }
   }

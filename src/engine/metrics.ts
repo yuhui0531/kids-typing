@@ -1,5 +1,6 @@
 // 统计口径（family-design 第 5 节）：孩子端、家长区、排行榜、后台、Dashboard 共用这一份。
 
+import { isGamificationPass } from './combo';
 import { POSTCARD } from './postcard';
 import { isCleared, type LessonProgress, type LessonRef } from './progress';
 import { DAY, dayIndex, weekStart, weekday } from './time';
@@ -15,6 +16,9 @@ export interface RecLite {
   extraErrors: number;
   wpm: number;
   cpm: number;
+  score?: number | null;
+  maxCombo?: number;
+  medianMs?: number | null;
   /** 服务端防刷标记；本机记录没有 */
   suspicious?: boolean;
 }
@@ -185,11 +189,29 @@ function rankRows(rows: BoardRow[], shown: (v: number) => number): BoardRow[] {
   return [...ranked, ...rows.filter((r) => r.value === null)];
 }
 
-/** 某一周的速度榜和准确率榜；recs 只需包含这些成员的记录 */
+/** 每课只留最高分；加练和每日挑战有各自的结算。 */
+function lessonHighs(rs: readonly { refId: string; score: number }[]): Map<string, number> {
+  const highs = new Map<string, number>();
+  for (const r of rs) highs.set(r.refId, Math.max(highs.get(r.refId) ?? 0, r.score));
+  return highs;
+}
+
+/** 旧记录没有同一计分口径；没有重算分数的记录没有可比的连击。 */
+function rankedLesson<T extends RecLite>(r: T): r is T & { score: number } {
+  return (
+    r.kind === 'lesson' &&
+    typeof r.score === 'number' &&
+    Number.isFinite(r.score) &&
+    isGamificationPass(r)
+  );
+}
+
+/** 进步榜可用服务端聚合的周前最高分，也可直接从 recs 推导。 */
 export function leaderboard(
   members: readonly BoardMember[],
   recs: readonly (RecLite & { memberId: string })[],
   week: number,
+  prevHighs?: readonly { memberId: string; refId: string; score: number }[],
 ) {
   const from = weekStart(week);
   const to = from + 7 * DAY;
@@ -197,6 +219,9 @@ export function leaderboard(
   const speed: BoardRow[] = [];
   const acc: BoardRow[] = [];
   const effort: BoardRow[] = [];
+  const score: BoardRow[] = [];
+  const combo: BoardRow[] = [];
+  const progress: BoardRow[] = [];
   for (const m of members.filter((x) => x.inBoard)) {
     const rs = mine(m.id);
     const eff = rs.filter(isEffective);
@@ -218,6 +243,28 @@ export function leaderboard(
     const n = need(samples);
     acc.push({ ...base, count, need: n, value: n === null ? accuracy(samples) : null });
     speed.push({ ...base, count, need: n, value: n === null ? wpm(samples) : null });
+
+    const scored = rs.filter(rankedLesson);
+    const highs = lessonHighs(scored);
+    const history = lessonHighs(
+      prevHighs?.filter((r) => r.memberId === m.id) ??
+        recs.filter((r) => r.memberId === m.id && r.startedAt < from).filter(rankedLesson),
+    );
+    let total = 0;
+    let gain = 0;
+    for (const [lesson, best] of highs) {
+      total += best;
+      const previous = history.get(lesson);
+      if (previous !== undefined) gain += Math.max(0, best - previous);
+    }
+    const longest = scored.reduce<number | null>(
+      (best, r) => (r.maxCombo === undefined ? best : Math.max(best ?? 0, r.maxCombo)),
+      null,
+    );
+    const scoredRow = { ...base, count, need: null };
+    score.push({ ...scoredRow, value: highs.size ? total : null });
+    combo.push({ ...scoredRow, value: longest });
+    progress.push({ ...scoredRow, value: gain || null });
   }
   return {
     weekStart: from,
@@ -225,5 +272,55 @@ export function leaderboard(
     accuracy: rankRows(acc, (v) => Math.round(v * 100)),
     /** 勤奋榜：本周练了几节，不设门槛 */
     effort: rankRows(effort, (v) => v),
+    score: rankRows(score, (v) => v),
+    combo: rankRows(combo, (v) => v),
+    progress: rankRows(progress, (v) => v),
   };
+}
+
+type LessonRecord = RecLite & ({ memberId: string } | { profileId: string });
+type LessonBest = { score: number; maxCombo: number; activeMs: number; startedAt: number };
+
+/** 分数和用时取最高分那局（同分优先最早），最长连击取所有有效通关局。 */
+export function lessonBests(records: readonly LessonRecord[], lessonId: string) {
+  const bests = new Map<string, LessonBest>();
+  for (const r of records) {
+    if (r.refId !== lessonId || !rankedLesson(r)) continue;
+    const id = 'memberId' in r ? r.memberId : r.profileId;
+    const best = bests.get(id);
+    const maxCombo = Math.max(r.maxCombo ?? 0, best?.maxCombo ?? 0);
+    if (
+      !best ||
+      r.score > best.score ||
+      (r.score === best.score &&
+        (r.startedAt < best.startedAt ||
+          (r.startedAt === best.startedAt && r.durationMs < best.activeMs)))
+    ) {
+      bests.set(id, { score: r.score, maxCombo, activeMs: r.durationMs, startedAt: r.startedAt });
+    } else {
+      best.maxCombo = maxCombo;
+    }
+  }
+  return bests;
+}
+
+/** 每关按记录推导个人最佳分，同分并列，保留所有参榜成员供计算名次差距。 */
+export function lessonBoard(
+  members: readonly BoardMember[],
+  records: readonly LessonRecord[],
+  lessonId: string,
+): BoardRow[] {
+  const best = lessonBests(records, lessonId);
+  const rows = members
+    .filter((m) => m.inBoard)
+    .map((m) => ({
+      memberId: m.id,
+      nickname: m.nickname,
+      avatar: m.avatar,
+      count: 0,
+      value: best.get(m.id)?.score ?? null,
+      rank: null,
+      need: null,
+    }));
+  return rankRows(rows, (v) => v);
 }

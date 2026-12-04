@@ -7,6 +7,8 @@ import {
   isEffective,
   isSample,
   leaderboard,
+  lessonBests,
+  lessonBoard,
   practiceTotals,
   unitCleared,
   wpm,
@@ -159,5 +161,104 @@ describe('leaderboard', () => {
     expect(a.days![0]).toBe(2);
     expect(a.chars).toBe(recs[0]!.firstTryCorrect * 2);
     expect(a.minutes).toBe(Math.round((recs[0]!.durationMs * 2) / 60000));
+  });
+
+  it('新周榜按每课最佳、单局最长和周前历史计算，仅纳入通关的可信分数', () => {
+    const b = leaderboard(
+      members,
+      [
+        rec('a', { score: 1100, maxCombo: 50 }),
+        rec('a', { score: 1000, maxCombo: 60 }),
+        rec('a', { score: 900, maxCombo: 100, refId: '1-2' }),
+        rec('a', { score: 10000, maxCombo: 999, suspicious: true }),
+        rec('a', { score: 10000, maxCombo: 999, firstTryCorrect: 50 }),
+        rec('a', { score: 10000, maxCombo: 999, refId: '1-7', medianMs: 1201 }),
+        rec('a', { score: 10000, maxCombo: 999, complete: false }),
+        rec('a', { score: 10000, maxCombo: 999, kind: 'drill', refId: '1-1' }),
+        rec('a', { score: 10000, maxCombo: 999, startedAt: monEarly + 7 * 24 * H }),
+        rec('a', { score: 950, startedAt: sunLate }),
+        rec('a', { score: 800, startedAt: sunLate - 24 * H }),
+        rec('a', { score: 9999, refId: '1-2', startedAt: sunLate, suspicious: true }),
+        rec('b', { score: 1999, maxCombo: 100 }),
+        rec('b', { score: 2000, startedAt: sunLate }),
+        rec('c', { score: null, maxCombo: 999 }),
+        rec('d', { score: 9999, maxCombo: 999 }),
+      ],
+      monEarly,
+    );
+    expect(b.score.map((x) => [x.memberId, x.value, x.rank])).toEqual([
+      ['a', 2000, 1],
+      ['b', 1999, 2],
+      ['c', null, null],
+    ]);
+    expect(b.combo.map((x) => [x.memberId, x.value, x.rank])).toEqual([
+      ['a', 100, 1],
+      ['b', 100, 1],
+      ['c', null, null],
+    ]);
+    expect(b.progress.map((x) => [x.memberId, x.value, x.rank])).toEqual([
+      ['a', 150, 1],
+      ['b', null, null],
+      ['c', null, null],
+    ]);
+  });
+
+  it('每关榜独立排名，支持并列且仅显示参榜成员的有效最佳分', () => {
+    expect(
+      lessonBoard(
+        members,
+        [
+          rec('a', { score: 300 }),
+          rec('b', { score: 300 }),
+          rec('c', { score: null }),
+          rec('c', { score: 1000, refId: '1-2' }),
+          rec('d', { score: 9999 }),
+        ],
+        '1-1',
+      ).map((x) => [x.memberId, x.value, x.rank]),
+    ).toEqual([
+      ['a', 300, 1],
+      ['b', 300, 1],
+      ['c', null, null],
+    ]);
+  });
+
+  it('最佳分和有效用时取同一局，最长连击独立；排除旧记录和不合格局', () => {
+    const rows = [
+      rec('a', { score: 500, maxCombo: 40, startedAt: 3, durationMs: 700 }),
+      rec('a', { score: 500, maxCombo: 30, startedAt: 1, durationMs: 900 }),
+      rec('a', { score: 400, maxCombo: 50, startedAt: 2, durationMs: 600 }),
+      rec('a', { score: 600, maxCombo: 999, suspicious: true }),
+      rec('a', { score: 600, maxCombo: 999, firstTryCorrect: 10 }),
+      rec('a', { score: 600, maxCombo: 999, kind: 'drill' }),
+      rec('a', { score: 600, maxCombo: 999, complete: false }),
+      rec('c', { maxCombo: 999 }),
+      { profileId: 'b', ...r({ score: 0, maxCombo: 1, startedAt: 4, durationMs: 0 }) },
+    ];
+    const expected = new Map([
+      ['a', { score: 500, maxCombo: 50, startedAt: 1, activeMs: 900 }],
+      ['b', { score: 0, maxCombo: 1, startedAt: 4, activeMs: 0 }],
+    ]);
+    expect(lessonBests(rows, '1-1')).toEqual(expected);
+    expect(lessonBests(rows.toReversed(), '1-1')).toEqual(expected);
+  });
+
+  it('预聚合周前最高分和从完整记录推导的结果相同', () => {
+    const current = [rec('a', { score: 500 }), rec('a', { score: 300, refId: '1-2' })];
+    const history = [
+      rec('a', { score: 200, startedAt: sunLate }),
+      rec('a', { score: 150, startedAt: sunLate - H }),
+      rec('a', { score: 400, startedAt: sunLate - H, suspicious: true }),
+      rec('b', { score: 400, startedAt: sunLate }),
+    ];
+    expect(
+      leaderboard(members, current, monEarly, [
+        { memberId: 'a', refId: '1-1', score: 200 },
+        { memberId: 'b', refId: '1-1', score: 400 },
+      ]),
+    ).toEqual(leaderboard(members, [...current, ...history], monEarly));
+    expect(
+      leaderboard(members, [...current, ...history], monEarly, []).progress[0]!.value,
+    ).toBeNull();
   });
 });

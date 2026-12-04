@@ -56,3 +56,16 @@ export function median(xs: readonly number[]): number | undefined {
   const m = s.length >> 1;
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 }
+
+/** 练习结算、同步和榜单用同一个课程星级口径。 */
+export function lessonStars(
+  lesson: { unit: number; kind: string; ime?: readonly unknown[] },
+  run: { accuracy: number; wpm: number; cpm: number; medianMs?: number | null },
+): 0 | 1 | 2 | 3 {
+  return stars(
+    lesson.unit,
+    run.accuracy,
+    lesson.kind === 'quiz' && !lesson.ime ? (run.medianMs ?? undefined) : undefined,
+    lesson.ime ? run.cpm >= IME_THREE_STAR_CPM : run.wpm >= threeStarWpm(lesson.unit),
+  );
+}

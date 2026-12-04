@@ -52,6 +52,8 @@ export interface SessionRec {
   refId: string;
   startedAt: number;
   durationMs: number;
+  /** 首次按键到首字订正的有效用时，用于上传时核对总时长。 */
+  firstMs?: number;
   complete: boolean;
   targetChars: number;
   firstTryCorrect: number;
@@ -60,6 +62,12 @@ export interface SessionRec {
   cpm: number;
   wpm: number;
   maxCombo: number;
+  /** 旧记录或未结算时没有可用分数。 */
+  score?: number | null;
+  scoreVer?: number;
+  bounty?: readonly import('../engine/combo').BountyRange[];
+  bountySeed?: number;
+  bountyWeak?: readonly string[];
   perKey: Record<string, { n: number; err: number; medianMs?: number }>;
   /** 家庭模式：练习的唯一 id 和版本号（每次覆盖 +1） */
   clientId?: string;

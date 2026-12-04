@@ -94,13 +94,16 @@ export function openDb(path) {
     db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     tx(db, () => {
       db.exec(SCHEMA);
-      if (
-        !db
+      const columns = new Set(
+        db
           .prepare('PRAGMA table_info(records)')
           .all()
-          .some((c) => c.name === 'postcard_json')
-      )
+          .map((c) => c.name),
+      );
+      if (!columns.has('postcard_json'))
         db.exec('ALTER TABLE records ADD COLUMN postcard_json TEXT');
+      if (!columns.has('score')) db.exec('ALTER TABLE records ADD COLUMN score INTEGER');
+      if (!columns.has('bounty_json')) db.exec('ALTER TABLE records ADD COLUMN bounty_json TEXT');
     });
     return db;
   } catch (error) {

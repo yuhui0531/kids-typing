@@ -25,6 +25,8 @@ import type {
 export interface PracticeWrite {
   session: SessionRec;
   observations: readonly KeyObservation[];
+  /** 中文观测用于同步计分，沿用原样，不更新逐键熟练度。 */
+  trackKeys?: boolean;
   lesson?: { ref: LessonRef; attempt: Attempt } | { rescueFor: string };
   game?: { mode: string; level: number; score: number };
 }
@@ -95,6 +97,11 @@ export class Repo {
       'byProfile',
       IDBKeyRange.bound([profileId, since], [profileId, Infinity]),
     );
+  }
+
+  /** 每个家庭有独立的库；每关榜读取全家的完整历史。 */
+  listFamilySessions(): Promise<SessionRec[]> {
+    return this.db.getAll('sessions');
   }
 
   /** 一次事务写入：会话 + 进度 + 改动过的逐键统计 */
@@ -229,7 +236,7 @@ export class Repo {
 
   /** Read and update mutable learning state in the same transaction across all tabs. */
   async commitPractice(write: PracticeWrite) {
-    const { session, observations, lesson, game } = write;
+    const { session, observations, lesson, game, trackKeys = true } = write;
     const { profileId } = session;
     const tx = this.db.transaction(
       ['profiles', 'sessions', 'progress', 'keyStats', 'outbox', 'meta'],
@@ -280,7 +287,7 @@ export class Repo {
         progress = { ...next, profileId, lessonId };
         await progressStore.put(progress);
       }
-      const fresh = observations.slice(seen);
+      const fresh = trackKeys ? observations.slice(seen) : [];
       const statStore = tx.objectStore('keyStats');
       const keys = [...new Set(fresh.map((o) => o.key))];
       for (const key of keys) {
