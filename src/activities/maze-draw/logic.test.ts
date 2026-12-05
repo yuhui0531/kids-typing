@@ -29,6 +29,8 @@ it('作品经同一注册校验，创作每日第一幅固定发币且不进榜'
     previous: undefined,
     familyItem: () => undefined,
     hasMember: () => true,
+    now: Date.UTC(2026, 11, 6),
+    records: () => [],
   };
   expect(rule.validate(payload, context)).toBe(true);
   expect(rule.validate({ code: 'paint '.repeat(180) }, context)).toBe(false);
