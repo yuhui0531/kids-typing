@@ -68,7 +68,7 @@
         if (r.mustChangePassword) {
           // 先在这页改密码，改好了再进家庭（进家庭会换页面，填的内容会丢）
           fam = r.family;
-          await app.rememberFamily(r.family, r.token);
+          await app.rememberFamily(r.family, r.token, r.mustChangePassword);
           oldPassword = password;
           password = password2 = '';
           mode = 'change';

@@ -82,11 +82,31 @@ it('打字中只上传，离开练习立即排入完整同步，并在下载前�
     expect(pullFamily).toHaveBeenCalledTimes(1);
     expect(app.syncState).toBe('ok');
     expect(vi.getTimerCount()).toBe(0);
+    vi.mocked(pullFamily).mockResolvedValueOnce(undefined);
+    await app.syncNow();
+    expect(app.dataRev).toBe(1);
   } finally {
     vi.useRealTimers();
     app.repo = null;
     app.family = null;
     repo.db.close();
+  }
+});
+
+it('同一家庭用临时密码登录后，同步入口可以重新打开改密页', async () => {
+  const state = new AppState();
+  const family = { id: 'same', name: '测试家庭', account: 'same' };
+  state.family = family;
+  state.localRepo = new Repo(await openDb({}, 'same-family-auth'));
+  try {
+    await state.onApiError(new ApiError(401, 'login required'));
+    await state.rememberFamily(family, 'temporary-session', true);
+    state.route = { name: 'profiles' };
+    state.retrySync();
+    expect(state.route).toMatchObject({ name: 'account', mode: 'change' });
+  } finally {
+    state.localRepo.db.close();
+    setToken(undefined);
   }
 });
 

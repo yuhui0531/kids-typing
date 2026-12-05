@@ -8,7 +8,7 @@ import { SHOP } from '../engine/combo';
 import { buildCoral } from '../engine/coral';
 import { LESSONS } from '../content/lessons';
 import { Session } from '../engine/session';
-import { pushOutbox } from './family';
+import { pullFamily, pushOutbox } from './family';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -300,6 +300,58 @@ it('按开始时间上传，保留可重试记录，并把永久拒绝区别于�
     expect(await first.runSyncStatus('b')).toBe('rejected');
     expect(await first.runSyncStatus('c')).toBe('synced');
     expect(await first.runSyncStatus('missing')).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('永久拒绝超前记录后，同成员的正常记录、成员状态和拉取游标继续同步', async () => {
+  const { first, profile, result } = await setup();
+  await first.commitPractice(result);
+  await first.commitPractice({
+    ...result,
+    session: { ...result.session, runId: 'future', startedAt: 86400001 },
+  });
+  await first.patchSettings(profile.id, { sound: false });
+  expect(await first.listDirtyMembers()).toEqual([]);
+  const progress = {
+    ...(await first.getProgress(profile.id))['1-1']!,
+    profileId: profile.id,
+    lessonId: '1-1',
+    attempts: 3,
+  };
+  const delta = { members: [], records: [], keyStats: [], deleted: [] };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({
+        accepted: [{ clientId: result.session.runId, ver: 1 }],
+        dropped: [{ clientId: 'future', reason: 'clock too far ahead' }],
+        gone: [],
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ gone: [], members: [{ id: profile.id, settings: { sound: false } }] }),
+    )
+    .mockResolvedValueOnce(Response.json({ ...delta, progress: [progress], cursor: 10 }))
+    .mockResolvedValueOnce(Response.json({ ...delta, progress: [], cursor: 20 }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    const onRejected = vi.fn();
+    await pushOutbox(first, undefined, onRejected);
+    expect(onRejected).toHaveBeenCalledWith(['clock too far ahead']);
+    expect(await first.countOutbox()).toBe(0);
+    expect(await first.runSyncStatus('future')).toBe('rejected');
+    expect(await first.runSyncStatus(result.session.runId!)).toBe('synced');
+    expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body))).toMatchObject({
+      members: [{ id: profile.id, sound: false }],
+    });
+    expect(await first.listDirtyMembers()).toEqual([]);
+    expect(await pullFamily(first)).toEqual({});
+    expect((await first.getProgress(profile.id))['1-1']?.attempts).toBe(3);
+    expect(await first.getMeta('pullCursor')).toBe(10);
+    expect(await pullFamily(first)).toBeUndefined();
+    expect(await first.getMeta('pullCursor')).toBe(20);
   } finally {
     vi.unstubAllGlobals();
   }

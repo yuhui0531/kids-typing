@@ -297,8 +297,11 @@
     if (i.type === 'ime') return pause('ime');
     if (i.type === 'caps') return pause('caps');
     if (i.type === 'layout') return showToast('键盘布局可能不是美式的，请家长看看');
-    // 输入法 / 大写提示后，第一次正常按键说明已经切好了：关提示，这一下不算
-    if (phase === 'ime' || phase === 'caps') return resume();
+    // Escape 可绕过大写锁定检查，不能用来判断键盘是否已经切回。
+    if (phase === 'ime' || phase === 'caps') {
+      if (i.key !== 'Escape') void resume();
+      return;
+    }
     if (phase === 'ready') {
       if (i.key === ' ' || i.key === 'Enter') start();
       return;

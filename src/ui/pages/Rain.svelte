@@ -197,10 +197,8 @@
     if (i.type !== 'key') return;
     if (phase === 'ready' || phase === 'paused') {
       if (i.key === ' ' || i.key === 'Enter') return start();
-      if (i.key === 'Escape') {
-        if (phase === 'ready') app.route = { name: 'games' };
-        else void end(true);
-      }
+      // 暂停时再按 Escape 仍保留本局，准备页可以直接返回大厅。
+      if (i.key === 'Escape' && phase === 'ready') app.route = { name: 'games' };
       return;
     }
     if (phase === 'over') {

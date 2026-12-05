@@ -156,14 +156,28 @@ it('允许超过十分钟的单键等待，超前时钟仍能在服务器时间�
   // 也独立覆盖两个汇总字段的校验上限。
   upload.medianMs = wait;
   upload.perKey[text[1]].medianMs = wait;
-  expect(check(upload)).toMatchObject({
+  const checked = check(upload);
+  expect(checked).toMatchObject({
     suspicious: false,
-    rec: { durationMs: upload.durationMs },
+    rec: { durationMs: upload.durationMs, score: upload.score },
   });
-  const future = { ...upload, startedAt: startedAt + 6 * 60000 };
+  expect(checked.obs[1][2]).toBeGreaterThan(wait);
+  const { keyStats } = applyRecord(
+    checked.rec,
+    checked.obs,
+    () => undefined,
+    () => undefined,
+    startedAt,
+  );
+  expect(keyStats[text[1]].emaMs).toBeLessThanOrEqual(10000);
+  expect(check({ ...upload, startedAt: startedAt + 5 * 60000 }).reason).toBeUndefined();
+  const future = { ...upload, startedAt: startedAt + 3600000 };
   expect(check(future)).toEqual({ reason: 'out of range', retryable: true });
   expect(checkRecord(future, { now: future.startedAt, memberCreatedAt: startedAt })).toMatchObject({
     suspicious: false,
+  });
+  expect(check({ ...future, startedAt: future.startedAt + 1 })).toEqual({
+    reason: 'clock too far ahead',
   });
   expect(check({ ...upload, durationMs: 3 * 3600000 + 1 })).toEqual({ reason: 'out of range' });
 });

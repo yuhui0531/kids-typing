@@ -15,7 +15,7 @@ import {
   sha256,
   verifySecret,
 } from './security.mjs';
-import { applyRecord, checkRecord, recordOut } from './records.mjs';
+import { applyRecord, checkRecord, MAX_FUTURE_START_MS, recordOut } from './records.mjs';
 import { leaderboard } from '../src/engine/metrics';
 import {
   coinsFor,
@@ -835,17 +835,20 @@ export function createApp({
     const accepted = [];
     const dropped = [];
     const merged = [];
+    const receivedAt = now();
     // 频率：每个成员每小时最多接受 60 条新记录
     const fresh = new Map();
     for (const r of records) {
       const mid = String(r?.memberId ?? '');
       if (!members.has(mid) || getRec.get(mid, String(r.clientId ?? ''))) continue;
+      // 注定会因时钟超前被拒绝的记录，不占正常记录的上传额度。
+      if (Number.isFinite(r.startedAt) && r.startedAt > receivedAt + MAX_FUTURE_START_MS) continue;
       fresh.set(mid, (fresh.get(mid) ?? 0) + 1);
     }
     for (const [mid, n] of fresh) {
       const recent = q(
         'SELECT COUNT(*) n FROM records WHERE member_id = ? AND received_at > ?',
-      ).get(mid, now() - 3600000).n;
+      ).get(mid, receivedAt - 3600000).n;
       if (recent + n > 60) fail(429, 'too many records');
     }
     // 老客户端也按练习发生顺序重放；同时刻先应用课程解锁，再校验新挑战。
@@ -875,7 +878,7 @@ export function createApp({
               )
             : undefined;
         const c = checkRecord(r, {
-          now: now(),
+          now: receivedAt,
           memberCreatedAt: m.created_at,
           progress,
           allowChallengeReplay,

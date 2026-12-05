@@ -3,6 +3,8 @@
 
 export const DAY = 86400000;
 export const TZ_OFFSET = 8 * 3600000;
+/** 练习开始时间远超服务器时间时的永久拒绝原因。 */
+export const CLOCK_TOO_FAR_AHEAD = 'clock too far ahead';
 
 /** 自 1970-01-01（UTC+8）起的第几天 */
 export const dayIndex = (ts: number) => Math.floor((ts + TZ_OFFSET) / DAY);

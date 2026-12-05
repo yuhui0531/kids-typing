@@ -31,6 +31,7 @@
   const compareWeek = $derived(back ? '前一周' : '上周');
   let firstLoad = true;
   let entrySync: Promise<void> | undefined;
+  let requestedWeek: number | undefined;
 
   $effect(() => {
     const w = week;
@@ -43,8 +44,12 @@
       else app.syncIfStale();
     });
     let live = true;
-    board = null;
-    prev = null;
+    // 同一周同步刷新时保留现有榜单，只在切换周时显示加载态。
+    if (w !== requestedWeek) {
+      requestedWeek = w;
+      board = null;
+      prev = null;
+    }
     msg = '';
     const fetchWeek = async (start: number) => {
       await entrySync;
@@ -55,7 +60,7 @@
       .catch(async (e) => {
         if (!live) return;
         const handled = await app.onApiError(e);
-        if (live && !handled) msg = errorText(e);
+        if (live && !handled && !board) msg = errorText(e);
       });
     void fetchWeek(w - 7 * DAY)
       .then((b) => live && (prev = b))

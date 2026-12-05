@@ -23,7 +23,7 @@ import {
   CHALLENGE_MIN_CHARS,
   CHALLENGE_MIN_WEAK_KEYS,
 } from '../src/content/challenge';
-import { ymd } from '../src/engine/time';
+import { CLOCK_TOO_FAR_AHEAD, ymd } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 
 import { makeBottle } from '../src/content/bottle';
@@ -33,6 +33,7 @@ const LESSON = new Map(LESSONS.map((l) => [l.id, l]));
 const GAME_IDS = new Set(GAMES.map((g) => `rain:${g.id}`));
 const H = 3600000;
 const MAX_DURATION_MS = 3 * H;
+export const MAX_FUTURE_START_MS = H;
 
 const num = (x, lo, hi) => typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi;
 const int = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
@@ -284,6 +285,8 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
     !(r.medianMs === undefined || r.medianMs === null || num(r.medianMs, 0, MAX_DURATION_MS))
   )
     return { reason: 'out of range' };
+  // 极端超前的时间无法很快追上，校验挑战前就永久拒绝，避免占住成员的同步队列。
+  if (r.startedAt > now + MAX_FUTURE_START_MS) return { reason: CLOCK_TOO_FAR_AHEAD };
   const perKey = r.perKey ?? {};
   const obs = r.obs ?? [];
   if (refId === CHALLENGE_ID) {

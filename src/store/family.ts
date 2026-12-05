@@ -106,6 +106,7 @@ const BATCH = 20;
 export async function pushOutbox(
   repo: Repo,
   signal?: AbortSignal,
+  onRejected?: (reasons: readonly string[]) => void,
 ): Promise<{ gone: string[]; confirmed?: boolean }> {
   const gone = new Set<string>();
   // 离线连练时，先上传解锁课程，再上传用到这些键的挑战。
@@ -128,12 +129,14 @@ export async function pushOutbox(
     if (!r) break;
     // 时钟超前或超出挑战重放上限的记录保留到下次同步。
     const verOf = new Map(batch.map((o) => [o.clientId, o.ver]));
-    await repo.ackOutbox([
+    const rejections = await repo.ackOutbox([
       ...r.accepted,
       ...r.dropped
         .filter((d) => !d.retryable)
         .map((d) => ({ clientId: d.clientId, ver: verOf.get(d.clientId) ?? 0, reason: d.reason })),
     ]);
+    signal?.throwIfAborted();
+    if (rejections.length) onRejected?.(rejections);
     for (const id of r.gone) gone.add(id);
   }
   signal?.throwIfAborted();
@@ -167,16 +170,16 @@ export async function pushOutbox(
 
 /**
  * 下载增量写进本家庭的库，调用方先上传队列并刷新上传状态。
- * fresh：别的设备上新练完的记录条数（按成员）；第一次下载（换了新设备）不算。
+ * 返回别的设备上新练完的记录条数（按成员），第一次下载不算。空增量只推进游标。
  */
 export async function pullFamily(
   repo: Repo,
   signal?: AbortSignal,
-): Promise<Record<string, number>> {
+): Promise<Record<string, number> | undefined> {
   const since = (await repo.getMeta('pullCursor')) ?? 0;
   const p = await api<PullResult>('GET', `/api/pull?since=${since}`, undefined, signal);
   const fresh = await repo.applyPull(p);
-  return since ? fresh : {};
+  return fresh && !since ? {} : fresh;
 }
 
 /** 记录要上传的形状（观测压成数组） */

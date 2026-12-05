@@ -33,7 +33,7 @@ import {
 import { MissingProfileError, Repo, type PracticeWrite } from '../store/repo';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
-import { dayStart, weekStart } from '../engine/time';
+import { CLOCK_TOO_FAR_AHEAD, dayStart, weekStart } from '../engine/time';
 
 /** 三种加练共用练习页；每日挑战在开局时才随机出题。 */
 export type DrillRoute =
@@ -179,6 +179,8 @@ export class AppState {
   lastSyncAt = $state<number>();
   /** 还没上传的练习条数 */
   pending = $state(0);
+  /** 设备时间超前被拒绝，保留提示直到用户手动同步。 */
+  clockRejected = $state(false);
   online = $state(globalThis.navigator?.onLine ?? true);
   /** 小八的一句播报（别的设备上的新成绩），几秒后自动消失 */
   notice = $state('');
@@ -251,6 +253,7 @@ export class AppState {
     this.authRequired = null;
     this.lastSyncAt = undefined;
     this.pending = 0;
+    this.clockRejected = false;
     this.failures = 0;
     this.recoveryPending = 0;
     this.refreshOnReturn = false;
@@ -313,8 +316,8 @@ export class AppState {
     await this.checkSession();
   }
 
-  /** 注册刚成功：先记下这个家庭，注册流程中途关掉页面，下次打开也能接着设 PIN */
-  async rememberFamily(fam: FamilyInfo, token: string) {
+  /** 保存注册或待改密会话，刷新页面后仍可继续。 */
+  async rememberFamily(fam: FamilyInfo, token: string, mustChangePassword = false) {
     if (this.family && this.family.id !== fam.id) this.signedOut();
     // 刷新可恢复改密会话；凭证和所属家庭必须同时落盘。
     const tx = this.localRepo!.db.transaction('meta', 'readwrite');
@@ -325,6 +328,8 @@ export class AppState {
     ]);
     setFamilyHeader(fam.id);
     setToken(token);
+    // 同一家庭从账户页返回选人后，点击同步仍应进入改密页。
+    if (mustChangePassword && this.family?.id === fam.id) this.authRequired = 'change';
   }
 
   /** 登录、注册、改密码以后服务端给的新令牌 */
@@ -389,7 +394,10 @@ export class AppState {
 
   retrySync() {
     if (this.authRequired) this.requireAccount(this.authRequired);
-    else void this.syncNow();
+    else {
+      this.clockRejected = false;
+      void this.syncNow();
+    }
   }
 
   /** 401 回登录页（本机数据留着）；410 清库；409 别的标签页换了家庭 */
@@ -490,7 +498,10 @@ export class AppState {
     this.syncState = 'syncing';
     this.syncing = (async () => {
       try {
-        const pushed = await pushOutbox(repo, signal);
+        const pushed = await pushOutbox(repo, signal, (reasons) => {
+          if (!signal.aborted && repo === this.repo && reasons.includes(CLOCK_TOO_FAR_AHEAD))
+            this.clockRejected = true;
+        });
         const pending = await repo.countOutbox();
         if (signal.aborted || repo !== this.repo) return;
         // 上传已确认即可更新结算文案，慢速下载不影响这一状态。
@@ -505,7 +516,11 @@ export class AppState {
         this.syncState = 'ok';
         this.syncError = '';
         this.failures = 0;
-        if (fresh || pushed.gone.length || pushed.confirmed) await this.afterDataReplaced();
+        if (fresh || pushed.gone.length || pushed.confirmed) {
+          // 同一家庭的其他标签页共用库和游标，写入后通知它们刷新。
+          this.changes?.postMessage(true);
+          await this.afterDataReplaced();
+        }
         if (fresh) this.announce(fresh);
       } catch (e) {
         if (signal.aborted || repo !== this.repo) return;

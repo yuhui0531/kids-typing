@@ -297,29 +297,32 @@ export class Repo {
     return this.db.count('outbox');
   }
 
-  /** 服务端确认了：只删版本不比确认的新的（上传途中又存了新版本就留着） */
+  /** 只清理已确认的版本，返回实际处理的拒绝原因，供同步界面提示。 */
   async ackOutbox(
     acks: readonly { clientId: string; ver: number; reason?: string }[],
-  ): Promise<void> {
+  ): Promise<string[]> {
     const tx = this.db.transaction(['outbox', 'sessions'], 'readwrite');
     const outbox = tx.objectStore('outbox');
     const sessions = tx.objectStore('sessions');
+    const rejections: string[] = [];
     for (const a of acks) {
       const cur = await outbox.get(a.clientId);
       if (!cur || cur.ver > a.ver) continue;
       if (a.reason) {
         const session = await sessions.index('byClient').get(a.clientId);
         if (session) await sessions.put({ ...session, syncRejection: a.reason });
+        rejections.push(a.reason);
       }
       await outbox.delete(a.clientId);
     }
     await tx.done;
+    return rejections;
   }
 
   /**
    * 写入下载结果（一个事务）。服务端是唯一可信源：成员、进度、熟练度、记录都以它为准；
    * 但还有记录没上传完的成员，先不覆盖进度和熟练度（等上传后的下一次下载）。
-   * 返回本机原来没有的、已完成的记录条数（按成员）：别的设备上刚练的。
+   * 写入了业务数据才返回别的设备上新完成的记录条数（按成员）。
    */
   async applyPull(p: {
     members: Profile[];
@@ -328,7 +331,7 @@ export class Repo {
     records: (Omit<SessionRec, 'profileId' | 'perKey'> & { memberId: string })[];
     deleted: string[];
     cursor: number;
-  }): Promise<Record<string, number>> {
+  }): Promise<Record<string, number> | undefined> {
     const stores = ['profiles', 'progress', 'keyStats', 'sessions', 'outbox', 'meta'] as const;
     const tx = this.db.transaction(stores, 'readwrite');
     const pending = new Set((await tx.objectStore('outbox').getAll()).map((o) => o.memberId));
@@ -338,12 +341,21 @@ export class Repo {
     }
     // 跳过了的进度：游标不前进，下次还会再拉到
     let skipped = false;
-    for (const x of p.progress)
+    let changed = p.members.length > 0 || p.deleted.length > 0;
+    for (const x of p.progress) {
       if (pending.has(x.profileId)) skipped = true;
-      else await tx.objectStore('progress').put(x);
-    for (const x of p.keyStats)
+      else {
+        await tx.objectStore('progress').put(x);
+        changed = true;
+      }
+    }
+    for (const x of p.keyStats) {
       if (pending.has(x.profileId)) skipped = true;
-      else await tx.objectStore('keyStats').put(x);
+      else {
+        await tx.objectStore('keyStats').put(x);
+        changed = true;
+      }
+    }
     const byClient = tx.objectStore('sessions').index('byClient');
     const fresh: Record<string, number> = {};
     for (const { memberId, ...r } of p.records) {
@@ -356,12 +368,13 @@ export class Repo {
         profileId: memberId,
         perKey: cur?.perKey ?? {},
       });
+      changed = true;
     }
     if (!skipped) await tx.objectStore('meta').put(p.cursor, 'pullCursor');
     await tx.done;
     for (const id of p.deleted) await this.dropProfile(id);
     for (const id of p.deleted) delete fresh[id];
-    return fresh;
+    return changed ? fresh : undefined;
   }
 
   /** 删掉一个成员在本机的全部数据（家庭模式：服务端已删除） */

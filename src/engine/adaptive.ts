@@ -15,6 +15,7 @@ export interface KeyStat {
 /** 约等于"最近 200 次"的 EMA 系数 */
 export const EMA_WINDOW = 200;
 const ALPHA = 2 / (EMA_WINDOW + 1);
+const MAX_EMA_SAMPLE_MS = 10000;
 
 /** 用一次观测更新 EMA。样本少于窗口时用 1/(n+1)（即累计平均），之后按固定系数衰减。 */
 export function updateKeyStat(prev: KeyStat | undefined, o: KeyObservation, now: number): KeyStat {
@@ -23,8 +24,11 @@ export function updateKeyStat(prev: KeyStat | undefined, o: KeyObservation, now:
     : { emaErr: 0, emaMs: 0, n: 0, confusions: {}, updatedAt: now };
   const a = Math.max(ALPHA, 1 / (s.n + 1));
   s.emaErr += a * ((o.err ? 1 : 0) - s.emaErr);
-  if (o.ms !== undefined)
-    s.emaMs = s.n === 0 || s.emaMs === 0 ? o.ms : s.emaMs + a * (o.ms - s.emaMs);
+  if (o.ms !== undefined) {
+    // 离屏等待只在 EMA 中限幅，原始观测仍用于记录和重放。
+    const ms = Math.min(o.ms, MAX_EMA_SAMPLE_MS);
+    s.emaMs = s.n === 0 || s.emaMs === 0 ? ms : s.emaMs + a * (ms - s.emaMs);
+  }
   for (const c of o.confusions) s.confusions[c] = (s.confusions[c] ?? 0) + 1;
   s.n++;
   s.updatedAt = now;

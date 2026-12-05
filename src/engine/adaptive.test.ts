@@ -39,6 +39,15 @@ describe('adaptive', () => {
     expect(out.f!.emaErr).toBeLessThan(0.5);
   });
 
+  it('离屏等待只给逐键耗时 EMA 输入 10 秒，仍累计该次错键', () => {
+    const long = obs('f', true, 3600000);
+    expect(updateKeyStat(undefined, long, 1)).toMatchObject({ emaMs: 10000, n: 1 });
+    const next = updateKeyStat(stat(0, 200, 400), long, 2);
+    expect(next.emaMs).toBeCloseTo(400 + (2 / 201) * (10000 - 400));
+    expect(next).toMatchObject({ n: 201, confusions: { x: 1 } });
+    expect(long.ms).toBe(3600000);
+  });
+
   it('弱键只从已学过的键里选', () => {
     const stats = { f: stat(0.3), g: stat(0.5), q: stat(0.9), j: stat(0) };
     expect(weakKeys(stats, ['f', 'g', 'j'])).toEqual(['g', 'f']);

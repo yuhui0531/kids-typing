@@ -25,6 +25,7 @@
       return { cls: 'off', text: app.pending ? `离线 · ${app.pending} 条待传` : '离线' };
     if (app.syncState === 'syncing') return { cls: 'busy', text: '同步中' };
     if (app.syncState === 'error') return { cls: 'bad', text: '同步失败 · 点我重试' };
+    if (app.clockRejected) return { cls: 'warn', text: '设备时间超前 · 部分成绩仅存本机' };
     if (app.pending) return { cls: 'warn', text: `${app.pending} 条待上传` };
     return { cls: 'ok', text: app.lastSyncAt ? `已同步 · ${ago(app.lastSyncAt)}` : '已同步' };
   });
@@ -35,7 +36,9 @@
         ? '没有网络，练习先存在这台设备上，联网后自动上传'
         : app.syncState === 'error'
           ? app.syncError
-          : '点一下马上同步',
+          : app.clockRejected
+            ? '请检查设备的日期和时间。未上传的成绩已保存在本机'
+            : '点一下马上同步',
   );
 </script>
 

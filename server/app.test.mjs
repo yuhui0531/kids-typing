@@ -623,19 +623,25 @@ describe('上传和下载', () => {
 
   it('校验：越界丢弃，超速标可疑且不进进度', async () => {
     const f = await family();
+    const normal = rec(f.member.id, { startedAt: T - 2 * 3600000 });
     const bad = await f.c.call('POST', '/api/sync', {
       records: [
         rec(f.member.id, { firstTryCorrect: L + 1 }),
         rec(f.member.id, { refId: 'nope' }),
         rec(f.member.id, { startedAt: T + 3600000 }),
+        rec(f.member.id, { startedAt: T + 86400000 }),
+        normal,
       ],
     });
     expect(bad.body.dropped.map((d) => d.reason)).toEqual([
       'out of range',
       'bad refId',
       'out of range',
+      'clock too far ahead',
     ]);
     expect(bad.body.dropped[2].retryable).toBe(true);
+    expect(bad.body.dropped[3].retryable).toBeUndefined();
+    expect(bad.body.accepted).toMatchObject([{ clientId: normal.clientId }]);
     const fast = rec(f.member.id, { durationMs: 2000, wpm: L / 5 / (2000 / 60000) });
     await f.c.call('POST', '/api/sync', { records: [fast] });
     const row = db
