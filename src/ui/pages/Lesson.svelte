@@ -5,20 +5,20 @@
   import { fingerFor, keyFor, type Finger } from '../../engine/fingers';
   import { hintLevel, MASTERY, shouldHighlight } from '../../engine/mastery';
   import { Session } from '../../engine/session';
+  import { detectWeakHand } from '../../engine/stats';
   import { weakKeys } from '../../engine/adaptive';
   import { attachKeyboard, focusControl, type KeyInput } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
   import {
     BOUNTY_MAX_WEAK_KEYS,
     CHALLENGE_UNIT,
-    challengeText,
     LESSONS,
     pickBounty,
     seeded,
     wordRanges,
   } from '../../content/lessons';
   import { CORAL_QUESTIONS } from '../../engine/coral';
-  import { ymd } from '../../engine/time';
+  import { challengeText } from '../../content/challenge';
   import { app, drillRef, isMac, REST_AFTER_MS, type Route } from '../state.svelte';
   import Keyboard from '../components/Keyboard.svelte';
   import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
@@ -41,15 +41,21 @@
   // svelte-ignore state_referenced_locally
   const r = route;
   const lesson = r.name === 'lesson' ? LESSONS.find((l) => l.id === r.lessonId)! : undefined;
-  const run = app.newRun();
+  // 每次进入练习页时出题，暂停和继续使用同一份题。
+  const challenge = r.name === 'drill' && r.challenge ? app.challengeSnapshot() : undefined;
+  const run = { ...app.newRun(), ...challenge };
   const seed = Number.parseInt(run.runId.slice(0, 8), 16);
-  // 每次进入课程时出题，暂停和继续使用同一份题。
+  const weakHand = lesson?.review ? detectWeakHand(app.keyStats)?.hand : undefined;
   const text =
     r.name === 'drill'
       ? r.challenge
-        ? challengeText(ymd(run.startedAt))
+        ? challengeText(
+            challenge!.challengeSeed,
+            challenge!.challengeWeak,
+            challenge!.challengeWeakHand,
+          )
         : r.text
-      : (lesson!.gen?.(seeded(seed)).text ?? lesson!.text) || ' ';
+      : (lesson!.gen?.(seeded(seed), weakHand).text ?? lesson!.text) || ' ';
   const coralWords = r.name === 'drill' && r.coralFor ? wordRanges(text) : [];
   const title =
     r.name === 'drill'
@@ -468,6 +474,14 @@
         </div>
         <div class="cap"><span class="n">3</span>其他手指<br />轻轻放好</div>
       </div>
+      {#if challenge}
+        <div class="challenge-keys">
+          这次练
+          {#each challenge.challengeWeak as key (key)}
+            <span class="kbd">{key}</span>
+          {/each}
+        </div>
+      {/if}
       <div class="big">
         放好了，就用大拇指按 <span class="kbd" style="padding:2px 40px">空格</span>
       </div>
@@ -516,3 +530,14 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .challenge-keys {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 0.35rem;
+    margin-block: 0.75rem;
+  }
+</style>

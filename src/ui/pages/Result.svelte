@@ -6,6 +6,7 @@
   import { coinsForRun, type ScoreBreakdown } from '../../engine/combo';
   import { CORAL_PASS, CORAL_QUESTIONS } from '../../engine/coral';
   import type { SessionRec } from '../../store/db';
+  import { detectWeakHand } from '../../engine/stats';
   import { buildDrill } from '../../engine/adaptive';
   import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS, materialFor } from '../../content/lessons';
   import { passLine } from '../../engine/scoring';
@@ -153,16 +154,18 @@
         rescueFor: lesson.id,
       };
     }
-    const d = buildDrill(app.keyStats, lesson!.learned, materialFor(lesson!.learned), 60);
-    // 没有错误记录时，就练这课的新键
-    const weak = d.weak.length ? d.weak : lesson!.newKeys.length ? lesson!.newKeys : ['f', 'j'];
-    const text =
-      d.text ||
-      weak
-        .map((k) => `${k}${k}${k} ${k}f${k} ${k}j${k}`)
-        .join(' ')
-        .repeat(3)
-        .trim();
+    const { learned, newKeys } = lesson!;
+    const { text, weak } = buildDrill(
+      app.keyStats,
+      learned,
+      materialFor(learned),
+      60,
+      Math.random,
+      {
+        weakHand: detectWeakHand(app.keyStats)?.hand,
+        fallback: newKeys.length ? newKeys : ['f', 'j'],
+      },
+    );
     return { name: 'drill', text, weak, rescueFor: lesson!.id };
   }
 
@@ -273,6 +276,9 @@
               ? '个人前三局'
               : '本关家庭榜'}
         </h2>
+        {#if challenge && !personal}
+          <p class="muted">各练各的弱键</p>
+        {/if}
         {#if personal && challenge && (reading || readFailed)}
           <p class="muted">{reading ? '正在读取成绩…' : '暂时读不出成绩'}</p>
         {:else if personal && mine.length}

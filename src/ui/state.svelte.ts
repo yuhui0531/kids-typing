@@ -6,10 +6,12 @@ import type { ImeWord } from '../content/words';
 // 全局状态：当前档案、进度、逐键统计、近期记录、路由。所有写入经 Repo。
 
 import { type KeyStat } from '../engine/adaptive';
+import { detectWeakHand } from '../engine/stats';
 import { isCleared, isUnlocked, type LessonProgress } from '../engine/progress';
 import { lessonStars } from '../engine/scoring';
 import type { SessionSummary } from '../engine/session';
 import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS, type Lesson } from '../content/lessons';
+import { challengeKeys, selectChallengeWeak, type ChallengeSnapshot } from '../content/challenge';
 import {
   dropFamilyDb,
   familyDbName,
@@ -32,7 +34,7 @@ import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
 import { weekStart } from '../engine/goal';
 
-/** 三种加练共用练习页；每日挑战在创建本局后才按日期出题。 */
+/** 三种加练共用练习页；每日挑战在开局时才随机出题。 */
 export type DrillRoute =
   | {
       name: 'drill';
@@ -108,7 +110,7 @@ const SYNC_POLL_MS = 60000;
 const SYNC_BACKOFF = [5000, 15000, 60000, 300000];
 const BUSY_ROUTES: readonly Route['name'][] = ['lesson', 'drill', 'rain', 'postoffice'];
 
-interface PracticeRun {
+interface PracticeRun extends Partial<ChallengeSnapshot> {
   startedAt: number;
   runId: string;
   profileId: string;
@@ -626,6 +628,15 @@ class AppState {
     return { runId: crypto.randomUUID(), startedAt: Date.now(), profileId: this.profile!.id };
   }
 
+  /** 进练习页时只取一次，暂停、完成和重传都沿用本局参数。 */
+  challengeSnapshot(): ChallengeSnapshot {
+    return {
+      challengeSeed: crypto.getRandomValues(new Uint32Array(1))[0]!,
+      challengeWeak: selectChallengeWeak(this.keyStats, challengeKeys(this.progress)),
+      challengeWeakHand: detectWeakHand(this.keyStats)?.hand,
+    };
+  }
+
   private warnBeforeUnload = (event: BeforeUnloadEvent) => {
     event.preventDefault();
     event.returnValue = '';
@@ -812,7 +823,7 @@ class AppState {
         ? {
             name: 'drill',
             coralFor: lesson.id,
-            ...buildCoral(lesson, summary.observations, ime),
+            ...buildCoral(lesson, summary.observations, ime, detectWeakHand(this.keyStats)?.hand),
           }
         : undefined;
     return {

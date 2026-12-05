@@ -1,9 +1,10 @@
 // U0 是指法引导；U1–U3 每次用已学键和本课重点键组合出题。
 // U4–U10 从各课的词组、完整句子或故事素材中抽题，中文课带拼音提示。
 
-import { fingerFor, keyFor } from '../engine/fingers';
-import type { BountyRange } from '../engine/combo';
+import type { Hand } from '../engine/fingers';
+import { balanceParts, handCounts, handOf, inHandRange, leftTarget } from '../engine/hand-balance';
 import type { LessonRef } from '../engine/progress';
+import type { BountyRange } from '../engine/combo';
 import {
   CN_CHARS,
   CN_LONG,
@@ -40,7 +41,9 @@ export interface Lesson extends LessonRef {
   /** 中文课的实际出题词表和字数上限，供服务端校验。 */
   imeRules?: { words: ReadonlySet<string>; maxChars: number };
   /** 每次上课随机出题；text / ime 只是一份固定样例 */
-  gen?: (rng?: Rng) => Generated;
+  gen?: (rng?: Rng, weakHand?: Hand) => Generated;
+  /** 显式复习课和单元末尾的小考可以按弱手调整。 */
+  review: boolean;
 }
 
 export type Rng = () => number;
@@ -94,7 +97,7 @@ function fill<T>(
 /** 按整组素材抽题；需要示范新键的课先做指法热身。 */
 const keys =
   (pool: readonly string[], warmup = '') =>
-  (rng: Rng = Math.random): Generated => {
+  (rng: Rng, options: TextOptions): Generated => {
     const prefix = warmup ? warmup + ' ' : '';
     const tokens = fill(
       pool,
@@ -104,15 +107,35 @@ const keys =
       TEXT_MAX - prefix.length,
       rng,
     );
-    return { text: prefix + tokens.join(' ') };
+    return balanced(tokens, pool, options, warmup);
   };
 
 /** 保持小故事的叙事顺序，每一处只替换意思衔接的完整片段。 */
-const passage =
-  (...parts: string[][]) =>
-  (rng: Rng = Math.random): Generated => ({
-    text: parts.map((choices) => choices[Math.floor(rng() * choices.length)]).join(' '),
-  });
+function passage(...parts: string[][]): TextGenerator {
+  const candidates = parts
+    .reduce(
+      (prefixes, choices) =>
+        prefixes.flatMap((prefix) => choices.map((choice) => [...prefix, choice])),
+      [[]] as string[][],
+    )
+    .map((sentences) => {
+      const text = sentences.join(' ');
+      const { L, R } = handCounts(text);
+      return { text, ratio: L / (L + R) };
+    });
+  return (rng, { weakHand }) => {
+    const target = leftTarget(weakHand);
+    const fitting = candidates.filter(({ ratio }) => inHandRange(ratio, target));
+    const pool = fitting.length ? fitting : candidates;
+    const first = Math.floor(rng() * pool.length);
+    if (fitting.length) return { text: pool[first]!.text };
+    // 故事保留每段顺序，目标确实不可达时选最接近的完整组合。
+    let best = pool[first]!;
+    for (const candidate of pool)
+      if (Math.abs(candidate.ratio - target) < Math.abs(best.ratio - target)) best = candidate;
+    return { text: best.text };
+  };
+}
 
 /** 中文课出题和校验共用素材；变长素材最多在达标前一字抽到最长组。 */
 function cn(pool: readonly ImeWord[][], target: number) {
@@ -129,7 +152,7 @@ function cn(pool: readonly ImeWord[][], target: number) {
     const ime = fill(pool, len, 0, target, maxChars, rng).flat();
     return { text: ime.map((w) => w.hanzi).join(''), ime };
   };
-  return { gen, imeRules: { words: new Set(pool.flat().map((w) => w.hanzi)), maxChars } };
+  return { imeGen: gen, imeRules: { words: new Set(pool.flat().map((w) => w.hanzi)), maxChars } };
 }
 
 /** 地图上每个单元一座岛 */
@@ -151,6 +174,32 @@ export const TEXT_MIN = 60;
 export const TEXT_MAX = 120;
 const TEXT_TARGET = 100;
 
+interface TextOptions {
+  newKeys: readonly string[];
+  weakHand?: Hand;
+}
+
+type TextGenerator = (rng: Rng, options: TextOptions) => Generated;
+
+/** 从完整词组调整配比，原题已安排的新键次数作为下限。 */
+function balanced(
+  parts: string[],
+  pool: readonly string[],
+  { newKeys, weakHand }: TextOptions,
+  warmup = '',
+): Generated {
+  const original = [warmup, ...parts].filter(Boolean).join(' ');
+  const required = Object.fromEntries(newKeys.map((key) => [key, original.split(key).length - 1]));
+  const adjusted = balanceParts(parts, pool, {
+    weakHand,
+    minLength: TEXT_MIN,
+    maxLength: TEXT_MAX,
+    required,
+    warmup,
+  });
+  return { text: [warmup, ...adjusted].filter(Boolean).join(' ') };
+}
+
 interface Def {
   id: string;
   title: string;
@@ -159,7 +208,8 @@ interface Def {
   extra?: string;
   /** 手写练习文本 */
   text?: string;
-  gen?: Lesson['gen'];
+  gen?: TextGenerator;
+  imeGen?: Lesson['gen'];
   imeRules?: Lesson['imeRules'];
   kind?: Lesson['kind'];
 }
@@ -362,6 +412,7 @@ const UNITS: Def[][] = [
         'Can you run?',
         'Ok!',
         "Tom's bag is blue-black.",
+        'Dad said: Get set, go!',
       ]),
     },
   ],
@@ -464,7 +515,7 @@ const UNITS: Def[][] = [
 const uniq = (xs: Iterable<string>) => [...new Set(xs)];
 
 /** 同手食指的基准键：左手回 f，右手回 j */
-export const homeOf = (k: string) => (fingerFor(keyFor(k)?.code ?? '')?.hand === 'L' ? 'f' : 'j');
+export const homeOf = (k: string) => (handOf(k) === 'L' ? 'f' : 'j');
 
 /** 只用已学键能打出的素材：拼音词 → 拼音音节 → 英文词（拼音为主） */
 export function materialFor(learned: Iterable<string>): string[] {
@@ -487,7 +538,7 @@ export function combos(newKeys: string[], learned: string[]): string[] {
   return uniq(out);
 }
 
-function basicKeys(def: Def, focus: string[], learned: string[]): NonNullable<Lesson['gen']> {
+function basicKeys(def: Def, focus: string[], learned: string[]) {
   const letters = learned.filter((k) => k !== ' ');
   const has = (w: string) => focus.some((k) => w.includes(k));
   const material = materialFor(learned);
@@ -500,13 +551,14 @@ function basicKeys(def: Def, focus: string[], learned: string[]): NonNullable<Le
   const punct = focusPunct.length ? focusPunct : letters.filter((k) => ',./'.includes(k));
   const trips = focus.map(roundTrip);
 
-  return (rng = Math.random) => {
+  const drawParts = (rng: Rng) => {
     const draws = pools.map((pool) => drawFrom(pool, rng));
     let slot = 0;
     const next = () => draws[pattern[slot++ % pattern.length]!]!();
     const drawTrip = drawFrom(trips, rng);
     const tokens: string[] = [];
     let len = -1;
+    let warmup = '';
     const add = (t: string) => {
       if (len + 1 + t.length > TEXT_MAX) return false;
       tokens.push(t);
@@ -520,6 +572,7 @@ function basicKeys(def: Def, focus: string[], learned: string[]): NonNullable<Le
         const key = drawKey();
         add(`${key.repeat(3)} ${roundTrip(key)}`);
       }
+      warmup = tokens.splice(0).join(' ');
     }
     // 主体：每两个词插一个往返练习；学过标点后偶尔带上
     for (let i = 0; len < TEXT_TARGET; i++) {
@@ -529,7 +582,19 @@ function basicKeys(def: Def, focus: string[], learned: string[]): NonNullable<Le
       if (!add(w)) break;
       if (i % 2 === 1 && !add(drawTrip())) break;
     }
-    return { text: tokens.join(' ') };
+    return { tokens, warmup };
+  };
+  const preferred = uniq([...pools.flat(), ...trips]);
+  return {
+    drawParts,
+    gen: (rng: Rng, options: TextOptions) => {
+      const { tokens, warmup } = drawParts(rng);
+      const first = balanced(tokens, preferred, options, warmup);
+      const { L, R } = handCounts(first.text);
+      if (inHandRange(L / (L + R), leftTarget(options.weakHand))) return first;
+      // 偏科素材不足时补短键组，保留原题每个新键的练习量。
+      return balanced(tokens, [...preferred, ...combos(focus, letters)], options, warmup);
+    },
   };
 }
 
@@ -538,17 +603,25 @@ function build(): Lesson[] {
   let learned: string[] = [];
   UNITS.forEach((defs, unit) => {
     const unitKeys = uniq(defs.flatMap((d) => [...(d.newKeys ?? '')])).filter((k) => k !== ' ');
-    for (const def of defs) {
+    for (const [index, def] of defs.entries()) {
       const newKeys = [...(def.newKeys ?? '')];
       learned = uniq([...learned, ...newKeys, ...(def.extra ?? '')]);
       const focus = newKeys.length ? newKeys : unitKeys;
-      const gen = def.gen ?? (unit >= 1 && unit <= 3 ? basicKeys(def, focus, learned) : undefined);
+      const basic = unit >= 1 && unit <= 3 ? basicKeys(def, focus, learned) : undefined;
+      const asciiGen = def.gen ?? basic?.gen;
+      const review = !newKeys.length && (def.title.endsWith('复习') || index === defs.length - 1);
+      const gen: Lesson['gen'] =
+        def.imeGen ??
+        (asciiGen &&
+          ((rng = Math.random, weakHand) =>
+            asciiGen(rng, { newKeys, weakHand: review ? weakHand : undefined })));
       lessons.push({
         id: def.id,
         unit,
         kind: def.kind ?? 'lesson',
         title: def.title,
         newKeys,
+        review,
         learned: [...learned],
         text: def.text ?? '',
         ...(gen && { gen, ...gen(seeded(lessons.length)) }),
@@ -567,7 +640,13 @@ export const BOUNTY_MAX_WEAK_KEYS = 5;
 export const CHALLENGE_ID = 'challenge';
 export const CHALLENGE_UNIT = 2;
 const CHALLENGE_CHARS = 80;
-const challengeGenerator = LESSONS.find((l) => l.unit === CHALLENGE_UNIT && l.id === '2-6')!.gen!;
+const legacyChallengeDef = UNITS[CHALLENGE_UNIT]!.find((def) => def.id === '2-6')!;
+const legacyChallengeKeys = LESSONS.find((l) => l.id === legacyChallengeDef.id)!.learned;
+const legacyChallengeGenerator = basicKeys(
+  legacyChallengeDef,
+  UNITS[CHALLENGE_UNIT]!.flatMap((def) => [...(def.newKeys ?? '')]),
+  legacyChallengeKeys,
+).drawParts;
 
 /** 与出题器一致，用空白划分练习词，保留词上一起练的标点。区间左闭右开。 */
 export function wordRanges(text: string): BountyRange[] {
@@ -601,8 +680,9 @@ export function pickBounty(
 }
 
 /** 日期按 UTC+8 传入；用 U2 复习题的完整词拼到 80 字以内。 */
-export function challengeText(dateYmd: string): string {
-  const { text } = challengeGenerator(seeded(Number(dateYmd.replaceAll('-', ''))));
+export function legacyChallengeText(dateYmd: string): string {
+  const { tokens } = legacyChallengeGenerator(seeded(Number(dateYmd.replaceAll('-', ''))));
+  const text = tokens.join(' ');
   const end = wordRanges(text).findLast((range) => range[1] <= CHALLENGE_CHARS)?.[1];
   return text.slice(0, end ?? 0).trim();
 }

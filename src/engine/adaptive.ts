@@ -1,6 +1,7 @@
-// 逐键 EMA 统计与弱项加练选题（MVP 只看错误率）。
+// 逐键 EMA 统计与弱项加练选题。
 
-import { fingerFor, keyFor } from './fingers';
+import type { Hand } from './fingers';
+import { balanceParts, handOf } from './hand-balance';
 import type { KeyObservation } from './session';
 
 export interface KeyStat {
@@ -40,16 +41,49 @@ export function applyObservations(
   return out;
 }
 
-/** 弱键：只在已学过的键里选，按错误率从高到低，忽略从没错过的键 */
+/** 赏金和普通加练按错误率选键；挑战还考虑速度和样本量，平分时先练最近学的键。 */
 export function weakKeys(
   stats: Readonly<Record<string, KeyStat>>,
   learned: Iterable<string>,
   k = 3,
+  by: 'errors' | 'familiarity' = 'errors',
 ): string[] {
-  return [...new Set(learned)]
-    .filter((key) => key !== ' ' && (stats[key]?.emaErr ?? 0) > 0)
-    .sort((a, b) => stats[b]!.emaErr - stats[a]!.emaErr)
+  const keys = [...new Set(learned)].filter((key) => handOf(key));
+  const errors = (key: string) => stats[key]?.emaErr ?? 0;
+  if (by === 'errors')
+    return keys
+      .filter((key) => errors(key) > 0)
+      .sort((a, b) => errors(b) - errors(a))
+      .slice(0, k);
+  const difficulty = (key: string) => {
+    const s = stats[key];
+    const ms = s?.emaMs || 700;
+    return 2 * errors(key) + ms / (ms + 700) + (1 - Math.min((s?.n ?? 0) / 20, 1)) / 2;
+  };
+  return keys
+    .reverse()
+    .sort((a, b) => difficulty(b) - difficulty(a))
     .slice(0, k);
+}
+
+/** 没有错键时，兜底加练保留课程重点，普通加练也可针对偏慢的一只手。 */
+export function drillWeakKeys(
+  stats: Readonly<Record<string, KeyStat>>,
+  learned: readonly string[],
+  weakHand?: Hand,
+  fallback: readonly string[] = [],
+): string[] {
+  const missed = weakKeys(stats, learned);
+  if (missed.length) return missed;
+  if (fallback.length) return [...fallback];
+  return weakHand
+    ? weakKeys(
+        stats,
+        learned.filter((key) => handOf(key) === weakHand),
+        3,
+        'familiarity',
+      )
+    : [];
 }
 
 /**
@@ -62,12 +96,13 @@ export function buildDrill(
   pool: readonly string[],
   targetLen: number,
   rng: () => number = Math.random,
+  { weakHand, fallback }: { weakHand?: Hand; fallback?: readonly string[] } = {},
 ): { text: string; weak: string[] } {
   const learnedSet = new Set(learned);
-  const weak = weakKeys(stats, learned);
+  const weak = drillWeakKeys(stats, learned, weakHand, fallback);
   if (weak.length === 0) return { text: '', weak };
   const weight = (w: string) =>
-    [...w].reduce((s, c) => s + (weak.includes(c) ? (stats[c]?.emaErr ?? 0) : 0), 0);
+    [...w].reduce((s, c) => s + (weak.includes(c) ? stats[c]?.emaErr || 1 : 0), 0);
   const items = pool
     .filter((w) => w.length > 0 && [...w].every((c) => learnedSet.has(c)))
     .map((w) => ({ w, wt: weight(w) }))
@@ -89,9 +124,25 @@ export function buildDrill(
     // 降级：弱键和同手食指基准键往返
     for (let i = 0; len < targetLen; i++) {
       const c = weak[i % weak.length]!;
-      const home = fingerFor(keyFor(c)?.code ?? '')?.hand === 'L' ? 'f' : 'j';
-      push(c === home ? `${c}${c}${c}` : `${c}${home}${c}`);
+      const home = handOf(c) === 'L' ? 'f' : 'j';
+      const other = learnedSet.has(home) ? home : c;
+      push(`${c}${other}${c}`);
     }
+  }
+  if (weakHand) {
+    const practiceKeys = learned.filter((key) => handOf(key));
+    const pairs = weak.flatMap((key) => practiceKeys.map((other) => other + key + other));
+    const original = words.join(' ');
+    const required = Object.fromEntries(weak.map((key) => [key, Number(original.includes(key))]));
+    return {
+      text: balanceParts(words, [...items.map(({ w }) => w), ...pairs, ...practiceKeys], {
+        weakHand,
+        minLength: targetLen - 1,
+        maxLength: Math.max(targetLen + 10, original.length),
+        required,
+      }).join(' '),
+      weak,
+    };
   }
   return { text: words.join(' '), weak };
 }

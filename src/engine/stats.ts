@@ -1,6 +1,7 @@
 // 「我的进步」页的统计：都从练习记录和按键统计实时算出来。
 import type { KeyStat } from './adaptive';
 import { fingerFor, keyFor, type FingerKind, type Hand } from './fingers';
+import { handOf } from './hand-balance';
 import { weekMinutes, type SessionLite } from './goal';
 import { accuracy, inRange, isEffective as played, wpm, type RecLite } from './metrics';
 import { DAY, dayStart, weekStart } from './time';
@@ -76,6 +77,33 @@ export function fingerStats(keyStats: Readonly<Record<string, KeyStat>>) {
     accuracy: r.n ? 1 - err / r.n : null,
     ms: msN ? ms / msN : null,
   }));
+}
+
+/** 两手分别有至少 30 次样本才作比较。准确率与速度指向不同手时优先准确率。 */
+export function detectWeakHand(
+  keyStats: Readonly<Record<string, KeyStat>>,
+): { hand: Hand; reason: 'accuracy' | 'speed' } | undefined {
+  const sides = { L: { n: 0, err: 0, ms: 0, msN: 0 }, R: { n: 0, err: 0, ms: 0, msN: 0 } };
+  for (const [char, stat] of Object.entries(keyStats)) {
+    const hand = handOf(char);
+    if (!hand || !stat.n) continue;
+    const side = sides[hand];
+    side.n += stat.n;
+    side.err += stat.n * stat.emaErr;
+    if (stat.emaMs > 0) {
+      side.ms += stat.n * stat.emaMs;
+      side.msN += stat.n;
+    }
+  }
+  const { L, R } = sides;
+  if (Math.min(L.n, R.n) < 30) return;
+  const errorGap = L.err / L.n - R.err / R.n;
+  if (Math.abs(errorGap) >= 0.03 - Number.EPSILON)
+    return { hand: errorGap > 0 ? 'L' : 'R', reason: 'accuracy' };
+  if (Math.min(L.msN, R.msN) < 30) return;
+  const l = L.ms / L.msN;
+  const r = R.ms / R.msN;
+  if (Math.max(l, r) / Math.min(l, r) >= 1.15) return { hand: l > r ? 'L' : 'R', reason: 'speed' };
 }
 
 /** 家长区「这周练得怎样」：一个孩子一份周报 */

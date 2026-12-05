@@ -1,7 +1,7 @@
 // 练习记录：校验（防刷，family-design 第 7 节）和服务端计算 progress / keyStats（1.8）。
 import { applyObservations } from '../src/engine/adaptive';
 import { applyAttempt, applyRescueDone } from '../src/engine/progress';
-import { imeDrillLessonId, isIme } from '../src/engine/metrics';
+import { imeDrillLessonId, isIme, unitCleared } from '../src/engine/metrics';
 import { cpm, lessonStars, median } from '../src/engine/scoring';
 import { MAX_UPLOADED_CONFUSIONS, replayRun, SCORE_VERSION } from '../src/engine/combo';
 import { coralCorrect, CORAL_QUESTIONS } from '../src/engine/coral';
@@ -12,9 +12,15 @@ import {
   LESSONS,
   TEXT_MAX,
   TEXT_MIN,
-  challengeText,
+  legacyChallengeText,
   pickBounty,
 } from '../src/content/lessons';
+import {
+  challengeKeys,
+  challengeText,
+  CHALLENGE_MAX_WEAK_KEYS,
+  CHALLENGE_MIN_WEAK_KEYS,
+} from '../src/content/challenge';
 import { ymd } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 
@@ -213,11 +219,27 @@ function matchesRun(r, obs, imeWords) {
   return r.scoreVer !== SCORE_VERSION && r.firstMs === undefined && obs[0].err ? 'legacy' : false;
 }
 
+/** 用服务端的解锁进度限制快照里可出现的键，重放只使用该局参数。 */
+function validChallengeSnapshot({ challengeSeed, challengeWeak, challengeWeakHand }, progress) {
+  if (
+    !int(challengeSeed, 0, 0xffffffff) ||
+    !Array.isArray(challengeWeak) ||
+    challengeWeak.length < CHALLENGE_MIN_WEAK_KEYS ||
+    challengeWeak.length > CHALLENGE_MAX_WEAK_KEYS ||
+    new Set(challengeWeak).size !== challengeWeak.length ||
+    (challengeWeakHand !== undefined && challengeWeakHand !== 'L' && challengeWeakHand !== 'R')
+  )
+    return false;
+  if (!unitCleared(CHALLENGE_UNIT, LESSONS, progress)) return false;
+  const unlocked = challengeKeys(progress, true);
+  return challengeWeak.every((key) => unlocked.includes(key));
+}
+
 /**
  * 校验一条上传的记录。返回 { reason } 表示丢弃；否则返回规范化的记录和可疑标记。
  * memberCreatedAt：成员的原始创建时间（迁移来的成员用原 createdAt）。
  */
-export function checkRecord(r, { now, memberCreatedAt }) {
+export function checkRecord(r, { now, memberCreatedAt, progress = {} }) {
   if (!isObj(r)) return { reason: 'bad' };
   if (typeof r.clientId !== 'string' || !UUID.test(r.clientId)) return { reason: 'bad clientId' };
   if (!int(r.ver, 1, 1e6)) return { reason: 'bad ver' };
@@ -268,8 +290,21 @@ export function checkRecord(r, { now, memberCreatedAt }) {
     !validBounty(r, text, l)
   )
     return { reason: 'bad bounty' };
+  const { challengeSeed, challengeWeak, challengeWeakHand } = r;
+  const hasChallengeSnapshot =
+    challengeSeed !== undefined || challengeWeak !== undefined || challengeWeakHand !== undefined;
+  if (hasChallengeSnapshot && (refId !== CHALLENGE_ID || !validChallengeSnapshot(r, progress)))
+    return { reason: 'bad challenge snapshot' };
   if (refId === CHALLENGE_ID) {
-    const target = challengeText(ymd(r.startedAt));
+    let target;
+    try {
+      target = hasChallengeSnapshot
+        ? challengeText(challengeSeed, challengeWeak, challengeWeakHand)
+        : legacyChallengeText(ymd(r.startedAt));
+    } catch (error) {
+      if (error instanceof RangeError) return { reason: 'bad challenge snapshot' };
+      throw error;
+    }
     if (r.complete ? text !== target : !target.startsWith(text))
       return { reason: 'challenge mismatch' };
     if (r.targetChars !== target.length) return { reason: 'length mismatch' };
@@ -365,6 +400,7 @@ export function checkRecord(r, { now, memberCreatedAt }) {
       medianMs,
       score: suspicious ? null : (scored?.breakdown.total ?? null),
       ...(r.bounty && { bounty: r.bounty, bountySeed: r.bountySeed, bountyWeak: r.bountyWeak }),
+      ...(hasChallengeSnapshot && { challengeSeed, challengeWeak, challengeWeakHand }),
       ...(postcard && { postcard }),
     },
     perKey,
@@ -418,6 +454,7 @@ export function recordOut(r) {
   return {
     ...(r.coral && { coral: true }),
     ...(r.postcard_json && { postcard: JSON.parse(r.postcard_json) }),
+    ...(r.challenge_json && JSON.parse(r.challenge_json)),
     ...(Array.isArray(bounty) ? { bounty } : bounty),
     score: r.score ?? null,
     ...(r.score != null && { scoreVer: SCORE_VERSION }),

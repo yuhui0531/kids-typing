@@ -28,7 +28,7 @@ import { CORAL_PASS } from '../src/engine/coral';
 import { parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 import { BADGES } from '../src/content/badges';
-import { LESSONS } from '../src/content/lessons';
+import { CHALLENGE_ID, LESSONS } from '../src/content/lessons';
 import { adminRoutes } from './admin.mjs';
 
 const DAY = 86400000;
@@ -288,6 +288,7 @@ export function createApp({
 
   // ---------- 记录写入 ----------
   const getProgress = q('SELECT data_json FROM progress WHERE member_id = ? AND lesson_id = ?');
+  const memberProgress = q('SELECT lesson_id, data_json FROM progress WHERE member_id = ?');
   const putProgress = q(
     'INSERT OR REPLACE INTO progress (member_id, lesson_id, data_json, updated_at) VALUES (?,?,?,?)',
   );
@@ -319,15 +320,15 @@ export function createApp({
     q(
       `INSERT INTO records (member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms,
         complete, target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, median_ms, max_combo,
-        suspicious, applied, legacy_key, received_at, updated_at, postcard_json, score, bounty_json, coral, coral_correct)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        suspicious, applied, legacy_key, received_at, updated_at, postcard_json, score, bounty_json, coral, coral_correct, challenge_json)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(member_id, client_id) DO UPDATE SET ver=excluded.ver, started_at=excluded.started_at,
         duration_ms=excluded.duration_ms, complete=excluded.complete, target_chars=excluded.target_chars,
         first_try_correct=excluded.first_try_correct, extra_errors=excluded.extra_errors,
         accuracy=excluded.accuracy, cpm=excluded.cpm, wpm=excluded.wpm, median_ms=excluded.median_ms,
         max_combo=excluded.max_combo, suspicious=excluded.suspicious, postcard_json=excluded.postcard_json,
         score=excluded.score, bounty_json=excluded.bounty_json, coral_correct=excluded.coral_correct,
-        applied=max(records.applied, excluded.applied), updated_at=excluded.updated_at`,
+        challenge_json=excluded.challenge_json, applied=max(records.applied, excluded.applied), updated_at=excluded.updated_at`,
     ).run(
       memberId,
       r.clientId,
@@ -358,6 +359,13 @@ export function createApp({
         : null,
       r.coral ? 1 : 0,
       c.coralAnswers ?? 0,
+      r.challengeSeed !== undefined
+        ? JSON.stringify({
+            challengeSeed: r.challengeSeed,
+            challengeWeak: r.challengeWeak,
+            challengeWeakHand: r.challengeWeakHand,
+          })
+        : null,
     );
     // obs 用来算分和 keyStats，不落库。
     q('INSERT OR REPLACE INTO record_keys (member_id, client_id, per_key_json) VALUES (?,?,?)').run(
@@ -844,7 +852,14 @@ export function createApp({
           else dropped.push({ memberId: mid, clientId: r?.clientId, reason: 'unknown member' });
           continue;
         }
-        const c = checkRecord(r, { now: now(), memberCreatedAt: m.created_at });
+        // 在事务内读取，包含同一批之前提交的解锁记录。
+        const progress =
+          r.refId === CHALLENGE_ID && r.challengeSeed !== undefined
+            ? Object.fromEntries(
+                memberProgress.all(mid).map((p) => [p.lesson_id, JSON.parse(p.data_json)]),
+              )
+            : undefined;
+        const c = checkRecord(r, { now: now(), memberCreatedAt: m.created_at, progress });
         if (c.reason) {
           dropped.push({ memberId: mid, clientId: r.clientId, reason: c.reason });
           continue;

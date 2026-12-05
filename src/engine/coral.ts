@@ -1,6 +1,8 @@
 // 修补珊瑚的六道短词题和判定。by AI.Coding
 import { combos, materialFor, roundTrip, wordRanges, type Lesson } from '../content/lessons';
 import type { ImeWord } from '../content/words';
+import type { Hand } from './fingers';
+import { balanceParts } from './hand-balance';
 import type { KeyObservation } from './session';
 
 export const CORAL_QUESTIONS = 6;
@@ -11,6 +13,7 @@ export function buildCoral(
   lesson: Lesson,
   observations: readonly KeyObservation[],
   ime?: readonly ImeWord[],
+  weakHand?: Hand,
 ): { text: string; weak: string[]; ime?: ImeWord[] } {
   if (lesson.ime) {
     // 优先选本局错过的汉字词，再用本局及本课的示例词补足。
@@ -55,11 +58,23 @@ export function buildCoral(
     if (pool.length >= CORAL_QUESTIONS) return pool;
     return [...new Set([...pool, roundTrip(key), ...combos([key], lesson.learned)])];
   });
-  const text = Array.from({ length: CORAL_QUESTIONS }, (_, i) => {
+  const questions = Array.from({ length: CORAL_QUESTIONS }, (_, i) => {
     const pool = pools[i % pools.length]!;
     return pool[Math.floor(i / pools.length) % pool.length]!;
-  }).join(' ');
-  return { text, weak };
+  });
+  if (!weakHand) return { text: questions.join(' '), weak };
+  // 六道题仍围绕原来的重点键，必要时用往返键组合配平。
+  const required = Object.fromEntries(
+    focus.map((key) => [key, questions.filter((_, i) => focus[i % focus.length] === key).length]),
+  );
+  const adjusted = balanceParts(questions, [...pools.flat(), ...combos(focus, lesson.learned)], {
+    weakHand,
+    minLength: CORAL_QUESTIONS * 3 - 1,
+    maxLength: CORAL_QUESTIONS * 7 - 1,
+    fixedCount: true,
+    required,
+  });
+  return { text: adjusted.join(' '), weak };
 }
 
 /** 整题首次按对才得分，中文按上屏词尾分题，英文按空格分题。 */

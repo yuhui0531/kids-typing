@@ -105,7 +105,12 @@ export async function pushOutbox(
   signal?: AbortSignal,
 ): Promise<{ gone: string[]; confirmed?: boolean }> {
   const gone = new Set<string>();
-  const queue = await repo.listOutbox();
+  // 离线连练时，先上传解锁课程，再上传用到这些键的挑战。
+  const queue = (await repo.listOutbox()).sort(
+    (a, b) =>
+      Number(a.rec.startedAt) - Number(b.rec.startedAt) ||
+      Number(a.rec.challengeSeed !== undefined) - Number(b.rec.challengeSeed !== undefined),
+  );
   for (let i = 0; i < queue.length; i += BATCH) {
     const batch = queue.slice(i, i + BATCH);
     const r = await api<{

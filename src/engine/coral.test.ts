@@ -79,3 +79,14 @@ it('基准键缺素材时使用跨手往返，并补充不同的已学键组合'
     expect(words).not.toContain(key.repeat(3));
   }
 });
+
+it('弱手珊瑚加练保持六个完整词题和目标键覆盖', () => {
+  const lesson = LESSONS.find((l) => l.id === '1-1')!;
+  const { text } = buildCoral(lesson, [{ key: 'f', err: true, confusions: ['x'] }], undefined, 'R');
+  expect(text.split(' ').every((word) => word.includes('f'))).toBe(true);
+  expect(coralCorrect(type(text))).toBe(CORAL_QUESTIONS);
+  const right = text.split('j').length - 1;
+  const assigned = text.replaceAll(' ', '').length;
+  expect(right / assigned).toBeGreaterThanOrEqual(0.55);
+  expect(right / assigned).toBeLessThanOrEqual(0.65);
+});

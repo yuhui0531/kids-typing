@@ -103,6 +103,8 @@ export function openDb(path) {
       if (!columns.has('postcard_json'))
         db.exec('ALTER TABLE records ADD COLUMN postcard_json TEXT');
       if (!columns.has('score')) db.exec('ALTER TABLE records ADD COLUMN score INTEGER');
+      if (!columns.has('challenge_json'))
+        db.exec('ALTER TABLE records ADD COLUMN challenge_json TEXT');
       if (!columns.has('bounty_json')) db.exec('ALTER TABLE records ADD COLUMN bounty_json TEXT');
       if (!columns.has('coral'))
         db.exec('ALTER TABLE records ADD COLUMN coral INTEGER NOT NULL DEFAULT 0');

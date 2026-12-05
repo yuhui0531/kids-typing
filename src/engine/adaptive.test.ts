@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyObservations, buildDrill, updateKeyStat, weakKeys, type KeyStat } from './adaptive';
+import { handCounts } from './hand-balance';
 import { hintLevel, shouldHighlight } from './mastery';
 
 const obs = (key: string, err: boolean, ms = 500) => ({
@@ -58,6 +59,18 @@ describe('adaptive', () => {
   it('素材不够时降级为弱键往返练习', () => {
     const { text } = buildDrill({ g: stat(0.5), k: stat(0.4) }, ['g', 'k', 'f', 'j'], [], 10);
     expect(text).toBe('gfg kjk gfg');
+  });
+
+  it('弱手加练保留错键和已学键，两侧都能倾斜到六成', () => {
+    const learned = [...'asdfghjkl '];
+    for (const weakHand of ['L', 'R'] as const) {
+      const { text, weak } = buildDrill({ g: stat(0.4) }, learned, [], 90, () => 0.5, { weakHand });
+      const counts = handCounts(text);
+      expect(weak).toEqual(['g']);
+      expect(text).toContain('g');
+      expect([...text].every((key) => learned.includes(key))).toBe(true);
+      expect(counts[weakHand] / (counts.L + counts.R)).toBeCloseTo(0.6, 1);
+    }
   });
 
   it('没有弱键时不出题', () => {

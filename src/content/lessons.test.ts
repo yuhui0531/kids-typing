@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { challengeText, LESSONS, pickBounty, seeded, wordRanges } from './lessons';
+import { legacyChallengeText, LESSONS, pickBounty, seeded, wordRanges } from './lessons';
+import { handCounts, handOf } from '../engine/hand-balance';
 import { DAY, ymd } from '../engine/time';
 
 describe('赏金词', () => {
@@ -51,27 +52,58 @@ describe('赏金词', () => {
   });
 });
 
-describe('每日挑战', () => {
-  it('连续 60 天都取完整词，长度 60–80，首尾无空格，只用已学键', () => {
-    const available = new Set(LESSONS.filter((l) => l.unit <= 2).flatMap((l) => l.learned));
-    const lesson = LESSONS.find((l) => l.id === '2-6')!;
-    const first = challengeText('2026-12-04');
-    expect(first).toBe(challengeText('2026-12-04'));
-    expect(first).not.toBe(challengeText('2026-12-05'));
-    for (let day = 0; day < 60; day++) {
-      const date = ymd(Date.UTC(2026, 11, 1) + day * DAY);
-      const text = challengeText(date);
-      const source = lesson.gen!(seeded(Number(date.replaceAll('-', '')))).text;
-      expect(text.length, date).toBeGreaterThanOrEqual(60);
-      expect(text.length, date).toBeLessThanOrEqual(80);
-      expect(text).toBe(text.trim());
-      expect(source.startsWith(text + ' ')).toBe(true);
-      expect(text.length + 1 + source.slice(text.length + 1).split(' ')[0]!.length).toBeGreaterThan(
-        80,
-      );
-      expect([...text].every((c) => available.has(c))).toBe(true);
+/** 统计目标字符的物理主键，排除空格和没有物理键映射的字符。 */
+function leftShare(text: string) {
+  const { L, R } = handCounts(text);
+  return L / (L + R);
+}
+
+const handLessons = LESSONS.filter((lesson) => {
+  const hands = new Set(lesson.learned.map(handOf));
+  return lesson.gen && !lesson.ime && hands.has('L') && hands.has('R');
+});
+
+it.each(handLessons)('$id 两手都已学键，20 个种子均在 45%–55%', (lesson) => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const text = lesson.gen!(seeded(seed)).text;
+    const share = leftShare(text);
+    expect(share, String(seed)).toBeGreaterThanOrEqual(0.45);
+    expect(share, String(seed)).toBeLessThanOrEqual(0.55);
+    expect(lesson.gen!(seeded(seed)).text).toBe(text);
+    if (lesson.newKeys.length) expect(lesson.gen!(seeded(seed), 'R').text).toBe(text);
+  }
+});
+
+it.each(handLessons.filter((lesson) => lesson.review))(
+  '$id 复习出题对两侧弱手都落在 55%–65%',
+  (lesson) => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const left = leftShare(lesson.gen!(seeded(seed), 'L').text);
+      const right = 1 - leftShare(lesson.gen!(seeded(seed), 'R').text);
+      for (const share of [left, right]) {
+        expect(share).toBeGreaterThanOrEqual(0.55);
+        expect(share).toBeLessThanOrEqual(0.65);
+      }
     }
-  });
+  },
+);
+
+it('旧挑战按原日期种子逐字兼容，连续 60 天取完整词并且只用 U0–U2 的已学键', () => {
+  const available = new Set(LESSONS.filter((l) => l.unit <= 2).flatMap((l) => l.learned));
+  expect(legacyChallengeText('2026-12-04')).toBe(
+    'hua hua qi uju see guo yjy yi qi dao wfw lit gui iji a yi gei pjp eat kuo efe he',
+  );
+  expect(legacyChallengeText('2026-11-30')).toBe(
+    'hua hua kao tft lit gei yjy lao lao kou uju wet liao qfq shui jiao tie rfr his',
+  );
+  for (let day = 0; day < 60; day++) {
+    const date = ymd(Date.UTC(2026, 11, 1) + day * DAY);
+    const text = legacyChallengeText(date);
+    expect(text.length, date).toBeGreaterThanOrEqual(60);
+    expect(text.length, date).toBeLessThanOrEqual(80);
+    expect(text).toBe(text.trim());
+    expect([...text].every((c) => available.has(c))).toBe(true);
+  }
 });
 
 it('中文各课的字数上限可由真实出题达到，词表包含素材里的标点', () => {

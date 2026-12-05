@@ -11,7 +11,9 @@ import { initAdmin } from './admin.mjs';
 import { replayTombstones } from './main.mjs';
 import { makeBottle } from '../src/content/bottle';
 import { POSTCARD, newMail, PARTS, totals, typeMail } from '../src/engine/postcard';
-import { LESSONS, challengeText, pickBounty } from '../src/content/lessons';
+import { LESSONS, legacyChallengeText, pickBounty } from '../src/content/lessons';
+import { challengeText } from '../src/content/challenge';
+import { emptyProgress } from '../src/engine/progress';
 import { Session } from '../src/engine/session';
 import { weekStart, ymd } from '../src/engine/time';
 import { uploadShape } from '../src/store/family';
@@ -144,6 +146,7 @@ it('旧 SQLite 库重复打开只迁移一次，保留原记录并让旧分数�
   try {
     old.exec(`ALTER TABLE records DROP COLUMN score;
       ALTER TABLE records DROP COLUMN bounty_json;
+      ALTER TABLE records DROP COLUMN challenge_json;
       INSERT INTO records (
         member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms, complete,
         target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, max_combo, received_at, updated_at
@@ -154,10 +157,13 @@ it('旧 SQLite 库重复打开只迁移一次，保留原记录并让旧分数�
   for (let i = 0; i < 2; i++) {
     const migrated = openDb(file);
     try {
-      expect(migrated.prepare('SELECT client_id, score, bounty_json FROM records').get()).toEqual({
+      expect(
+        migrated.prepare('SELECT client_id, score, bounty_json, challenge_json FROM records').get(),
+      ).toEqual({
         client_id: 'old',
         score: null,
         bounty_json: null,
+        challenge_json: null,
       });
       expect(
         migrated
@@ -399,10 +405,15 @@ describe('上传和下载', () => {
   it('每日挑战按 UTC+8 开始日校验长度与观测，不写课程进度', async () => {
     const f = await family();
     const startedAt = weekStart(T) - 1;
-    const text = challengeText(ymd(startedAt));
+    const text = legacyChallengeText(ymd(startedAt));
     const fields = { kind: 'drill', refId: 'challenge', startedAt };
     const { local, upload } = scoredRec(f.member.id, text, { unit: 2 }, fields);
-    const tomorrow = scoredRec(f.member.id, challengeText(ymd(startedAt + 1)), { unit: 2 }, fields);
+    const tomorrow = scoredRec(
+      f.member.id,
+      legacyChallengeText(ymd(startedAt + 1)),
+      { unit: 2 },
+      fields,
+    );
     const { body } = await f.c.call('POST', '/api/sync', {
       records: [
         { ...upload, targetChars: 81, accuracy: 80 / 81 },
@@ -425,6 +436,52 @@ describe('上传和下载', () => {
       suspicious: false,
     });
     expect(pull.progress).toEqual([]);
+  });
+
+  it('同批完成课程解锁新键后可上传挑战，下载保留开局参数', async () => {
+    const f = await family();
+    const lesson = LESSONS.find((l) => l.id === '3-3');
+    const startedAt = T - 120000;
+    const completed = scoredRec(
+      f.member.id,
+      lesson.text,
+      { unit: 3 },
+      { refId: lesson.id, startedAt },
+    );
+    const snapshot = { challengeSeed: 123, challengeWeak: [...'xqwerty'], challengeWeakHand: 'L' };
+    const text = challengeText(
+      snapshot.challengeSeed,
+      snapshot.challengeWeak,
+      snapshot.challengeWeakHand,
+    );
+    const { local, upload } = scoredRec(
+      f.member.id,
+      text,
+      { unit: 2 },
+      {
+        kind: 'drill',
+        refId: 'challenge',
+        startedAt: T,
+        ...snapshot,
+      },
+    );
+    const putProgress = db.prepare('INSERT INTO progress VALUES (?,?,?,?)');
+    const passed = JSON.stringify({ ...emptyProgress(), firstPassedAt: startedAt - 1 });
+    for (const entry of LESSONS.filter(
+      (l) => (l.unit === 2 && l.kind === 'lesson') || l.id === '3-2',
+    ))
+      putProgress.run(f.member.id, entry.id, passed, T);
+    const early = await f.c.call('POST', '/api/sync', { records: [upload] });
+    expect(early.body.dropped[0].reason).toBe('bad challenge snapshot');
+    const synced = await f.c.call('POST', '/api/sync', { records: [completed.upload, upload] });
+    expect(synced.body.dropped).toEqual([]);
+    expect(synced.body.accepted).toHaveLength(2);
+    const pull = (await f.c.call('GET', '/api/pull')).body;
+    expect(pull.records.find((r) => r.clientId === upload.clientId)).toMatchObject({
+      ...snapshot,
+      score: local.score,
+      suspicious: false,
+    });
   });
 
   it('中文随词尾重放，保留逐字准确率，不写逐键熟练度', async () => {

@@ -1,7 +1,9 @@
 // 练习上传校验直接用真实 Session 和上传编码，不需要监听端口。
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { challengeText, LESSONS, pickBounty, wordRanges } from '../src/content/lessons';
+import { legacyChallengeText, LESSONS, pickBounty, wordRanges } from '../src/content/lessons';
+import { challengeText } from '../src/content/challenge';
+import { emptyProgress } from '../src/engine/progress';
 import { Session } from '../src/engine/session';
 import { buildCoral } from '../src/engine/coral';
 import { ymd } from '../src/engine/time';
@@ -201,7 +203,7 @@ it('中文课只接受其词表中的完整词，标点算一词，限制字数�
 });
 
 it('完成的每日挑战拒收空观测或正确前缀，未完成允许正确前缀', () => {
-  const text = challengeText(ymd(startedAt));
+  const text = legacyChallengeText(ymd(startedAt));
   const { upload } = run(text, { unit: 2 }, { kind: 'drill', refId: 'challenge' });
   expect(check(upload)).toMatchObject({ suspicious: false, rec: { score: upload.score } });
   const prefix = upload.obs.slice(0, -1);
@@ -211,6 +213,56 @@ it('完成的每日挑战拒收空观测或正确前缀，未完成允许正确�
     suspicious: false,
     rec: { score: null },
   });
+});
+
+it('弱键挑战按种子、弱键和弱手快照重放，并校验成员的解锁进度', () => {
+  const snapshot = {
+    challengeSeed: 0,
+    challengeWeak: [...'qwerty,'],
+    challengeWeakHand: 'R',
+  };
+  const passed = { ...emptyProgress(), firstPassedAt: startedAt - 1 };
+  const progress = Object.fromEntries(
+    LESSONS.filter((lesson) => lesson.unit === 2 && lesson.kind === 'lesson').map(({ id }) => [
+      id,
+      passed,
+    ]),
+  );
+  const validate = (record) =>
+    checkRecord(record, { now: startedAt, memberCreatedAt: startedAt, progress });
+  const text = challengeText(
+    snapshot.challengeSeed,
+    snapshot.challengeWeak,
+    snapshot.challengeWeakHand,
+  );
+  const { upload } = run(text, { unit: 2 }, { kind: 'drill', refId: 'challenge', ...snapshot });
+  expect(validate(upload)).toMatchObject({
+    suspicious: false,
+    rec: { ...snapshot, score: upload.score },
+  });
+  expect(validate({ ...upload, challengeSeed: 1 })).toEqual({ reason: 'challenge mismatch' });
+  expect(validate({ ...upload, challengeWeakHand: 'L' })).toEqual({ reason: 'challenge mismatch' });
+  const prefix = upload.obs.slice(0, -1);
+  expect(validate({ ...upload, obs: prefix })).toEqual({ reason: 'challenge mismatch' });
+  expect(validate({ ...upload, obs: prefix, complete: false })).toMatchObject({
+    suspicious: false,
+    rec: { ...snapshot, score: null },
+  });
+  for (const invalid of [
+    { challengeSeed: undefined },
+    { challengeSeed: -1 },
+    { challengeSeed: 0x100000000 },
+    { challengeWeakHand: null },
+    { challengeWeakHand: 'both' },
+    { challengeWeak: [...'qwertyX'] },
+    { challengeWeak: [...'qwertyx'] },
+    { challengeWeak: [...'qwertyy'] },
+    { challengeWeak: [...'qwerty '] },
+    { challengeWeak: [...'qwertyuio'] },
+  ]) {
+    expect(validate({ ...upload, ...invalid })).toEqual({ reason: 'bad challenge snapshot' });
+  }
+  expect(check(upload)).toEqual({ reason: 'bad challenge snapshot' });
 });
 
 it('赏金词拒绝换成其他合法整词、调换顺序或使用无效开局参数', () => {

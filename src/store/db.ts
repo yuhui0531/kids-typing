@@ -46,7 +46,7 @@ export interface ProgressRec extends LessonProgress {
   lessonId: string;
 }
 
-export interface SessionRec {
+export interface SessionRec extends Partial<import('../content/challenge').ChallengeSnapshot> {
   postcard?: import('../engine/postcard').Postcard;
   runId?: string;
   id?: number;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calendar, fingerStats, minutesByKind, streak, weekReport } from './stats';
+import { calendar, detectWeakHand, fingerStats, minutesByKind, streak, weekReport } from './stats';
 import { weekday } from './time';
 
 const at = (y: number, m: number, d: number, h = 10) => Date.UTC(y, m - 1, d, h - 8); // UTC+8;
@@ -86,4 +86,27 @@ describe('stats', () => {
     expect(r.weak).toEqual(['s', 'a']);
     expect(r.lastAt).toBe(at(2026, 11, 24));
   });
+});
+
+it('弱手只比较满 30 次的双手样本，达到准确率或速度阈值时才提示', () => {
+  const k = (n: number, emaErr: number, emaMs: number) => ({
+    n,
+    emaErr,
+    emaMs,
+    confusions: {},
+    updatedAt: 0,
+  });
+  expect(
+    detectWeakHand({ f: k(29, 0.5, 900), j: k(30, 0, 500), ' ': k(500, 0, 500) }),
+  ).toBeUndefined();
+  expect(detectWeakHand({ f: k(30, 0.06, 500), j: k(30, 0.03, 575) })).toEqual({
+    hand: 'L',
+    reason: 'accuracy',
+  });
+  expect(detectWeakHand({ f: k(30, 0.05, 500), K: k(30, 0.03, 575) })).toEqual({
+    hand: 'R',
+    reason: 'speed',
+  });
+  expect(detectWeakHand({ f: k(30, 0.05, 500), j: k(30, 0.03, 574) })).toBeUndefined();
+  expect(detectWeakHand({ f: k(30, 0, 500), j: k(29, 0, 650), k: k(1, 0, 0) })).toBeUndefined();
 });

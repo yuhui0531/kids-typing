@@ -10,7 +10,7 @@
   import type { SessionRec } from '../../store/db';
   import { ISLES, LESSONS } from '../../content/lessons';
   import { ISLE_ICONS } from '../../content/badges';
-  import { calendar, fingerStats, minutesByKind, streak } from '../../engine/stats';
+  import { calendar, detectWeakHand, fingerStats, minutesByKind, streak } from '../../engine/stats';
   import { isMac } from '../state.svelte';
   import { PART_NAMES, PARTS, partSpeed, totals, mailAccuracyLabel } from '../../engine/postcard';
   import Keyboard from './Keyboard.svelte';
@@ -93,6 +93,7 @@
   const cal = $derived(calendar(sessions, now));
   const calLevel = (m: number | null) =>
     m === null ? 'future' : m <= 0 ? '' : m < 5 ? 'l1' : m < 10 ? 'l2' : m < 20 ? 'l3' : 'l4';
+  const weakHand = $derived(detectWeakHand(keyStats));
   const fingers = $derived(fingerStats(keyStats));
   const ranked = $derived(
     fingers.filter((f) => f.n >= 20).sort((a, b) => b.accuracy! - a.accuracy!),
@@ -302,6 +303,12 @@
           </div>
         {/each}
       </div>
+      {#if weakHand}
+        {@const hand = weakHand.hand === 'L' ? '左手' : '右手'}
+        <div class="ptip">
+          {hand}{weakHand.reason === 'speed' ? '慢一点' : '容易按错一点'}，复习课会多练{hand}哦
+        </div>
+      {/if}
       <small class="muted">准确率和每个键的平均反应时间，按最近的练习算</small>
     </section>
   </div>

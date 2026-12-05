@@ -1,7 +1,8 @@
 <!-- 课程地图：每个单元一座岛；空格 / 回车 = 继续上课 -->
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
-  import { buildDrill, weakKeys } from '../../engine/adaptive';
+  import { buildDrill, drillWeakKeys } from '../../engine/adaptive';
+  import { detectWeakHand } from '../../engine/stats';
   import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
   import { lessonBestsById, unitCleared } from '../../engine/metrics';
   import { weekStart, DAY } from '../../engine/time';
@@ -39,7 +40,8 @@
   const unlockedGames = $derived(
     GAMES.filter((g) => isCleared(app.progress[g.unlockAfter])).length,
   );
-  const weak = $derived(weakKeys(app.keyStats, app.learnedKeys, 2));
+  const weakHand = $derived(detectWeakHand(app.keyStats)?.hand);
+  const weak = $derived(drillWeakKeys(app.keyStats, app.learnedKeys, weakHand).slice(0, 2));
   let challenges = $state.raw<SessionRec[]>();
   const balance = $derived(
     challenges && app.profile
@@ -79,7 +81,9 @@
   function startDrill() {
     unlockAudio();
     const learned = app.learnedKeys;
-    const d = buildDrill(app.keyStats, learned, materialFor(learned), 90);
+    const d = buildDrill(app.keyStats, learned, materialFor(learned), 90, Math.random, {
+      weakHand,
+    });
     if (d.text) app.route = { name: 'drill', text: d.text, weak: d.weak };
   }
   function onkeydown(e: KeyboardEvent) {
@@ -233,7 +237,7 @@
           class="cap btn sun"
           onclick={() => (app.route = { name: 'drill', challenge: true })}
         >
-          今日挑战
+          今日挑战 · 专练你的弱键
         </button>
       {/if}
       <button class="cap btn" onclick={() => (app.route = { name: 'wardrobe' })}>
