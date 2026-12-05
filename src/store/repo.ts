@@ -21,7 +21,7 @@ import type {
   KeyStatRec,
 } from './db';
 import { CHALLENGE_ID } from '../content/lessons';
-import { coinsFor, SHOP, type Wear } from '../engine/combo';
+import { coinsFor, normalizeWear, SHOP } from '../engine/combo';
 import { coralCorrect, CORAL_PASS } from '../engine/coral';
 import { isIme } from '../engine/metrics';
 
@@ -81,6 +81,14 @@ function gameBests(a: { level: number; score: number }, b?: { level: number; sco
   return { level: Math.max(a.level, b?.level ?? 0), score: Math.max(a.score, b?.score ?? 0) };
 }
 
+/** 读到旧档案时迁移装扮，保留从未选择过装扮的空缺状态和原时间戳。 */
+function normalizeProfileWear(profile: Profile): Profile {
+  if (profile.settings.wear !== undefined) {
+    profile.settings.wear = normalizeWear(profile.settings.wear);
+  }
+  return profile;
+}
+
 /** 拉取与家长编辑共用合并规则，保留尚未上传的成绩、勋章和设置。 */
 function mergeMember(local: Profile | undefined, remote: Profile): Profile {
   const games = { ...local?.games, ...remote.games };
@@ -90,7 +98,7 @@ function mergeMember(local: Profile | undefined, remote: Profile): Profile {
     badges[k] = Object.hasOwn(badges, k) ? Math.min(t, badges[k]!) : t;
   const localSound = local && (local.soundAt ?? 0) > (remote.soundAt ?? 0);
   const localWear = local && (local.wearAt ?? 0) > (remote.wearAt ?? 0);
-  return {
+  return normalizeProfileWear({
     ...remote,
     games,
     badges,
@@ -101,19 +109,19 @@ function mergeMember(local: Profile | undefined, remote: Profile): Profile {
     },
     ...(localSound && { soundAt: local.soundAt }),
     ...(localWear && { wearAt: local.wearAt }),
-  };
+  });
 }
 
 export class Repo {
   constructor(readonly db: DB) {}
 
   // ---- 档案 ----
-  listProfiles(): Promise<Profile[]> {
-    return this.db.getAll('profiles');
+  async listProfiles(): Promise<Profile[]> {
+    return (await this.db.getAll('profiles')).map(normalizeProfileWear);
   }
 
   async updateProfile(p: Profile): Promise<void> {
-    await this.db.put('profiles', p);
+    await this.db.put('profiles', normalizeProfileWear(p));
   }
 
   /** 家长区的 PATCH 只更新服务端档案字段，本机进度仍按拉取规则合并。 */
@@ -135,7 +143,7 @@ export class Repo {
     for (const id of dirty) {
       if (pending.has(id)) continue;
       const profile = await profiles.get(id);
-      if (profile) ready.push(profile);
+      if (profile) ready.push(normalizeProfileWear(profile));
     }
     if (dirty.length)
       await meta.put(
@@ -173,7 +181,7 @@ export class Repo {
         local.settings.wear = remote.settings.wear;
         local.wearAt = remote.wearAt;
       }
-      await tx.store.put(local);
+      await tx.store.put(normalizeProfileWear(local));
     }
     await tx.done;
   }
@@ -364,6 +372,7 @@ export class Repo {
       const profiles = tx.objectStore('profiles');
       const profile = await profiles.get(profileId);
       if (!profile) throw new MissingProfileError();
+      normalizeProfileWear(profile);
       const sessions = tx.objectStore('sessions');
       const clientId = session.clientId ?? session.runId ?? crypto.randomUUID();
       const previous = await sessions.index('byClient').get(clientId);
@@ -468,7 +477,7 @@ export class Repo {
     profile.editedAt = Date.now();
     if (patch.sound !== undefined) profile.soundAt = profile.editedAt;
     if (patch.wear !== undefined) profile.wearAt = Math.max(Date.now(), (profile.wearAt ?? 0) + 1);
-    await store.put(profile);
+    await store.put(normalizeProfileWear(profile));
     await markMember(tx.objectStore('meta'), id);
     await tx.done;
 
@@ -481,6 +490,7 @@ export class Repo {
     const profiles = tx.objectStore('profiles');
     const profile = await profiles.get(id);
     if (!profile) throw new MissingProfileError();
+    normalizeProfileWear(profile);
     const key = `own:${item.id}`;
     if (profile.badges?.[key] === undefined) {
       const scored = tx.objectStore('sessions').index('byProfileScore');
@@ -500,19 +510,21 @@ export class Repo {
     return profile;
   }
 
-  /** 只在最新档案上穿戴已拥有的物品，点击当前装扮即可摘下。 */
-  async toggleWear(id: string, item: (typeof SHOP)[number]) {
+  /** 在最新档案上切换单件已拥有的物品，省略物品则摘下整套。 */
+  async toggleWear(id: string, item?: (typeof SHOP)[number]) {
     const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
     const profiles = tx.objectStore('profiles');
     const profile = await profiles.get(id);
     if (!profile) throw new MissingProfileError();
-    if (profile.badges?.[`own:${item.id}`] === undefined) {
+    if (item && profile.badges?.[`own:${item.id}`] === undefined) {
       await tx.done;
       return undefined;
     }
-    const wear: Wear = { ...profile.settings.wear };
-    if (wear[item.slot] === item.id) delete wear[item.slot];
-    else Object.assign(wear, { [item.slot]: item.id });
+    const wear = item ? normalizeWear(profile.settings.wear) : {};
+    if (item) {
+      if (wear[item.slot] === item.id) delete wear[item.slot];
+      else Object.assign(wear, { [item.slot]: item.id });
+    }
     profile.settings.wear = wear;
     profile.wearAt = Math.max(Date.now(), (profile.wearAt ?? 0) + 1);
     await profiles.put(profile);
@@ -527,6 +539,7 @@ export class Repo {
     const store = tx.objectStore('profiles');
     const p = await store.get(id);
     if (!p) throw new MissingProfileError();
+    normalizeProfileWear(p);
     const fresh = ids.filter((key) => p.badges?.[key] === undefined);
     if (fresh.length) {
       p.badges = { ...p.badges, ...Object.fromEntries(fresh.map((key) => [key, Date.now()])) };
@@ -561,7 +574,7 @@ export class Repo {
       app: EXPORT_APP,
       version: EXPORT_VERSION,
       exportedAt: Date.now(),
-      profiles,
+      profiles: profiles.map(normalizeProfileWear),
       progress,
       sessions,
       keyStats,

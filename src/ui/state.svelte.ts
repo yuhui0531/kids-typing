@@ -9,7 +9,7 @@ import { type KeyStat } from '../engine/adaptive';
 import { isCleared, isUnlocked, type LessonProgress } from '../engine/progress';
 import { lessonStars } from '../engine/scoring';
 import type { SessionSummary } from '../engine/session';
-import { CHALLENGE_ID, LESSONS, type Lesson } from '../content/lessons';
+import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS, type Lesson } from '../content/lessons';
 import {
   dropFamilyDb,
   familyDbName,
@@ -136,7 +136,31 @@ class AppState {
   sessions = $state<SessionRec[]>([]);
   /** 当前成员完整历史中的课程分数，含上周之前的个人最佳。 */
   scoredLessons = $state.raw<SessionRec[]>([]);
-  route = $state<Route>({ name: 'profiles' });
+  private activeRoute = $state<Route>({ name: 'profiles' });
+  private lastOpenedUnit?: number;
+
+  get route(): Route {
+    return this.activeRoute;
+  }
+
+  /** 所有练习入口经过这里；在进度可能变化前记住本局所在岛。 */
+  set route(next: Route) {
+    if (next.name === 'lesson') {
+      const lesson = LESSONS.find((l) => l.id === next.lessonId);
+      if (lesson) this.lastOpenedUnit = lesson.unit;
+    } else if (next.name === 'drill') {
+      const lessonId = next.coralFor ?? next.rescueFor;
+      this.lastOpenedUnit = next.challenge
+        ? CHALLENGE_UNIT
+        : (LESSONS.find((l) => l.id === lessonId)?.unit ?? this.currentLesson.unit);
+    }
+    this.activeRoute = next;
+  }
+
+  /** 地图每次打开时读取一次，之后可自由翻页。 */
+  get mapUnit(): number {
+    return this.lastOpenedUnit ?? this.currentLesson.unit;
+  }
   /** 连续玩了几局游戏（上课后清零） */
   gamesInRow = $state(0);
   /** 距离上次休息累计练习的毫秒数 */
@@ -194,6 +218,7 @@ class AppState {
     clearTimeout(this.syncTimer);
     this.fullSyncOnReturn = false;
     this.profile = null;
+    this.lastOpenedUnit = undefined;
     this.profiles = [];
     this.progress = {};
     this.keyStats = {};
@@ -490,6 +515,7 @@ class AppState {
     const p = this.profiles.find((x) => x.id === this.profile!.id);
     if (!p) {
       this.profile = null;
+      this.lastOpenedUnit = undefined;
       this.route = { name: 'profiles' };
       return;
     }
@@ -508,6 +534,7 @@ class AppState {
   }
 
   async selectProfile(p: Profile) {
+    if (this.profile?.id !== p.id) this.lastOpenedUnit = undefined;
     this.profile = p;
     await this.repo!.setMeta('lastMemberId', p.id);
     setSound(p.settings.sound);
@@ -579,7 +606,7 @@ class AppState {
   }
 
   /** 衣橱在本机更新，购买和穿戴随现有成员状态队列上传。 */
-  async updateWardrobe(item: (typeof SHOP)[number], action: 'buy' | 'wear') {
+  async updateWardrobe(...[action, item]: ['buy' | 'wear', (typeof SHOP)[number]] | ['clear']) {
     const repo = this.repo;
     const id = this.profile?.id;
     if (!repo || !id) return false;

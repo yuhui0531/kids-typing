@@ -671,6 +671,13 @@ button.cap:active,
 [data-keycap='glow-blue'] {
   --cap-tint: #afcfff;
 }
+[data-keycap='rainbow-candy'] {
+  --pinky: #ff748f;
+  --ring: #ffb82f;
+  --middle: #43d394;
+  --index: #54a9ff;
+  --thumb: #b28cf5;
+}
 .kb-wrap {
   display: flex;
   flex-direction: column;
@@ -1064,13 +1071,24 @@ button.cap:active,
 #result .cloud {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  column-gap: 6px;
   font-size: 15px;
   font-weight: 700;
   color: var(--ink-soft);
 }
+#result .cloud .icon {
+  display: block;
+  flex-shrink: 0;
+}
+#result .cloud span {
+  line-height: 1.4;
+}
 #result .cloud.ok {
   color: var(--good);
+}
+#result .cloud.ok .icon {
+  stroke-width: 2.75;
+  transform: translateY(-0.5px);
 }
 #result {
   align-items: center;

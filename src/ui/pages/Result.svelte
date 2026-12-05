@@ -332,11 +332,13 @@
     {#if app.family && pendingRun !== undefined}
       <div role="status" class="cloud" class:ok={!pendingRun}>
         <Icon name={pendingRun ? 'cloud' : 'check'} size={16} />
-        {pendingRun
-          ? app.online
-            ? '待同步 · 成绩已保存在本机'
-            : '待同步 · 联网后自动上传'
-          : '成绩已存到云端'}
+        <span>
+          {pendingRun
+            ? app.online
+              ? '待同步 · 成绩已保存在本机'
+              : '待同步 · 联网后自动上传'
+            : '成绩已存到云端'}
+        </span>
       </div>
     {/if}
     <div class="actions">
@@ -398,15 +400,16 @@
     color: var(--good);
   }
   .score-parts {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(106px, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 4px 18px;
     font-size: 14px;
   }
   .score-parts div {
     display: flex;
-    justify-content: space-between;
-    gap: 6px;
+    align-items: baseline;
+    gap: 4px;
+    white-space: nowrap;
   }
   .score-parts dd,
   .rank-score,

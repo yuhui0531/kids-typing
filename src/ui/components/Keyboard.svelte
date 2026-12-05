@@ -109,8 +109,11 @@
 
 <style>
   /* 保留手指分色与目标、击中和错键的高亮。 */
-  [data-keycap] .k:not(.target, .hit, .wrong) {
+  [data-keycap]:not([data-keycap='rainbow-candy']) .k:not(.target, .hit, .wrong) {
     background: color-mix(in srgb, var(--c) 28%, var(--cap-tint));
+  }
+  [data-keycap='rainbow-candy'] .k[data-f]:not([data-f=''], .target, .hit, .wrong) {
+    background: color-mix(in srgb, var(--c) 70%, #fff);
   }
   .kb.frenzy {
     position: relative;

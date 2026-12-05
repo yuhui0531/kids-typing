@@ -31,7 +31,7 @@
   const week = $derived(weekMinutes(app.sessions, now));
   const cur = $derived(app.currentLesson);
   const bests = $derived(lessonBestsById(app.scoredLessons, app.profile?.id ?? ''));
-  let firstUnit = $state(app.currentLesson.unit);
+  let firstUnit = $state(app.mapUnit);
   const page = $derived(Math.floor(firstUnit / perPage));
   // 弱项加练：U1 完成后开放
   const drillOpen = $derived(isCleared(app.progress['1-6']));

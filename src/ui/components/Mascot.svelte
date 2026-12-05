@@ -2,7 +2,7 @@
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
   import type { Wear } from '../../engine/combo';
-  import { mascotSvg } from '../art';
+  import { holdingArm, mascotArms, mascotFaceSvg, mascotPalettes } from '../art';
   import { app } from '../state.svelte';
   import WearIcon from './WearIcon.svelte';
 
@@ -15,6 +15,8 @@
     size = 120,
     dressed = true,
     previewWear,
+    portrait = false,
+    roomy = false,
   }: {
     cheer?: number;
     cheerRepeats?: number;
@@ -24,6 +26,8 @@
     size?: number;
     dressed?: boolean;
     previewWear?: Wear;
+    portrait?: boolean;
+    roomy?: boolean;
   } = $props();
 
   let svg = $state<SVGSVGElement>();
@@ -31,6 +35,7 @@
     animated && app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
   const wear = $derived(previewWear ?? (dressed ? app.profile?.settings.wear : undefined));
+  const palette = $derived(wear?.color && mascotPalettes[wear.color]);
 
   // 单独重播庆祝和挥手，不销毁 SVG，也不停止触手平时的摆动。
   $effect(() => {
@@ -67,13 +72,27 @@
   bind:this={svg}
   class="mascot"
   class:still={!moving}
-  viewBox="0 0 120 120"
+  viewBox={portrait ? '15 12 90 80' : roomy || wear?.hand ? '-12 -8 151 132' : '0 0 120 120'}
   style:width="{size}px"
   style:height="{size}px"
+  style:--mascot-body={palette?.body}
   aria-hidden="true"
 >
+  {#if !portrait}
+    {#each mascotArms as arm, index (arm.rootX)}
+      <g class="arm" style:--arm-root-x="{arm.rootX}px">
+        <path d={arm.path} stroke="var(--ink)" stroke-width="13" />
+        <path d={arm.path} stroke={palette?.arm ?? `var(--${arm.color})`} stroke-width="8" />
+        {#if index === holdingArm && wear?.hand}
+          <!-- 道具和触手用同一个旋转轴，握住的位置随挥手一起移动。 -->
+          <WearIcon slot="hand" id={wear.hand} />
+          <ellipse cx="112" cy="91" rx="2.6" ry="3.3" fill={palette?.arm ?? 'var(--pinky)'} />
+        {/if}
+      </g>
+    {/each}
+  {/if}
   <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置常量 SVG -->
-  {@html mascotSvg}
+  {@html mascotFaceSvg}
   {#if starry}
     {#each [46, 74] as eye (eye)}
       <path
@@ -85,14 +104,20 @@
       />
     {/each}
   {/if}
-  <!-- 头饰和道具叠在小八原来的 SVG 上，保持触手反馈。 -->
-  <WearIcon slot="head" id={wear?.head} />
-  <WearIcon slot="prop" id={wear?.prop} />
+  {#if !portrait}
+    <WearIcon slot="neck" id={wear?.neck} />
+    <WearIcon slot="face" id={wear?.face} />
+    <WearIcon slot="head" id={wear?.head} />
+  {/if}
 </svg>
 
 <style>
+  .arm > path {
+    fill: none;
+    stroke-linecap: round;
+  }
   .mascot.still,
-  .mascot.still :global(.arm) {
+  .mascot.still .arm {
     animation: none;
   }
 </style>

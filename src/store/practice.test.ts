@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, expect, it } from 'vitest';
-import { openDb, type SessionRec } from './db';
+import { openDb, type Profile, type SessionRec } from './db';
 import { Repo, type PracticeWrite } from './repo';
 import { lessonBests, lessonBoard } from '../engine/metrics';
 import { SHOP } from '../engine/combo';
@@ -167,6 +167,28 @@ it('多个标签页购买共用余额，拉取时保留尚未上传的穿戴', a
     settings: { voice: true, wear: { [item.slot]: item.id } },
   });
   expect((await second.toggleWear(profile.id, item))?.settings.wear).toEqual({});
+});
+
+it('读取旧档案后可以叠穿，并在保留拥有记录的情况下摘下整套', async () => {
+  const { first, second, profile } = await setup();
+  const hat = SHOP.find((item) => item.id === 'straw-hat')!;
+  const badges = { 'own:straw-hat': 1, 'own:goggles': 1, 'own:scarf': 1 };
+  // 直接写入旧槽位，模拟升级前已存在的 IndexedDB 档案。
+  const wear = { head: 'goggles', prop: 'scarf' } as unknown as Profile['settings']['wear'];
+  await first.db.put('profiles', { ...profile, badges, settings: { ...profile.settings, wear } });
+  expect((await second.listProfiles())[0]?.settings.wear).toEqual({
+    face: 'goggles',
+    neck: 'scarf',
+  });
+  expect((await first.toggleWear(profile.id, hat))?.settings.wear).toEqual({
+    head: 'straw-hat',
+    face: 'goggles',
+    neck: 'scarf',
+  });
+  const cleared = await second.toggleWear(profile.id);
+  expect(cleared?.settings.wear).toEqual({});
+  expect(cleared?.badges).toEqual(badges);
+  expect((await first.takeDirtyMembers())[0]?.settings.wear).toEqual({});
 });
 
 it('家长保存服务端旧快照时保留本机衣橱、珊瑚、声音和游戏成绩', async () => {

@@ -246,18 +246,58 @@ export const SHOP = [
   { id: 'straw-hat', name: '草帽', slot: 'head', price: 30 },
   { id: 'crown', name: '皇冠', slot: 'head', price: 150 },
   { id: 'bow', name: '蝴蝶结', slot: 'head', price: 50 },
-  { id: 'goggles', name: '潜水镜', slot: 'head', price: 80 },
-  { id: 'scarf', name: '小围巾', slot: 'prop', price: 40 },
-  { id: 'star-wand', name: '星星魔杖', slot: 'prop', price: 100 },
-  { id: 'headphones', name: '耳机', slot: 'prop', price: 120 },
-  { id: 'swim-ring', name: '泳圈', slot: 'prop', price: 70 },
+  { id: 'headphones', name: '耳机', slot: 'head', price: 120 },
+  { id: 'pirate-hat', name: '海盗帽', slot: 'head', price: 90 },
+  { id: 'flower-crown', name: '花环', slot: 'head', price: 60 },
+  { id: 'goggles', name: '潜水镜', slot: 'face', price: 80 },
+  { id: 'round-glasses', name: '圆框眼镜', slot: 'face', price: 50 },
+  { id: 'heart-sunglasses', name: '爱心墨镜', slot: 'face', price: 90 },
+  { id: 'scarf', name: '小围巾', slot: 'neck', price: 40 },
+  { id: 'swim-ring', name: '泳圈', slot: 'neck', price: 70 },
+  { id: 'bow-tie', name: '小领结', slot: 'neck', price: 40 },
+  { id: 'pearl-necklace', name: '珍珠项链', slot: 'neck', price: 100 },
+  { id: 'star-wand', name: '星星魔杖', slot: 'hand', price: 100 },
+  { id: 'balloon', name: '气球', slot: 'hand', price: 60 },
+  { id: 'ice-cream', name: '冰淇淋', slot: 'hand', price: 50 },
+  { id: 'mint-green', name: '薄荷绿', slot: 'color', price: 120 },
+  { id: 'starry-purple', name: '星空紫', slot: 'color', price: 150 },
+  { id: 'lemon-yellow', name: '柠檬黄', slot: 'color', price: 120 },
   { id: 'coral-pink', name: '珊瑚粉', slot: 'keycap', price: 120 },
   { id: 'kelp-green', name: '海藻绿', slot: 'keycap', price: 120 },
   { id: 'glow-blue', name: '夜光蓝', slot: 'keycap', price: 120 },
+  { id: 'rainbow-candy', name: '彩虹糖', slot: 'keycap', price: 150 },
 ] as const;
 
 type ShopItem = (typeof SHOP)[number];
 export type Wear = { [Slot in ShopItem['slot']]?: Extract<ShopItem, { slot: Slot }>['id'] };
+const shopById = new Map<string, ShopItem>(SHOP.map((item) => [item.id, item]));
+const legacyWearSlots = new Map<string, string>([
+  ['goggles', 'head'],
+  ['scarf', 'prop'],
+  ['swim-ring', 'prop'],
+  ['star-wand', 'prop'],
+  ['headphones', 'prop'],
+]);
+
+/** 只识别商品自己的部位和以前实际支持的旧部位，供迁移及服务端校验共用。 */
+export function wearSlotFor(slot: string, id: unknown): keyof Wear | undefined {
+  if (typeof id !== 'string') return;
+  const item = shopById.get(id);
+  if (item && (slot === item.slot || slot === legacyWearSlots.get(id))) return item.slot;
+}
+
+/** 把旧装扮移到新部位，明确放在新部位的物品优先，忽略无法识别的本机数据。 */
+export function normalizeWear(raw: unknown): Wear {
+  const wear: Wear = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return wear;
+  for (const [slot, id] of Object.entries(raw)) {
+    const target = wearSlotFor(slot, id);
+    if (target && (target === slot || wear[target] === undefined)) {
+      Object.assign(wear, { [target]: id });
+    }
+  }
+  return wear;
+}
 
 interface PassRecord {
   kind: 'lesson' | 'drill' | 'game';

@@ -17,7 +17,13 @@ import {
 } from './security.mjs';
 import { applyRecord, checkRecord, recordOut } from './records.mjs';
 import { leaderboard } from '../src/engine/metrics';
-import { coinsFor, isGamificationPass, SHOP } from '../src/engine/combo';
+import {
+  coinsFor,
+  isGamificationPass,
+  normalizeWear,
+  SHOP,
+  wearSlotFor,
+} from '../src/engine/combo';
 import { CORAL_PASS } from '../src/engine/coral';
 import { parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
@@ -81,16 +87,11 @@ const coralBadge = new Map(
   ]),
 );
 
-/** 穿戴槽只接受衣橱中同一类别的物品，空对象表示全部摘下。 */
-function checkWear(wear) {
-  return (
-    !!wear &&
-    typeof wear === 'object' &&
-    !Array.isArray(wear) &&
-    Object.entries(wear).every(([slot, id]) =>
-      SHOP.some((item) => item.slot === slot && item.id === id),
-    )
-  );
+/** 返回归一化的穿戴，同时拒绝错放、未知物品等会被本机迁移忽略的输入。 */
+function checkWear(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const wear = normalizeWear(raw);
+  return Object.entries(raw).every(([slot, id]) => wearSlotFor(slot, id)) ? wear : null;
 }
 
 /** 上传装扮之前确认同一档案已拥有这些物品。 */
@@ -105,14 +106,19 @@ const SETTINGS = {
   handDemo: (v) => typeof v === 'boolean',
   demoSpeed: (v) => ['slow', 'mid', 'fast'].includes(v),
   handOpacity: (v) => typeof v === 'number' && v >= 0.4 && v <= 1,
-  wear: checkWear,
 };
 function checkSettings(s) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
   const out = {};
   for (const [k, v] of Object.entries(s)) {
-    if (!Object.hasOwn(SETTINGS, k) || !SETTINGS[k](v)) return null;
-    out[k] = v;
+    if (k === 'wear') {
+      const wear = checkWear(v);
+      if (!wear) return null;
+      out.wear = wear;
+    } else {
+      if (!Object.hasOwn(SETTINGS, k) || !SETTINGS[k](v)) return null;
+      out[k] = v;
+    }
   }
   return out;
 }
@@ -121,6 +127,13 @@ export const DEFAULT_SETTINGS = { sound: true, voice: false, animations: true };
 export { recordOut };
 
 // ---------- 行 → 接口形状 ----------
+/** 旧库读出时即使用新部位，下次写入设置时保存归一化结果。 */
+function memberSettings(m) {
+  const settings = JSON.parse(m.settings_json);
+  if (settings.wear !== undefined) settings.wear = normalizeWear(settings.wear);
+  return settings;
+}
+
 export const memberOut = (m) => ({
   id: m.id,
   ...(m.nickname && { name: m.nickname }),
@@ -128,7 +141,7 @@ export const memberOut = (m) => ({
   createdAt: m.created_at,
   joinedAt: m.joined_at,
   editedAt: m.edited_at,
-  settings: JSON.parse(m.settings_json),
+  settings: memberSettings(m),
   games: JSON.parse(m.games_json),
   badges: JSON.parse(m.badges_json),
   soundAt: m.sound_at,
@@ -443,7 +456,7 @@ export function createApp({
       }
     }
     // 音效开关孩子自己改，单独一个时间戳，不和家长设置互相覆盖
-    const settings = JSON.parse(m.settings_json);
+    const settings = memberSettings(m);
     let soundAt = m.sound_at;
     if (typeof s.sound === 'boolean' && Number.isInteger(s.soundAt) && s.soundAt > m.sound_at) {
       settings.sound = s.sound;
@@ -453,9 +466,12 @@ export function createApp({
     const serverNow = now();
     let wearAt = Math.min(m.wear_at, serverNow);
     const incomingWearAt = Number.isInteger(s.wearAt) ? Math.min(s.wearAt, serverNow) : 0;
-    if (incomingWearAt > wearAt && checkWear(s.wear) && hasWearItems(s.wear, badges)) {
-      settings.wear = s.wear;
-      wearAt = incomingWearAt;
+    if (incomingWearAt > wearAt) {
+      const wear = checkWear(s.wear);
+      if (wear && hasWearItems(wear, badges)) {
+        settings.wear = wear;
+        wearAt = incomingWearAt;
+      }
     }
     const gj = JSON.stringify(games);
     const bj = JSON.stringify(badges);
@@ -710,7 +726,7 @@ export function createApp({
     ).run(
       body.nickname === undefined ? m.nickname : body.nickname?.trim() || null,
       body.avatar ?? m.avatar,
-      JSON.stringify({ ...JSON.parse(m.settings_json), ...patch }),
+      JSON.stringify({ ...memberSettings(m), ...patch }),
       now(),
       t,
       patch.wear ? now() : m.wear_at,

@@ -101,14 +101,14 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   const buyHat = wardrobe.getByRole('button', { name: '购买草帽', exact: true });
   const wearHat = wardrobe.getByRole('button', { name: '穿戴草帽' });
   await expect(hat.locator('[data-head="straw-hat"]')).toBeVisible();
-  await wardrobe.getByRole('tab', { name: '头饰' }).press('ArrowLeft');
+  await wardrobe.getByRole('tab', { name: '头顶' }).press('ArrowLeft');
   await expect(wardrobe.getByRole('tab', { name: '键帽' })).toBeFocused();
   await expect(wardrobe.locator('.item [data-keycap="coral-pink"]')).toBeVisible();
   await wardrobe.getByRole('button', { name: '珊瑚粉' }).click();
   await expect(wardrobe.locator('.wardrobe-preview [data-keycap="coral-pink"]')).toBeVisible();
   await wardrobe.getByRole('button', { name: '换回原样' }).click();
   await expect(wardrobe.locator('.wardrobe-preview [data-keycap="coral-pink"]')).toHaveCount(0);
-  await wardrobe.getByRole('tab', { name: '头饰' }).click();
+  await wardrobe.getByRole('tab', { name: '头顶' }).click();
   await hat.press('Enter');
   await expect(hat).toBeFocused();
   await expect(hat).toHaveAttribute('aria-pressed', 'true');

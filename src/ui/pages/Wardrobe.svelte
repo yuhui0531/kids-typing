@@ -11,12 +11,20 @@
 
   type Item = (typeof SHOP)[number];
   const sections = [
-    ['head', '头饰'],
-    ['prop', '道具'],
-    ['keycap', '键帽'],
+    ['head', '头顶', 'M4 7l4 3 4-5 4 5 4-3-2 11H6Z'],
+    [
+      'face',
+      '脸上',
+      'M10 12q2-2 4 0M3 11H1m20 0h2M10 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0Zm12 0a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z',
+    ],
+    ['neck', '身上', 'M12 11 4 7v10l8-4 8 4V7Zm-2 1h4'],
+    ['hand', '手里', 'm11 11-5 10m9-18 2 3 4 1-3 3v4l-4-2-3 2v-4L8 7l4-1Z'],
+    ['color', '颜色', 'M12 3c2 4 7 8 7 12a7 7 0 1 1-14 0c0-4 5-8 7-12Zm-3 12q0 3 3 3'],
+    ['keycap', '键帽', 'M4 5h16v14H4Zm4 4h.1m3.9 0h.1m3.9 0h.1M8 14h8'],
   ] as const;
   const sampleKeys = ['D', 'F', 'J', 'K', '空格'];
   const shelfKeys = ['F', 'J', '空格'];
+  const itemById = new Map<string, Item>(SHOP.map((item) => [item.id, item]));
 
   let slot = $state<keyof Wear>('head');
   let selectedItem = $state.raw<Item>();
@@ -37,6 +45,7 @@
 
   const profile = $derived(app.profile);
   const wear = $derived(profile?.settings.wear);
+  const hasOutfit = $derived(Object.keys(wear ?? {}).length > 0);
   // 已拥有的装扮选中后等待穿戴，舞台继续显示实际穿戴。
   const previewItem = $derived(
     selectedItem && !owns(selectedItem) && wear?.[selectedItem.slot] !== selectedItem.id
@@ -46,8 +55,8 @@
   const previewWear = $derived<Wear>(
     previewItem ? { ...wear, [previewItem.slot]: previewItem.id } : (wear ?? {}),
   );
-  const activeItem = $derived(selectedItem ?? SHOP.find((item) => item.id === wear?.[slot]));
-  const keycapTitle = $derived(SHOP.find((item) => item.id === previewWear.keycap)?.name);
+  const activeItem = $derived(selectedItem ?? itemById.get(wear?.[slot] ?? ''));
+  const keycapTitle = $derived(itemById.get(previewWear.keycap ?? '')?.name);
   const balance = $derived(
     records && profile ? coinsFor(records, profile.id, profile.badges) : undefined,
   );
@@ -103,6 +112,12 @@
     resetPreview();
   }
 
+  /** 从搭配跳到货架，把键盘焦点也带到对应标签。 */
+  function focusTab(next: keyof Wear) {
+    selectTab(next);
+    document.getElementById(`wardrobe-tab-${next}`)?.focus();
+  }
+
   /** 左右键切换分类，Tab 进入当前货架。 */
   function tabKey(event: KeyboardEvent, index: number) {
     const last = sections.length - 1;
@@ -114,9 +129,7 @@
     }[event.key];
     if (next === undefined || busy) return;
     event.preventDefault();
-    const nextSlot = sections[next]![0];
-    selectTab(nextSlot);
-    document.getElementById(`wardrobe-tab-${nextSlot}`)?.focus();
+    focusTab(sections[next]![0]);
   }
 
   /** 再点一次收起选择。键盘焦点留在货架，触屏仅在舞台顶部已滚出视口时回看。 */
@@ -162,9 +175,11 @@
     busy = true;
     message = '';
     try {
-      const ok = await app.updateWardrobe(item, owned ? 'wear' : 'buy');
-      if (ok && owned) resetPreview();
-      else if (ok) {
+      const ok = await app.updateWardrobe(owned ? 'wear' : 'buy', item);
+      if (ok && owned) {
+        resetPreview();
+        message = wear?.[item.slot] === item.id ? `小八穿上了${item.name}` : `摘下了${item.name}`;
+      } else if (ok) {
         message = `买到${item.name}啦！再点一下「马上穿上」吧`;
         purchases++;
       } else message = owned ? '这件装扮还不能戴' : '海星币不够啦';
@@ -175,7 +190,27 @@
       busy = false;
     }
     await tick();
-    primaryAction?.focus({ preventScroll: true });
+    (primaryAction ?? document.getElementById(`wardrobe-item-${item.id}`))?.focus({
+      preventScroll: true,
+    });
+  }
+
+  /** 只摘下实际穿戴的物品，关闭试穿，并保留已购买的装扮。 */
+  async function clearOutfit() {
+    if (busy || !hasOutfit) return;
+    busy = true;
+    try {
+      if (!(await app.updateWardrobe('clear'))) return;
+      resetPreview();
+      message = '小八摘下了所有装扮';
+    } catch {
+      message = '暂时保存不了，再试一次吧';
+    } finally {
+      busy = false;
+    }
+    await tick();
+    if (!hasOutfit)
+      document.getElementById(`wardrobe-outfit-${slot}`)?.focus({ preventScroll: true });
   }
 </script>
 
@@ -198,9 +233,23 @@
 {#snippet keys(letters: string[], theme: Wear['keycap'], sample = false)}
   <span class="keys" class:sample data-keycap={theme} aria-hidden="true">
     {#each letters as letter (letter)}
-      <span class="cap demo-key" class:space={letter === '空格'}>{letter}</span>
+      <span class="cap demo-key" class:space={letter === '空格'} data-letter={letter}>
+        {letter}
+      </span>
     {/each}
   </span>
+{/snippet}
+
+{#snippet itemArt(item: Item, mini = false)}
+  {#if item.slot === 'keycap'}
+    {@render keys(mini ? ['F'] : shelfKeys, item.id, true)}
+  {:else if item.slot === 'color'}
+    <Mascot size={mini ? 29 : 76} portrait animated={false} previewWear={{ color: item.id }} />
+  {:else}
+    <svg class="wear-art" viewBox={wearViewBoxes[item.id]} aria-hidden="true">
+      <WearIcon id={item.id} slot={mini ? undefined : item.slot} />
+    </svg>
+  {/if}
 {/snippet}
 
 <section
@@ -268,7 +317,7 @@
             />
             <ellipse cx="136" cy="36" rx="76" ry="8" fill="#a36a45" opacity=".34" />
           </svg>
-          <Mascot size={208} {cheer} cheerRepeats={1} {previewWear} />
+          <Mascot size={248} roomy {cheer} cheerRepeats={1} {previewWear} />
           {#if purchases}
             {#key purchases}
               <div class="purchase-stars" aria-hidden="true">
@@ -282,6 +331,30 @@
       </div>
 
       <div class="stage-tray">
+        <section class="outfit" aria-labelledby="wardrobe-outfit-title">
+          <div class="outfit-heading">
+            <h3 id="wardrobe-outfit-title">今天的搭配</h3>
+            <button class="cap clear-outfit" disabled={busy || !hasOutfit} onclick={clearOutfit}>
+              全部摘下
+            </button>
+          </div>
+          <div class="outfit-slots">
+            {#each sections as [category, title] (category)}
+              {@const item = itemById.get(wear?.[category] ?? '')}
+              <button
+                id="wardrobe-outfit-{category}"
+                class="outfit-slot"
+                class:filled={!!item}
+                data-slot={category}
+                aria-label={item ? `${title}，已穿${item.name}` : `${title}，空着`}
+                disabled={busy}
+                onclick={() => focusTab(category)}
+              >
+                {#if item}{@render itemArt(item, true)}{:else}{title}{/if}
+              </button>
+            {/each}
+          </div>
+        </section>
         {#if slot === 'keycap' || previewWear.keycap}
           <div
             class="keyboard-sample"
@@ -383,10 +456,11 @@
 
     <section class="shelf" aria-label="装扮货架">
       <div class="shelf-tabs" role="tablist" aria-label="装扮分类">
-        {#each sections as [category, title], index (category)}
+        {#each sections as [category, title, path], index (category)}
           <button
             id="wardrobe-tab-{category}"
             class="cap shelf-tab"
+            data-slot={category}
             role="tab"
             aria-controls="wardrobe-panel-{category}"
             aria-selected={slot === category}
@@ -395,6 +469,7 @@
             onclick={() => selectTab(category)}
             onkeydown={(event) => tabKey(event, index)}
           >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
             {title}
           </button>
         {/each}
@@ -414,6 +489,7 @@
                 {@const worn = wear?.[item.slot] === item.id}
                 <li class="item">
                   <button
+                    id="wardrobe-item-{item.id}"
                     class="cap product"
                     class:worn
                     class:selected={selectedItem === item && !worn}
@@ -424,13 +500,7 @@
                     onclick={(event) => tryOn(item, event.detail === 0)}
                   >
                     <span class="product-art" data-slot={item.slot}>
-                      {#if item.slot === 'keycap'}
-                        {@render keys(shelfKeys, item.id, true)}
-                      {:else}
-                        <svg class="wear-art" viewBox={wearViewBoxes[item.id]} aria-hidden="true">
-                          <WearIcon id={item.id} slot={item.slot} />
-                        </svg>
-                      {/if}
+                      {@render itemArt(item)}
                     </span>
                     <span class="item-name" id="wardrobe-name-{item.id}">{item.name}</span>
                     <span class="item-info" id="wardrobe-info-{item.id}">
@@ -463,6 +533,27 @@
   #wardrobe {
     --page: 1180px;
     gap: 20px;
+  }
+  #wardrobe :is(.shelf-tab, .product, .clear-outfit, .btn) {
+    transition: transform 80ms ease;
+  }
+  [data-slot='head'] {
+    --shelf-color: #ffe5b7;
+  }
+  [data-slot='face'] {
+    --shelf-color: #d2f0f4;
+  }
+  [data-slot='neck'] {
+    --shelf-color: #f9dce9;
+  }
+  [data-slot='hand'] {
+    --shelf-color: #e8ddfb;
+  }
+  [data-slot='color'] {
+    --shelf-color: #d7efd9;
+  }
+  [data-slot='keycap'] {
+    --shelf-color: #dbe6ff;
   }
   .room-layout {
     display: grid;
@@ -551,7 +642,7 @@
   }
   .shell-stand {
     position: absolute;
-    bottom: 10px;
+    bottom: 21px;
     width: min(70%, 272px);
     height: 58px;
   }
@@ -644,6 +735,66 @@
   .stage-tray {
     padding: 12px 14px 14px;
   }
+  .outfit {
+    display: grid;
+    gap: 9px;
+    padding-bottom: 13px;
+    margin-bottom: 12px;
+    border-bottom: 2px dashed color-mix(in srgb, var(--ink) 19%, transparent);
+  }
+  .outfit-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .outfit-heading h3 {
+    font: 400 21px/1.15 var(--f-head);
+  }
+  .clear-outfit {
+    padding: 4px 8px;
+    border-radius: 10px;
+    box-shadow: 0 2px 0 var(--ink);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .clear-outfit:disabled {
+    color: var(--ink-soft);
+    box-shadow: none;
+    border-color: #b9b3c0;
+  }
+  .outfit-slots {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: clamp(3px, 1vw, 9px);
+    justify-items: center;
+  }
+  .outfit-slot {
+    display: grid;
+    place-items: center;
+    width: min(100%, 54px);
+    aspect-ratio: 1;
+    padding: 0;
+    border: 2px dashed #a9a4b4;
+    border-radius: 50%;
+    background: #f6f3f3;
+    color: var(--ink-soft);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .outfit-slot.filled {
+    border: var(--bw) solid var(--ink);
+    background: var(--shelf-color);
+  }
+  .outfit-slot .wear-art {
+    width: 76%;
+    height: 76%;
+  }
+  .outfit-slot .demo-key {
+    min-width: 19px;
+    padding: 0 3px;
+    font-size: 14px;
+  }
   .keyboard-sample {
     display: grid;
     justify-items: center;
@@ -675,6 +826,16 @@
   .demo-key.space {
     min-width: 52px;
     font: 700 12px/1.25 var(--f-body);
+  }
+  [data-keycap='rainbow-candy'] .demo-key {
+    --c: var(--index);
+    background: color-mix(in srgb, var(--c) 70%, #fff);
+  }
+  [data-keycap='rainbow-candy'] .demo-key:is([data-letter='D'], [data-letter='K']) {
+    --c: var(--middle);
+  }
+  [data-keycap='rainbow-candy'] .demo-key.space {
+    --c: var(--thumb);
   }
   .sample .demo-key {
     min-width: 25px;
@@ -786,21 +947,39 @@
     min-width: 0;
   }
   .shelf-tabs {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 9px;
-    padding: 0 0 6px;
-    margin-bottom: 18px;
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 5px 6px 10px;
+    margin: -5px -6px 12px;
+    scrollbar-width: thin;
   }
   .shelf-tab {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    flex: 1 0 auto;
+    gap: 4px;
     min-height: 44px;
-    padding: 5px;
-    border-radius: 13px;
-    font: 400 23px var(--f-head);
+    padding: 4px 8px;
+    box-shadow: 0 4px 0 var(--ink);
+    border-radius: 15px;
+    font: 400 18px var(--f-head);
+    white-space: nowrap;
+  }
+  .shelf-tab svg {
+    width: 19px;
+    height: 19px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   .shelf-tab[aria-selected='true'] {
-    background: var(--sea);
-    box-shadow: 0 4px 0 var(--ink);
+    background: var(--shelf-color);
+    box-shadow: 0 2px 0 var(--ink);
     transform: translateY(2px);
   }
   .items {
@@ -840,22 +1019,14 @@
     width: 100%;
     min-height: 0;
     border-radius: 10px;
-    background: radial-gradient(ellipse at center, var(--card), var(--paper-2));
+    background: radial-gradient(ellipse at 50% 32%, #ffffff90, transparent 71%), var(--shelf-color);
   }
-  .product-art[data-slot='prop'] {
-    background: radial-gradient(ellipse at center, var(--card), #f6e0dc);
-  }
-  .product-art[data-slot='keycap'] {
-    background: radial-gradient(ellipse at center, var(--card), var(--sea));
+  .product-art :global(.mascot) {
+    max-height: 100%;
   }
   .wear-art {
     width: 75%;
     height: 79%;
-  }
-  /* 货架尺寸随卡片变化，描边保持与键帽边框同宽。 */
-  .wear-art :global(*) {
-    vector-effect: non-scaling-stroke;
-    stroke-width: var(--bw);
   }
   .item-name {
     font: 400 clamp(18px, 1.9vw, 23px)/1.15 var(--f-head);
@@ -884,8 +1055,12 @@
     font: 800 17px/1.25 var(--f-num);
   }
   .price.short {
-    border-color: color-mix(in srgb, var(--ink) 35%, transparent);
-    background: var(--paper-2);
+    border-color: #bcb8c4;
+    background: #eceaf0;
+    color: #555262;
+  }
+  .price.short :global(.coin-star) {
+    filter: grayscale(1);
   }
   .sr-only {
     position: absolute;
@@ -912,14 +1087,15 @@
     .items {
       gap: 18px 14px;
     }
-    .items:has(> :nth-child(3):last-child) {
+    .items:has(> :nth-child(3):last-child),
+    .items:has(> :nth-child(5)) {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     .mascot-stand {
       padding-block: 14px 26px;
     }
     .shell-stand {
-      bottom: 16px;
+      bottom: 27px;
     }
     .stage-tray {
       padding: 14px 18px 16px;
@@ -935,8 +1111,8 @@
       gap: 12px;
     }
     .mascot-stand :global(.mascot) {
-      max-width: 172px;
-      max-height: 172px;
+      max-width: 208px;
+      max-height: 208px;
     }
     .shell-stand {
       width: min(64%, 220px);

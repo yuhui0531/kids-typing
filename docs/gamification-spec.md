@@ -112,8 +112,19 @@ total      max(0, 以上之和)
   - 每条有数字分数且通关的课/每日挑战记录发 `floor(score / 100)` 币。
   - 同一课在同一天（UTC+8）前 2 次通关全额，第 3 次起 20%（向下取整）；该课首次通关 ×2。
   - 只算当前成员、非可疑记录。
-- 商店（地图入口"小八衣橱"）：8 个装饰（头饰 4：草帽、皇冠、蝴蝶结、潜水镜；道具 4：小围巾、星星魔杖、耳机、泳圈），30–150 币；另 3 个键帽主题（珊瑚粉、海藻绿、夜光蓝），各 120 币。全部内联 SVG/CSS，不加图片资源。
-- 拥有：`badges['own:<itemId>'] = 时间戳`（复用勋章同步）。穿戴：`profile.settings.wear = { head?, prop?, keycap? }`，随档案编辑同步。
+- 商店从地图的「小八衣橱」进入。六个部位各可穿一件，彼此可叠穿。默认珊瑚红免费，摘下颜色主题即可恢复。装扮和主题用内联 SVG/CSS 绘制。
+
+  | 部位 | 商品（ID · 海星币） |
+  | --- | --- |
+  | 头顶 `head` | 草帽（`straw-hat` · 30）、皇冠（`crown` · 150）、蝴蝶结（`bow` · 50）、耳机（`headphones` · 120）、海盗帽（`pirate-hat` · 90）、花环（`flower-crown` · 60） |
+  | 脸上 `face` | 潜水镜（`goggles` · 80）、圆框眼镜（`round-glasses` · 50）、爱心墨镜（`heart-sunglasses` · 90） |
+  | 身上 `neck` | 小围巾（`scarf` · 40）、泳圈（`swim-ring` · 70）、小领结（`bow-tie` · 40）、珍珠项链（`pearl-necklace` · 100） |
+  | 手里 `hand` | 星星魔杖（`star-wand` · 100）、气球（`balloon` · 60）、冰淇淋（`ice-cream` · 50） |
+  | 颜色 `color` | 薄荷绿（`mint-green` · 120）、星空紫（`starry-purple` · 150）、柠檬黄（`lemon-yellow` · 120） |
+  | 键帽 `keycap` | 珊瑚粉（`coral-pink` · 120）、海藻绿（`kelp-green` · 120）、夜光蓝（`glow-blue` · 120）、彩虹糖（`rainbow-candy` · 150） |
+
+- 拥有记录沿用 `badges['own:<itemId>'] = 时间戳` 和已有物品 ID。穿戴以 `profile.settings.wear = { head?, face?, neck?, hand?, color?, keycap? }` 保存，独立按 `wearAt` 同步。空对象表示全部摘下。
+- 客户端读取旧档案时迁移穿戴，服务端接收旧结构并以新部位保存。旧 `head` 的潜水镜移到 `face`，旧 `prop` 的小围巾和泳圈移到 `neck`，星星魔杖移到 `hand`，耳机移到 `head`。装扮已明确占用目标部位时保留该装扮，旧件仍归原成员所有。例如旧草帽和耳机同戴时保留草帽。服务端校验槽位、物品 ID 与拥有记录。
 - 余额为负（多设备离线同时买）时显示 0、不能再买，不报错。
 
 ## 7. 涉及文件（参考）

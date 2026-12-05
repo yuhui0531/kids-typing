@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coinsFor, coinsForRun, ComboTracker, scoreRun, SHOP } from './combo';
+import { coinsFor, coinsForRun, ComboTracker, normalizeWear, scoreRun, SHOP } from './combo';
 import type { KeyObservation } from './session';
 
 const key = (k = 'a', ms?: number, confusions: string[] = []): KeyObservation => ({
@@ -12,6 +12,57 @@ const run = (
   observations: KeyObservation[],
   options: Partial<Parameters<typeof scoreRun>[0]> = {},
 ) => scoreRun({ observations, complete: true, ...options });
+
+describe('衣橱', () => {
+  it('商品 ID 唯一且符合命名，每个部位至少两件，价格在 30–150 币内', () => {
+    expect(new Set(SHOP.map((item) => item.id)).size).toBe(SHOP.length);
+    const slots = ['head', 'face', 'neck', 'hand', 'color', 'keycap'];
+    expect(new Set(SHOP.map((item) => item.slot))).toEqual(new Set(slots));
+    for (const slot of slots) {
+      expect(SHOP.filter((item) => item.slot === slot).length).toBeGreaterThanOrEqual(2);
+    }
+    for (const { id, price } of SHOP) {
+      expect(id).toMatch(/^[a-z]+(?:-[a-z]+)*$/);
+      expect(price).toBeGreaterThanOrEqual(30);
+      expect(price).toBeLessThanOrEqual(150);
+    }
+  });
+
+  it('从旧部位搬到各自位置，保留原 ID 和键帽', () => {
+    const old = Object.freeze({ head: 'goggles', prop: 'headphones', keycap: 'kelp-green' });
+    expect(normalizeWear(old)).toEqual({
+      face: 'goggles',
+      head: 'headphones',
+      keycap: 'kelp-green',
+    });
+    expect(normalizeWear({ head: 'goggles', prop: 'scarf' })).toEqual({
+      face: 'goggles',
+      neck: 'scarf',
+    });
+    expect(normalizeWear({ prop: 'swim-ring' })).toEqual({ neck: 'swim-ring' });
+    expect(normalizeWear({ prop: 'star-wand' })).toEqual({ hand: 'star-wand' });
+  });
+
+  it('目标部位已穿时保留其装扮，兼容混合字段顺序和未知数据', () => {
+    expect(normalizeWear({ head: 'straw-hat', prop: 'headphones' })).toEqual({ head: 'straw-hat' });
+    expect(normalizeWear({ prop: 'headphones', head: 'crown' })).toEqual({ head: 'crown' });
+    expect(normalizeWear({ head: 'goggles', face: 'round-glasses' })).toEqual({
+      face: 'round-glasses',
+    });
+    for (const invalid of [null, [], '', { neck: 'balloon', color: 'unknown', extra: 'bow' }]) {
+      expect(normalizeWear(invalid)).toEqual({});
+    }
+    const newWear = {
+      head: 'crown',
+      face: 'round-glasses',
+      neck: 'bow-tie',
+      hand: 'balloon',
+      color: 'starry-purple',
+      keycap: 'rainbow-candy',
+    };
+    expect(normalizeWear(newWear)).toEqual(newWear);
+  });
+});
 
 describe('连击与分数', () => {
   it('倍率边界按首次按对后的连击取档', () => {
