@@ -5,6 +5,11 @@ export function accuracy(firstTryCorrect: number, targetChars: number): number {
   return targetChars > 0 ? firstTryCorrect / targetChars : 0;
 }
 
+/** 截到一位小数，低于过关或星级门槛的成绩不会显示成刚好达标。 */
+export function accuracyPercent(value: number): number {
+  return Math.floor(value * 1000) / 10;
+}
+
 /** CPM = 正确字符数 ÷ 有效分钟数（暂停时间已在 activeMs 中扣除） */
 export function cpm(correctChars: number, activeMs: number): number {
   return activeMs > 0 ? correctChars / (activeMs / 60000) : 0;

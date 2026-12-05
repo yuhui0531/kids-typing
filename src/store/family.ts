@@ -38,6 +38,7 @@ export async function api<T = Record<string, unknown>>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  signal?.throwIfAborted();
   const res = await fetch(API_BASE + path, {
     method,
     credentials: 'omit',
@@ -51,6 +52,7 @@ export async function api<T = Record<string, unknown>>(
     body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
   });
   const text = await res.text();
+  signal?.throwIfAborted();
   let data: Record<string, unknown>;
   try {
     data = text ? JSON.parse(text) : {};
@@ -115,7 +117,7 @@ export async function pushOutbox(
     const batch = queue.slice(i, i + BATCH);
     const r = await api<{
       accepted: { clientId: string; ver: number }[];
-      dropped: { clientId: string; reason: string }[];
+      dropped: { clientId: string; reason: string; retryable?: boolean }[];
       gone: string[];
     }>('POST', '/api/sync', { records: batch.map((o) => o.rec) }, signal).catch((e) => {
       // 某个成员这小时传太多：剩下的下次再传
@@ -123,18 +125,21 @@ export async function pushOutbox(
       throw e;
     });
     if (!r) break;
-    // 被服务端拒绝的记录不会再被接受：清掉，免得一直重传
+    // 时钟超前的记录等服务器时间追上，再尝试上传。
     const verOf = new Map(batch.map((o) => [o.clientId, o.ver]));
     await repo.ackOutbox([
       ...r.accepted,
-      ...r.dropped.map((d) => ({ clientId: d.clientId, ver: verOf.get(d.clientId) ?? 0 })),
+      ...r.dropped
+        .filter((d) => !d.retryable)
+        .map((d) => ({ clientId: d.clientId, ver: verOf.get(d.clientId) ?? 0, reason: d.reason })),
     ]);
     for (const id of r.gone) gone.add(id);
   }
-  const profiles = await repo.takeDirtyMembers();
+  signal?.throwIfAborted();
+  const profiles = await repo.listDirtyMembers();
   let confirmed = false;
   if (profiles.length) {
-    const members = profiles.map((p) => ({
+    const members = profiles.map(({ profile: p }) => ({
       id: p.id,
       games: p.games ?? {},
       badges: p.badges ?? {},
@@ -143,22 +148,17 @@ export async function pushOutbox(
       wear: p.settings.wear,
       wearAt: p.wearAt,
     }));
-    try {
-      const r = await api<{ gone: string[]; members?: MemberStateAck[] }>(
-        'POST',
-        '/api/sync',
-        { members },
-        signal,
-      );
-      if (r.members?.length) {
-        await repo.confirmMemberState(profiles, r.members);
-        confirmed = true;
-      }
-      for (const id of r.gone) gone.add(id);
-    } catch (e) {
-      await repo.retryDirtyMembers(profiles);
-      throw e;
+    const r = await api<{ gone: string[]; members?: MemberStateAck[] }>(
+      'POST',
+      '/api/sync',
+      { members },
+      signal,
+    );
+    if (r.members?.length) {
+      await repo.confirmMemberState(profiles, r.members);
+      confirmed = true;
     }
+    for (const id of r.gone) gone.add(id);
   }
   for (const id of gone) await repo.dropProfile(id);
   return { gone: [...gone], confirmed };
@@ -189,7 +189,7 @@ export function uploadShape(
     wordEnd?: true;
   }[],
 ) {
-  const { id: _id, profileId, suspicious: _s, ...rest } = rec;
+  const { id: _id, profileId, suspicious: _s, syncRejection: _rejection, ...rest } = rec;
   return {
     ...rest,
     memberId: profileId,

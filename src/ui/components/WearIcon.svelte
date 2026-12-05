@@ -99,8 +99,8 @@
       />
       <path d="m63 96 9-3" stroke="#eef9ff" />
     {:else if id === 'swim-ring'}
-      <path d="M22 74C4 81 10 100 60 101s56-20 38-27l-6 7c-10 13-54 13-64 0Z" fill="#ffb65f" />
-      <path d="m29 86-5 7m20 0-3 6m35-6 3 6m12-13 5 7" stroke="#fff2e3" />
+      <path d="M22 74C4 81 10 100 60 101s56-20 38-27l-6 7c-10 13-54 13-64 0Z" fill="#be253d" />
+      <path d="m29 86-5 7m20 0-3 6m35-6 3 6m12-13 5 7" stroke="#fff" stroke-width="4" />
     {:else if id === 'bow-tie'}
       <path d="M59 81Q43 70 41 78v10q2 8 18-2 16 10 20 2V78q-4-8-20 3Z" fill="#5d78d9" />
       <rect x="56" y="78" width="8" height="11" rx="3" fill="#c9cfff" />

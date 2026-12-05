@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Session } from './session';
+import { shouldHighlight } from './mastery';
 import { scoreRun, shouldCelebrateCombo } from './combo';
 
 const type = (s: Session, keys: string, t0 = 0, step = 100) =>
@@ -24,12 +25,30 @@ describe('Session', () => {
     expect(s.cursor).toBe(0);
     expect(s.wrongsOnCurrent).toBe(3);
     s.press('f', 30);
+    expect(s.wrongsOnCurrent).toBe(0);
+    expect(s.expected).toBe('j');
     s.press('j', 40);
     const sum = s.summary(40);
     expect(sum.firstTryCorrect).toBe(1);
     expect(sum.extraErrors).toBe(2);
     expect(sum.accuracy).toBe(0.5);
     expect(sum.observations[0]).toMatchObject({ key: 'f', err: true, confusions: ['d', 'd', 'k'] });
+  });
+
+  it('首键提示扣除暂停，等待时间不进入计分计时', () => {
+    const s = new Session('fj');
+    s.beginWaiting(100);
+    s.pause(500);
+    expect(s.waitingMs(5000)).toBe(400);
+    expect(s.activeMs(5000)).toBe(0);
+    s.resume(5000);
+    expect(shouldHighlight('medium', s.waitingMs(5399), 0)).toBe(false);
+    expect(shouldHighlight('medium', s.waitingMs(5400), 0)).toBe(true);
+    s.press('f', 5500);
+    expect(s.waitingMs(5500)).toBe(0);
+    s.press('j', 5750);
+    expect(s.summary(9000)).toMatchObject({ activeMs: 250 });
+    expect(s.summary(9000).firstMs).toBeUndefined();
   });
 
   it('实时准确率只计算已通过的字符', () => {

@@ -283,13 +283,17 @@ test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4
   expect(spaceAt).toBeGreaterThan(0);
   const cells = page.locator('.copy > span');
   const positions = () =>
-    cells.evaluateAll((els) =>
-      els.map((el) => {
+    page.locator('.copy').evaluate((copy) => {
+      const box = copy.getBoundingClientRect();
+      return [...copy.querySelectorAll(':scope > span')].map((el) => {
         const { x, y, width } = el.getBoundingClientRect();
-        return [x, y, width];
-      }),
-    );
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        return [x - box.x, y - box.y, width];
+      });
+    });
+  await page.locator('.office').evaluate(async (office) => {
+    await document.fonts.ready;
+    await Promise.all(office.getAnimations().map((a) => a.finished.catch(() => undefined)));
+  });
   await expect(cells.nth(spaceAt)).toHaveClass(/space/);
   const before = await positions();
   await input.pressSequentially(firstPage.slice(0, spaceAt));

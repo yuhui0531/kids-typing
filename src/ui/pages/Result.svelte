@@ -9,7 +9,7 @@
   import { detectWeakHand } from '../../engine/stats';
   import { buildDrill } from '../../engine/adaptive';
   import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS, materialFor } from '../../content/lessons';
-  import { passLine } from '../../engine/scoring';
+  import { accuracyPercent, passLine } from '../../engine/scoring';
   import { app, type LessonResult, type Route } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
   import Stars from '../components/Stars.svelte';
@@ -53,7 +53,7 @@
   );
   let familyRecords = $state.raw<SessionRec[]>([]);
   let coinRecords = $state.raw<SessionRec[]>([]);
-  let pendingRun = $state<boolean>();
+  let runSync = $state<'pending' | 'rejected' | 'synced'>();
   let reading = $state(true);
   let readFailed = $state(false);
 
@@ -77,13 +77,13 @@
         ),
       ),
       boardRef && s.breakdown ? repo.listCoinRecords(id) : [],
-      repo.hasOutbox(res.runId),
+      repo.runSyncStatus(res.runId),
     ])
       .then(([records, coins, pending]) => {
         if (!live) return;
         familyRecords = records.flat();
         coinRecords = coins;
-        pendingRun = pending;
+        runSync = pending;
         readFailed = false;
       })
       .catch(() => {
@@ -220,7 +220,7 @@
     {/if}
     <div class="tiles">
       <div class="cap tile">
-        <div class="v">{Math.round(s.accuracy * 100)}%</div>
+        <div class="v">{accuracyPercent(s.accuracy)}%</div>
         <div class="l">准确率</div>
       </div>
       <div class="cap tile">
@@ -302,7 +302,7 @@
                 <Avatar name={row.avatar} size={28} />
                 <span>
                   {row.nickname ?? '小伙伴'}{row.memberId === me ? '（我）' : ''}
-                  {#if row.memberId === me && pendingRun && res.passed && s.score != null}
+                  {#if row.memberId === me && runSync === 'pending' && res.passed && s.score != null}
                     <small class="muted">本局待同步</small>
                   {/if}
                 </span>
@@ -335,15 +335,17 @@
       <div class="muted">可以往后走了，以后记得回来重练 {res.rescueFor}</div>
     {/if}
     {#if res.saveNotice}<p role="status">{res.saveNotice}</p>{/if}
-    {#if app.family && pendingRun !== undefined}
-      <div role="status" class="cloud" class:ok={!pendingRun}>
-        <Icon name={pendingRun ? 'cloud' : 'check'} size={16} />
+    {#if app.family && runSync}
+      <div role="status" class="cloud" class:ok={runSync === 'synced'}>
+        <Icon name={runSync === 'synced' ? 'check' : 'cloud'} size={16} />
         <span>
-          {pendingRun
+          {runSync === 'pending'
             ? app.online
               ? '待同步 · 成绩已保存在本机'
               : '待同步 · 联网后自动上传'
-            : '成绩已存到云端'}
+            : runSync === 'rejected'
+              ? '云端未接受这条成绩 · 记录已保存在本机'
+              : '成绩已存到云端'}
         </span>
       </div>
     {/if}

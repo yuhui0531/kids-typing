@@ -25,6 +25,7 @@ import {
   wearSlotFor,
 } from '../src/engine/combo';
 import { CORAL_PASS } from '../src/engine/coral';
+import { POSTCARD } from '../src/engine/postcard';
 import { parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 import { BADGES } from '../src/content/badges';
@@ -395,12 +396,15 @@ export function createApp({
   }
 
   function overlaps(memberId, r) {
+    // 邮局允许分段续写，不能用开始时间和累计用时推断连续区间。
+    if (r.refId === POSTCARD) return false;
     return !!q(
       `SELECT 1 FROM records WHERE member_id = ? AND client_id != ? AND legacy_key IS NULL
-        AND started_at < ? AND started_at + duration_ms > ? LIMIT 1`,
+        AND ref_id != ? AND started_at < ? AND started_at + duration_ms > ? LIMIT 1`,
     ).get(
       memberId,
       r.clientId,
+      POSTCARD,
       r.startedAt + r.durationMs - OVERLAP_SLACK,
       r.startedAt + OVERLAP_SLACK,
     );
@@ -843,6 +847,13 @@ export function createApp({
       ).get(mid, now() - 3600000).n;
       if (recent + n > 60) fail(429, 'too many records');
     }
+    // 老客户端也按练习发生顺序重放；同时刻先应用课程解锁，再校验新挑战。
+    const timestamp = (r) => (Number.isFinite(r?.startedAt) ? r.startedAt : Infinity);
+    records.sort(
+      (a, b) =>
+        timestamp(a) - timestamp(b) ||
+        Number(a?.challengeSeed !== undefined) - Number(b?.challengeSeed !== undefined),
+    );
     tx(db, () => {
       for (const r of records) {
         const mid = String(r?.memberId ?? '');
@@ -861,11 +872,19 @@ export function createApp({
             : undefined;
         const c = checkRecord(r, { now: now(), memberCreatedAt: m.created_at, progress });
         if (c.reason) {
-          dropped.push({ memberId: mid, clientId: r.clientId, reason: c.reason });
+          dropped.push({
+            memberId: mid,
+            clientId: r.clientId,
+            reason: c.reason,
+            ...(c.retryable && { retryable: true }),
+          });
           continue;
         }
         // startedAt 是进页时刻、durationMs 扣了暂停，区间只是近似：重叠只标可疑，不丢数据
-        if (overlaps(mid, c.rec)) c.suspicious = true;
+        if (overlaps(mid, c.rec)) {
+          c.suspicious = true;
+          c.rec.score = null;
+        }
         storeRecord(fid, mid, c);
         // 已存的版本更高也算确认：客户端可以清队列
         accepted.push({ memberId: mid, clientId: c.rec.clientId, ver: c.rec.ver });

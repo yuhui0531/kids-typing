@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { accuracy, cpm, median, stars, threeStarWpm, wpm } from './scoring';
+import { accuracy, accuracyPercent, cpm, median, stars, threeStarWpm, wpm } from './scoring';
 
 describe('scoring', () => {
+  it('结算展示不会把未达标的准确率进位到过关线或星级线', () => {
+    expect(accuracyPercent(71 / 79)).toBe(89.8);
+    for (const line of [0.85, 0.9, 0.95, 0.98, 1]) {
+      expect(accuracyPercent(line - 0.00001)).toBeLessThan(line * 100);
+      expect(accuracyPercent(line)).toBe(line * 100);
+    }
+  });
   it('0 次按键 / 0 时长不出 NaN', () => {
     expect(accuracy(0, 0)).toBe(0);
     expect(wpm(10, 0)).toBe(0);

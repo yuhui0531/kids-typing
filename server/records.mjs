@@ -30,6 +30,7 @@ import { POSTCARD, PARTS, totals } from '../src/engine/postcard';
 const LESSON = new Map(LESSONS.map((l) => [l.id, l]));
 const GAME_IDS = new Set(GAMES.map((g) => `rain:${g.id}`));
 const H = 3600000;
+const MAX_DURATION_MS = 3 * H;
 
 const num = (x, lo, hi) => typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi;
 const int = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
@@ -109,7 +110,9 @@ function validPerKey(pk) {
       isObj(pk[k]) &&
       int(pk[k].n, 0, 10000) &&
       int(pk[k].err, 0, pk[k].n) &&
-      (pk[k].medianMs === undefined || pk[k].medianMs === null || num(pk[k].medianMs, 0, 600000)),
+      (pk[k].medianMs === undefined ||
+        pk[k].medianMs === null ||
+        num(pk[k].medianMs, 0, MAX_DURATION_MS)),
   );
 }
 
@@ -126,7 +129,7 @@ function validObs(obs) {
         o[0].length >= 1 &&
         o[0].length <= 4 &&
         (o[1] === 0 || o[1] === 1) &&
-        (o[2] === null || num(o[2], 0, 600000)) &&
+        (o[2] === null || num(o[2], 0, MAX_DURATION_MS)) &&
         Array.isArray(o[3]) &&
         o[3].length <= MAX_UPLOADED_CONFUSIONS &&
         o[3].every((c) => typeof c === 'string' && c.length <= 4),
@@ -265,9 +268,9 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {} }) {
   )
     return { reason: 'bad coral' };
   if (
-    !int(r.startedAt, 0, now + 5 * 60000) ||
+    !int(r.startedAt, 0, Number.MAX_SAFE_INTEGER) ||
     r.startedAt < memberCreatedAt - 86400000 ||
-    !num(r.durationMs, 0, 3 * H) ||
+    !num(r.durationMs, 0, MAX_DURATION_MS) ||
     typeof r.complete !== 'boolean' ||
     // 游戏的 targetChars 是得分，上限和成员档案里的游戏成绩一致
     !int(r.targetChars, 0, kind === 'game' ? 100000 : 5000) ||
@@ -277,7 +280,7 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {} }) {
     !num(r.cpm, 0, 100000) ||
     !num(r.wpm, 0, 100000) ||
     !int(r.maxCombo, 0, 100000) ||
-    !(r.medianMs === undefined || r.medianMs === null || num(r.medianMs, 0, 600000))
+    !(r.medianMs === undefined || r.medianMs === null || num(r.medianMs, 0, MAX_DURATION_MS))
   )
     return { reason: 'out of range' };
   const perKey = r.perKey ?? {};
@@ -380,6 +383,7 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {} }) {
         median(observations.slice(1).flatMap((o) => (o.ms === undefined ? [] : [o.ms]))) ?? null;
     } else if (!matched) suspicious = true;
   }
+  if (r.startedAt > now + 5 * 60000) return { reason: 'out of range', retryable: true };
   return {
     rec: {
       clientId: r.clientId,

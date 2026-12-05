@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { openDb, type Profile, type SessionRec } from './db';
 import { Repo, type PracticeWrite } from './repo';
 import { lessonBests, lessonBoard } from '../engine/metrics';
@@ -8,6 +8,7 @@ import { SHOP } from '../engine/combo';
 import { buildCoral } from '../engine/coral';
 import { LESSONS } from '../content/lessons';
 import { Session } from '../engine/session';
+import { pushOutbox } from './family';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -188,7 +189,7 @@ it('读取旧档案后可以叠穿，并在保留拥有记录的情况下摘下�
   const cleared = await second.toggleWear(profile.id);
   expect(cleared?.settings.wear).toEqual({});
   expect(cleared?.badges).toEqual(badges);
-  expect((await first.takeDirtyMembers())[0]?.settings.wear).toEqual({});
+  expect((await first.listDirtyMembers())[0]?.profile.settings.wear).toEqual({});
 });
 
 it('家长保存服务端旧快照时保留本机衣橱、珊瑚、声音和游戏成绩', async () => {
@@ -216,7 +217,7 @@ it('家长保存服务端旧快照时保留本机衣橱、珊瑚、声音和游�
     wearAt: dressed?.wearAt,
     settings: { voice: true, sound: false, wear: { head: 'straw-hat' } },
   });
-  expect(await first.getMeta('dirtyMembers')).toEqual([profile.id]);
+  expect(await first.getMeta('dirtyMembers')).toHaveProperty(profile.id);
 });
 
 it('练习先上传；服务端确认旧穿戴与拒绝的商品不会盖掉上传期间的新操作', async () => {
@@ -225,9 +226,9 @@ it('练习先上传；服务端确认旧穿戴与拒绝的商品不会盖掉上�
   const hat = SHOP[0];
   await first.buyItem(profile.id, hat);
   await first.toggleWear(profile.id, hat);
-  expect(await first.takeDirtyMembers()).toEqual([]);
+  expect(await first.listDirtyMembers()).toEqual([]);
   await first.ackOutbox([{ clientId: result.session.runId!, ver: 1 }]);
-  const submitted = await first.takeDirtyMembers();
+  const submitted = await first.listDirtyMembers();
   expect(submitted).toHaveLength(1);
   const newer = await first.toggleWear(profile.id, hat);
   const server = [{ id: profile.id, badges: {}, wearAt: 1, settings: {} }];
@@ -235,10 +236,73 @@ it('练习先上传；服务端确认旧穿戴与拒绝的商品不会盖掉上�
   const [local] = await first.listProfiles();
   expect(local?.badges).toEqual({});
   expect(local).toMatchObject({ wearAt: newer?.wearAt, settings: { wear: {} } });
-  const next = await first.takeDirtyMembers();
+  const next = await first.listDirtyMembers();
   expect(next).toHaveLength(1);
   await first.confirmMemberState(next, server);
   expect((await first.listProfiles())[0]?.wearAt).toBe(1);
+  expect(await first.listDirtyMembers()).toEqual([]);
+});
+
+it('旧脏标记可读取，并在请求中止及重新打开数据库后继续待传', async () => {
+  const { first, second, profile } = await setup();
+  await first.setMeta('dirtyMembers', [profile.id]);
+  const abort = new AbortController();
+  const sent = Promise.withResolvers<void>();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_path, init: RequestInit) => {
+      sent.resolve();
+      return new Promise((_resolve, reject) =>
+        init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true }),
+      );
+    }),
+  );
+  try {
+    const upload = pushOutbox(first, abort.signal);
+    await sent.promise;
+    abort.abort();
+    first.db.close();
+    await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await second.listDirtyMembers()).toMatchObject([{ profile: { id: profile.id } }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('按开始时间上传，保留可重试记录，并把永久拒绝区别于上传成功', async () => {
+  const { first, result } = await setup();
+  for (const [runId, startedAt] of [
+    ['a', 30],
+    ['b', 20],
+    ['c', 10],
+  ] as const) {
+    await first.commitPractice({ ...result, session: { ...result.session, runId, startedAt } });
+  }
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+    Response.json({
+      accepted: [{ clientId: 'c', ver: 1 }],
+      dropped: [
+        { clientId: 'b', reason: 'bad keys' },
+        { clientId: 'a', reason: 'out of range', retryable: true },
+      ],
+      gone: [],
+    }),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await pushOutbox(first);
+    expect(
+      JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).records.map(
+        (r: { clientId: string }) => r.clientId,
+      ),
+    ).toEqual(['c', 'b', 'a']);
+    expect(await first.runSyncStatus('a')).toBe('pending');
+    expect(await first.runSyncStatus('b')).toBe('rejected');
+    expect(await first.runSyncStatus('c')).toBe('synced');
+    expect(await first.runSyncStatus('missing')).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('分数版本、赏金区间和中文词尾进队列，拉取采用服务端重算分数', async () => {

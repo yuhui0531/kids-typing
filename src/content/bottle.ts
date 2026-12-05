@@ -742,7 +742,7 @@ export const replySounds: Readonly<Record<string, string>> = {
   吹: 'chui',
   和: 'he',
   回: 'hui',
-  地: 'de',
+  地: 'di',
   场: 'chang',
   址: 'zhi',
   字: 'zi',

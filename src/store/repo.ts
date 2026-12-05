@@ -65,9 +65,19 @@ type MetaStore = IDBPObjectStore<
   'meta',
   'readwrite'
 >;
+
+type DirtyMember = { profile: Profile; revision: string };
+
+/** 老版本只存成员 ID，第一次确认时也能识别这批待上传状态。 */
+function dirtyRevisions(value: Meta['dirtyMembers']): Record<string, string> {
+  return Array.isArray(value)
+    ? Object.fromEntries(value.map((id) => [id, 'legacy']))
+    : (value ?? {});
+}
+
 async function markMember(meta: MetaStore, id: string) {
-  const dirty = ((await meta.get('dirtyMembers')) as string[] | undefined) ?? [];
-  if (!dirty.includes(id)) await meta.put([...dirty, id], 'dirtyMembers');
+  const dirty = dirtyRevisions((await meta.get('dirtyMembers')) as Meta['dirtyMembers']);
+  await meta.put({ ...dirty, [id]: crypto.randomUUID() }, 'dirtyMembers');
 }
 
 /** 复用现有计分索引，按练习种类和可选项目取记录。 */
@@ -133,42 +143,37 @@ export class Repo {
   }
 
   /** 依赖练习记录校验的成员状态，在该成员的待上传记录清空后再发送。 */
-  async takeDirtyMembers() {
-    const tx = this.db.transaction(['meta', 'outbox', 'profiles'], 'readwrite');
+  async listDirtyMembers() {
+    const tx = this.db.transaction(['meta', 'outbox', 'profiles']);
     const meta = tx.objectStore('meta');
-    const dirty = ((await meta.get('dirtyMembers')) as string[] | undefined) ?? [];
+    const dirty = dirtyRevisions((await meta.get('dirtyMembers')) as Meta['dirtyMembers']);
     const pending = new Set((await tx.objectStore('outbox').getAll()).map((o) => o.memberId));
     const profiles = tx.objectStore('profiles');
-    const ready: Profile[] = [];
-    for (const id of dirty) {
+    const ready: DirtyMember[] = [];
+    for (const [id, revision] of Object.entries(dirty)) {
       if (pending.has(id)) continue;
       const profile = await profiles.get(id);
-      if (profile) ready.push(normalizeProfileWear(profile));
+      if (profile) ready.push({ profile: normalizeProfileWear(profile), revision });
     }
-    if (dirty.length)
-      await meta.put(
-        dirty.filter((id) => pending.has(id)),
-        'dirtyMembers',
-      );
     await tx.done;
     return ready;
   }
 
-  /** 上传失败时补回标记，同时保留其他标签页新写入的标记。 */
-  async retryDirtyMembers(profiles: readonly Profile[]) {
-    const tx = this.db.transaction('meta', 'readwrite');
-    const dirty = ((await tx.store.get('dirtyMembers')) as string[] | undefined) ?? [];
-    await tx.store.put([...new Set([...dirty, ...profiles.map((p) => p.id)])], 'dirtyMembers');
-    await tx.done;
-  }
-
   /** 确认本次提交的衣橱和珊瑚，上传期间新增的本机操作继续排队。 */
-  async confirmMemberState(submitted: readonly Profile[], confirmed: readonly MemberStateAck[]) {
-    const tx = this.db.transaction('profiles', 'readwrite');
+  async confirmMemberState(
+    submitted: readonly DirtyMember[],
+    confirmed: readonly MemberStateAck[],
+  ) {
+    const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
+    const profiles = tx.objectStore('profiles');
+    const meta = tx.objectStore('meta');
+    const dirty = dirtyRevisions((await meta.get('dirtyMembers')) as Meta['dirtyMembers']);
     for (const remote of confirmed) {
-      const sent = submitted.find((p) => p.id === remote.id);
-      const local = await tx.store.get(remote.id);
-      if (!sent || !local) continue;
+      const entry = submitted.find(({ profile }) => profile.id === remote.id);
+      const local = await profiles.get(remote.id);
+      if (!entry || !local) continue;
+      const { profile: sent, revision } = entry;
+      if (dirty[remote.id] === undefined) continue;
       for (const [key, time] of Object.entries(sent.badges ?? {})) {
         if (
           (key.startsWith('own:') || key.startsWith('coral:')) &&
@@ -181,8 +186,10 @@ export class Repo {
         local.settings.wear = remote.settings.wear;
         local.wearAt = remote.wearAt;
       }
-      await tx.store.put(normalizeProfileWear(local));
+      await profiles.put(normalizeProfileWear(local));
+      if (dirty[remote.id] === revision) delete dirty[remote.id];
     }
+    await meta.put(dirty, 'dirtyMembers');
     await tx.done;
   }
 
@@ -269,9 +276,20 @@ export class Repo {
     return this.db.getAll('outbox');
   }
 
-  /** 结算页只需查本局是否还在上传队列。 */
+  /** 检查本局是否仍待上传。 */
   async hasOutbox(clientId: string): Promise<boolean> {
     return (await this.db.getKey('outbox', clientId)) !== undefined;
+  }
+
+  async runSyncStatus(clientId: string): Promise<'pending' | 'rejected' | 'synced' | undefined> {
+    const tx = this.db.transaction(['outbox', 'sessions']);
+    const [pending, session] = await Promise.all([
+      tx.objectStore('outbox').getKey(clientId),
+      tx.objectStore('sessions').index('byClient').get(clientId),
+    ]);
+    await tx.done;
+    if (pending !== undefined) return 'pending';
+    if (session) return session.syncRejection ? 'rejected' : 'synced';
   }
 
   /** 还没上传的练习条数 */
@@ -280,11 +298,20 @@ export class Repo {
   }
 
   /** 服务端确认了：只删版本不比确认的新的（上传途中又存了新版本就留着） */
-  async ackOutbox(acks: readonly { clientId: string; ver: number }[]): Promise<void> {
-    const tx = this.db.transaction('outbox', 'readwrite');
+  async ackOutbox(
+    acks: readonly { clientId: string; ver: number; reason?: string }[],
+  ): Promise<void> {
+    const tx = this.db.transaction(['outbox', 'sessions'], 'readwrite');
+    const outbox = tx.objectStore('outbox');
+    const sessions = tx.objectStore('sessions');
     for (const a of acks) {
-      const cur = await tx.store.get(a.clientId);
-      if (cur && cur.ver <= a.ver) await tx.store.delete(a.clientId);
+      const cur = await outbox.get(a.clientId);
+      if (!cur || cur.ver > a.ver) continue;
+      if (a.reason) {
+        const session = await sessions.index('byClient').get(a.clientId);
+        if (session) await sessions.put({ ...session, syncRejection: a.reason });
+      }
+      await outbox.delete(a.clientId);
     }
     await tx.done;
   }
@@ -343,7 +370,13 @@ export class Repo {
     const tx = this.db.transaction(stores, 'readwrite');
     const range = IDBKeyRange.bound([id, ''], [id, '￿']);
     await tx.objectStore('profiles').delete(id);
-    await tx.objectStore('meta').delete(`postcard:${id}`);
+    const meta = tx.objectStore('meta');
+    await meta.delete(`postcard:${id}`);
+    const dirty = dirtyRevisions((await meta.get('dirtyMembers')) as Meta['dirtyMembers']);
+    if (Object.hasOwn(dirty, id)) {
+      delete dirty[id];
+      await meta.put(dirty, 'dirtyMembers');
+    }
     await tx.objectStore('progress').delete(range);
     await tx.objectStore('keyStats').delete(range);
     let c = await tx

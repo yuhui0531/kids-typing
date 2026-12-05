@@ -45,11 +45,12 @@ export function classify(e: KeyEventLike, capsMatters = true): KeyInput | null {
   if (e.repeat) return null;
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
   if (e.key === 'Tab') return null;
+  if (e.key === 'Escape') return { type: 'key', key: e.key, code: e.code, t: e.timeStamp };
   if (e.key === 'Dead' || e.key === 'Unidentified') return { type: 'layout' };
   if (MODIFIERS.has(e.key))
     return e.key === 'CapsLock' && capsMatters && capsOn(e) ? { type: 'caps' } : null;
   if (capsMatters && capsOn(e)) return { type: 'caps' };
-  if (e.key.length !== 1 && !['Backspace', 'Escape', 'Enter'].includes(e.key)) return null;
+  if (e.key.length !== 1 && !['Backspace', 'Enter'].includes(e.key)) return null;
   return { type: 'key', key: e.key, code: e.code, t: e.timeStamp };
 }
 

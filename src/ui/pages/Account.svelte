@@ -68,7 +68,7 @@
         if (r.mustChangePassword) {
           // 先在这页改密码，改好了再进家庭（进家庭会换页面，填的内容会丢）
           fam = r.family;
-          await app.setFamilyToken(r.token);
+          await app.rememberFamily(r.family, r.token);
           oldPassword = password;
           password = password2 = '';
           mode = 'change';
@@ -274,6 +274,19 @@
         <button type="button" class="link" onclick={() => go('recover')}>忘了密码？</button>
       {:else if mode === 'recover'}
         <button type="button" class="link" onclick={() => go('login')}>想起来了，去登录</button>
+      {:else if mode === 'change' && !parentFrom}
+        <button
+          type="button"
+          class="link"
+          disabled={busy}
+          onclick={() => {
+            fam = null;
+            oldPassword = password = password2 = '';
+            go('login');
+          }}
+        >
+          返回登录
+        </button>
       {/if}
     {/if}
     {#if msg}<div class="err-msg" role="alert">{msg}</div>{/if}

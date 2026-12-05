@@ -44,6 +44,12 @@ describe('classify', () => {
     expect(classify(ev({ key: 'CapsLock', code: 'CapsLock', caps: false }))).toBeNull();
     expect(classify(ev({ key: 'A', caps: true }), false)).toMatchObject({ type: 'key' });
   });
+  it('Caps Lock 开着时 Escape 依然可以暂停或退出', () => {
+    expect(classify(ev({ key: 'Escape', code: 'Escape', caps: true }))).toMatchObject({
+      type: 'key',
+      key: 'Escape',
+    });
+  });
 });
 
 describe('shouldPreventDefault', () => {

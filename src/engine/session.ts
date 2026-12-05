@@ -84,6 +84,7 @@ export class Session {
   private finishedAt?: number;
   private firstMs = 0;
   private currentSince?: number;
+  private firstHintSince?: number;
   private missed = false;
   private confusions: string[] = [];
   readonly observations: KeyObservation[] = [];
@@ -137,9 +138,17 @@ export class Session {
     return this.pausedAt !== undefined;
   }
 
+  /** 开始等待首键提示，计分计时仍从第一次有效按键开始。 */
+  beginWaiting(now: number): void {
+    this.firstHintSince ??= now;
+  }
+
   /** 当前字符已经等了多久（暂停时间不计） */
   waitingMs(now: number): number {
-    return this.currentSince === undefined ? 0 : this.activeAt(now) - this.currentSince;
+    if (this.currentSince !== undefined) return this.activeAt(now) - this.currentSince;
+    return this.firstHintSince === undefined
+      ? 0
+      : Math.max(0, (this.pausedAt ?? now) - this.firstHintSince - this.pausedMs);
   }
 
   press(key: string, now: number): PressResult {
@@ -152,6 +161,7 @@ export class Session {
     // 从第一次有效按键开始计时
     if (this.startedAt === undefined) {
       this.startedAt = now;
+      this.pausedMs = 0;
       this.currentSince = 0;
     }
     const t = this.activeAt(now);
@@ -213,8 +223,12 @@ export class Session {
   }
 
   pause(now: number): void {
-    // 还没开始计时就不用暂停
-    if (!this.paused && !this.done && this.startedAt !== undefined) this.pausedAt = now;
+    if (
+      !this.paused &&
+      !this.done &&
+      (this.startedAt !== undefined || this.firstHintSince !== undefined)
+    )
+      this.pausedAt = now;
   }
 
   resume(now: number): void {

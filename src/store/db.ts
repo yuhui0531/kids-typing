@@ -81,6 +81,8 @@ export interface SessionRec extends Partial<import('../content/challenge').Chall
   medianMs?: number | null;
   /** 服务端标的可疑记录 */
   suspicious?: boolean;
+  /** 服务端终止重试的原因，保留在本机记录上。 */
+  syncRejection?: string;
 }
 
 /** 待上传：一条练习记录的最新版本（含逐字符观测，服务端用它算熟练度） */
@@ -116,7 +118,7 @@ export interface Meta {
   /** 家庭库：增量下载游标、上次选的成员、要上传状态（勋章、游戏、音效）的成员 */
   pullCursor?: number;
   lastMemberId?: string;
-  dirtyMembers?: string[];
+  dirtyMembers?: string[] | Record<string, string>;
 }
 
 export interface Schema extends DBSchema {

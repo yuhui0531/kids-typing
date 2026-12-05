@@ -1,4 +1,5 @@
 import { POSTCARD, totals, type MailDraft } from '../engine/postcard';
+import { SvelteSet } from 'svelte/reactivity';
 import { imeDrillRef } from '../engine/metrics';
 import { isGamificationPass, SCORE_VERSION, type SHOP } from '../engine/combo';
 import { buildCoral, coralCorrect, CORAL_PASS } from '../engine/coral';
@@ -32,7 +33,7 @@ import {
 import { MissingProfileError, Repo, type PracticeWrite } from '../store/repo';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
-import { weekStart } from '../engine/goal';
+import { dayStart, weekStart } from '../engine/time';
 
 /** 三种加练共用练习页；每日挑战在开局时才随机出题。 */
 export type DrillRoute =
@@ -118,7 +119,7 @@ interface PracticeRun extends Partial<ChallengeSnapshot> {
 /** One pending result per tab. sessionStorage survives reload even if IndexedDB was blocked. */
 const PENDING_RESULT = 'kids-typing.pending-result.v1';
 
-class AppState {
+export class AppState {
   repo: Repo | null = null;
   /** 本机小库（kids-typing）：只记着当前登录的家庭和令牌 */
   localRepo: Repo | null = null;
@@ -147,6 +148,7 @@ class AppState {
 
   /** 所有练习入口经过这里；在进度可能变化前记住本局所在岛。 */
   set route(next: Route) {
+    if (next.name === 'account' && this.activeRoute.name !== 'account') this.stopSync();
     if (next.name === 'lesson') {
       const lesson = LESSONS.find((l) => l.id === next.lessonId);
       if (lesson) this.lastOpenedUnit = lesson.unit;
@@ -170,6 +172,7 @@ class AppState {
   /** 云同步 */
   syncState = $state<'idle' | 'syncing' | 'ok' | 'error'>('idle');
   syncError = $state('');
+  authRequired = $state<'login' | 'change' | null>(null);
   /** 上次完整同步（上传 + 下载）成功的时间 */
   lastSyncAt = $state<number>();
   /** 还没上传的练习条数 */
@@ -201,10 +204,11 @@ class AppState {
       this.localRepo = new Repo(db);
       void requestPersist(db).catch(() => false);
       const fam = await this.localRepo.getMeta('currentFamily');
-      setToken(await this.localRepo.getMeta('familyToken'));
+      const token = await this.localRepo.getMeta('familyToken');
+      setToken(token);
       if (fam) await this.openFamily(fam);
       this.ready = true;
-      if (fam) void this.checkSession();
+      if (token || fam) void this.checkSession();
       this.watchSync();
     } catch (e) {
       this.error = String(e);
@@ -213,51 +217,67 @@ class AppState {
 
   // ---------- 登录 / 退出 ----------
 
-  /** 清空内存里的数据，取消正在进行的请求 */
-  private resetMemory() {
+  /** 进入账户流程或关闭家庭库前，先取消当前批次和定时同步。 */
+  private stopSync() {
     this.abort.abort();
     this.abort = new AbortController();
     clearTimeout(this.syncTimer);
     this.fullSyncOnReturn = false;
-    this.profile = null;
-    this.lastOpenedUnit = undefined;
-    this.profiles = [];
+    this.syncState = 'idle';
+    this.syncError = '';
+    this.syncing = null;
+    this.queued = null;
+  }
+
+  private clearProfileData() {
     this.progress = {};
     this.keyStats = {};
     this.sessions = [];
     this.scoredLessons = [];
+    this.lastOpenedUnit = undefined;
+  }
+
+  /** 清空旧家庭的内存数据。 */
+  private resetMemory() {
+    this.stopSync();
+    this.selectSequence++;
+    this.selecting = false;
+    this.profile = null;
+    this.profiles = [];
+    this.clearProfileData();
     this.pinUntil = 0;
-    this.syncState = 'idle';
-    this.syncError = '';
+    this.authRequired = null;
+    this.lastSyncAt = undefined;
     this.pending = 0;
     this.failures = 0;
-    this.syncing = null;
-    this.queued = null;
     this.recoveryPending = 0;
     this.refreshOnReturn = false;
     this.notice = '';
-    this.route = { name: 'profiles' };
   }
 
   /** 没登录：清空内存，回到首页的登录框 */
   private signedOut() {
+    this.resetMemory();
     this.changes?.close();
     this.changes = undefined;
     this.repo?.db.close();
     this.repo = null;
-    this.resetMemory();
     this.family = null;
     setFamilyHeader(undefined);
   }
 
   private async openFamily(fam: FamilyInfo) {
-    this.changes?.close();
-    this.changes = undefined;
-    this.repo?.db.close();
-    this.resetMemory();
+    this.signedOut();
     this.family = fam;
     setFamilyHeader(fam.id);
-    this.repo = new Repo(await openDb(this.dbEvents, familyDbName(fam.id)));
+    const signal = this.abort.signal;
+    const repo = new Repo(await openDb(this.dbEvents, familyDbName(fam.id)));
+    if (signal.aborted) {
+      repo.db.close();
+      return;
+    }
+    this.repo = repo;
+    this.route = { name: 'profiles' };
     if (typeof BroadcastChannel !== 'undefined') {
       this.changes = new BroadcastChannel(familyDbName(fam.id));
       this.changes.onmessage = () => {
@@ -266,19 +286,26 @@ class AppState {
       };
     }
     await this.recoverResults();
-    this.profiles = await this.repo.listProfiles();
-    this.lastSyncAt = await this.repo.getMeta('lastSyncAt');
-    this.pending = await this.repo.countOutbox();
+    if (repo !== this.repo) return;
+    const [profiles, lastSyncAt, pending, last] = await Promise.all([
+      repo.listProfiles(),
+      repo.getMeta('lastSyncAt'),
+      repo.countOutbox(),
+      repo.getMeta('lastMemberId'),
+    ]);
+    if (repo !== this.repo) return;
+    this.profiles = profiles;
+    this.lastSyncAt = lastSyncAt;
+    this.pending = pending;
     // 记着上次选的成员、这个成员还在：直接进地图
-    const last = await this.repo.getMeta('lastMemberId');
     const p = this.profiles.find((x) => x.id === last);
     if (p && !this.recoveryPending) await this.selectProfile(p);
   }
 
   /** 登录或注册成功 */
   async enterFamily(fam: FamilyInfo, pinUntil = 0, token?: string) {
-    if (token) await this.setFamilyToken(token);
-    await this.localRepo!.setMeta('currentFamily', fam);
+    if (token) await this.rememberFamily(fam, token);
+    else await this.localRepo!.setMeta('currentFamily', fam);
     await this.openFamily(fam);
     this.pinUntil = pinUntil;
     await this.checkSession();
@@ -286,9 +313,16 @@ class AppState {
 
   /** 注册刚成功：先记下这个家庭，注册流程中途关掉页面，下次打开也能接着设 PIN */
   async rememberFamily(fam: FamilyInfo, token: string) {
-    await this.setFamilyToken(token);
+    if (this.family && this.family.id !== fam.id) this.signedOut();
+    // 刷新可恢复改密会话；凭证和所属家庭必须同时落盘。
+    const tx = this.localRepo!.db.transaction('meta', 'readwrite');
+    await Promise.all([
+      tx.store.put(fam, 'currentFamily'),
+      tx.store.put(token, 'familyToken'),
+      tx.done,
+    ]);
     setFamilyHeader(fam.id);
-    await this.localRepo!.setMeta('currentFamily', fam);
+    setToken(token);
   }
 
   /** 登录、注册、改密码以后服务端给的新令牌 */
@@ -303,6 +337,7 @@ class AppState {
     await this.setFamilyToken(undefined);
     await this.localRepo!.setMeta('currentFamily', undefined);
     this.signedOut();
+    this.route = { name: 'profiles' };
   }
 
   /** 家庭已被删除（410）：清掉这个家庭在本机的库 */
@@ -311,36 +346,55 @@ class AppState {
     await this.setFamilyToken(undefined);
     await this.localRepo!.setMeta('currentFamily', undefined);
     this.signedOut();
+    this.route = { name: 'profiles' };
     if (id) await dropFamilyDb(id).catch(() => {});
   }
 
   /** 启动时确认会话还有效 */
   async checkSession() {
+    const signal = this.abort.signal;
     try {
       const me = await api<{
         family: FamilyInfo;
         mustChangePassword: boolean;
         pinSet: boolean;
         pinUntil: number;
-      }>('GET', '/api/me');
+      }>('GET', '/api/me', undefined, signal);
+      if (signal.aborted) return;
       // 会话已经是另一个家庭（别的标签页登录了别的家庭）：切过去
       if (me.family.id !== this.family?.id) return this.enterFamily(me.family, me.pinUntil);
+      setFamilyHeader(me.family.id);
       this.family = me.family;
       this.pinUntil = me.pinUntil;
+      this.authRequired = me.mustChangePassword ? 'change' : null;
       await this.localRepo!.setMeta('currentFamily', me.family);
-      if (me.mustChangePassword) this.route = { name: 'account', mode: 'change' };
+      if (signal.aborted) return;
+      if (me.mustChangePassword) this.requireAccount('change');
       else if (!me.pinSet) this.route = { name: 'account', mode: 'pin' };
       else void this.syncNow();
     } catch (e) {
-      await this.onApiError(e);
+      if (!signal.aborted) await this.onApiError(e);
     }
+  }
+
+  /** 认证错误只打开一次表单，返回选人后仍可离线练习。 */
+  private requireAccount(mode: 'login' | 'change') {
+    this.authRequired = mode;
+    this.pinUntil = 0;
+    if (this.route.name === 'account' && this.route.mode === mode) return;
+    this.route = { name: 'account', mode };
+  }
+
+  retrySync() {
+    if (this.authRequired) this.requireAccount(this.authRequired);
+    else void this.syncNow();
   }
 
   /** 401 回登录页（本机数据留着）；410 清库；409 别的标签页换了家庭 */
   async onApiError(e: unknown): Promise<boolean> {
     if (!(e instanceof ApiError)) return false;
     if (e.status === 401 && e.code !== 'wrong account or password') {
-      this.route = { name: 'account', mode: 'login' };
+      this.requireAccount('login');
       return true;
     }
     if (e.status === 410) {
@@ -355,7 +409,7 @@ class AppState {
     }
     if (e.status === 403 && e.code === 'pin required') this.pinUntil = 0;
     if (e.status === 403 && e.code === 'must change password') {
-      this.route = { name: 'account', mode: 'change' };
+      this.requireAccount('change');
       return true;
     }
     return false;
@@ -376,7 +430,7 @@ class AppState {
 
   /** 稍等一下再完整同步，把连着的几次改动并成一次 */
   requestSync(delay = 1500) {
-    if (!this.family) return;
+    if (!this.canSync) return;
     if (this.busy) this.fullSyncOnReturn = true;
     clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => void this.syncNow(), delay);
@@ -390,6 +444,10 @@ class AppState {
   /** 正在打字或玩游戏：不下载（不在打字时做整库写入） */
   get busy() {
     return BUSY_ROUTES.includes(this.route.name);
+  }
+
+  private get canSync() {
+    return !!this.family && !!this.repo && !this.authRequired && this.route.name !== 'account';
   }
 
   /** 启动后挂上自动同步：联网、回到前台、切到后台、前台定时 */
@@ -412,7 +470,8 @@ class AppState {
 
   /** kind = 'push' 只上传；'full' 上传 + 下载（练习中自动降为只上传，稍后再下载） */
   async syncNow(kind: 'push' | 'full' = 'full'): Promise<void> {
-    if (!this.repo || !this.family) return;
+    const repo = this.repo;
+    if (!repo || !this.canSync) return;
     if (kind === 'full' && this.busy) {
       kind = 'push';
       this.requestSync(10000);
@@ -425,22 +484,22 @@ class AppState {
       if (this.queued !== 'full') this.queued = kind;
       return this.syncing;
     }
-    const repo = this.repo;
     const signal = this.abort.signal;
     this.syncState = 'syncing';
     this.syncing = (async () => {
       try {
         const pushed = await pushOutbox(repo, signal);
         const pending = await repo.countOutbox();
-        if (repo !== this.repo) return; // 中途换了家庭
+        if (signal.aborted || repo !== this.repo) return;
         // 上传已确认即可更新结算文案，慢速下载不影响这一状态。
         this.pending = pending;
         const fresh = kind === 'full' ? await pullFamily(repo, signal) : undefined;
-        if (repo !== this.repo) return;
+        if (signal.aborted || repo !== this.repo) return;
         if (kind === 'full') {
           this.lastSyncAt = Date.now();
           await repo.setMeta('lastSyncAt', this.lastSyncAt);
         }
+        if (signal.aborted) return;
         this.syncState = 'ok';
         this.syncError = '';
         this.failures = 0;
@@ -448,19 +507,22 @@ class AppState {
         if (fresh) this.announce(fresh);
       } catch (e) {
         if (signal.aborted || repo !== this.repo) return;
-        if (await this.onApiError(e)) return;
+        if ((await this.onApiError(e)) || signal.aborted) return;
         this.syncState = 'error';
         this.syncError = navigator.onLine ? String((e as Error).message ?? e) : '没有网络';
         this.requestSync(SYNC_BACKOFF[Math.min(this.failures++, SYNC_BACKOFF.length - 1)]);
       } finally {
-        if (repo === this.repo) {
-          this.pending = await repo.countOutbox();
-          this.syncing = null;
+        if (!signal.aborted && repo === this.repo) {
+          const pending = await repo.countOutbox();
+          if (!signal.aborted) {
+            this.pending = pending;
+            this.syncing = null;
+          }
         }
       }
     })();
     await this.syncing;
-    if (repo !== this.repo) return;
+    if (signal.aborted || repo !== this.repo) return;
     const next = this.queued;
     this.queued = null;
     if (next) void this.syncNow(next);
@@ -492,7 +554,7 @@ class AppState {
   private changes?: BroadcastChannel;
   private refreshOnReturn = false;
   onRouteChange(route: Route['name']) {
-    if (BUSY_ROUTES.includes(route)) return;
+    if (BUSY_ROUTES.includes(route) || route === 'account') return;
     if (this.refreshOnReturn) {
       this.refreshOnReturn = false;
       void this.afterDataReplaced();
@@ -508,7 +570,7 @@ class AppState {
     if (!repo) return;
     const profiles = await repo.listProfiles();
     if (repo !== this.repo) return;
-    if (this.busy) {
+    if (this.busy || this.selecting || this.route.name === 'account') {
       this.refreshOnReturn = true;
       return;
     }
@@ -517,53 +579,79 @@ class AppState {
     const p = this.profiles.find((x) => x.id === this.profile!.id);
     if (!p) {
       this.profile = null;
-      this.lastOpenedUnit = undefined;
+      this.clearProfileData();
       this.route = { name: 'profiles' };
       return;
     }
     this.profile = p;
-    await this.reload();
-    this.dataRev++;
+    if (await this.reload()) this.dataRev++;
   }
 
   async createProfile(avatar: string, name?: string) {
+    const repo = this.repo!;
+    const route = this.route;
     const p = await api<Profile>('POST', '/api/members', { avatar, nickname: name });
-    await this.repo!.updateProfile(p);
+    if (repo !== this.repo) return;
+    await repo.updateProfile(p);
+    if (repo !== this.repo || route !== this.route) return;
     this.profiles = [...this.profiles, p];
     this.requestSync(0);
-    await this.selectProfile(p);
-    this.route = { name: 'lesson', lessonId: LESSONS[0]!.id };
+    await this.selectProfile(p, { name: 'lesson', lessonId: LESSONS[0]!.id });
   }
 
-  async selectProfile(p: Profile) {
-    if (this.profile?.id !== p.id) this.lastOpenedUnit = undefined;
+  private selectSequence = 0;
+  private selecting = false;
+
+  async selectProfile(p: Profile, destination: Route = { name: 'map' }) {
+    const repo = this.repo;
+    if (!repo) return;
+    const route = this.route;
+    const sequence = ++this.selectSequence;
+    const current = () =>
+      sequence === this.selectSequence && repo === this.repo && route === this.route;
+    this.selecting = true;
+    if (this.profile?.id !== p.id) this.clearProfileData();
     this.profile = p;
-    await this.repo!.setMeta('lastMemberId', p.id);
-    setSound(p.settings.sound);
-    await this.reload();
-    await this.checkBadges().catch(() => []); // 补发以前就该得的勋章（不弹提示）
-    this.gamesInRow = 0;
-    this.route = { name: 'map' };
+    try {
+      await repo.setMeta('lastMemberId', p.id);
+      if (!current() || !(await this.reload()) || !current()) return;
+      setSound(p.settings.sound);
+      await this.checkBadges(current).catch(() => []); // 补发以前就该得的勋章（不弹提示）
+      if (!current()) return;
+      this.gamesInRow = 0;
+      this.route = destination;
+    } finally {
+      if (sequence === this.selectSequence) {
+        this.selecting = false;
+        if (this.refreshOnReturn && !this.busy && this.route.name !== 'account') {
+          this.refreshOnReturn = false;
+          await this.afterDataReplaced();
+        }
+      }
+    }
   }
 
   private reloadSequence = 0;
 
-  async reload() {
+  async reload(): Promise<boolean> {
+    const repo = this.repo;
     const id = this.profile?.id;
-    if (!id) return;
+    if (!id || !repo) return false;
     const sequence = ++this.reloadSequence;
     const since = weekStart(Date.now()) - 7 * 86400000;
     const [progress, keyStats, sessions, scoredLessons] = await Promise.all([
-      this.repo!.getProgress(id),
-      this.repo!.getKeyStats(id),
-      this.repo!.listSessions(id, since),
-      this.repo!.listScoredLessons(id),
+      repo.getProgress(id),
+      repo.getKeyStats(id),
+      repo.listSessions(id, since),
+      repo.listScoredLessons(id),
     ]);
-    if (sequence !== this.reloadSequence || this.profile?.id !== id) return;
+    if (sequence !== this.reloadSequence || repo !== this.repo || this.profile?.id !== id)
+      return false;
     this.progress = progress;
     this.keyStats = keyStats;
     this.sessions = sessions;
     this.scoredLessons = scoredLessons;
+    return true;
   }
 
   async setSoundOn(on: boolean) {
@@ -580,21 +668,27 @@ class AppState {
   }
 
   /** 算一遍勋章；在最新档案上追加奖励。 */
-  async checkBadges(): Promise<Badge[]> {
+  async checkBadges(current = () => true): Promise<Badge[]> {
     const profile = this.profile;
-    if (!profile || !this.repo) return [];
-    const sessions = await this.repo.listSessions(profile.id);
-    if (this.profile?.id !== profile.id) return [];
+    const repo = this.repo;
+    if (!profile || !repo) return [];
+    // 从同一档案读取进度，异步刷新也不会把其他成员的进度混入。
+    const [sessions, progress] = await Promise.all([
+      repo.listSessions(profile.id),
+      repo.getProgress(profile.id),
+    ]);
+    if (!current() || repo !== this.repo || this.profile?.id !== profile.id) return [];
     const eligible = earnedBadges({
-      progress: this.progress,
+      progress,
       sessions,
       games: profile.games ?? {},
     }).filter((b) => !profile.badges?.[b.id]);
     if (!eligible.length) return [];
-    const { profile: updated, fresh } = await this.repo.awardBadges(
+    const { profile: updated, fresh } = await repo.awardBadges(
       profile.id,
       eligible.map((b) => b.id),
     );
+    if (repo !== this.repo) return [];
     this.showProfile(updated);
     if (fresh.length) this.requestSync(0);
     return eligible.filter((b) => fresh.includes(b.id));
@@ -602,8 +696,17 @@ class AppState {
 
   /** 家长区改某个档案的设置（提示、双手演示等）。 */
   async setSettings(id: string, patch: Partial<Profile['settings']>) {
-    await api('PATCH', '/api/members/' + id, { settings: patch });
-    this.showProfile(await this.repo!.patchSettings(id, patch));
+    const repo = this.repo!;
+    try {
+      await api('PATCH', '/api/members/' + id, { settings: patch });
+    } catch (e) {
+      if (repo === this.repo && !(await this.onApiError(e))) throw e;
+      return;
+    }
+    if (repo !== this.repo) return;
+    const p = await repo.patchSettings(id, patch);
+    if (repo !== this.repo) return;
+    this.showProfile(p);
     this.requestSync(0);
   }
 
@@ -703,7 +806,7 @@ class AppState {
         /* The atomic commit is already durable. */
       }
     }
-    if (this.profile?.id === saved.session.profileId) {
+    if (this.repo === repo && this.profile?.id === saved.session.profileId) {
       this.keyStats = { ...this.keyStats, ...saved.stats };
       if (saved.progress)
         this.progress = { ...this.progress, [saved.progress.lessonId]: saved.progress };
@@ -800,7 +903,9 @@ class AppState {
   ): Promise<LessonResult> {
     const reviewing = lesson.id !== this.nextLesson?.id;
     const stars = lessonStars(lesson, summary);
-    const wasUnlocked = new Set(LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id));
+    const wasUnlocked = new SvelteSet(
+      LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id),
+    );
     const { needRescue, newlyCleared } = await this.save(
       run,
       'lesson',
@@ -848,7 +953,9 @@ class AppState {
     summary: SessionSummary,
     run: PracticeRun,
   ): Promise<LessonResult> {
-    const wasUnlocked = new Set(LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id));
+    const wasUnlocked = new SvelteSet(
+      LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id),
+    );
     const saved = await this.saveDrill(route, summary, run);
     const correct = route.coralFor ? coralCorrect(summary.observations, !!route.ime) : undefined;
     this.practiceMs += summary.activeMs;
@@ -877,9 +984,12 @@ class AppState {
     const { edition, seed, choice, parts } = d;
     const postcard = { edition, seed, choice, parts };
     const t = totals(postcard);
+    const deliveredAt = Date.now();
     await this.commit({
       session: {
         ...d.run,
+        // 续写可间隔几天；整封信记入投递当天的实际练习。
+        startedAt: Math.max(d.run.startedAt, dayStart(deliveredAt), deliveredAt - t.ms),
         kind: 'drill',
         refId: POSTCARD,
         complete: true,
@@ -897,6 +1007,8 @@ class AppState {
       observations: [],
     });
     this.gamesInRow = 0;
+    this.practiceMs += t.ms;
+    await this.finishExtras();
   }
 
   async saveGame(

@@ -10,12 +10,12 @@
   import NewBadges from '../components/NewBadges.svelte';
   import { app } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
+  import { rainPauseHint, rainRemainingMs } from '../rain-play';
 
   let { mode }: { mode: string } = $props();
 
   const game = GAMES.find((g) => g.id === mode) ?? GAMES[0]!;
   const learned = app.learnedKeys;
-  const MAX_MS = 3 * 60000;
   const LIVES = 5;
   const best = app.profile?.games?.[game.id];
   const letterRain = game.id === 'letters';
@@ -44,6 +44,8 @@
   let phase = $state<'ready' | 'run' | 'paused' | 'saving' | 'saveError' | 'over'>('ready');
   let exitAfterSave = false;
   let elapsed = $state(0);
+  const remaining = $derived(rainRemainingMs(elapsed));
+  let pauseHint = $state('');
   let cheer = $state(0);
   let banner = $state('');
   let record = $state(false);
@@ -73,7 +75,7 @@
 
   function frame(t: number) {
     if (phase !== 'run') return;
-    const dt = last ? Math.min(100, t - last) : 0;
+    const dt = last ? Math.min(100, t - last, rainRemainingMs(elapsed)) : 0;
     last = t;
     elapsed += dt;
     const h = field?.clientHeight ?? 500;
@@ -99,12 +101,13 @@
       if (fallen.some((d) => d.id === lockId)) lockId = undefined;
       drops = drops.filter((d) => !fallen.includes(d));
     }
-    if (missed >= LIVES || elapsed >= MAX_MS) return void end();
+    if (missed >= LIVES || !rainRemainingMs(elapsed)) return void end();
     raf = requestAnimationFrame(frame);
   }
 
   async function start() {
     unlockAudio();
+    pauseHint = '';
     phase = 'run';
     last = 0;
     raf = requestAnimationFrame(frame);
@@ -180,18 +183,26 @@
   }
 
   function onInput(i: KeyInput) {
-    if (i.type === 'pause') {
-      if (phase === 'run') {
+    if (phase === 'run') {
+      const reason = rainPauseHint(i);
+      if (reason !== undefined) {
+        pauseHint = reason;
         phase = 'paused';
         cancelAnimationFrame(raf);
+        return;
+      }
+    }
+    if ((phase === 'ready' || phase === 'paused') && (i.type === 'ime' || i.type === 'caps'))
+      pauseHint = rainPauseHint(i) ?? '';
+    if (i.type !== 'key') return;
+    if (phase === 'ready' || phase === 'paused') {
+      if (i.key === ' ' || i.key === 'Enter') return start();
+      if (i.key === 'Escape') {
+        if (phase === 'ready') app.route = { name: 'games' };
+        else void end(true);
       }
       return;
     }
-    if (i.type === 'ime') return say('键盘变成中文啦，切回英文再玩');
-    if (i.type === 'caps') return say('大写锁定开着，按 Caps Lock 关掉');
-    if (i.type !== 'key') return;
-    if ((phase === 'ready' || phase === 'paused') && (i.key === ' ' || i.key === 'Enter'))
-      return start();
     if (phase === 'over') {
       if (i.key === ' ') app.route = { name: 'rain', mode: game.id };
       else if (i.key === 'Enter') app.route = { name: 'lesson', lessonId: app.currentLesson.id };
@@ -199,11 +210,6 @@
       return;
     }
     if (phase !== 'run') return;
-    if (i.key === 'Escape') {
-      phase = 'paused';
-      cancelAnimationFrame(raf);
-      return;
-    }
     if (i.key.length !== 1 || i.key === ' ') return;
     press(game.id === 'letters' ? i.key.toLowerCase() : i.key);
     if (missed >= LIVES) void end();
@@ -243,9 +249,10 @@
       {'❤️'.repeat(Math.max(0, LIVES - missed))}{'🤍'.repeat(Math.min(LIVES, missed))}
     </div>
     <div class="acc timer">
-      ⏱{Math.floor((MAX_MS - elapsed) / 60000)}:{String(
-        Math.floor(((MAX_MS - elapsed) % 60000) / 1000),
-      ).padStart(2, '0')}
+      ⏱{Math.floor(remaining / 60000)}:{String(Math.floor((remaining % 60000) / 1000)).padStart(
+        2,
+        '0',
+      )}
     </div>
   </div>
   <div class="field cap pagecol" bind:this={field}>
@@ -281,6 +288,7 @@
     <button class="cap sheet" onclick={start} use:focusControl>
       <div class="h2">{game.icon} {game.title}</div>
       <div class="big">{game.desc}<br />按错或漏掉，都会少一颗心</div>
+      {#if pauseHint}<div role="status">{pauseHint}</div>{/if}
       {#if best}<div class="muted">最好成绩：第 {best.level} 关，{best.score} 分</div>{/if}
       <div class="big">准备好了按 <span class="kbd" style="padding:2px 40px">空格</span></div>
     </button>
@@ -288,7 +296,7 @@
 {:else if phase === 'paused'}
   <div class="veil on">
     <button class="cap sheet" onclick={start} use:focusControl>
-      <div class="h2">休息一下 ☕</div>
+      <div class="h2">{pauseHint || '休息一下 ☕'}</div>
       <div class="big">点这里或按空格继续</div>
     </button>
   </div>

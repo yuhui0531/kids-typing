@@ -148,6 +148,7 @@
   });
   function step(to: MailDraft['step']) {
     if (!draft) return;
+    if (draft.step === 'cover' && to === 'english') draft.run.startedAt = Date.now();
     draft.step = to;
     showSound = false;
     hintedSyllable = -1;
@@ -164,6 +165,7 @@
     const selectedChinese = spelling && /\p{Script=Han}/u.test(input);
     if (selectedChinese) {
       input = pinyinForSelection(input, characters, syllableIndex, target, cursor);
+      if (!input) return;
     } else if (part !== 'reply' && /[^\x20-\x7e]/.test(input)) {
       hint = spelling ? '请输入拼音字母，或选出画线的汉字。' : '这里用英文键盘，切换后继续。';
       return;

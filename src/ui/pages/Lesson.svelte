@@ -24,6 +24,7 @@
   import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
   import { DEMO_DELAY_MS, DEMO_REPEAT_MS } from '../../engine/fingerReach';
   import TextLine from '../components/TextLine.svelte';
+  import { lessonPausePhase, lessonResumePhase, type LessonPhase } from '../lesson-phase';
   import StatsBar from '../components/StatsBar.svelte';
   import Mascot from '../components/Mascot.svelte';
   import ComboEffects from '../components/ComboEffects.svelte';
@@ -100,8 +101,7 @@
   let leaving = $state(false);
   let leaveAfterSave = $state(false);
 
-  type Phase = 'ready' | 'run' | 'paused' | 'rest' | 'ime' | 'caps' | 'done';
-  let phase = $state<Phase>('ready');
+  let phase = $state<LessonPhase>('ready');
   let v = $state(0); // session 变化计数，驱动重绘
   let now = $state(performance.now());
   const missed = new SvelteSet<number>();
@@ -118,6 +118,7 @@
 
   /** session 不是响应式对象：读 v 让派生值在每次按键后重算 */
   const after = <T,>(_: number, x: T) => x;
+  const currentErrors = $derived(after(v, session.wrongsOnCurrent));
   const cursor = $derived(after(v, session.cursor));
   const expected = $derived(after(v, session.expected));
   const score = $derived(after(v, session.liveScore));
@@ -136,7 +137,7 @@
     return isQuiz && l === 'strong' ? 'medium' : l; // 小考提示较弱
   });
   const highlight = $derived(
-    after(v, shouldHighlight(level, session.waitingMs(now), session.wrongsOnCurrent)),
+    after(v, shouldHighlight(level, session.waitingMs(now), currentErrors)),
   );
   // 犹豫到点那一刻准时刷新（不等 200ms 的时钟）
   $effect(() => {
@@ -208,12 +209,13 @@
     }
   }
 
-  function pause(to: Phase) {
-    if (phase !== 'run' && phase !== 'ready') return;
+  function pause(to: LessonPhase) {
+    const next = lessonPausePhase(phase, to);
+    if (next === phase) return;
     now = performance.now();
     session.pause(now);
     handGuide?.releaseAll();
-    phase = to;
+    phase = next;
     if (to === 'paused' || to === 'rest') void flush();
   }
 
@@ -221,7 +223,7 @@
     unlockAudio();
     now = performance.now();
     session.resume(now);
-    phase = session.cursor === 0 && !startedTyping ? 'ready' : 'run';
+    phase = lessonResumePhase(started);
     v++;
     if (phase === 'run') {
       await tick();
@@ -229,10 +231,13 @@
     }
   }
 
-  let startedTyping = false;
+  let started = false;
 
   async function start() {
     unlockAudio();
+    started = true;
+    now = performance.now();
+    session.beginWaiting(now);
     phase = 'run';
     if (isPostureOnly) {
       session.press(' ', performance.now());
@@ -289,7 +294,6 @@
     if (i.key.length !== 1 && i.key !== 'Backspace') return;
     const t = performance.now();
     const res = session.press(i.key, t);
-    startedTyping = true;
     if (res.type === 'backspaceHint') return showToast('不用删，直接按对的键就行 👍');
     if (res.type === 'ignored') return;
     v++;
@@ -430,7 +434,7 @@
       {bounty}
       {earned}
       animated={feedback.animated}
-      errN={feedback.animated ? errN : 0}
+      errN={feedback.animated ? currentErrors : 0}
     />
   </div>
   <div class="kb-wrap">

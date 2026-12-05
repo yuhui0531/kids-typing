@@ -19,6 +19,8 @@
   }
 
   const view = $derived.by(() => {
+    if (app.authRequired)
+      return { cls: 'warn', text: app.authRequired === 'change' ? '改密后同步' : '登录后同步' };
     if (!app.online)
       return { cls: 'off', text: app.pending ? `离线 · ${app.pending} 条待传` : '离线' };
     if (app.syncState === 'syncing') return { cls: 'busy', text: '同步中' };
@@ -27,11 +29,13 @@
     return { cls: 'ok', text: app.lastSyncAt ? `已同步 · ${ago(app.lastSyncAt)}` : '已同步' };
   });
   const tip = $derived(
-    !app.online
-      ? '没有网络，练习先存在这台设备上，联网后自动上传'
-      : app.syncState === 'error'
-        ? app.syncError
-        : '点一下马上同步',
+    app.authRequired
+      ? view.text
+      : !app.online
+        ? '没有网络，练习先存在这台设备上，联网后自动上传'
+        : app.syncState === 'error'
+          ? app.syncError
+          : '点一下马上同步',
   );
 </script>
 
@@ -39,7 +43,7 @@
   class="sync {view.cls}"
   title={tip}
   aria-label="同步状态：{view.text}"
-  onclick={() => void app.syncNow()}
+  onclick={() => app.retrySync()}
 >
   <Icon name={view.cls === 'busy' ? 'sync' : view.cls === 'ok' ? 'check' : 'cloud'} size={16} />
   <span class="txt">{view.text}</span>

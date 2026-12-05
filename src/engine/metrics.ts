@@ -164,6 +164,10 @@ export interface BoardRow {
   rank: number | null;
   /** 还差几节课上榜；已上榜为 null */
   need: number | null;
+  /** 速度和准确率实际使用的已完成样本数。 */
+  sampleCount?: number;
+  /** 达到样本门槛但没有英文速度时，说明练习了什么。 */
+  speedSource?: 'ime' | 'postcard' | 'both';
   /** 本周有效练习的分钟数（四舍五入） */
   minutes?: number;
   /** 本周有效练习打对的字数 */
@@ -250,10 +254,17 @@ export function leaderboard(
     const count = eff.length;
     effort.push({ ...base, count, need: null, value: count || null });
     const samples = rs.filter(isSample);
-    // 两个榜同一个门槛；只练中文课的人没有 WPM，在速度榜上不排名
+    // 两个榜共用样本门槛；邮局和中文课的速度不计入 WPM。
     const n = need(samples);
-    acc.push({ ...base, count, need: n, value: n === null ? accuracy(samples) : null });
-    speed.push({ ...base, count, need: n, value: n === null ? wpm(samples) : null });
+    const samplesRow = { ...base, count, sampleCount: samples.length, need: n };
+    acc.push({ ...samplesRow, value: n === null ? accuracy(samples) : null });
+    const speedRow: BoardRow = { ...samplesRow, value: n === null ? wpm(samples) : null };
+    if (n === null && speedRow.value === null) {
+      const hasIme = samples.some(isIme);
+      const hasMail = samples.some((r) => r.refId === POSTCARD);
+      speedRow.speedSource = hasIme && hasMail ? 'both' : hasIme ? 'ime' : 'postcard';
+    }
+    speed.push(speedRow);
 
     const scored = rs.filter(rankedLesson);
     const highs = lessonHighs(scored);

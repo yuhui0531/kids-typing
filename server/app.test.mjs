@@ -125,10 +125,10 @@ const rec = (memberId, o = {}) => ({
 });
 
 /** 用练习引擎和真实上传编码生成记录，用于前后端交叉验证。 */
-function scoredRec(memberId, text, options, fields = {}, mistake) {
+function scoredRec(memberId, text, options, fields = {}, mistake, step = 250) {
   const s = new Session(text, options);
   for (let i = 0; i < text.length; i++) {
-    const t = i * 250;
+    const t = i * step;
     if (i === mistake) s.press('x', t);
     s.press(text[i], t);
   }
@@ -593,12 +593,88 @@ describe('上传和下载', () => {
       'bad refId',
       'out of range',
     ]);
+    expect(bad.body.dropped[2].retryable).toBe(true);
     const fast = rec(f.member.id, { durationMs: 2000, wpm: L / 5 / (2000 / 60000) });
     await f.c.call('POST', '/api/sync', { records: [fast] });
     const row = db
       .prepare('SELECT suspicious, applied FROM records WHERE client_id = ?')
       .get(fast.clientId);
     expect(row).toEqual({ suspicious: 1, applied: 0 });
+  });
+
+  it('乱序批次按开始时间处理，保留最早通关时间和正确的失败连续次数', async () => {
+    const f = await family();
+    const first = rec(f.member.id, { obs: [], perKey: {}, startedAt: T - 500000 });
+    const later = rec(f.member.id, { obs: [], perKey: {}, startedAt: T - 100000 });
+    const fail = rec(f.member.id, {
+      obs: [],
+      perKey: {},
+      accuracy: 0,
+      firstTryCorrect: 0,
+      startedAt: T - 700000,
+    });
+    const uploaded = await f.c.call('POST', '/api/sync', { records: [later, first, fail] });
+    expect(uploaded.body.accepted.map((r) => r.clientId)).toEqual([
+      fail.clientId,
+      first.clientId,
+      later.clientId,
+    ]);
+    const download = (await f.c.call('GET', '/api/pull')).body;
+    expect(download.progress[0]).toMatchObject({
+      firstPassedAt: first.startedAt + first.durationMs,
+      failStreak: 0,
+    });
+  });
+
+  it.each([true, false])('漂流瓶与课程同时间段互不标记可疑，邮局先上传：%s', async (mailFirst) => {
+    const f = await family();
+    const start = T - 600000;
+    const b = makeBottle(123);
+    const d = newMail(b, { profileId: f.member.id, runId: randomUUID(), startedAt: start }, []);
+    for (const k of PARTS) {
+      const target = k === 'reply' ? b.replies[0] : b[k];
+      typeMail(d, k, target, target, 15000);
+      d.parts[k].ms = target.length * 120;
+    }
+    const t = totals(d);
+    const mail = rec(f.member.id, {
+      clientId: d.run.runId,
+      kind: 'drill',
+      refId: POSTCARD,
+      startedAt: start,
+      postcard: { edition: b.edition, seed: b.seed, choice: 0, parts: d.parts },
+      durationMs: t.ms,
+      targetChars: t.chars,
+      firstTryCorrect: t.first,
+      extraErrors: 0,
+      accuracy: 1,
+      wpm: 0,
+      cpm: 0,
+      perKey: {},
+      obs: [],
+    });
+    const text = LESSONS.find((l) => l.id === '1-1').text;
+    const lesson = scoredRec(
+      f.member.id,
+      text,
+      { unit: 1 },
+      { startedAt: start },
+      undefined,
+      1500,
+    ).upload;
+    const duplicate = { ...lesson, clientId: randomUUID() };
+    const records = mailFirst ? [mail, lesson, duplicate] : [lesson, mail, duplicate];
+    const upload = await f.c.call('POST', '/api/sync', { records });
+    expect(upload.body.dropped).toEqual([]);
+    const pull = (await f.c.call('GET', '/api/pull')).body;
+    const byId = new Map(pull.records.map((r) => [r.clientId, r]));
+    expect(byId.get(mail.clientId)).toMatchObject({ suspicious: false });
+    expect(byId.get(lesson.clientId)).toMatchObject({
+      suspicious: false,
+      score: expect.any(Number),
+    });
+    expect(byId.get(duplicate.clientId)).toMatchObject({ suspicious: true, score: null });
+    expect(pull.progress[0]).toMatchObject({ attempts: 1 });
   });
 
   it.each([1, 2, 3])('第 %s 版漂流瓶只算一次加练，分段成绩与对应谜题一致', async (edition) => {
@@ -957,8 +1033,18 @@ describe('管理员', () => {
       (await client().call('POST', '/api/auth/login', { account: f.account, password: temp }))
         .status,
     ).toBe(401);
+    expect((await c.call('GET', '/api/me', undefined, { 'x-family-id': f.id })).body).toMatchObject(
+      { family: { id: f.id }, mustChangePassword: true },
+    );
     expect(
-      (await c.call('POST', '/api/auth/password', { old: temp, new: 'mine-again1' })).status,
+      (
+        await c.call(
+          'POST',
+          '/api/auth/password',
+          { old: temp, new: 'mine-again1' },
+          { 'x-family-id': f.id },
+        )
+      ).status,
     ).toBe(200);
     expect((await c.call('GET', '/api/pull')).status).toBe(200);
     const log = (await adm.call('GET', '/api/admin/audit')).body.rows.map((r) => r.action);

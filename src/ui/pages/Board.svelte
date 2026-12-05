@@ -1,5 +1,6 @@
 <!-- 本周排行：家庭总览、各项领奖台、每人一周打卡。 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import { BOARD_MIN_CHARS, BOARD_MIN_SAMPLES, type BoardRow } from '../../engine/metrics';
   import { DAY, monthDay, weekStart, weekday, ymd } from '../../engine/time';
@@ -7,6 +8,7 @@
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
   import Mascot from '../components/Mascot.svelte';
+  import SyncChip from '../components/SyncChip.svelte';
 
   type Board = {
     weekStart: number;
@@ -26,22 +28,36 @@
   let msg = $state('');
   let retry = $state(0);
   const week = $derived(weekStart(Date.now()) - back * 7 * DAY);
+  const compareWeek = $derived(back ? '前一周' : '上周');
+  let firstLoad = true;
+  let entrySync: Promise<void> | undefined;
 
   $effect(() => {
     const w = week;
     void retry;
+    void app.dataRev;
+    untrack(() => {
+      if (!firstLoad) return;
+      firstLoad = false;
+      if (app.pending) entrySync = app.syncNow();
+      else app.syncIfStale();
+    });
     let live = true;
     board = null;
     prev = null;
     msg = '';
-    void load(w)
+    const fetchWeek = async (start: number) => {
+      await entrySync;
+      return live ? load(start) : null;
+    };
+    void fetchWeek(w)
       .then((b) => live && (board = b))
       .catch(async (e) => {
         if (!live) return;
         const handled = await app.onApiError(e);
         if (live && !handled) msg = errorText(e);
       });
-    void load(w - 7 * DAY)
+    void fetchWeek(w - 7 * DAY)
       .then((b) => live && (prev = b))
       .catch(() => {});
     return () => (live = false);
@@ -61,6 +77,11 @@
     rows.reduce((a, r) => a + (r[k] ?? 0), 0);
   const find = (rows: BoardRow[] | undefined, id: string) => rows?.find((r) => r.memberId === id);
   const isMe = (r: BoardRow) => r.memberId === app.profile?.id;
+  const speedSourceLabel = {
+    ime: '只练了中文课',
+    postcard: '只练了漂流瓶邮局',
+    both: '练了中文课和漂流瓶邮局',
+  };
 
   // 新旧服务端共用领奖台，收到对应榜单才显示。
   const rankedByScore = [
@@ -195,7 +216,7 @@
     const fast = board.speed.find((r) => r.rank === 1);
     const hard = board.effort?.find((r) => r.rank === 1);
     const up = people.filter((p) => (p.dSpeed ?? 0) > 0).sort((a, b) => b.dSpeed! - a.dSpeed!)[0];
-    if (up) return `${up.r.nickname ?? '有人'}比上周快了 ${up.dSpeed} 词/分，进步真大！`;
+    if (up) return `${up.r.nickname ?? '有人'}比${compareWeek}快了 ${up.dSpeed} 词/分，进步真大！`;
     if (fast)
       return `${fast.nickname ?? ''}${back ? '上周' : '这周'}打得最快：${Math.round(fast.value!)} 词/分！`;
     if (hard) return `${hard.nickname ?? ''}最勤快，已经练了 ${hard.value} 节课！`;
@@ -214,9 +235,12 @@
     subtitle={label(week)}
     onBack={() => (app.route = { name: 'map' })}
   >
-    <div class="seg" role="group" aria-label="选择周">
-      <button aria-pressed={!back} class:on={!back} onclick={() => (back = 0)}>本周</button>
-      <button aria-pressed={!!back} class:on={!!back} onclick={() => (back = 1)}>上周</button>
+    <div class="board-actions">
+      <div class="seg" role="group" aria-label="选择周">
+        <button aria-pressed={!back} class:on={!back} onclick={() => (back = 0)}>本周</button>
+        <button aria-pressed={!!back} class:on={!!back} onclick={() => (back = 1)}>上周</button>
+      </div>
+      <SyncChip />
     </div>
   </PageHeader>
 
@@ -244,7 +268,8 @@
                 <div class="num">{t.v.toLocaleString()}<em>{t.unit}</em></div>
                 {#if t.d !== null}
                   <small class="delta" class:up={t.d > 0} class:down={t.d < 0}>
-                    比上周 {sign(t.d)}
+                    比{compareWeek}
+                    {sign(t.d)}
                   </small>
                 {/if}
               </div>
@@ -314,7 +339,7 @@
               <div class="wait">
                 <div class="label">候场区</div>
                 {#each waiting as r (r.memberId)}
-                  {@const total = r.count + (r.need ?? 0)}
+                  {@const samples = r.sampleCount ?? 0}
                   <div class="wrow" class:me={isMe(r)}>
                     <Avatar name={r.avatar} size={36} />
                     <div class="wmain">
@@ -325,14 +350,16 @@
                             ? `再练 ${r.need} 节上榜`
                             : b.empty && b.t !== '勤奋榜'
                               ? '还没上榜'
-                              : r.count
-                                ? '只练了中文课'
-                                : '还没开始练'}
+                              : r.speedSource
+                                ? speedSourceLabel[r.speedSource]
+                                : r.count
+                                  ? '还没有英文课速度'
+                                  : '还没开始练'}
                         </small>
                       </div>
                       {#if r.need}
                         <div class="meter">
-                          <i style:width="{total ? (r.count / total) * 100 : 0}%"></i>
+                          <i style:width="{(samples / (samples + r.need)) * 100}%"></i>
                         </div>
                       {/if}
                     </div>
@@ -352,7 +379,7 @@
           <header>
             <span class="pbadge emoji c-sea">🗓️</span>
             <div class="ttl">一周打卡</div>
-            <span class="pill">每天练了几节 · 和上周比</span>
+            <span class="pill">每天练了几节 · 和{compareWeek}比</span>
           </header>
           <div class="grid" role="table">
             <div class="gh" role="row">
@@ -420,6 +447,11 @@
 </section>
 
 <style>
+  .board-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
   .seg {
     margin-left: auto;
     display: flex;

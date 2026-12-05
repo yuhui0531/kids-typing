@@ -11,7 +11,7 @@
   import { dayStart, weekReport } from '../../engine/stats';
   import { weekday } from '../../engine/time';
   import type { KeyStat } from '../../engine/adaptive';
-  import type { SessionRec } from '../../store/db';
+  import type { Profile, SessionRec } from '../../store/db';
   import { LESSONS } from '../../content/lessons';
   import { api, errorText } from '../../store/family';
   import FamilyCards from '../components/FamilyCards.svelte';
@@ -122,6 +122,21 @@
       if (app.profile?.id === id) app.profile = app.profiles.find((x) => x.id === id) ?? null;
     } catch (e) {
       if (!(await app.onApiError(e))) msg = errorText(e);
+    }
+  }
+
+  /** 显示最后一次保存的值，等待服务器确认后再刷新控件。 */
+  async function updateSettings(
+    id: string,
+    patch: Partial<Profile['settings']>,
+    restore: () => void,
+  ) {
+    restore();
+    msg = '';
+    try {
+      await app.setSettings(id, patch);
+    } catch (e) {
+      msg = errorText(e);
     }
   }
   async function exportMember(id: string) {
@@ -278,7 +293,12 @@
               <input
                 type="checkbox"
                 checked={p.settings.alwaysHint ?? false}
-                onchange={(e) => app.setSettings(p.id, { alwaysHint: e.currentTarget.checked })}
+                onchange={({ currentTarget: input }) =>
+                  updateSettings(
+                    p.id,
+                    { alwaysHint: input.checked },
+                    () => (input.checked = p.settings.alwaysHint ?? false),
+                  )}
               />
               <span class="track"><span class="knob"></span></span>
               总是马上提示
@@ -314,7 +334,12 @@
                 <input
                   type="checkbox"
                   checked={p.settings.handDemo ?? true}
-                  onchange={(e) => app.setSettings(p.id, { handDemo: e.currentTarget.checked })}
+                  onchange={({ currentTarget: input }) =>
+                    updateSettings(
+                      p.id,
+                      { handDemo: input.checked },
+                      () => (input.checked = p.settings.handDemo ?? true),
+                    )}
                 />
                 <span class="track"><span class="knob"></span></span>
                 小手示范指法
@@ -323,10 +348,12 @@
                 示范速度
                 <select
                   value={p.settings.demoSpeed ?? 'slow'}
-                  onchange={(e) =>
-                    app.setSettings(p.id, {
-                      demoSpeed: e.currentTarget.value as 'slow' | 'mid' | 'fast',
-                    })}
+                  onchange={({ currentTarget: select }) =>
+                    updateSettings(
+                      p.id,
+                      { demoSpeed: select.value as 'slow' | 'mid' | 'fast' },
+                      () => (select.value = p.settings.demoSpeed ?? 'slow'),
+                    )}
                 >
                   <option value="slow">慢</option>
                   <option value="mid">中</option>
@@ -341,8 +368,12 @@
                   max="1"
                   step="0.05"
                   value={p.settings.handOpacity ?? HAND_OPACITY}
-                  onchange={(e) =>
-                    app.setSettings(p.id, { handOpacity: Number(e.currentTarget.value) })}
+                  onchange={({ currentTarget: input }) =>
+                    updateSettings(
+                      p.id,
+                      { handOpacity: Number(input.value) },
+                      () => (input.value = String(p.settings.handOpacity ?? HAND_OPACITY)),
+                    )}
                 />
               </label>
             </div>

@@ -18,6 +18,7 @@ import {
   type RecLite,
 } from './metrics';
 import { dayStart, monthStart, nextMonthStart, parseYmd, weekStart, weekday, ymd } from './time';
+import { POSTCARD } from './postcard';
 
 const H = 3600000;
 // 2026-11-29 是周日；上海 2026-11-29 23:30 = UTC 15:30
@@ -58,6 +59,29 @@ const r = (o: Partial<RecLite>): RecLite => ({
   wpm: 20,
   cpm: 100,
   ...o,
+});
+
+it('周榜候场只用完成样本，邮局和中文课各自说明没有 WPM 的原因', () => {
+  const members = ['incomplete', 'mail', 'ime', 'both'].map((id) => ({ id, avatar: 'cat' }));
+  const mail = r({ kind: 'drill', refId: POSTCARD });
+  const ime = r({ refId: '10-1' });
+  const runs = [
+    ...Array.from({ length: 3 }, () => ({ ...r({ complete: false }), memberId: 'incomplete' })),
+    ...Array.from({ length: 3 }, () => ({ ...mail, memberId: 'mail' })),
+    ...Array.from({ length: 3 }, () => ({ ...ime, memberId: 'ime' })),
+    ...[ime, ime, mail].map((run) => ({ ...run, memberId: 'both' })),
+  ];
+  const board = leaderboard(members, runs, monEarly);
+  expect(board.speed).toMatchObject([
+    { memberId: 'incomplete', sampleCount: 0, count: 3, need: 3, value: null },
+    { memberId: 'mail', sampleCount: 3, speedSource: 'postcard', need: null, value: null },
+    { memberId: 'ime', sampleCount: 3, speedSource: 'ime', need: null, value: null },
+    { memberId: 'both', sampleCount: 3, speedSource: 'both', need: null, value: null },
+  ]);
+  expect(board.accuracy.find((row) => row.memberId === 'incomplete')).toMatchObject({
+    sampleCount: 0,
+    need: 3,
+  });
 });
 
 it('家庭挑战榜只排 UTC+8 当天每人最高过关分，珊瑚题不进入周榜', () => {

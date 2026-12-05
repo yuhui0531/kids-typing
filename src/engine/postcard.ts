@@ -82,6 +82,7 @@ export function pinyinForSelection(
   let end = cursor;
   for (const ch of input) {
     if (end === target.length) break;
+    if (/[\s\p{P}]/u.test(ch)) continue;
     if (ch !== characters[index]) return target.slice(cursor, end) + ch;
     const space = target.indexOf(' ', end);
     end = space < 0 ? target.length : space + 1;

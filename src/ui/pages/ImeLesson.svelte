@@ -5,6 +5,7 @@
   import { Session } from '../../engine/session';
   import { CORAL_QUESTIONS } from '../../engine/coral';
   import { focusControl } from '../../input/keyboard';
+  import { ImeField, preventTextTransfer } from '../../input/ime-field';
   import { beep, unlockAudio } from '../../audio/sound';
   import type { Lesson } from '../../content/lessons';
   import { app, drillRef, type DrillRoute } from '../state.svelte';
@@ -52,7 +53,7 @@
   let now = $state(performance.now());
   const missed = new SvelteSet<number>();
   let box = $state<HTMLInputElement>();
-  let composing = false;
+  const imeField = new ImeField();
   let tip = $state('');
 
   const after = <T,>(_: number, x: T) => x;
@@ -86,12 +87,13 @@
 
   async function start() {
     unlockAudio();
+    imeField.clear(box);
     now = performance.now();
     if (phase === 'paused') session.resume(now);
     phase = 'run';
     v++;
     await tick();
-    box?.focus();
+    if (phase === 'run') box?.focus();
   }
 
   function pause() {
@@ -99,6 +101,7 @@
     now = performance.now();
     session.pause(now);
     phase = 'paused';
+    imeField.clear(box);
     void save();
   }
 
@@ -129,7 +132,7 @@
 
   /** 处理上屏的文字：逐字比对，遇到错字就停（后面的字丢掉，重新选） */
   function commit(s: string) {
-    if (phase !== 'run') return;
+    if (phase !== 'run' || leaving || saveError) return;
     // 整批上屏共用时间戳。提示音只播一次，错字优先，否则取最后一个得分词尾。
     const t = performance.now();
     let combo: number | undefined;
@@ -161,10 +164,8 @@
     if (session.done) void finish();
   }
 
-  function take() {
-    if (!box || composing) return;
-    const s = box.value;
-    box.value = '';
+  function take(composing: boolean) {
+    const s = imeField.take(box, composing);
     if (s) commit(s);
   }
 
@@ -279,12 +280,13 @@
     autocomplete="off"
     autocapitalize="off"
     spellcheck="false"
-    oncompositionstart={() => (composing = true)}
+    onpaste={preventTextTransfer}
+    ondrop={preventTextTransfer}
+    oncompositionstart={() => (imeField.composing = true)}
     oncompositionend={() => {
-      composing = false;
-      take();
+      if (imeField.composing) take(false);
     }}
-    oninput={take}
+    oninput={(e) => take('isComposing' in e ? e.isComposing === true : imeField.composing)}
   />
   <div class="muted">
     用中文输入法打拼音，按空格或数字键选字。{hasPhrases ? '整个词一起打也可以。' : ''}

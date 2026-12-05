@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { freshBottle, makeBottle } from '../content/bottle';
+import { freshBottle, makeBottle, replySounds } from '../content/bottle';
 import {
   newMail,
   typeMail,
@@ -103,4 +103,12 @@ it('“热乎乎”按当前位置接受单字或整词；已经拼出的字母�
   expect(pinyinForSelection('乎', chars, 1, text, 5)).toBe(' ');
   expect(pinyinForSelection('乎', chars, 2, text, 6)).toBe('hu');
   expect(pinyinForSelection('乎胡', chars, 1, text, 3)).toBe('hu 胡');
+});
+
+it('便签上屏忽略空格和标点，但仍判定错字；地址和地图的地读 di', () => {
+  const target = 'kao an yi hou hai';
+  const chars = [...'靠岸以后海'];
+  expect(pinyinForSelection('靠岸 以后，', chars, 0, target, 0)).toBe('kao an yi hou ');
+  expect(pinyinForSelection('靠岸，以前。', chars, 0, target, 0)).toBe('kao an yi 前');
+  expect(replySounds.地).toBe('di');
 });

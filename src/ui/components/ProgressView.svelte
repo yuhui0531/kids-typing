@@ -137,8 +137,9 @@
       <summary>💌 漂流瓶邮局 · 已送达 {mail.length} 封</summary>
       {#each mail.slice(0, 5) as entry (entry.clientId ?? entry.id)}
         {@const card = entry.postcard!}
+        {@const { month, day } = monthDay(entry.startedAt)}
         <p>
-          <b>{monthDay(entry.startedAt)} · {'★'.repeat(totals(card).stars)}</b> · {mailAccuracyLabel(
+          <b>{month}月{day}日 · {'★'.repeat(totals(card).stars)}</b> · {mailAccuracyLabel(
             entry.accuracy,
           )} · {Math.round(entry.durationMs / 1000)} 秒
         </p>

@@ -31,6 +31,19 @@
   let pin = $state('');
   let addMsg = $state('');
   let entering = $state(false);
+  async function select(p: (typeof app.profiles)[number]) {
+    if (entering) return;
+    entering = true;
+    addMsg = '';
+    unlockAudio();
+    try {
+      await app.selectProfile(p);
+    } catch (e) {
+      addMsg = errorText(e);
+    } finally {
+      entering = false;
+    }
+  }
   async function start() {
     if (entering) return;
     entering = true;
@@ -140,7 +153,6 @@
             {entering ? '正在进入…' : '开始 →'}
           </button>
         </div>
-        {#if addMsg}<div class="err-msg">{addMsg}</div>{/if}
         {#if app.profiles.length}
           <button class="quiet" onclick={() => (wantAdd = false)}>← 回去选人</button>
         {/if}
@@ -149,12 +161,10 @@
           {#each app.profiles as p, i (p.id)}
             <button
               class="kid"
+              disabled={entering}
               style:--bg={AVATARS[p.avatar]?.bg}
               style:--d="{0.06 * i}s"
-              onclick={() => {
-                unlockAudio();
-                void app.selectProfile(p);
-              }}
+              onclick={() => select(p)}
             >
               <Avatar name={p.avatar} />
               <span class="tag">{p.name ?? '小伙伴'}</span>
@@ -162,6 +172,7 @@
           {/each}
           <button
             class="kid add"
+            disabled={entering}
             style:--d="{0.06 * app.profiles.length}s"
             onclick={() => (wantAdd = true)}
           >
@@ -170,6 +181,7 @@
           </button>
         </div>
       {/if}
+      {#if addMsg}<div class="err-msg" role="alert">{addMsg}</div>{/if}
 
       <footer class="foot">
         <span class="chip"><i></i>{app.family?.name}</span>
