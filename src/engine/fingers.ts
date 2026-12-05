@@ -1,6 +1,8 @@
 // 键 → 手指映射（美式布局）。手指映射和热力图用 event.code（物理位置）。
 
 export type FingerKind = 'pinky' | 'ring' | 'middle' | 'index' | 'thumb';
+export type FingerId = `${Hand}:${FingerKind}`;
+export type ShiftCode = 'ShiftLeft' | 'ShiftRight';
 export type Hand = 'L' | 'R';
 export interface Finger {
   hand: Hand;
@@ -102,7 +104,7 @@ export function shiftedSymbol(base: string): string | undefined {
 export interface KeyTarget {
   code: string;
   /** 需要按的 Shift（对侧手），不需要时为 undefined */
-  shift?: 'ShiftLeft' | 'ShiftRight';
+  shift?: ShiftCode;
 }
 
 function codeForUnshifted(ch: string): string | undefined {
@@ -122,4 +124,53 @@ export function keyFor(ch: string): KeyTarget | undefined {
   if (!code) return undefined;
   // 用对侧手按 Shift
   return { code, shift: fingerFor(code)?.hand === 'L' ? 'ShiftRight' : 'ShiftLeft' };
+}
+
+const FINGER_NAMES: Record<FingerKind, string> = {
+  thumb: '拇指',
+  index: '食指',
+  middle: '中指',
+  ring: '无名指',
+  pinky: '小指',
+};
+
+export const FINGER_IDS = (['L', 'R'] as const).flatMap((hand) =>
+  (Object.keys(FINGER_NAMES) as FingerKind[]).map((kind): FingerId => `${hand}:${kind}`),
+);
+
+/** 物理键对应的标准手指标识。 */
+export function fingerIdFor(code: string): FingerId | undefined {
+  const finger = fingerFor(code);
+  if (finger) return `${finger.hand}:${finger.kind}`;
+}
+
+/** 指法练习和周报共用完整的中文手指名称。 */
+export function fingerName(id: FingerId): string {
+  const [hand, kind] = id.split(':') as [Hand, FingerKind];
+  return (hand === 'L' ? '左手' : '右手') + FINGER_NAMES[kind];
+}
+
+/** 只有实际按住了错误一侧，且正确侧没按住，才有把握纠正。 */
+export function wrongShiftSide(
+  target: KeyTarget | undefined,
+  held: ReadonlySet<ShiftCode>,
+): ShiftCode | undefined {
+  if (target?.shift && held.size && !held.has(target.shift)) return target.shift;
+}
+
+/** 同根手指离开基准位再回去，相邻同基准位的两组共用一次回位。 */
+export function fingerWarmup(keys: readonly string[]): string[] {
+  const homes: Record<Hand, Record<FingerKind, string>> = {
+    L: { pinky: 'a', ring: 's', middle: 'd', index: 'f', thumb: ' ' },
+    R: { pinky: ';', ring: 'l', middle: 'k', index: 'j', thumb: ' ' },
+  };
+  const sequence: string[] = [];
+  for (const key of keys) {
+    const finger = fingerFor(keyFor(key)?.code ?? '');
+    if (!finger) continue;
+    const home = homes[finger.hand][finger.kind];
+    if (sequence.at(-1) !== home) sequence.push(home);
+    sequence.push(key, home);
+  }
+  return sequence;
 }

@@ -15,6 +15,7 @@
   import Stars from '../components/Stars.svelte';
   import NewBadges from '../components/NewBadges.svelte';
   import Icon from '../components/Icon.svelte';
+  import FingerDrillButton from '../components/FingerDrillButton.svelte';
   import Avatar from '../components/Avatar.svelte';
 
   let { result }: { result: LessonResult } = $props();
@@ -330,6 +331,14 @@
         <div><b>新关卡解锁！</b><br />{res.unlocked.title}</div>
       </div>
     {/if}
+    {#if res.postureTip}
+      <div class="cap posture-tip">
+        <b>小八说</b>
+        {res.postureTip === 'hunt'
+          ? '小手指们也想上场！下一局先摸摸 F 和 J 的小凸点。'
+          : '眼睛看屏幕，小手自己找键～'}
+      </div>
+    {/if}
     <NewBadges badges={res.badges ?? []} />
     {#if res.rescueFor}
       <div class="muted">可以往后走了，以后记得回来重练 {res.rescueFor}</div>
@@ -350,6 +359,9 @@
       </div>
     {/if}
     <div class="actions">
+      {#if res.fingerDrill}
+        <FingerDrillButton finger={res.fingerDrill} sessions={app.sessions} />
+      {/if}
       {#if canRepair && res.coralDrill}
         {@const drill = res.coralDrill}
         <button class="cap btn" onclick={() => (app.route = drill)}>修补珊瑚</button>
@@ -370,6 +382,15 @@
 </section>
 
 <style>
+  .posture-tip {
+    max-width: 36rem;
+    margin: 0.5rem auto;
+    padding: 0.6rem 0.8rem;
+    text-align: left;
+  }
+  .posture-tip b {
+    margin-right: 0.35rem;
+  }
   #result {
     justify-content: safe center;
     overflow-y: auto;

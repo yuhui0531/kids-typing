@@ -12,6 +12,9 @@
   import { weekday } from '../../engine/time';
   import type { KeyStat } from '../../engine/adaptive';
   import type { Profile, SessionRec } from '../../store/db';
+  import { fingeringLearned } from '../../content/fingering';
+  import type { PostureCheck } from '../../engine/posture';
+  import PostureReport from '../components/PostureReport.svelte';
   import { LESSONS } from '../../content/lessons';
   import { api, errorText } from '../../store/family';
   import FamilyCards from '../components/FamilyCards.svelte';
@@ -38,7 +41,7 @@
   const DAYS = ['一', '二', '三', '四', '五', '六', '日'];
   const real = LESSONS.filter((l) => l.kind !== 'guide');
   type Report = ReturnType<typeof weekReport>;
-  type Raw = { ss: SessionRec[]; ks: Record<string, KeyStat>; opened: number };
+  type Raw = { ss: SessionRec[]; ks: Record<string, KeyStat>; opened: number; learned: string[] };
   let raw = $state<Record<string, Raw>>({});
   // 页面开着跨过 0 点时，"今天"跟着变
   let now = $state(Date.now());
@@ -58,7 +61,12 @@
         repo.getProgress(p.id),
       ]).then(([ss, ks, pr]) => {
         if (stale) return;
-        raw[p.id] = { ss, ks, opened: real.filter((l) => isCleared(pr[l.id])).length };
+        raw[p.id] = {
+          ss,
+          ks,
+          opened: real.filter((l) => isCleared(pr[l.id])).length,
+          learned: fingeringLearned(pr),
+        };
       });
     return () => (stale = true);
   });
@@ -139,6 +147,17 @@
       msg = errorText(e);
     }
   }
+  /** 这条观察通过家长 PIN 保护的成员设置保存，服务端合并历史。 */
+  async function savePostureCheck(id: string, check: PostureCheck) {
+    msg = '';
+    try {
+      return await app.setSettings(id, { postureChecks: [check] });
+    } catch (error) {
+      msg = errorText(error);
+      return false;
+    }
+  }
+
   async function exportMember(id: string) {
     try {
       const data = await api('GET', `/api/members/${id}/export`);
@@ -330,6 +349,22 @@
               </button>
             {/if}
             <div class="hand-prefs">
+              {#each [['startChord', '开局双手按住 F、J'], ['checkShiftSide', '检查左右 Shift']] as const as [key, label] (key)}
+                <label class="switch">
+                  <input
+                    type="checkbox"
+                    checked={p.settings[key] ?? true}
+                    onchange={({ currentTarget: input }) =>
+                      updateSettings(
+                        p.id,
+                        { [key]: input.checked },
+                        () => (input.checked = p.settings[key] ?? true),
+                      )}
+                  />
+                  <span class="track"><span class="knob"></span></span>
+                  {label}
+                </label>
+              {/each}
               <label class="switch" title="孩子停下来时，屏幕上的小手自动示范该用哪根手指">
                 <input
                   type="checkbox"
@@ -394,6 +429,7 @@
           <div class="reports">
             {#each app.profiles as p (p.id)}
               {@const r = reports[p.id]}
+              {@const details = raw[p.id]}
               <div class="report">
                 <div class="rhead">
                   <Avatar name={p.avatar} size={40} />
@@ -451,6 +487,15 @@
                     </div>
                   </dl>
                   <div class="radvice">{advice(r)}</div>
+                  {#if details}
+                    <PostureReport
+                      sessions={details.ss}
+                      checks={p.settings.postureChecks}
+                      learned={details.learned}
+                      {now}
+                      save={(check) => savePostureCheck(p.id, check)}
+                    />
+                  {/if}
                   <button
                     class="cap btn small"
                     onclick={() =>

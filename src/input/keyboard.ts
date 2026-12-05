@@ -64,8 +64,8 @@ export function attachKeyboard(
   opts: {
     capsMatters?: boolean;
     onPhysicalKey?: (code: string) => void;
-    /** 只用于双手动画（松开 Shift），不参与计分 */
-    onPhysicalKeyUp?: (code: string) => void;
+    /** 供双手动画、开局和指法观察读取物理松键。 */
+    onPhysicalKeyUp?: (code: string, t: number) => void;
   } = {},
 ): () => void {
   const onKey = (e: KeyboardEvent) => {
@@ -77,7 +77,7 @@ export function attachKeyboard(
     if (!e.repeat && i?.type !== 'ime' && i?.type !== 'layout') opts.onPhysicalKey?.(e.code);
     if (i) onInput(i);
   };
-  const onKeyUp = (e: KeyboardEvent) => opts.onPhysicalKeyUp?.(e.code);
+  const onKeyUp = (e: KeyboardEvent) => opts.onPhysicalKeyUp?.(e.code, e.timeStamp);
   const onBlur = () => onInput({ type: 'pause', reason: 'blur' });
   const onVis = () => {
     if (document.visibilityState === 'hidden') onInput({ type: 'pause', reason: 'hidden' });

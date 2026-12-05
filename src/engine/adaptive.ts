@@ -100,17 +100,31 @@ export function buildDrill(
   pool: readonly string[],
   targetLen: number,
   rng: () => number = Math.random,
-  { weakHand, fallback }: { weakHand?: Hand; fallback?: readonly string[] } = {},
+  {
+    weakHand,
+    fallback,
+    focusKeys,
+  }: {
+    weakHand?: Hand;
+    fallback?: readonly string[];
+    focusKeys?: readonly string[];
+  } = {},
 ): { text: string; weak: string[] } {
   const learnedSet = new Set(learned);
-  const weak = drillWeakKeys(stats, learned, weakHand, fallback);
+  const weak = focusKeys ? [...focusKeys] : drillWeakKeys(stats, learned, weakHand, fallback);
   if (weak.length === 0) return { text: '', weak };
+  const focusSpace = focusKeys?.includes(' ') ?? false;
   const weight = (w: string) =>
-    [...w].reduce((s, c) => s + (weak.includes(c) ? stats[c]?.emaErr || 1 : 0), 0);
+    focusSpace ? 1 : [...w].reduce((s, c) => s + (weak.includes(c) ? stats[c]?.emaErr || 1 : 0), 0);
   const material = pool.filter(
     (w) =>
       w.length > 0 &&
       [...w].every((c) => learnedSet.has(c)) &&
+      (!focusKeys ||
+        (!/\s/.test(w) &&
+          (focusSpace
+            ? w.length <= 3
+            : [...w].filter((c) => weak.includes(c)).length * 2 >= w.length))) &&
       (!weakHand || (w.length >= 2 && !/\s/.test(w))),
   );
   const items = material.map((w) => ({ w, wt: weight(w) })).filter((x) => x.wt > 0);
@@ -121,7 +135,7 @@ export function buildDrill(
     words.push(w);
     len += w.length + 1;
   };
-  if (items.length >= 3) {
+  if (items.length >= (focusSpace ? 1 : 3)) {
     const total = items.reduce((s, x) => s + x.wt, 0);
     while (len < targetLen) {
       let r = rng() * total;

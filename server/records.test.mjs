@@ -334,7 +334,6 @@ it('赏金词拒绝换成其他合法整词、调换顺序或使用无效开局�
   const substituted = [...bounty.slice(1), other].sort(([a], [b]) => a - b);
   for (const changed of [
     { scoreVer: undefined },
-    { scoreVer: 2 },
     { bountySeed: undefined },
     { bountySeed: -1 },
     { bountyWeak: undefined },
@@ -355,7 +354,11 @@ it('下载保留可疑标记和开局参数，并能读取旧的赏金位置数�
     suspicious: true,
     ...newBounty,
   });
-  expect(recordOut({ bounty_json: JSON.stringify(bounty) })).toMatchObject({ bounty });
+  expect(recordOut({ bounty_json: JSON.stringify(bounty), score: 1234 })).toMatchObject({
+    bounty,
+    score: 1234,
+    scoreVer: 1,
+  });
 });
 
 it('每字最多上传 1000 个错键，截断时按汇总完整扣除乱敲分', () => {
@@ -380,4 +383,66 @@ it('每字最多上传 1000 个错键，截断时按汇总完整扣除乱敲分'
     ...upload.obs.slice(1),
   ];
   expect(check({ ...upload, obs: notTruncated })).toMatchObject(suspicious);
+});
+
+it('同一份 U2 赏金观测保持 v1 分数，并按 v2 放宽到 3000ms', () => {
+  const lesson = LESSONS.find((l) => l.id === '2-1');
+  const bountySeed = 17;
+  const bountyWeak = [];
+  const bounty = pickBounty(lesson.text, lesson, bountySeed, bountyWeak);
+  expect(bounty.length).toBeGreaterThan(0);
+  const common = { unit: 2, bounty, bountySeed, bountyWeak };
+  const fields = { refId: lesson.id };
+  const timing = (i) => i * 3000;
+  const v1 = run(lesson.text, { ...common, scoreVer: 1 }, fields, undefined, timing);
+  const v2 = run(lesson.text, common, { ...fields, scoreVer: 2 }, undefined, timing);
+  expect(v1.breakdown.bounty).toBe(0);
+  expect(v2.breakdown.bounty).toBe(150 * bounty.length);
+  expect(check(v1.upload)).toMatchObject({
+    suspicious: false,
+    rec: { score: v1.breakdown.total, scoreVer: 1 },
+  });
+  expect(check(v2.upload)).toMatchObject({
+    suspicious: false,
+    rec: { score: v2.breakdown.total, scoreVer: 2 },
+  });
+  expect(check({ ...v2.upload, scoreVer: 3 })).toEqual({ reason: 'bad score version' });
+});
+
+it('指法汇总限制版本、数值与枚举，合法信号不影响分数和防刷', () => {
+  const { upload } = run('f'.repeat(60));
+  const posture = {
+    v: 1,
+    pairs: 40,
+    altRatio: 1.09,
+    distRatio: 1.36,
+    wordStartRatio: 1.7,
+    rollover: 0,
+    slowFinger: 'R:ring',
+    shiftWrongSide: 2,
+    flag: 'hunt',
+  };
+  const base = check(upload);
+  expect(base.suspicious).toBe(false);
+  expect(base.rec).not.toHaveProperty('posture');
+  expect(check({ ...upload, posture: { ...posture, raw: ['KeyF'] } })).toEqual({
+    ...base,
+    rec: { ...base.rec, posture },
+  });
+  for (const invalid of [
+    null,
+    [],
+    { ...posture, v: 2 },
+    { ...posture, pairs: 60 },
+    { ...posture, pairs: -1 },
+    { ...posture, altRatio: Infinity },
+    { ...posture, distRatio: 3001 },
+    { ...posture, wordStartRatio: NaN },
+    { ...posture, rollover: 1.01 },
+    { ...posture, shiftWrongSide: 61 },
+    { ...posture, shiftWrongSide: 0.5 },
+    { ...posture, slowFinger: 'L:other' },
+    { ...posture, flag: 'bad' },
+  ])
+    expect(check({ ...upload, posture: invalid })).toEqual({ reason: 'bad posture' });
 });

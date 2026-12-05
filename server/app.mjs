@@ -28,6 +28,8 @@ import { CORAL_PASS } from '../src/engine/coral';
 import { POSTCARD } from '../src/engine/postcard';
 import { parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
+import { FINGER_IDS } from '../src/engine/fingers';
+import { MAX_POSTURE_CHECKS } from '../src/engine/posture';
 import { BADGES } from '../src/content/badges';
 import { CHALLENGE_ID, LESSONS } from '../src/content/lessons';
 import { adminRoutes } from './admin.mjs';
@@ -100,12 +102,44 @@ function checkWear(raw) {
 const hasWearItems = (wear, badges) =>
   Object.values(wear).every((id) => Object.hasOwn(badges, `own:${id}`));
 
+/** 家长观察是有界列表，手指只允许十个标准标识。 */
+function validPostureChecks(checks) {
+  return (
+    Array.isArray(checks) &&
+    checks.length <= MAX_POSTURE_CHECKS &&
+    checks.every(
+      (c) =>
+        c &&
+        typeof c === 'object' &&
+        !Array.isArray(c) &&
+        Object.keys(c).length === 3 &&
+        Number.isSafeInteger(c.at) &&
+        c.at > 0 &&
+        c.at <= 8.64e15 &&
+        typeof c.lookedDown === 'boolean' &&
+        Array.isArray(c.fingers) &&
+        c.fingers.length <= FINGER_IDS.length &&
+        new Set(c.fingers).size === c.fingers.length &&
+        c.fingers.every((id) => FINGER_IDS.includes(id)),
+    )
+  );
+}
+
+/** 多设备的观察合并后按时间保留最新十条，重试写入同一时间点会覆盖。 */
+function mergePostureChecks(previous, incoming) {
+  const checks = new Map([...previous, ...incoming].map((check) => [check.at, check]));
+  return [...checks.values()].sort((a, b) => a.at - b.at).slice(-MAX_POSTURE_CHECKS);
+}
+
 const SETTINGS = {
   sound: (v) => typeof v === 'boolean',
   voice: (v) => typeof v === 'boolean',
   animations: (v) => typeof v === 'boolean',
   alwaysHint: (v) => typeof v === 'boolean',
   handDemo: (v) => typeof v === 'boolean',
+  startChord: (v) => typeof v === 'boolean',
+  checkShiftSide: (v) => typeof v === 'boolean',
+  postureChecks: validPostureChecks,
   demoSpeed: (v) => ['slow', 'mid', 'fast'].includes(v),
   handOpacity: (v) => typeof v === 'number' && v >= 0.4 && v <= 1,
 };
@@ -124,7 +158,13 @@ function checkSettings(s) {
   }
   return out;
 }
-export const DEFAULT_SETTINGS = { sound: true, voice: false, animations: true };
+export const DEFAULT_SETTINGS = {
+  sound: true,
+  voice: false,
+  animations: true,
+  startChord: true,
+  checkShiftSide: true,
+};
 
 export { recordOut };
 
@@ -322,15 +362,16 @@ export function createApp({
     q(
       `INSERT INTO records (member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms,
         complete, target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, median_ms, max_combo,
-        suspicious, applied, legacy_key, received_at, updated_at, postcard_json, score, bounty_json, coral, coral_correct, challenge_json)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        suspicious, applied, legacy_key, received_at, updated_at, postcard_json, score, bounty_json, coral, coral_correct, challenge_json, score_ver, posture_json)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(member_id, client_id) DO UPDATE SET ver=excluded.ver, started_at=excluded.started_at,
         duration_ms=excluded.duration_ms, complete=excluded.complete, target_chars=excluded.target_chars,
         first_try_correct=excluded.first_try_correct, extra_errors=excluded.extra_errors,
         accuracy=excluded.accuracy, cpm=excluded.cpm, wpm=excluded.wpm, median_ms=excluded.median_ms,
         max_combo=excluded.max_combo, suspicious=excluded.suspicious, postcard_json=excluded.postcard_json,
         score=excluded.score, bounty_json=excluded.bounty_json, coral_correct=excluded.coral_correct,
-        challenge_json=excluded.challenge_json, applied=max(records.applied, excluded.applied), updated_at=excluded.updated_at`,
+        challenge_json=excluded.challenge_json, score_ver=excluded.score_ver,
+        posture_json=excluded.posture_json, applied=max(records.applied, excluded.applied), updated_at=excluded.updated_at`,
     ).run(
       memberId,
       r.clientId,
@@ -368,6 +409,8 @@ export function createApp({
             challengeWeakHand: r.challengeWeakHand,
           })
         : null,
+      r.scoreVer ?? null,
+      r.posture ? JSON.stringify(r.posture) : null,
     );
     // obs 用来算分和 keyStats，不落库。
     q('INSERT OR REPLACE INTO record_keys (member_id, client_id, per_key_json) VALUES (?,?,?)').run(
@@ -734,12 +777,15 @@ export function createApp({
     if (!patch || (patch.wear && !hasWearItems(patch.wear, JSON.parse(m.badges_json))))
       fail(400, 'bad settings');
     const t = clock();
+    const settings = memberSettings(m);
+    if (patch.postureChecks)
+      patch.postureChecks = mergePostureChecks(settings.postureChecks ?? [], patch.postureChecks);
     q(
       'UPDATE members SET nickname=?, avatar=?, settings_json=?, edited_at=?, updated_at=?, wear_at=? WHERE id=?',
     ).run(
       body.nickname === undefined ? m.nickname : body.nickname?.trim() || null,
       body.avatar ?? m.avatar,
-      JSON.stringify({ ...memberSettings(m), ...patch }),
+      JSON.stringify({ ...settings, ...patch }),
       now(),
       t,
       patch.wear ? now() : m.wear_at,
@@ -936,7 +982,10 @@ export function createApp({
         keyStats: q(`SELECT * FROM key_stats WHERE member_id IN ${inIds} AND updated_at > ?`)
           .all(...ids, since)
           .map((r) => ({ ...JSON.parse(r.stat_json), profileId: r.member_id, key: r.key })),
-        records: q('SELECT * FROM records WHERE family_id = ? AND updated_at > ?')
+        records: q(`SELECT r.*, k.per_key_json AS posture_keys_json FROM records r
+          LEFT JOIN record_keys k ON r.posture_json IS NOT NULL
+            AND k.member_id = r.member_id AND k.client_id = r.client_id
+          WHERE r.family_id = ? AND r.updated_at > ?`)
           .all(fid, since)
           .map(recordOut),
         deleted: q('SELECT member_id FROM deleted_members WHERE family_id = ? AND deleted_at > ?')

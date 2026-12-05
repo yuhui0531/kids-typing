@@ -26,6 +26,7 @@
     target = undefined,
     shift = undefined,
     flash = undefined,
+    shiftCue = undefined,
     frenzy = false,
     animated = true,
     heat = undefined,
@@ -36,6 +37,7 @@
     shift?: string;
     /** 按键反馈：n 变化时重新触发动画 */
     flash?: { code: string; ok: boolean; n: number; spark?: boolean };
+    shiftCue?: { code: string; n: number };
     frenzy?: boolean;
     animated?: boolean;
     heat?: Record<string, number>;
@@ -54,6 +56,17 @@
     if (!flash) return;
     shown = { code: flash.code, ok: flash.ok };
     const t = setTimeout(() => (shown = null), flash.ok ? 90 : 300);
+    return () => clearTimeout(t);
+  });
+  let shownShift = $state<string>();
+  // 正确侧的 Shift 提示和真实按键的反馈可以同时出现。
+  $effect(() => {
+    if (!shiftCue) {
+      shownShift = undefined;
+      return;
+    }
+    shownShift = shiftCue.code;
+    const t = setTimeout(() => (shownShift = undefined), 420);
     return () => clearTimeout(t);
   });
 </script>
@@ -93,6 +106,9 @@
           {:else}
             {k.label}
           {/if}
+          {#if shownShift === k.code && shiftCue}
+            {#key shiftCue.n}<span class="shift-cue" aria-hidden="true"></span>{/key}
+          {/if}
           {#if animated && flash?.spark && flash.code === k.code}
             {#key flash.n}
               <span class="sparks" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
@@ -108,6 +124,24 @@
 </div>
 
 <style>
+  .shift-cue {
+    position: absolute;
+    inset: 1px;
+    border: 3px solid #cb7400;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  .kb:not(.still) .shift-cue {
+    animation: shift-cue 420ms ease-out both;
+  }
+  @keyframes shift-cue {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
   /* 保留手指分色与目标、击中和错键的高亮。 */
   [data-keycap]:not([data-keycap='rainbow-candy']) .k:not(.target, .hit, .wrong) {
     background: color-mix(in srgb, var(--c) 28%, var(--cap-tint));

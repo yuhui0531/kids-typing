@@ -92,10 +92,10 @@ describe('Session', () => {
     expect(s.earnedBountyStarts).toEqual(new Set([0]));
     expect(s.liveScore).toBe(170);
     s.press(' ', 300);
-    s.press('f', 2200);
-    s.press('j', 2400);
+    s.press('f', 3301);
+    s.press('j', 3501);
     expect(s.earnedBountyStarts).toEqual(new Set([0]));
-    expect(s.summary(2400).breakdown?.bounty).toBe(150);
+    expect(s.summary(3501).breakdown?.bounty).toBe(150);
   });
 
   it('连击：按错清零，记录最佳', () => {

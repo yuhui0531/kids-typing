@@ -10,6 +10,25 @@ const press = async (page: Page, s: string, delay = 0) => {
     if (delay) await page.waitForTimeout(delay);
   }
 };
+/** 新键手影后，两个食指按住并松开才进入英文练习。 */
+async function startEnglish(page: Page, warmup?: string) {
+  const skip = page.getByRole('button', { name: '跳过', exact: true });
+  const ready = page.getByText('两根食指按住 F 和 J', { exact: true });
+  await expect(skip.or(ready)).toBeVisible();
+  if (await skip.isVisible()) {
+    if (warmup) await press(page, warmup);
+    else await skip.click();
+  }
+  await expect(ready).toBeVisible();
+  await page.keyboard.down('KeyF');
+  await page.keyboard.down('KeyJ');
+  await expect(page.getByText('松开就开始！')).toBeVisible();
+  await page.keyboard.up('KeyF');
+  await expect(page.getByText('松开就开始！')).toBeVisible();
+  await page.keyboard.up('KeyJ');
+  await expect(page.getByText('松开就开始！')).toBeHidden();
+  await expect(page.locator('#practice:not([inert])')).toBeVisible();
+}
 // 按页面实际显示的题目逐页输入，和孩子看到的内容一致。
 async function typeExercise(page: Page, delay = 0) {
   let typed = '';
@@ -56,7 +75,7 @@ async function newProfileThrough11(page: Page, delay = 0) {
   await expect(page.locator('.node.cur')).toContainText('1-1');
   await page.keyboard.press('Space');
   await expect(page.locator('.pbar .title')).toContainText('1-1');
-  await page.keyboard.press('Space');
+  await startEnglish(page, 'fffjjj');
   await typeExercise(page, delay);
   return account;
 }
@@ -80,7 +99,7 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await expect(page.locator('#result')).toContainText('新关卡解锁');
   await expect(page.locator('#result')).toContainText(/本局获得 [1-9]\d* 海星币/);
   await page.getByRole('button', { name: '修补珊瑚' }).click();
-  await page.keyboard.press('Space');
+  await startEnglish(page);
   expect((await typeExercise(page, HUMAN)).split(' ')).toHaveLength(6);
   await expect(page.locator('#result')).toContainText('珊瑚修好啦');
   await page.keyboard.press('Escape');
@@ -169,7 +188,7 @@ function finishLessonOn(page: Page) {
   const title = page.locator('.pbar .title');
   return async (id: string) => {
     await expect(title).toContainText(id);
-    await page.keyboard.press('Space');
+    await startEnglish(page);
     const prompt = await typeExercise(page);
     await expect(page.locator('#result')).toBeVisible();
     return prompt;
@@ -250,13 +269,13 @@ test('进度在 4-1 时复习 1-3，连续进入 1-4、1-5，地图仍指向 4-1
   await expect(next).toContainText('1-5');
   await page.keyboard.press('Space');
   await expect(title).toContainText('1-5');
-  await page.keyboard.press('Space');
+  await startEnglish(page);
   await page.getByRole('button', { name: '← 地图' }).click();
   await expect(page.locator('.node', { hasText: '1-5' })).toBeVisible();
   await showCurrent(page);
   await expect(page.locator('.node.cur')).toContainText('4-1');
   await page.getByRole('button', { name: '今日挑战' }).click();
-  await page.keyboard.press('Space');
+  await startEnglish(page);
   const challenge = await typeExercise(page);
   expect(challenge.length).toBeGreaterThanOrEqual(60);
   expect(challenge.length).toBeLessThanOrEqual(80);
@@ -394,7 +413,7 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   // 第一台再练一节；第二台回到选人页时拉到，小八播报
   await page.keyboard.press('Space');
   await expect(page.locator('.pbar .title')).toContainText('1-2');
-  await page.keyboard.press('Space');
+  await startEnglish(page);
   await typeExercise(page, HUMAN);
   await expect(page.locator('#result')).toContainText('成绩已存到云端');
   await b.locator('.me').click();
@@ -415,7 +434,7 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   await page.context().setOffline(true);
   await page.getByRole('button', { name: /继续上课/ }).click();
   await expect(page.locator('.pbar .title')).toContainText('1-3');
-  await page.keyboard.press('Space');
+  await startEnglish(page);
   await typeExercise(page, HUMAN);
   const board = result.locator('.ranks');
   await expect(board.getByRole('heading')).toHaveText('本关家庭榜');

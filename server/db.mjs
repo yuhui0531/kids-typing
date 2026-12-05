@@ -103,6 +103,9 @@ export function openDb(path) {
       if (!columns.has('postcard_json'))
         db.exec('ALTER TABLE records ADD COLUMN postcard_json TEXT');
       if (!columns.has('score')) db.exec('ALTER TABLE records ADD COLUMN score INTEGER');
+      // 升级前已经结算的分数均为 v1；空版本在下载时按 v1 读取。
+      if (!columns.has('score_ver')) db.exec('ALTER TABLE records ADD COLUMN score_ver INTEGER');
+      if (!columns.has('posture_json')) db.exec('ALTER TABLE records ADD COLUMN posture_json TEXT');
       if (!columns.has('challenge_json'))
         db.exec('ALTER TABLE records ADD COLUMN challenge_json TEXT');
       if (!columns.has('bounty_json')) db.exec('ALTER TABLE records ADD COLUMN bounty_json TEXT');

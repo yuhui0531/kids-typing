@@ -3,6 +3,7 @@
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { KeyStat } from '../engine/adaptive';
 import type { LessonProgress } from '../engine/progress';
+import type { Posture, PostureCheck } from '../engine/posture';
 import type { Wear } from '../engine/combo';
 
 export const DB_NAME = 'kids-typing';
@@ -29,6 +30,10 @@ export interface Profile {
     /** 双手不透明度 0.4~1（默认 0.75） */
     handOpacity?: number;
     wear?: Wear;
+    /** 默认开启，用于英文练习。 */
+    startChord?: boolean;
+    checkShiftSide?: boolean;
+    postureChecks?: PostureCheck[];
   };
   /** 各种游戏的最好成绩（按玩法 id） */
   games?: Record<string, { level: number; score: number }>;
@@ -68,6 +73,7 @@ export interface SessionRec extends Partial<import('../content/challenge').Chall
   /** 旧记录或未结算时没有可用分数。 */
   score?: number | null;
   scoreVer?: number;
+  posture?: Posture;
   /** 使用课号记录修补珊瑚，区别于触发待回炉的兜底加练。 */
   coral?: true;
   bounty?: readonly import('../engine/combo').BountyRange[];
@@ -105,6 +111,7 @@ export interface Snapshot {
 
 export interface Meta {
   [mail: `postcard:${string}`]: import('../engine/postcard').MailDraft | undefined;
+  [tip: `posture-tip:${string}`]: { day: number; hunt: string[]; peek: string[] } | undefined;
   lastExportAt?: number;
   lastSnapshotAt?: number;
   persistGranted?: boolean;

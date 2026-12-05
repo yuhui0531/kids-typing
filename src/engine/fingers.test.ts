@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { rows } from './layout';
-import { bottomRow, fingerFor, keyFor, SPACE_THUMB } from './fingers';
+import { bottomRow, fingerFor, fingerWarmup, keyFor, SPACE_THUMB, wrongShiftSide } from './fingers';
 
 describe('fingers', () => {
   it('基准键手指', () => {
@@ -71,4 +71,19 @@ describe('fingers', () => {
       }
     }
   });
+});
+
+it('只纠正明确的错侧 Shift，正确侧和没有证据时不提示', () => {
+  expect(wrongShiftSide(keyFor('F'), new Set(['ShiftLeft']))).toBe('ShiftRight');
+  expect(wrongShiftSide(keyFor('?'), new Set(['ShiftRight']))).toBe('ShiftLeft');
+  expect(wrongShiftSide(keyFor('J'), new Set(['ShiftLeft']))).toBeUndefined();
+  expect(wrongShiftSide(keyFor('J'), new Set(['ShiftLeft', 'ShiftRight']))).toBeUndefined();
+  expect(wrongShiftSide(keyFor('J'), new Set())).toBeUndefined();
+  expect(wrongShiftSide(keyFor('f'), new Set(['ShiftLeft']))).toBeUndefined();
+});
+
+it('去新键再回基准位，数字课的同手基准位可以共用', () => {
+  expect(fingerWarmup(['e', 'i'])).toEqual([...'dedkik']);
+  expect(fingerWarmup(['4', '5', '6', '7'])).toEqual([...'f4f5fj6j7j']);
+  expect(fingerWarmup(['F', 'J'])).toEqual([...'fFfjJj']);
 });

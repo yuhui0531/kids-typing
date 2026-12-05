@@ -5,6 +5,7 @@ import { isEffective } from '../engine/metrics';
 import { DAY, dayStart, weekStart } from '../engine/time';
 import { GAMES } from './games';
 import { isIme } from '../engine/metrics';
+import { fingerCoverage, type Posture } from '../engine/posture';
 import { ISLES, LESSONS } from './lessons';
 
 export interface BadgeSession {
@@ -16,6 +17,8 @@ export interface BadgeSession {
   wpm: number;
   refId: string;
   targetChars: number;
+  posture?: Posture;
+  perKey?: Readonly<Record<string, { n: number }>>;
 }
 
 export interface BadgeInput {
@@ -74,6 +77,19 @@ export function bestWeekDays(s: BadgeInput): number {
 
 const minutes = (s: BadgeInput) => practice(s).reduce((m, x) => m + x.durationMs, 0) / 60000;
 const has = (b: boolean) => (b ? 1 : 0);
+
+/** 已完成的练习连续三局符合条件，覆盖根据练习文本的逐键计数计算。 */
+function fingeringStreak({ sessions }: BadgeInput): number {
+  let streak = 0;
+  let best = 0;
+  for (const run of sessions.filter((r) => r.complete).sort((a, b) => a.startedAt - b.startedAt)) {
+    const keys = Object.entries(run.perKey ?? {}).filter(([, stat]) => stat.n > 0);
+    streak =
+      run.posture?.flag === 'ok' && fingerCoverage(keys.map(([key]) => key)) >= 4 ? streak + 1 : 0;
+    best = Math.max(best, streak);
+  }
+  return best;
+}
 
 export const ISLE_ICONS = ['🌱', '🏠', '⛰️', '🌊', '🔠', '🔢', '❓', '📖', '🀄', '🔤', '🏮'];
 
@@ -223,6 +239,15 @@ export const BADGES: readonly Badge[] = [
     how: '一节课速度到每分钟 30 个单词',
     goal: 30,
     value: bestKeyboardWpm,
+  },
+  {
+    id: 'ten-finger-knight',
+    group: '本领',
+    icon: '🛡️',
+    title: '十指小骑士',
+    how: '连续 3 局指法稳稳的，每局练到至少 4 根手指的键',
+    goal: 3,
+    value: fingeringStreak,
   },
   {
     id: 'game-gold',

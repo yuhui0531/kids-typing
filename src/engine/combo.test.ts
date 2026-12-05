@@ -178,13 +178,13 @@ describe('连击与分数', () => {
     expect(t.breakdown(1).chars).toBe(102);
   });
 
-  it('赏金词要求全对及每字 ≤ 1800 ms；U0–U1 不限时', () => {
+  it('按分数版本重放 U2–U3 的赏金，U0–U1 不限时', () => {
     const words = [
       key(),
       key('b', 1800),
       key(' ', 0),
       key('c', 1801),
-      key('d', 0),
+      key('d', 3000),
       key(' ', 0),
       key('e', 1, ['x']),
     ];
@@ -193,7 +193,11 @@ describe('连击与分数', () => {
       [3, 5],
       [6, 7],
     ] as const;
-    expect(run(words, { unit: 2, bounty }).bounty).toBe(150);
+    expect(run(words, { unit: 2, scoreVer: 1, bounty }).bounty).toBe(150);
+    expect(run(words, { unit: 2, scoreVer: 2, bounty }).bounty).toBe(300);
+    expect(run(words, { unit: 3, bounty }).bounty).toBe(300);
+    expect(run(words, { unit: 4, bounty }).bounty).toBe(150);
+    expect(run(words.with(4, key('d', 3001)), { unit: 2, bounty }).bounty).toBe(150);
     expect(run(words, { unit: 1, bounty }).bounty).toBe(300);
   });
 });

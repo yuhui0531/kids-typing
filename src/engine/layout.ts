@@ -50,3 +50,15 @@ export function rows(platform: Platform): KeyDef[][] {
     ),
   ];
 }
+
+/** 按美式键盘键宽预计算键中心，观察时无需读取 DOM。 */
+export const KEY_CENTERS = new Map(
+  rows('win').flatMap((row, y) => {
+    let x = 0;
+    return row.map(({ code, w }) => {
+      const center = { x: x + w / 2, y };
+      x += w;
+      return [code, center] as const;
+    });
+  }),
+);

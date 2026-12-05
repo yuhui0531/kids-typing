@@ -5,6 +5,8 @@
   import type { LessonProgress } from '../../engine/progress';
   import type { Profile, SessionRec } from '../../store/db';
   import { app } from '../state.svelte';
+  import { fingeringLearned, suggestedFinger } from '../../content/fingering';
+  import FingerDrillButton from '../components/FingerDrillButton.svelte';
   import ProgressView from '../components/ProgressView.svelte';
 
   const route = $derived(
@@ -67,6 +69,16 @@
     <div class="cap pcard2 pagecol muted" role="status">正在读取练习记录…</div>
   {/if}
   {#if member && data && data.memberId === member.id}
+    {@const finger = viewer
+      ? undefined
+      : suggestedFinger(
+          data.sessions,
+          fingeringLearned(data.progress),
+          member.settings.postureChecks?.at(-1)?.fingers,
+        )}
+    {#if finger}
+      <div class="pagecol"><FingerDrillButton {finger} sessions={data.sessions} /></div>
+    {/if}
     <ProgressView progress={data.progress} keyStats={data.keyStats} sessions={data.sessions} />
   {/if}
 </section>

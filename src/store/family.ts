@@ -93,7 +93,10 @@ interface PullResult {
   members: Profile[];
   progress: ProgressRec[];
   keyStats: KeyStatRec[];
-  records: (Omit<SessionRec, 'profileId' | 'perKey'> & { memberId: string })[];
+  records: (Omit<SessionRec, 'profileId' | 'perKey'> & {
+    memberId: string;
+    perKey?: SessionRec['perKey'];
+  })[];
   deleted: string[];
 }
 

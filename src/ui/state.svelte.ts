@@ -1,3 +1,10 @@
+import {
+  fingeringLearned,
+  fingeringTip,
+  suggestedFinger,
+  type PostureTip,
+} from '../content/fingering';
+import type { FingerId } from '../engine/fingers';
 import { POSTCARD, totals, type MailDraft } from '../engine/postcard';
 import { SvelteSet } from 'svelte/reactivity';
 import { imeDrillRef } from '../engine/metrics';
@@ -44,9 +51,17 @@ export type DrillRoute =
       rescueFor?: string;
       coralFor?: string;
       ime?: ImeWord[];
+      finger?: FingerId;
       challenge?: false;
     }
-  | { name: 'drill'; challenge: true; rescueFor?: never; coralFor?: never; ime?: never };
+  | {
+      name: 'drill';
+      challenge: true;
+      rescueFor?: never;
+      coralFor?: never;
+      ime?: never;
+      finger?: never;
+    };
 
 /** 暂存和结算用同一个记录编号。 */
 export function drillRef(route: DrillRoute) {
@@ -83,6 +98,8 @@ export interface LessonResult {
   inputMode?: 'ime';
   retryWords?: ImeWord[];
   saveNotice?: string;
+  postureTip?: PostureTip;
+  fingerDrill?: FingerId;
   lessonId?: string;
   /** 结算页继续练习的目标；复习时沿本次课程顺序前进。 */
   nextLessonId?: string;
@@ -714,17 +731,19 @@ export class AppState {
   /** 家长区改某个档案的设置（提示、双手演示等）。 */
   async setSettings(id: string, patch: Partial<Profile['settings']>) {
     const repo = this.repo!;
+    let remote: Profile;
     try {
-      await api('PATCH', '/api/members/' + id, { settings: patch });
+      remote = await api<Profile>('PATCH', '/api/members/' + id, { settings: patch });
     } catch (e) {
       if (repo === this.repo && !(await this.onApiError(e))) throw e;
-      return;
+      return false;
     }
-    if (repo !== this.repo) return;
-    const p = await repo.patchSettings(id, patch);
-    if (repo !== this.repo) return;
+    if (repo !== this.repo) return false;
+    const p = await repo.mergeProfile(remote);
+    if (!p || repo !== this.repo) return false;
     this.showProfile(p);
     this.requestSync(0);
+    return true;
   }
 
   /** 衣橱在本机更新，购买和穿戴随现有成员状态队列上传。 */
@@ -912,6 +931,30 @@ export class AppState {
     return { badges, saveNotice };
   }
 
+  /** 课后反馈单独读取历史，读取失败也能照常看到结算和奖励。 */
+  private async finishFingering(run: PracticeRun, summary: SessionSummary) {
+    if (!this.repo || this.profile?.id !== run.profileId) return {};
+    const repo = this.repo;
+    const profile = this.profile;
+    try {
+      const sessions = await repo.listSessions(profile.id);
+      if (this.repo !== repo || this.profile?.id !== profile.id) return {};
+      const tip = summary.posture && fingeringTip(sessions);
+      const fingerDrill = suggestedFinger(
+        sessions,
+        fingeringLearned(this.progress),
+        profile.settings.postureChecks?.at(-1)?.fingers,
+      );
+      const postureTip =
+        tip && (await repo.claimPostureTip(profile.id, dayStart(Date.now()), tip, run.runId))
+          ? tip
+          : undefined;
+      return { postureTip, fingerDrill };
+    } catch {
+      return {};
+    }
+  }
+
   async finishLesson(
     lesson: Lesson,
     summary: SessionSummary,
@@ -950,6 +993,7 @@ export class AppState {
         : undefined;
     return {
       ...(await this.finishExtras()),
+      ...(lesson.kind !== 'guide' && (await this.finishFingering(run, summary))),
       runId: run.runId,
       lessonId: lesson.id,
       nextLessonId: nextLesson && this.isUnlocked(nextLesson.id) ? nextLesson.id : undefined,
@@ -979,6 +1023,7 @@ export class AppState {
     const { observations: _, ...rest } = summary;
     return {
       ...(await this.finishExtras()),
+      ...(await this.finishFingering(run, summary)),
       runId: run.runId,
       kind: 'drill',
       rescueFor: route.rescueFor,

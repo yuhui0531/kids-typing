@@ -3,7 +3,9 @@ import { applyObservations } from '../src/engine/adaptive';
 import { applyAttempt, applyRescueDone } from '../src/engine/progress';
 import { imeDrillLessonId, isIme, unitCleared } from '../src/engine/metrics';
 import { cpm, lessonStars, median } from '../src/engine/scoring';
-import { MAX_UPLOADED_CONFUSIONS, replayRun, SCORE_VERSION } from '../src/engine/combo';
+import { isScoreVersion, MAX_UPLOADED_CONFUSIONS, replayRun } from '../src/engine/combo';
+import { FINGER_IDS } from '../src/engine/fingers';
+import { POSTURE, POSTURE_FLAGS } from '../src/engine/posture';
 import { coralCorrect, CORAL_QUESTIONS } from '../src/engine/coral';
 import {
   BOUNTY_MAX_WEAK_KEYS,
@@ -39,6 +41,43 @@ const num = (x, lo, hi) => typeof x === 'number' && Number.isFinite(x) && x >= l
 const int = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+
+/** 接收有限的汇总字段，丢弃额外字段，指法数据不参与防刷。 */
+function readPosture(raw, maxChars) {
+  if (!isObj(raw)) return null;
+  const {
+    v,
+    pairs,
+    altRatio,
+    distRatio,
+    rollover,
+    wordStartRatio,
+    slowFinger,
+    shiftWrongSide,
+    flag,
+  } = raw;
+  if (
+    v !== 1 ||
+    !int(pairs, 0, Math.max(0, maxChars - 1)) ||
+    ![altRatio, distRatio, wordStartRatio].every((n) => num(n, 0, POSTURE.maxGapMs)) ||
+    !num(rollover, 0, 1) ||
+    (slowFinger !== undefined && !FINGER_IDS.includes(slowFinger)) ||
+    !int(shiftWrongSide, 0, maxChars) ||
+    !POSTURE_FLAGS.includes(flag)
+  )
+    return null;
+  return {
+    v,
+    pairs,
+    altRatio,
+    distRatio,
+    rollover,
+    wordStartRatio,
+    ...(slowFinger !== undefined && { slowFinger }),
+    shiftWrongSide,
+    flag,
+  };
+}
 
 /** 课程的期望长度区间；加练和随机课只给区间 */
 function lengthRange(kind, refId, coral, ime) {
@@ -144,7 +183,7 @@ function validObs(obs) {
 function validBounty(r, text, lesson) {
   const { bounty, bountySeed, bountyWeak } = r;
   if (
-    r.scoreVer !== SCORE_VERSION ||
+    !isScoreVersion(r.scoreVer) ||
     !r.complete ||
     lesson?.kind !== 'lesson' ||
     lesson.ime ||
@@ -222,7 +261,7 @@ function matchesRun(r, obs, imeWords) {
     return false;
   if (elapsed + 0.000001 >= r.durationMs) return true;
   // 旧客户端首字订正过时仍可保存练习，但不能用不完整的时间重放计分。
-  return r.scoreVer !== SCORE_VERSION && r.firstMs === undefined && obs[0].err ? 'legacy' : false;
+  return !isScoreVersion(r.scoreVer) && r.firstMs === undefined && obs[0].err ? 'legacy' : false;
 }
 
 /** 用服务端的解锁进度限制快照里可出现的键，重放只使用该局参数。 */
@@ -287,6 +326,10 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
     return { reason: 'out of range' };
   // 极端超前的时间无法很快追上，校验挑战前就永久拒绝，避免占住成员的同步队列。
   if (r.startedAt > now + MAX_FUTURE_START_MS) return { reason: CLOCK_TOO_FAR_AHEAD };
+  if (r.scoreVer !== undefined && !isScoreVersion(r.scoreVer))
+    return { reason: 'bad score version' };
+  const posture = r.posture === undefined ? undefined : readPosture(r.posture, r.targetChars);
+  if (posture === null) return { reason: 'bad posture' };
   const perKey = r.perKey ?? {};
   const obs = r.obs ?? [];
   if (refId === CHALLENGE_ID) {
@@ -371,7 +414,7 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
   if (
     r.complete &&
     r.targetChars > 0 &&
-    (obs.length || r.scoreVer === SCORE_VERSION) &&
+    (obs.length || isScoreVersion(r.scoreVer)) &&
     kind !== 'game' &&
     !mail &&
     l?.kind !== 'guide'
@@ -389,6 +432,7 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
         bounty: r.bounty,
         complete: true,
         extraErrors: r.extraErrors,
+        scoreVer: r.scoreVer ?? 1,
       });
       medianMs =
         median(observations.slice(1).flatMap((o) => (o.ms === undefined ? [] : [o.ms]))) ?? null;
@@ -417,6 +461,8 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
       ...(r.bounty && { bounty: r.bounty, bountySeed: r.bountySeed, bountyWeak: r.bountyWeak }),
       ...(hasChallengeSnapshot && { challengeSeed, challengeWeak, challengeWeakHand }),
       ...(postcard && { postcard }),
+      ...(posture && { posture }),
+      ...(scored && { scoreVer: r.scoreVer ?? 1 }),
     },
     perKey,
     obs,
@@ -469,10 +515,12 @@ export function recordOut(r) {
   return {
     ...(r.coral && { coral: true }),
     ...(r.postcard_json && { postcard: JSON.parse(r.postcard_json) }),
+    ...(r.posture_json && { posture: JSON.parse(r.posture_json) }),
+    ...(r.posture_keys_json && { perKey: JSON.parse(r.posture_keys_json) }),
     ...(r.challenge_json && JSON.parse(r.challenge_json)),
     ...(Array.isArray(bounty) ? { bounty } : bounty),
     score: r.score ?? null,
-    ...(r.score != null && { scoreVer: SCORE_VERSION }),
+    ...(r.score != null && { scoreVer: r.score_ver ?? 1 }),
     memberId: r.member_id,
     clientId: r.client_id,
     ver: r.ver,

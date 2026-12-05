@@ -1,5 +1,7 @@
 // 家庭平台 API 测试：认证、越权、PIN、上传下载、删除、管理员。需要 Node 24（node:sqlite）。
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -16,13 +18,43 @@ import { challengeText } from '../src/content/challenge';
 import { emptyProgress } from '../src/engine/progress';
 import { Session } from '../src/engine/session';
 import { weekStart, ymd } from '../src/engine/time';
+import { FINGER_IDS } from '../src/engine/fingers';
 import { uploadShape } from '../src/store/family';
 
 const L = LESSONS.find((l) => l.id === '1-1').text.length;
 
 let T = Date.UTC(2026, 10, 30, 2); // 上海周一 10:00
-let dir, server, base, db;
+let dir, server, base, db, request;
 const errors = [];
+
+/** 沙箱禁止监听时，把相同的请求交给真实路由和 SQLite。 */
+function inProcess(app) {
+  return async (url, { method = 'GET', headers = {}, body } = {}) => {
+    const target = new URL(url);
+    const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(body)]), {
+      method,
+      url: target.pathname + target.search,
+      headers: { host: target.host, ...Object.fromEntries(new Headers(headers)) },
+      socket: { remoteAddress: '127.0.0.1' },
+    });
+    const out = new Headers();
+    let status = 200;
+    let result;
+    const res = Object.assign(new EventEmitter(), {
+      setHeader: (key, value) => out.set(key, value),
+      writeHead(code, values) {
+        status = code;
+        for (const [key, value] of Object.entries(values))
+          for (const item of Array.isArray(value) ? value : [value]) out.append(key, item);
+      },
+      end: (data) => {
+        result = data;
+      },
+    });
+    await app(req, res);
+    return new Response(status === 204 ? null : result, { status, headers: out });
+  };
+}
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'kt-app-'));
@@ -36,12 +68,22 @@ beforeAll(async () => {
     log: (...a) => errors.push(a.join(' ')),
   });
   server = createServer(app);
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    base = `http://127.0.0.1:${server.address().port}`;
+    request = fetch;
+  } catch (error) {
+    if (error.code !== 'EPERM' && error.code !== 'EACCES') throw error;
+    base = 'http://127.0.0.1';
+    request = inProcess(app);
+  }
 });
 afterAll(async () => {
   expect(errors).toEqual([]);
-  server.close();
+  if (server?.listening) server.close();
   await rm(dir, { recursive: true, force: true });
 });
 beforeEach(() => db.exec('DELETE FROM limits'));
@@ -51,7 +93,7 @@ function client() {
   const jar = {};
   let token;
   const call = async (method, path, body, headers = {}) => {
-    const res = await fetch(base + path, {
+    const res = await request(base + path, {
       method,
       headers: {
         origin: base,
@@ -147,6 +189,8 @@ it('旧 SQLite 库重复打开只迁移一次，保留原记录并让旧分数�
     old.exec(`ALTER TABLE records DROP COLUMN score;
       ALTER TABLE records DROP COLUMN bounty_json;
       ALTER TABLE records DROP COLUMN challenge_json;
+      ALTER TABLE records DROP COLUMN score_ver;
+      ALTER TABLE records DROP COLUMN posture_json;
       INSERT INTO records (
         member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms, complete,
         target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, max_combo, received_at, updated_at
@@ -158,12 +202,18 @@ it('旧 SQLite 库重复打开只迁移一次，保留原记录并让旧分数�
     const migrated = openDb(file);
     try {
       expect(
-        migrated.prepare('SELECT client_id, score, bounty_json, challenge_json FROM records').get(),
+        migrated
+          .prepare(
+            'SELECT client_id, score, bounty_json, challenge_json, score_ver, posture_json FROM records',
+          )
+          .get(),
       ).toEqual({
         client_id: 'old',
         score: null,
         bounty_json: null,
         challenge_json: null,
+        score_ver: null,
+        posture_json: null,
       });
       expect(
         migrated
@@ -249,14 +299,14 @@ describe('账户', () => {
   });
 
   it('家庭接口：只认令牌、必须 JSON；只给孩子端的网站开跨站', async () => {
-    const r1 = await fetch(base + '/api/auth/login', {
+    const r1 = await request(base + '/api/auth/login', {
       method: 'POST',
       headers: { 'content-type': 'text/plain' },
       body: '{}',
     });
     expect(r1.status).toBe(403);
     const pages = 'https://yuhui0531.github.io';
-    const pre = await fetch(base + '/api/sync', {
+    const pre = await request(base + '/api/sync', {
       method: 'OPTIONS',
       headers: { origin: pages, 'access-control-request-method': 'POST' },
     });
@@ -270,10 +320,10 @@ describe('账户', () => {
     const evil = await f.c.call('GET', '/api/me', undefined, { origin: 'https://evil.example' });
     expect(evil.headers.get('access-control-allow-origin')).toBeNull();
     // 不带令牌（哪怕带着 Cookie）不算登录
-    const anon = await fetch(base + '/api/me', { headers: { cookie: 'kt_f=whatever' } });
+    const anon = await request(base + '/api/me', { headers: { cookie: 'kt_f=whatever' } });
     expect(anon.status).toBe(401);
     // 后台仍然只认同源
-    const adm = await fetch(base + '/api/admin/login', {
+    const adm = await request(base + '/api/admin/login', {
       method: 'POST',
       headers: { origin: pages, 'content-type': 'application/json' },
       body: '{}',
@@ -347,7 +397,97 @@ describe('越权', () => {
   });
 });
 
+it('指法开关和家长观察要求 PIN、校验结构并同步最近十条', async () => {
+  const f = await family();
+  const second = client();
+  await second.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
+  const path = `/api/members/${f.member.id}`;
+  const sample = { at: T - 100, lookedDown: true, fingers: ['L:index', 'R:index'] };
+  const checks = Array.from({ length: 10 }, (_, i) => ({ ...sample, at: sample.at + i }));
+  const patch = { startChord: false, checkShiftSide: false, postureChecks: checks };
+  expect((await second.call('PATCH', path, { settings: patch })).body).toEqual({
+    error: 'pin required',
+  });
+  expect((await f.c.call('PATCH', path, { settings: patch })).body.settings).toMatchObject(patch);
+  for (const settings of [
+    { startChord: 1 },
+    { checkShiftSide: 'false' },
+    { postureChecks: {} },
+    { postureChecks: [...checks, sample] },
+    ...[
+      { at: -1 },
+      { at: '2026' },
+      { at: 9e15 },
+      { lookedDown: 1 },
+      { fingers: null },
+      { fingers: ['R:unknown'] },
+      { fingers: ['L:index', 'L:index'] },
+      { fingers: [...FINGER_IDS, 'L:index'] },
+      { raw: [] },
+    ].map((bad) => ({ postureChecks: [{ ...sample, ...bad }] })),
+  ]) {
+    const result = await f.c.call('PATCH', path, { settings });
+    expect(result).toMatchObject({ status: 400, body: { error: 'bad settings' } });
+  }
+  const last = { at: T, lookedDown: false, fingers: FINGER_IDS };
+  expect(
+    (await f.c.call('PATCH', path, { settings: { postureChecks: [last] } })).body.settings,
+  ).toMatchObject({
+    ...patch,
+    postureChecks: [...checks.slice(1), last],
+  });
+  const pull = await second.call('GET', '/api/pull');
+  expect(pull.body.members[0].settings).toMatchObject({
+    ...patch,
+    postureChecks: [...checks.slice(1), last],
+  });
+});
+
 describe('上传和下载', () => {
+  it('真实出题记录的 v2 分数和指法汇总落库，增量下载同时提供勋章需要的逐键计数', async () => {
+    const f = await family();
+    const lesson = LESSONS.find((l) => l.id === '2-1');
+    const bounty = pickBounty(lesson.text, lesson, 17, []);
+    const posture = {
+      v: 1,
+      pairs: 35,
+      altRatio: 1.05,
+      distRatio: 1.11,
+      rollover: 0.1,
+      wordStartRatio: 1,
+      flag: 'ok',
+      slowFinger: 'R:ring',
+      shiftWrongSide: 0,
+    };
+    const { local, upload } = scoredRec(
+      f.member.id,
+      lesson.text,
+      { unit: 2, bounty, bountySeed: 17, bountyWeak: [] },
+      { refId: lesson.id, scoreVer: 2, posture },
+      undefined,
+      2500,
+    );
+    const initial = (await f.c.call('GET', '/api/pull')).body.cursor;
+    const posted = await f.c.call('POST', '/api/sync', { records: [upload] });
+    expect(posted.body.dropped).toEqual([]);
+    const stored = db
+      .prepare('SELECT score_ver, posture_json FROM records WHERE client_id = ?')
+      .get(upload.clientId);
+    expect(stored.score_ver).toBe(2);
+    expect(JSON.parse(stored.posture_json)).toEqual(posture);
+    const pull = await f.c.call('GET', `/api/pull?since=${initial}`);
+    expect(pull.body.records).toEqual([
+      expect.objectContaining({
+        clientId: upload.clientId,
+        posture,
+        score: local.score,
+        scoreVer: 2,
+        perKey: local.perKey,
+        suspicious: false,
+      }),
+    ]);
+  });
+
   it('服务器重算赏金词、分数和连击，覆盖客户端宣称的分数，旧记录留空', async () => {
     const f = await family();
     const lesson = LESSONS.find((l) => l.id === '1-1');

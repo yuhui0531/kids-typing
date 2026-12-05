@@ -138,8 +138,10 @@ export class Repo {
   async mergeProfile(remote: Profile) {
     const tx = this.db.transaction('profiles', 'readwrite');
     const local = await tx.store.get(remote.id);
-    if (local) await tx.store.put(mergeMember(local, remote));
+    const merged = local && mergeMember(local, remote);
+    if (merged) await tx.store.put(merged);
     await tx.done;
+    return merged;
   }
 
   /** 依赖练习记录校验的成员状态，在该成员的待上传记录清空后再发送。 */
@@ -216,6 +218,22 @@ export class Repo {
       'byProfile',
       IDBKeyRange.bound([profileId, since], [profileId, Infinity]),
     );
+  }
+
+  /** 按成员和本地练习日计数，同一局重试只占一次。 */
+  async claimPostureTip(profileId: string, day: number, flag: 'hunt' | 'peek', runId: string) {
+    const tx = this.db.transaction('meta', 'readwrite');
+    const key = `posture-tip:${profileId}` as const;
+    const previous = (await tx.store.get(key)) as Meta[typeof key];
+    const entry = previous?.day === day ? previous : { day, hunt: [], peek: [] };
+    const shown = entry[flag];
+    const allowed = shown.includes(runId) || shown.length < 2;
+    if (allowed && !shown.includes(runId)) {
+      shown.push(runId);
+      await tx.store.put(entry, key);
+    }
+    await tx.done;
+    return allowed;
   }
 
   /** 按成员读取有分数的历史课程，每关榜还能把查询缩到一课。 */
@@ -328,7 +346,10 @@ export class Repo {
     members: Profile[];
     progress: ProgressRec[];
     keyStats: KeyStatRec[];
-    records: (Omit<SessionRec, 'profileId' | 'perKey'> & { memberId: string })[];
+    records: (Omit<SessionRec, 'profileId' | 'perKey'> & {
+      memberId: string;
+      perKey?: SessionRec['perKey'];
+    })[];
     deleted: string[];
     cursor: number;
   }): Promise<Record<string, number> | undefined> {
@@ -366,7 +387,7 @@ export class Repo {
         ...r,
         ...(cur?.id !== undefined && { id: cur.id }),
         profileId: memberId,
-        perKey: cur?.perKey ?? {},
+        perKey: r.perKey ?? cur?.perKey ?? {},
       });
       changed = true;
     }
@@ -385,6 +406,7 @@ export class Repo {
     await tx.objectStore('profiles').delete(id);
     const meta = tx.objectStore('meta');
     await meta.delete(`postcard:${id}`);
+    await meta.delete(`posture-tip:${id}`);
     const dirty = dirtyRevisions((await meta.get('dirtyMembers')) as Meta['dirtyMembers']);
     if (Object.hasOwn(dirty, id)) {
       delete dirty[id];

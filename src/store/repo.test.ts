@@ -156,3 +156,14 @@ describe('Repo', () => {
     migrated.db.close();
   });
 });
+
+it('按成员、日期和提醒类型限制次数，同一局重试沿用原来的额度', async () => {
+  const [child, other] = await Promise.all([mk('bear'), mk('cat')]);
+  expect(await repo.claimPostureTip(child.id, 1, 'hunt', 'a')).toBe(true);
+  expect(await repo.claimPostureTip(child.id, 1, 'hunt', 'a')).toBe(true);
+  expect(await repo.claimPostureTip(child.id, 1, 'hunt', 'b')).toBe(true);
+  expect(await repo.claimPostureTip(child.id, 1, 'hunt', 'c')).toBe(false);
+  expect(await repo.claimPostureTip(child.id, 1, 'peek', 'c')).toBe(true);
+  expect(await repo.claimPostureTip(other.id, 1, 'hunt', 'a')).toBe(true);
+  expect(await repo.claimPostureTip(child.id, 2, 'hunt', 'd')).toBe(true);
+});

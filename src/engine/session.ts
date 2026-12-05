@@ -1,5 +1,6 @@
 // 练习状态机："按错就停"。输入是已经过 input 层过滤的按键（event.key + 时间戳）。
 
+import type { Posture } from './posture';
 import { accuracy, cpm, median, wpm } from './scoring';
 import {
   BOUNTY_BONUS,
@@ -8,6 +9,7 @@ import {
   type BountyRange,
   type ComboEvent,
   type ScoreBreakdown,
+  type ScoreVersion,
 } from './combo';
 
 export type PressResult =
@@ -41,6 +43,7 @@ export interface SessionOptions {
   bountySeed?: number;
   bountyWeak?: readonly string[];
   scored?: boolean;
+  scoreVer?: ScoreVersion;
 }
 
 export interface SessionSummary {
@@ -60,6 +63,7 @@ export interface SessionSummary {
   perKey: Record<string, { n: number; err: number; medianMs?: number }>;
   observations: KeyObservation[];
   score?: number;
+  posture?: Posture;
   breakdown?: ScoreBreakdown;
   bounty?: readonly BountyRange[];
   bountySeed?: number;
@@ -96,7 +100,7 @@ export class Session {
   ) {
     if (target.length === 0) throw new Error('empty target');
     this.target = target;
-    this.tracker = new ComboTracker(options.unit, options.ime !== undefined);
+    this.tracker = new ComboTracker(options.unit, options.ime !== undefined, options.scoreVer);
     let end = 0;
     for (const length of options.ime ?? []) {
       if (!Number.isInteger(length) || length <= 0) throw new Error('invalid IME word length');
@@ -201,7 +205,11 @@ export class Session {
     this.cursor++;
     // 离开赏金词的一刻就结算，和服务端重放共用达成条件。
     const bounty = this.options.bounty?.find(([, end]) => end === this.cursor);
-    if (bounty && earnedBounties(this.observations, [bounty], this.options.unit ?? 0).length)
+    if (
+      bounty &&
+      earnedBounties(this.observations, [bounty], this.options.unit ?? 0, this.options.scoreVer)
+        .length
+    )
       this.earnedBountyStarts.add(bounty[0]);
     const event = this.visibleEvent(this.tracker.correct(observation));
     if (this.done) this.finishedAt = now;

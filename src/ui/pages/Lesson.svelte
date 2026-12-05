@@ -2,8 +2,18 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { fingerFor, keyFor, type Finger } from '../../engine/fingers';
+  import {
+    fingerFor,
+    fingerName,
+    fingerWarmup,
+    keyFor,
+    wrongShiftSide,
+    type Finger,
+    type ShiftCode,
+  } from '../../engine/fingers';
   import { hintLevel, MASTERY, shouldHighlight } from '../../engine/mastery';
+  import { PostureTracker } from '../../engine/posture';
+  import { isCleared } from '../../engine/progress';
   import { Session } from '../../engine/session';
   import { detectWeakHand } from '../../engine/stats';
   import { weakKeys } from '../../engine/adaptive';
@@ -24,7 +34,14 @@
   import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
   import { DEMO_DELAY_MS, DEMO_REPEAT_MS } from '../../engine/fingerReach';
   import TextLine from '../components/TextLine.svelte';
-  import { lessonPausePhase, lessonResumePhase, type LessonPhase } from '../lesson-phase';
+  import {
+    isStartKey,
+    lessonPausePhase,
+    lessonResumePhase,
+    StartChord,
+    START_HOLD_MS,
+    type LessonPhase,
+  } from '../lesson-phase';
   import StatsBar from '../components/StatsBar.svelte';
   import Mascot from '../components/Mascot.svelte';
   import ComboEffects from '../components/ComboEffects.svelte';
@@ -64,7 +81,9 @@
         ? '今日挑战'
         : r.coralFor
           ? '修补珊瑚'
-          : `加练 · ${r.weak.map((k) => k.toUpperCase()).join(' ')}`
+          : r.finger
+            ? `${fingerName(r.finger)}加练`
+            : `加练 · ${r.weak.map((k) => k.toUpperCase()).join(' ')}`
       : `${lesson!.id}  ${lesson!.title}`;
   const isQuiz = lesson?.kind === 'quiz';
   const isPostureOnly = lesson?.id === '0-1';
@@ -75,11 +94,10 @@
   const bountyWeak = lesson ? weakKeys(app.keyStats, lesson.learned, BOUNTY_MAX_WEAK_KEYS) : [];
   const bounty = lesson ? pickBounty(text, lesson, seed, bountyWeak) : [];
   const refId = r.name === 'drill' ? drillRef(r) : r.lessonId;
+  const source = lesson ?? LESSONS.find((l) => l.id === refId);
+  const unit = source?.unit ?? CHALLENGE_UNIT;
   const session = new Session(text, {
-    unit:
-      lesson?.unit ??
-      (r.name === 'drill' ? LESSONS.find((l) => l.id === refId)?.unit : undefined) ??
-      CHALLENGE_UNIT,
+    unit,
     scored: lesson?.kind !== 'guide',
     bounty,
     bountySeed: seed,
@@ -101,7 +119,32 @@
   let leaving = $state(false);
   let leaveAfterSave = $state(false);
 
-  let phase = $state<LessonPhase>('ready');
+  // 已通过的新键课默认直接准备，孩子仍能主动重看。
+  const warmup = lesson?.kind === 'lesson' ? fingerWarmup(lesson.newKeys) : [];
+  const showWarmup = !!warmup.length && !app.progress[refId]?.stars;
+  let beforeStart: 'warmup' | 'ready' = showWarmup ? 'warmup' : 'ready';
+  let phase = $state<LessonPhase>(showWarmup ? 'warmup' : 'ready');
+  let warmupIndex = $state(0);
+  let warmupFlash = $state<typeof flash>();
+  let warmupPresses = 0;
+  const warmupKey = $derived(warmup[warmupIndex]);
+  const warmupTarget = $derived(warmupKey === undefined ? undefined : keyFor(warmupKey));
+
+  const chord = new StartChord();
+  let chordTimer: ReturnType<typeof setTimeout> | undefined;
+  let heldF = $state(false);
+  let heldJ = $state(false);
+  let chordArmed = $state(false);
+  const settings = $derived(app.profile?.settings);
+  const requireChord = $derived(scored && settings?.startChord !== false);
+  const posture = scored && unit > 0 && refId !== '1-1' ? new PostureTracker() : undefined;
+  const shiftLearned = source ? unit >= 4 : isCleared(app.progress['4-1']);
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 按键监听内部状态，不进渲染。
+  const shiftsHeld = new Set<ShiftCode>();
+  const SHIFT_TIPS = 3;
+  let shiftCount = 0;
+  let shiftCue = $state<{ code: ShiftCode; n: number }>();
+  let shiftTipAt = $state(0);
   let v = $state(0); // session 变化计数，驱动重绘
   let now = $state(performance.now());
   const missed = new SvelteSet<number>();
@@ -149,7 +192,19 @@
     return () => clearTimeout(t);
   });
   // 教学演示：只调用双手，不碰 session，不计数不计分。
-  const settings = $derived(app.profile?.settings);
+  // 热身独立于普通提示开关。关闭动画时只显示当前键位和静态手指。
+  $effect(() => {
+    if (phase !== 'warmup' || !warmupTarget || !feedback.animated) return;
+    const { code, shift } = warmupTarget;
+    const play = () => handGuide?.demo(code, shift, 'slow');
+    const initial = setTimeout(play, 100);
+    const repeat = setInterval(play, DEMO_REPEAT_MS);
+    return () => {
+      clearTimeout(initial);
+      clearInterval(repeat);
+      handGuide?.cancelDemo();
+    };
+  });
   const demoOn = $derived((settings?.handDemo ?? true) && feedback.animated);
   $effect(() => {
     void v;
@@ -226,11 +281,16 @@
   }
 
   function pause(to: LessonPhase) {
+    resetChord();
+    posture?.reset();
+    shiftsHeld.clear();
+    shiftTipAt = 0;
+    shiftCue = undefined;
+    handGuide?.releaseAll();
     const next = lessonPausePhase(phase, to);
     if (next === phase) return;
     now = performance.now();
     session.pause(now);
-    handGuide?.releaseAll();
     phase = next;
     if (to === 'paused' || to === 'rest') void flush();
   }
@@ -239,9 +299,9 @@
     unlockAudio();
     now = performance.now();
     session.resume(now);
-    phase = lessonResumePhase(started);
+    phase = lessonResumePhase(started, beforeStart);
     v++;
-    if (phase === 'run') {
+    if (phase === 'run' || phase === 'warmup') {
       await tick();
       screen.focus({ preventScroll: true });
     }
@@ -249,7 +309,10 @@
 
   let started = false;
 
+  /** 只在准备阶段开练，暗号完成时调用方已松开双键。 */
   async function start() {
+    if (phase !== 'ready' || leaving || saveError) return;
+    resetChord();
     unlockAudio();
     started = true;
     now = performance.now();
@@ -264,12 +327,89 @@
     }
   }
 
+  /** 切换准备和手影，热身按键从未进入 Session。 */
+  async function setWarmup(active: boolean) {
+    resetChord();
+    warmupIndex = 0;
+    warmupFlash = undefined;
+    beforeStart = active ? 'warmup' : 'ready';
+    phase = beforeStart;
+    if (active) {
+      await tick();
+      screen?.focus({ preventScroll: true });
+    }
+  }
+
+  /** 按键帽和进度环只订阅暗号的当前状态。 */
+  function refreshChord() {
+    heldF = chord.has('KeyF');
+    heldJ = chord.has('KeyJ');
+    chordArmed = chord.armed;
+  }
+
+  /** 离开准备状态或失焦时清除定时和双键。 */
+  function resetChord() {
+    clearTimeout(chordTimer);
+    chordTimer = undefined;
+    chord.reset();
+    refreshChord();
+  }
+
+  /** 松开前完整隔离准备输入；F/J 的重复 keydown 已在键盘层过滤。 */
+  function chordDown(code: string, t: number) {
+    if (!isStartKey(code)) return;
+    chord.down(code, t);
+    refreshChord();
+    if (chord.armed || chord.since === undefined || chordTimer !== undefined) return;
+    const deadline = chord.since + START_HOLD_MS;
+    chordTimer = setTimeout(
+      () => {
+        chordTimer = undefined;
+        chord.advance(deadline);
+        refreshChord();
+      },
+      Math.ceil(Math.max(0, deadline - performance.now())),
+    );
+  }
+
+  /** 松键同时供手影、Shift 侧和配对使用。 */
+  function physicalUp(code: string, t: number) {
+    handGuide?.release(code);
+    if (code === 'ShiftLeft' || code === 'ShiftRight') shiftsHeld.delete(code);
+    if (phase === 'run') posture?.up(code, t);
+    if (phase !== 'ready' || !requireChord || !isStartKey(code)) return;
+    const go = chord.up(code, t);
+    if (chord.since === undefined) {
+      clearTimeout(chordTimer);
+      chordTimer = undefined;
+    }
+    refreshChord();
+    if (go) void start();
+  }
+
+  /** 错侧 Shift 只追加指法反馈，计分仍使用 Session 的结果。 */
+  function checkShift(key: string) {
+    if (!shiftLearned || settings?.checkShiftSide === false) return;
+    const code = wrongShiftSide(keyFor(key), shiftsHeld);
+    if (!code) return;
+    if (posture) posture.shiftWrongSide++;
+    shiftCue = { code, n: ++shiftCount };
+    shiftTipAt = shiftCount <= SHIFT_TIPS ? shiftCount : 0;
+  }
+
+  $effect(() => {
+    if (!shiftTipAt) return;
+    const t = setTimeout(() => (shiftTipAt = 0), 1500);
+    return () => clearTimeout(t);
+  });
+
   async function finish() {
     if (finishing) return;
     finishing = true;
     phase = 'done';
     saveError = '';
     const summary = session.summary(performance.now());
+    if (posture) summary.posture = posture.summary();
     try {
       const lastStroke = handGuide?.whenHome();
       const result =
@@ -296,14 +436,29 @@
     if (i.type === 'pause') return pause('paused');
     if (i.type === 'ime') return pause('ime');
     if (i.type === 'caps') return pause('caps');
-    if (i.type === 'layout') return showToast('键盘布局可能不是美式的，请家长看看');
+    if (i.type === 'layout') {
+      posture?.breakPair();
+      return showToast('键盘布局可能不是美式的，请家长看看');
+    }
     // Escape 可绕过大写锁定检查，不能用来判断键盘是否已经切回。
     if (phase === 'ime' || phase === 'caps') {
       if (i.key !== 'Escape') void resume();
       return;
     }
+    if (phase === 'warmup') {
+      if (i.key === 'Escape') return void back();
+      if (i.key !== warmupKey) {
+        warmupFlash = { code: i.code, ok: false, n: ++warmupPresses };
+      } else {
+        warmupFlash = undefined;
+        if (++warmupIndex === warmup.length) void setWarmup(false);
+      }
+      return;
+    }
     if (phase === 'ready') {
-      if (i.key === ' ' || i.key === 'Enter') start();
+      if (i.key === 'Escape' && requireChord) return void back();
+      if (requireChord) chordDown(i.code, i.t);
+      else if (i.key === ' ' || i.key === 'Enter') void start();
       return;
     }
     if ((phase === 'paused' || phase === 'rest') && (i.key === ' ' || i.key === 'Enter'))
@@ -311,6 +466,7 @@
     if (phase !== 'run') return;
     if (i.key === 'Escape') return pause('paused');
     if (i.key.length !== 1 && i.key !== 'Backspace') return;
+    if (i.key !== session.expected) posture?.breakPair();
     const t = performance.now();
     const res = session.press(i.key, t);
     if (res.type === 'backspaceHint') return showToast('不用删，直接按对的键就行 👍');
@@ -326,6 +482,8 @@
       beep('bad');
       return;
     }
+    if (!session.observations[res.index]!.err) posture?.down(i.code, i.t);
+    checkShift(i.key);
     // 引擎只会在词尾开箱，界面也只在确有新增时更新。
     if (session.earnedBountyStarts.size > earned.size)
       for (const start of session.earnedBountyStarts) earned.add(start);
@@ -353,10 +511,18 @@
     const detach = attachKeyboard(onInput, {
       capsMatters: !/[A-Z]/.test(text),
       onPhysicalKey: (code) => {
-        if (feedback.animated && (phase === 'run' || (phase === 'ready' && code === 'Space')))
+        if (
+          (phase === 'ready' || phase === 'warmup' || phase === 'run') &&
+          (code === 'ShiftLeft' || code === 'ShiftRight')
+        )
+          shiftsHeld.add(code);
+        if (
+          feedback.animated &&
+          (phase === 'run' || phase === 'warmup' || (phase === 'ready' && code === 'Space'))
+        )
           handGuide?.press(code);
       },
-      onPhysicalKeyUp: (code) => handGuide?.release(code),
+      onPhysicalKeyUp: physicalUp,
     });
     // 任何按键（包括输入法、长按重复）都立刻打断演示。
     const onAnyKey = () => {
@@ -365,10 +531,18 @@
     };
     window.addEventListener('keydown', onAnyKey, true);
     const tick = setInterval(() => (now = performance.now()), 200);
-    const onHide = () => void flush();
+    const onHide = () => {
+      resetChord();
+      posture?.reset();
+      shiftsHeld.clear();
+      void flush();
+    };
     window.addEventListener('pagehide', onHide);
     return () => {
       detach();
+      clearTimeout(chordTimer);
+      posture?.reset();
+      shiftsHeld.clear();
       clearInterval(tick);
       window.removeEventListener('pagehide', onHide);
       window.removeEventListener('keydown', onAnyKey, true);
@@ -400,6 +574,7 @@
 <section
   class="screen on"
   id="practice"
+  class:rehearsal={phase === 'warmup'}
   bind:this={screen}
   tabindex="-1"
   inert={['ready', 'paused', 'rest', 'ime', 'caps'].includes(phase)}
@@ -409,70 +584,101 @@
     progress={cursor / text.length}
     {accuracy}
     seconds={Math.floor(elapsed / 1000)}
-    {score}
-    {shadow}
+    score={phase === 'warmup' ? undefined : score}
+    shadow={phase === 'warmup' ? undefined : shadow}
     animated={feedback.animated}
     sound={app.profile?.settings.sound ?? true}
     onBack={back}
     focusPractice={() => screen?.focus({ preventScroll: true })}
     onSound={() => app.setSoundOn(!app.profile?.settings.sound)}
   />
-  <div class="stage">
-    <Mascot
-      wave={feedback.wave}
-      starry={feedback.combo >= STAR_TRAIL}
-      animated={feedback.animated}
-      size={88}
-    />
-    <div class="bubble">
-      {#if lesson?.id === '0-2'}
-        摸摸 <b>F</b> 和 <b>J</b> 上的小凸点，按 {expected ? keyLabel(expected) : ''}
-      {:else if !expected}
-        真棒！
-      {:else if sayWrong && highlight}
-        没关系～看看<b style="background:#FFE9B8">亮起来</b>的那个键
-      {:else if sayWrong}
-        再想想，用哪根手指？
-      {:else if highlight && finger}
-        {#if target?.shift}{target.shift === 'ShiftRight' ? '右手' : '左手'}按住 Shift，{/if}用
-        <b style:background="color-mix(in srgb,var(--{FINGER_COLOR[finger.kind]}) 30%,#fff)">
-          {fingerLabel(finger)}
-        </b>
-        按 {keyLabel(expected)}
-      {:else}
-        不看键盘，你能行！
+  {#if phase === 'warmup'}
+    <div class="warmup">
+      <button class="cap btn small warmup-skip" onclick={() => setWarmup(false)}>跳过</button>
+      <div class="h2">跟小八手影做一遍</div>
+      {#if warmupTarget}
+        <p>
+          {#if warmupTarget.shift}
+            <span class="kbd">{warmupTarget.shift === 'ShiftLeft' ? '左' : '右'} Shift</span> +
+          {/if}
+          <span class="kbd">{keyLabel(warmupKey!)}</span>
+          <span class="muted">{warmupIndex + 1} / {warmup.length}</span>
+        </p>
       {/if}
     </div>
-  </div>
-  {#if scored}<ComboEffects {feedback} />{/if}
-  <div class="textarea">
-    <TextLine
-      {text}
-      {cursor}
-      {missed}
-      {bounty}
-      {earned}
-      animated={feedback.animated}
-      errN={feedback.animated ? currentErrors : 0}
-    />
-  </div>
+  {:else}
+    <div class="stage">
+      <Mascot
+        wave={feedback.wave}
+        starry={feedback.combo >= STAR_TRAIL}
+        animated={feedback.animated}
+        size={88}
+      />
+      <div class="bubble">
+        {#if phase === 'run' && shiftTipAt}
+          <small role="status">用另一只手的 Shift</small>
+        {:else if lesson?.id === '0-2'}
+          摸摸 <b>F</b> 和 <b>J</b> 上的小凸点，按 {expected ? keyLabel(expected) : ''}
+        {:else if !expected}
+          真棒！
+        {:else if sayWrong && highlight}
+          没关系～看看<b style="background:#FFE9B8">亮起来</b>的那个键
+        {:else if sayWrong}
+          再想想，用哪根手指？
+        {:else if highlight && finger}
+          {#if target?.shift}{target.shift === 'ShiftRight' ? '右手' : '左手'}按住 Shift，{/if}用
+          <b style:background="color-mix(in srgb,var(--{FINGER_COLOR[finger.kind]}) 30%,#fff)">
+            {fingerLabel(finger)}
+          </b>
+          按 {keyLabel(expected)}
+        {:else}
+          不看键盘，你能行！
+        {/if}
+      </div>
+    </div>
+    {#if scored}<ComboEffects {feedback} />{/if}
+    <div class="textarea">
+      <TextLine
+        {text}
+        {cursor}
+        {missed}
+        {bounty}
+        {earned}
+        animated={feedback.animated}
+        errN={feedback.animated ? currentErrors : 0}
+      />
+    </div>
+  {/if}
   <div class="kb-wrap">
     {#if demoing}<div class="cap demo-tag">看小手示范 👀</div>{/if}
     <Keyboard
       {platform}
-      target={highlight || demoing ? target?.code : undefined}
-      shift={highlight || demoing ? target?.shift : undefined}
-      {flash}
+      target={phase === 'warmup'
+        ? warmupTarget?.code
+        : highlight || demoing
+          ? target?.code
+          : undefined}
+      shift={phase === 'warmup'
+        ? warmupTarget?.shift
+        : highlight || demoing
+          ? target?.shift
+          : undefined}
+      flash={phase === 'warmup' ? warmupFlash : flash}
+      {shiftCue}
       animated={feedback.animated}
-      frenzy={feedback.combo >= FRENZY}
+      frenzy={phase === 'run' && feedback.combo >= FRENZY}
     >
       {#snippet hands()}
         <Hands
           bind:this={handGuide}
           bind:demoing
-          targets={handTargets}
+          targets={phase === 'warmup' ? [] : handTargets}
           opacity={settings?.handOpacity ?? HAND_OPACITY}
-          finger={highlight ? finger : undefined}
+          finger={phase === 'warmup'
+            ? fingerFor(warmupTarget?.code ?? '')
+            : highlight
+              ? finger
+              : undefined}
           soft={!highlight && level === 'medium' ? finger : undefined}
           {home}
         />
@@ -481,38 +687,77 @@
   </div>
 </section>
 
-{#if phase === 'ready'}
-  <div class="veil on">
-    <button class="cap sheet" onclick={start} use:focusControl>
-      {#if phase === 'ready' && previous && !previous.complete}<div>
-          上次练了一部分，这次从头开始。
-        </div>{/if}
-      <div class="h2">{isPostureOnly ? '先学坐姿和手型' : '准备好了吗？'}</div>
-      <div class="steps">
-        <div class="cap"><span class="n">1</span>坐直，<br />眼睛看屏幕</div>
-        <div class="cap">
-          <span class="n">2</span>食指摸到<br /><span class="kbd">F</span><span class="kbd">
-            J
-          </span>上的小凸点
-        </div>
-        <div class="cap"><span class="n">3</span>其他手指<br />轻轻放好</div>
-      </div>
-      {#if challenge}
-        <div class="challenge-keys">
-          这次练
-          {#each challenge.challengeWeak as key (key)}
-            <span class="kbd challenge-key">
-              {#if keyFor(key)?.shift}<small>Shift +</small>{/if}
-              {keyLabel(key)}
-              {#if challengeKeyNames[key]}<small>{challengeKeyNames[key]}</small>{/if}
-            </span>
-          {/each}
-        </div>
+{#snippet readyContent()}
+  {#if previous && !previous.complete}<div>上次练了一部分，这次从头开始。</div>{/if}
+  <div class="h2">{isPostureOnly ? '先学坐姿和手型' : '准备好了吗？'}</div>
+  <div class="steps">
+    <div class="cap"><span class="n">1</span>坐直，<br />眼睛看屏幕</div>
+    <div class="cap">
+      <span class="n">2</span>食指摸到<br />
+      {#if requireChord}
+        F 和 J 上的小凸点
+      {:else}
+        <span class="kbd">F</span><span class="kbd">J</span>上的小凸点
       {/if}
-      <div class="big">
-        放好了，就用大拇指按 <span class="kbd" style="padding:2px 40px">空格</span>
+    </div>
+    <div class="cap"><span class="n">3</span>其他手指<br />轻轻放好</div>
+  </div>
+  {#if challenge}
+    <div class="challenge-keys">
+      这次练
+      {#each challenge.challengeWeak as key (key)}
+        <span class="kbd challenge-key">
+          {#if keyFor(key)?.shift}<small>Shift +</small>{/if}
+          {keyLabel(key)}
+          {#if challengeKeyNames[key]}<small>{challengeKeyNames[key]}</small>{/if}
+        </span>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
+{#if phase === 'ready'}
+  <div class="veil on ready-veil">
+    {#if requireChord}
+      <div class="cap sheet" tabindex="-1" use:focusControl>
+        {@render readyContent()}
+        <div class="big" aria-live="polite">
+          {chordArmed ? '松开就开始！' : '两根食指按住 F 和 J'}
+        </div>
+        <div class="chord" aria-hidden="true">
+          {#if (heldF && heldJ) || chordArmed}
+            <div
+              class="hold-ring"
+              class:full={chordArmed}
+              class:still={!feedback.animated}
+              style:--hold-time={START_HOLD_MS + 'ms'}
+            >
+              <i></i><i></i>
+            </div>
+          {/if}
+          <span class="kbd" class:held={heldF}>F</span>
+          <span class="kbd" class:held={heldJ}>J</span>
+        </div>
+        <div class="ready-actions">
+          <button class="cap btn small" onclick={back}>回地图</button>
+          {#if warmup.length}
+            <button class="cap btn small" onclick={() => setWarmup(true)}>再看一遍手影</button>
+          {/if}
+        </div>
       </div>
-    </button>
+    {:else}
+      <div class="ready-actions">
+        <button class="cap sheet" onclick={start} use:focusControl>
+          {@render readyContent()}
+          <div class="big">
+            放好了，就用大拇指按 <span class="kbd" style="padding:2px 40px">空格</span>
+          </div>
+        </button>
+        {#if warmup.length}
+          <button class="cap btn small" onclick={() => setWarmup(true)}>再看一遍手影</button>
+        {/if}
+      </div>
+    {/if}
   </div>
 {:else if phase === 'paused' || phase === 'rest'}
   <div class="veil on">
@@ -559,6 +804,115 @@
 {/if}
 
 <style>
+  .warmup {
+    position: relative;
+    text-align: center;
+    padding: 1rem 0.5rem;
+  }
+  .warmup-skip {
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
+  .warmup p {
+    margin: 0.75rem 0 0;
+  }
+  .rehearsal :global(.pbar .progress),
+  .rehearsal :global(.pbar .acc) {
+    display: none;
+  }
+  .ready-veil {
+    overflow-y: auto;
+    padding: 0.6rem;
+    align-items: safe center;
+  }
+  @media (max-height: 540px) {
+    .ready-veil .sheet {
+      gap: 0.4rem;
+      padding: 0.65rem 1rem;
+    }
+    .chord {
+      width: 5.5rem;
+      height: 5.5rem;
+    }
+  }
+  .ready-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+  }
+  .ready-veil > .ready-actions {
+    flex-direction: column;
+  }
+  .chord {
+    position: relative;
+    display: grid;
+    grid-auto-flow: column;
+    align-items: center;
+    justify-content: center;
+    width: 7.2rem;
+    height: 7.2rem;
+  }
+  .chord .kbd {
+    z-index: 1;
+  }
+  .chord .held {
+    background: #ffe9b8;
+  }
+  /* 两个半环只旋转，轨道和键帽不会随进度改变布局。 */
+  .hold-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 0.25rem solid #d8e2ed;
+  }
+  .hold-ring i {
+    position: absolute;
+    inset: -0.25rem;
+    border-radius: 50%;
+    overflow: hidden;
+    clip-path: inset(0 0 0 50%);
+  }
+  .hold-ring i::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 0.25rem solid #337c78;
+    border-radius: 50%;
+    clip-path: inset(0 50% 0 0);
+    animation: hold-half calc(var(--hold-time) / 2) linear forwards;
+  }
+  .hold-ring i + i {
+    transform: rotate(180deg);
+  }
+  .hold-ring i + i::before {
+    animation-delay: calc(var(--hold-time) / 2);
+  }
+  .hold-ring.full i::before {
+    transform: rotate(180deg);
+    animation: none;
+  }
+  .hold-ring.still i::before {
+    animation: none;
+  }
+  @keyframes hold-half {
+    to {
+      transform: rotate(180deg);
+    }
+  }
+  @media (max-width: 520px) {
+    .warmup-skip {
+      position: static;
+      display: block;
+      margin-left: auto;
+    }
+    .chord {
+      width: 6rem;
+      height: 6rem;
+    }
+  }
   .challenge-keys {
     display: flex;
     flex-wrap: wrap;

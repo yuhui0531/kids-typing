@@ -4,7 +4,13 @@ import { accuracy, lessonStars, passLine } from './scoring';
 import type { KeyObservation } from './session';
 import { dayIndex } from './time';
 
-export const SCORE_VERSION = 1;
+export const SCORE_VERSION = 2;
+export type ScoreVersion = 1 | typeof SCORE_VERSION;
+
+/** 两代记录都有可重放的计分规则。 */
+export function isScoreVersion(value: unknown): value is ScoreVersion {
+  return value === 1 || value === SCORE_VERSION;
+}
 export const COMBO_WINDOWS = { early: Infinity, middle: 3000, late: 2000, ime: 5000 } as const;
 export const COMBO_TIERS = [
   [50, 2],
@@ -21,6 +27,7 @@ export const MILESTONES: Readonly<Partial<Record<number, number>>> = {
 export const SHIELD_CHARGE = 20;
 export const SHIELD_LIMIT = 2;
 export const BOUNTY_WINDOW = 1800;
+export const EARLY_BOUNTY_WINDOW = 3000;
 export const BOUNTY_BONUS = 150;
 /** 单字错键上传上限；乱敲总数另有汇总字段。 */
 export const MAX_UPLOADED_CONFUSIONS = 1000;
@@ -77,6 +84,7 @@ export class ComboTracker {
   constructor(
     private readonly unit = 0,
     private readonly ime = false,
+    private readonly scoreVer: ScoreVersion = SCORE_VERSION,
   ) {
     this.window = ime
       ? COMBO_WINDOWS.ime
@@ -160,7 +168,7 @@ export class ComboTracker {
     const first = observations.filter((o) => !o.err).length;
     return this.breakdown(
       accuracy(first, observations.length),
-      earnedBounties(observations, bounty, this.unit).length * BOUNTY_BONUS,
+      earnedBounties(observations, bounty, this.unit, this.scoreVer).length * BOUNTY_BONUS,
     );
   }
 
@@ -185,7 +193,10 @@ export function earnedBounties(
   observations: readonly KeyObservation[],
   ranges: readonly BountyRange[],
   unit: number,
+  scoreVer: ScoreVersion = SCORE_VERSION,
 ): BountyRange[] {
+  const window =
+    unit <= 1 ? Infinity : scoreVer === 2 && unit <= 3 ? EARLY_BOUNTY_WINDOW : BOUNTY_WINDOW;
   return ranges.filter(
     ([start, end]) =>
       start >= 0 &&
@@ -195,7 +206,7 @@ export function earnedBounties(
         .slice(start, end)
         .every(
           (o, i) =>
-            !o.err && (unit <= 1 || (o.ms === undefined ? start + i === 0 : o.ms <= BOUNTY_WINDOW)),
+            !o.err && (unit <= 1 || (o.ms === undefined ? start + i === 0 : o.ms <= window)),
         ),
   );
 }
@@ -204,6 +215,7 @@ interface ScoreInput {
   observations: readonly KeyObservation[];
   complete: boolean;
   enabled?: boolean;
+  scoreVer?: ScoreVersion;
   unit?: number;
   ime?: boolean;
   bounty?: readonly BountyRange[];
@@ -220,8 +232,9 @@ export function replayRun({
   ime = false,
   bounty,
   extraErrors,
+  scoreVer = SCORE_VERSION,
 }: ScoreInput) {
-  const tracker = new ComboTracker(unit, ime);
+  const tracker = new ComboTracker(unit, ime, scoreVer);
   if (!complete || !enabled) return { breakdown: tracker.breakdown(0), maxCombo: 0 };
   let observedErrors = 0;
   for (const o of observations) {
