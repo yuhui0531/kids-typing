@@ -8,10 +8,10 @@
   export const wearViewBoxes: Record<WearId, string> = {
     'straw-hat': '22 1 76 36',
     crown: '34 0 52 33',
-    bow: '60 7 39 27',
+    bow: '55 3 49 35',
     goggles: '19 33 82 33',
     scarf: '29 72 62 40',
-    'star-wand': '86 46 34 55',
+    'star-wand': '83 42 42 63',
     headphones: '27 72 66 34',
     'swim-ring': '15 72 90 31',
   };
@@ -39,7 +39,7 @@
     <path d="M77 19Q65 5 64 15L65 28Q67 32 77 23 93 32 93 24L95 13Q93 7 77 19Z" fill="#ec79ad" />
     <circle cx="78" cy="21" r="4.5" fill="#ffd2e7" />
   {:else if id === 'goggles'}
-    <path d="M23 49h74" stroke="#3982a2" stroke-width="6" />
+    <path d="M23 49h74" stroke="#3982a2" stroke-width="6" stroke-linecap="round" />
     <rect x="32" y="38" width="24" height="23" rx="9" fill="#a8ebff" fill-opacity="0.55" />
     <rect x="64" y="38" width="24" height="23" rx="9" fill="#a8ebff" fill-opacity="0.55" />
   {:else if id === 'scarf'}

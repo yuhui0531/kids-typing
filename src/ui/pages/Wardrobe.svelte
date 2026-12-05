@@ -19,11 +19,12 @@
   const shelfKeys = ['F', 'J', '空格'];
 
   let slot = $state<keyof Wear>('head');
-  let previewItem = $state.raw<Item>();
+  let selectedItem = $state.raw<Item>();
   let cheer = $state(0);
   let purchases = $state(0);
   let room = $state<HTMLElement>();
-  let controls = $state<HTMLElement>();
+  let primaryAction = $state<HTMLButtonElement>();
+  let cancelAction = $state<HTMLButtonElement>();
 
   let records = $state.raw<SessionRec[]>();
   let busy = $state(false);
@@ -36,10 +37,17 @@
 
   const profile = $derived(app.profile);
   const wear = $derived(profile?.settings.wear);
+  // 已拥有的装扮选中后等待穿戴，舞台继续显示实际穿戴。
+  const previewItem = $derived(
+    selectedItem && !owns(selectedItem) && wear?.[selectedItem.slot] !== selectedItem.id
+      ? selectedItem
+      : undefined,
+  );
   const previewWear = $derived<Wear>(
     previewItem ? { ...wear, [previewItem.slot]: previewItem.id } : (wear ?? {}),
   );
-  const activeItem = $derived(previewItem ?? SHOP.find((item) => item.id === wear?.[slot]));
+  const activeItem = $derived(selectedItem ?? SHOP.find((item) => item.id === wear?.[slot]));
+  const keycapTitle = $derived(SHOP.find((item) => item.id === previewWear.keycap)?.name);
   const balance = $derived(
     records && profile ? coinsFor(records, profile.id, profile.badges) : undefined,
   );
@@ -83,8 +91,9 @@
 
   /** 结束本次试穿，舞台恢复档案里实际穿戴的装扮。 */
   function resetPreview() {
-    previewItem = undefined;
+    selectedItem = undefined;
     confirming = undefined;
+    message = '';
   }
 
   /** 换分类时收起上一件商品的试穿和确认。 */
@@ -92,7 +101,6 @@
     if (busy || slot === next) return;
     slot = next;
     resetPreview();
-    message = '';
   }
 
   /** 左右键切换分类，Tab 进入当前货架。 */
@@ -111,18 +119,33 @@
     document.getElementById(`wardrobe-tab-${nextSlot}`)?.focus();
   }
 
-  /** 试穿只改这一页的预览。手机上选好后让舞台和按钮回到视线内。 */
-  async function tryOn(item: Item, keyboard: boolean) {
+  /** 再点一次收起选择。键盘焦点留在货架，触屏仅在舞台顶部已滚出视口时回看。 */
+  function tryOn(item: Item, keyboard: boolean) {
     if (busy) return;
-    if (previewItem !== item) {
-      previewItem = item;
+    if (wear?.[item.slot] === item.id || selectedItem === item) {
+      resetPreview();
+    } else {
+      selectedItem = item;
       confirming = undefined;
       message = '';
-      cheer++;
+      if (!owns(item)) cheer++;
     }
+    if (
+      !keyboard &&
+      room &&
+      matchMedia('(max-width: 899px)').matches &&
+      room.getBoundingClientRect().top < 0
+    ) {
+      room.scrollIntoView({ block: 'start' });
+    }
+  }
+
+  /** 确认区收起后把焦点还给主购买按钮。 */
+  async function cancelPurchase() {
+    if (busy) return;
+    confirming = undefined;
     await tick();
-    if (keyboard) controls?.focus({ preventScroll: true });
-    if (matchMedia('(max-width: 899px)').matches) room?.scrollIntoView({ block: 'nearest' });
+    primaryAction?.focus({ preventScroll: true });
   }
 
   /** 先询问确认，再用最新余额购买。穿戴已拥有的物品只需点一次。 */
@@ -132,31 +155,35 @@
     if (!owned && (balance === undefined || balance < item.price)) return;
     if (!owned && confirming !== item.id) {
       confirming = item.id;
+      await tick();
+      cancelAction?.focus({ preventScroll: true });
       return;
     }
-    confirming = undefined;
     busy = true;
     message = '';
     try {
       const ok = await app.updateWardrobe(item, owned ? 'wear' : 'buy');
       if (ok && owned) resetPreview();
       else if (ok) {
-        message = `买到${item.name}啦！`;
+        message = `买到${item.name}啦！再点一下「马上穿上」吧`;
         purchases++;
       } else message = owned ? '这件装扮还不能戴' : '海星币不够啦';
     } catch {
       message = '暂时保存不了，再试一次吧';
     } finally {
+      confirming = undefined;
       busy = false;
     }
+    await tick();
+    primaryAction?.focus({ preventScroll: true });
   }
 </script>
 
 <svelte:window
   onkeydown={(event) => {
     if (event.key !== 'Escape' || busy) return;
-    if (confirming) confirming = undefined;
-    else if (previewItem) resetPreview();
+    if (confirming) void cancelPurchase();
+    else if (selectedItem) resetPreview();
     else app.route = { name: 'map' };
   }}
 />
@@ -189,9 +216,17 @@
         <div class="stage-top">
           <h2 class="h2">海底试衣间</h2>
           {#if readFailed}
-            <button class="cap btn small" onclick={() => refresh++}>重新读取海星币</button>
+            <button
+              class="cap btn small"
+              onclick={() => {
+                readFailed = false;
+                refresh++;
+              }}
+            >
+              重新读取海星币
+            </button>
           {:else}
-            <div class="wallet" aria-live="polite">
+            <div class="wallet" aria-live="polite" aria-atomic="true">
               {@render star(27)}
               <span>海星币</span>
               {#key balance}
@@ -224,14 +259,14 @@
               stroke="var(--ink)"
               stroke-width="3"
             />
-            <ellipse cx="136" cy="31" rx="82" ry="9" fill="#edbb82" opacity=".44" />
             <path
-              d="m34 29 10-2m183 5 11 2m-42-14 7 1m-141 18 8 1"
+              d="M136 44Q96 40 49 24M136 44Q110 30 88 17M136 44V14M136 44Q162 30 184 17M136 44Q176 40 223 24"
               fill="none"
-              stroke="#ca9865"
-              stroke-width="3"
+              stroke="#e3b986"
+              stroke-width="2"
               stroke-linecap="round"
             />
+            <ellipse cx="136" cy="36" rx="76" ry="8" fill="#a36a45" opacity=".34" />
           </svg>
           <Mascot size={208} {cheer} cheerRepeats={1} {previewWear} />
           {#if purchases}
@@ -247,56 +282,101 @@
       </div>
 
       <div class="stage-tray">
-        <div class="keyboard-sample" role="img" aria-label="键帽示范">
-          {@render keys(sampleKeys, previewWear.keycap)}
-        </div>
-        <div class="fitting-controls" bind:this={controls} tabindex="-1">
+        {#if slot === 'keycap' || previewWear.keycap}
+          <div
+            class="keyboard-sample"
+            role="img"
+            aria-label={`键帽示范：${keycapTitle ?? '默认键帽'}`}
+          >
+            <span>{keycapTitle ? `键帽效果：${keycapTitle}` : '默认键帽'}</span>
+            {@render keys(sampleKeys, previewWear.keycap)}
+          </div>
+        {/if}
+        <div class="fitting-controls">
           {#if activeItem}
             {@const owned = owns(activeItem)}
             {@const worn = wear?.[activeItem.slot] === activeItem.id}
-            {@const confirm = !owned && confirming === activeItem.id}
+            {@const canBuy = balance !== undefined && balance >= activeItem.price}
+            {@const confirm = !owned && canBuy && confirming === activeItem.id}
             <div class="try-on">
               <strong>{activeItem.name}</strong>
-              {#if previewItem}
+              {#if owned && !worn}
+                <span class="try-label bought-label">已买到 · 还没穿上</span>
+              {:else if previewItem}
                 <span class="try-label">试穿中</span>
                 <button class="text-button" disabled={busy} onclick={resetPreview}>换回原样</button>
               {/if}
             </div>
-            {#if owned || (balance !== undefined && balance >= activeItem.price)}
+            {#if confirm}
+              <p class="buy-prompt" id="wardrobe-buy-prompt">
+                要花 {activeItem.price} 个海星币买{activeItem.name}吗？
+              </p>
+              <div class="actions confirm-actions">
+                <button
+                  class="cap btn small"
+                  bind:this={cancelAction}
+                  aria-describedby="wardrobe-buy-prompt"
+                  disabled={busy}
+                  onclick={cancelPurchase}
+                >
+                  取消
+                </button>
+                <button
+                  class="cap btn small primary"
+                  disabled={busy}
+                  aria-label={`确定购买${activeItem.name}`}
+                  aria-describedby="wardrobe-buy-prompt"
+                  onclick={() => choose(activeItem)}
+                >
+                  确定买？
+                </button>
+              </div>
+            {:else if owned || canBuy}
               <div class="actions">
                 <button
                   class="cap btn small sun"
+                  bind:this={primaryAction}
                   disabled={busy}
-                  aria-label={`${worn ? '摘下' : owned ? '穿戴' : confirm ? '确定购买' : '购买'}${activeItem.name}`}
+                  aria-label={`${worn ? '摘下' : owned ? '穿戴' : '购买'}${activeItem.name}`}
                   onclick={() => choose(activeItem)}
                 >
                   {#if worn}摘下
-                  {:else if owned}穿上
-                  {:else if confirm}确定买？
+                  {:else if owned}马上穿上！
                   {:else}
                     买下 {activeItem.name} · <b class="number">{activeItem.price}</b>
                     {@render star(18)}
                   {/if}
                 </button>
-                {#if confirm}
-                  <button class="cap btn small" onclick={() => (confirming = undefined)}>
-                    取消
-                  </button>
-                {/if}
               </div>
             {:else if balance !== undefined}
               <p class="shortfall">
-                还差 <b class="number">{activeItem.price - balance}</b> 个海星币，通关再攒一点吧！
+                还差 <b class="number">{activeItem.price - balance}</b> 个海星币，通关课程或每日挑战就能攒够啦！
               </p>
-              <progress max={activeItem.price} value={balance} aria-label="海星币进度"></progress>
+              <div class="coin-progress">
+                <progress
+                  max={activeItem.price}
+                  value={balance}
+                  aria-label="海星币进度"
+                  aria-valuetext={`${balance} / ${activeItem.price} 海星币`}
+                ></progress>
+                <span class="number" aria-hidden="true">{balance} / {activeItem.price}</span>
+              </div>
+            {:else}
+              <p class="shortfall">
+                {readFailed
+                  ? '海星币还没读出来，先点上面的「重新读取海星币」试试'
+                  : '正在数海星币…'}
+              </p>
+            {/if}
+          {:else}
+            <p class="earn-hint">点装扮就能免费让小八试穿哦！</p>
+            {#if balance === 0 && !ownsSomething}
+              <p class="earn-hint">通关课程、每日挑战就能拿海星币 {@render star(17)}</p>
             {/if}
           {/if}
-          <p class="wardrobe-message" role="status">{message}</p>
-          {#if balance === 0 && !ownsSomething}
-            <p class="earn-hint">通关课程、每日挑战就能拿海星币 {@render star(17)}</p>
-          {:else if !activeItem}
-            <p class="earn-hint">点一件装扮，让小八试穿吧！</p>
-          {/if}
+          <p class="wardrobe-message" class:sr-only={!message} role="status">
+            {message || (previewItem ? `小八正在试穿${previewItem.name}` : '')}
+          </p>
         </div>
       </div>
     </section>
@@ -336,10 +416,10 @@
                   <button
                     class="cap product"
                     class:worn
-                    class:selected={previewItem === item}
+                    class:selected={selectedItem === item && !worn}
                     aria-labelledby="wardrobe-name-{item.id}"
                     aria-describedby="wardrobe-info-{item.id}"
-                    aria-current={previewItem === item ? 'true' : undefined}
+                    aria-pressed={previewItem === item}
                     disabled={busy}
                     onclick={(event) => tryOn(item, event.detail === 0)}
                   >
@@ -352,21 +432,21 @@
                         </svg>
                       {/if}
                     </span>
-                    {#if owned}
-                      <span class="item-status" class:worn-status={worn} aria-hidden="true">
-                        {worn ? '穿着' : '✓ 已拥有'}
-                      </span>
-                    {/if}
                     <span class="item-name" id="wardrobe-name-{item.id}">{item.name}</span>
                     <span class="item-info" id="wardrobe-info-{item.id}">
-                      {#if owned}<span class="sr-only">{worn ? '穿着' : '已拥有'}，</span>{/if}
-                      <span
-                        class="price"
-                        class:short={!owned && balance !== undefined && balance < item.price}
-                      >
-                        {@render star(16)}
-                        {item.price}<span class="sr-only"> 海星币</span>
-                      </span>
+                      {#if owned}
+                        <span class="item-status" class:worn-status={worn}>
+                          {worn ? '穿着中' : '已拥有'}
+                        </span>
+                      {:else}
+                        {@const short = balance !== undefined && balance < item.price}
+                        <span class="price" class:short>
+                          {@render star(17)}
+                          {item.price}<span class="sr-only">
+                            海星币{short ? '，海星币还不够' : ''}
+                          </span>
+                        </span>
+                      {/if}
                     </span>
                   </button>
                 </li>
@@ -417,10 +497,11 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 6px 12px;
-    padding: 13px 14px 0;
+    padding: 16px 18px 0;
   }
   .stage-top h2 {
     font-size: clamp(22px, 2.4vw, 29px);
+    font-weight: 400;
   }
   .wallet {
     margin-left: auto;
@@ -465,6 +546,8 @@
   .mascot-stand :global(.mascot) {
     position: relative;
     z-index: 1;
+    /* 挥动时触手可越过小八自身的 SVG 边缘，舞台四周仍保留裁切。 */
+    overflow: visible;
   }
   .shell-stand {
     position: absolute;
@@ -553,21 +636,23 @@
     }
   }
   #wardrobe.still,
-  .still :is(.stage-bubbles i, .coin-pop, .purchase-stars span) {
-    animation: none;
-  }
-  .still :is(.product, .shelf-tab, .actions button) {
-    transition: none;
+  #wardrobe.still :global(*) {
+    animation: none !important;
+    transition: none !important;
   }
 
   .stage-tray {
     padding: 12px 14px 14px;
   }
   .keyboard-sample {
-    display: flex;
-    justify-content: center;
+    display: grid;
+    justify-items: center;
+    gap: 6px;
     padding: 0 0 10px;
     border-bottom: 2px dashed color-mix(in srgb, var(--ink) 20%, transparent);
+    color: var(--ink-soft);
+    font-size: 13px;
+    font-weight: 700;
   }
   .keys {
     display: flex;
@@ -582,6 +667,7 @@
     border-width: 2px;
     border-radius: 8px;
     background: var(--cap-tint, var(--paper));
+    color: var(--ink);
     box-shadow: 0 3px 0 var(--ink);
     font: 800 17px/1.25 var(--f-num);
     white-space: nowrap;
@@ -599,13 +685,12 @@
   }
   .fitting-controls {
     display: grid;
+    align-content: start;
     gap: 8px;
-    padding-top: 10px;
+    min-height: 108px;
   }
-  .fitting-controls:focus {
-    outline: 2px solid var(--index);
-    outline-offset: 3px;
-    border-radius: 6px;
+  .keyboard-sample + .fitting-controls {
+    padding-top: 10px;
   }
   .actions,
   .try-on {
@@ -624,6 +709,10 @@
     font-size: 12px;
     font-weight: 700;
   }
+  .bought-label {
+    background: var(--ring);
+    font-size: 14px;
+  }
   .text-button {
     margin-left: auto;
     padding: 4px 2px;
@@ -638,29 +727,45 @@
     gap: 5px;
     min-height: 40px;
   }
+  .confirm-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .number {
     font-family: var(--f-num);
     font-weight: 800;
   }
   .shortfall,
   .earn-hint,
-  .wardrobe-message {
+  .wardrobe-message,
+  .buy-prompt {
     font-size: 14px;
     line-height: 1.42;
   }
   .wardrobe-message {
     color: var(--ink-soft);
   }
-  .wardrobe-message:empty {
-    position: absolute;
+  .buy-prompt {
+    /* 把确认按钮移出原购买按钮的点击区域，避免第二次点击直接扣币。 */
+    display: grid;
+    align-items: center;
+    min-height: 40px;
+    font-weight: 700;
   }
   .earn-hint {
     color: var(--ink-soft);
     text-align: center;
   }
+  .coin-progress {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
   progress {
     appearance: none;
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     height: 12px;
     overflow: hidden;
     border: 2px solid var(--ink);
@@ -714,23 +819,20 @@
     position: relative;
     isolation: isolate;
     width: 100%;
-    aspect-ratio: 1;
+    aspect-ratio: 6 / 5;
     min-height: 140px;
     padding: 7px 7px 8px;
     border-radius: 17px;
   }
   .product.worn {
-    border-color: #248465;
-    box-shadow: 0 6px 0 #248465;
+    background: color-mix(in srgb, var(--middle) 18%, var(--card));
   }
   .product.selected {
-    outline: var(--bw) solid var(--ink);
-    outline-offset: 2px;
+    box-shadow:
+      0 6px 0 var(--ink),
+      0 0 0 4px var(--ring);
     background: var(--paper-2);
     transform: translateY(-3px);
-  }
-  .product:focus-visible {
-    outline-color: var(--index);
   }
   .product-art {
     display: grid;
@@ -750,41 +852,40 @@
     width: 75%;
     height: 79%;
   }
+  /* 货架尺寸随卡片变化，描边保持与键帽边框同宽。 */
+  .wear-art :global(*) {
+    vector-effect: non-scaling-stroke;
+    stroke-width: var(--bw);
+  }
   .item-name {
     font: 400 clamp(18px, 1.9vw, 23px)/1.15 var(--f-head);
     white-space: nowrap;
   }
   .item-status {
-    position: absolute;
-    top: 9px;
-    right: 9px;
-    padding: 2px 6px;
-    border: 1px solid var(--ink);
+    display: inline-block;
+    padding: 2px 9px;
+    border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent);
     border-radius: 100px;
-    background: var(--card);
-    font-size: 11px;
+    background: var(--paper-2);
+    font-size: 14px;
     font-weight: 700;
   }
   .item-status.worn-status {
-    background: #d5f1e3;
+    background: color-mix(in srgb, var(--middle) 28%, var(--card));
   }
   .price {
     display: flex;
     align-items: center;
-    gap: 2px;
-    padding: 0 7px 0 5px;
+    gap: 4px;
+    padding: 2px 9px 2px 7px;
     border: 1px solid #c49239;
     border-radius: 100px;
     background: #ffebaf;
-    font: 800 15px/1.25 var(--f-num);
+    font: 800 17px/1.25 var(--f-num);
   }
   .price.short {
-    border-color: #d9c29e;
-    background: var(--paper);
-    color: var(--ink-soft);
-  }
-  .price.short .coin-star {
-    opacity: 0.67;
+    border-color: color-mix(in srgb, var(--ink) 35%, transparent);
+    background: var(--paper-2);
   }
   .sr-only {
     position: absolute;
@@ -809,8 +910,10 @@
       top: 0;
     }
     .items {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 18px 14px;
+    }
+    .items:has(> :nth-child(3):last-child) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     .mascot-stand {
       padding-block: 14px 26px;
@@ -834,6 +937,10 @@
     .mascot-stand :global(.mascot) {
       max-width: 172px;
       max-height: 172px;
+    }
+    .shell-stand {
+      width: min(64%, 220px);
+      height: 46px;
     }
   }
 </style>

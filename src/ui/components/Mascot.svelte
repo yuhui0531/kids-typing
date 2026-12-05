@@ -1,4 +1,4 @@
-<!-- 小八：cheer 变化时跳一下 -->
+<!-- 小八：cheer 变化时跳一下，wave 变化时用触手根部作旋转轴。by AI.Coding -->
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
   import type { Wear } from '../../engine/combo';
@@ -55,7 +55,7 @@
           { transform: 'rotate(-19deg)', offset: 0.38 },
           { transform: 'rotate(11deg)', offset: 0.7 },
           { transform: 'rotate(0deg)', offset: 1 },
-        ].map((frame) => ({ ...frame, transformBox: 'fill-box', transformOrigin: '50% 0' })),
+        ],
         { duration: 400, easing: 'ease-out' },
       ),
     );

@@ -125,7 +125,8 @@ button.cap:active,
   flex: none;
 }
 .mascot .arm {
-  transform-origin: 50% 0;
+  transform-box: view-box;
+  transform-origin: var(--arm-root-x) 70px;
   animation: wig 2.4s ease-in-out infinite;
 }
 .mascot .arm:nth-child(2n) {
