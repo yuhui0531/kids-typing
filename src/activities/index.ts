@@ -25,6 +25,9 @@ const registered = import.meta.glob<Activity>(
     './maze-draw/logic.ts',
     './paper/logic.ts',
     './story/logic.ts',
+    './cards/logic.ts',
+    './repair/logic.ts',
+    './grocery/logic.ts',
     // 新玩法在这份名单增加自己的逻辑入口。
   ],
   { eager: true, import: 'activity' },

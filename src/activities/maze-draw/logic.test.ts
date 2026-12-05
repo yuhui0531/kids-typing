@@ -21,7 +21,15 @@ it('作品经同一注册校验，创作每日第一幅固定发币且不进榜'
   expect(activity.validateCreation?.(payload, ctx)).toEqual({ score: 0, chars: 8, passed: true });
   expect(activity.ranked).toBe(false);
   const rule = FAMILY_ITEM_RULES.get(PATTERN_TYPE)!;
-  const context = { pin: false, memberId: 'm', previous: undefined, familyItem: () => undefined };
+  const context = {
+    id: 'item-1',
+    familyId: 'f',
+    pin: false,
+    memberId: 'm',
+    previous: undefined,
+    familyItem: () => undefined,
+    hasMember: () => true,
+  };
   expect(rule.validate(payload, context)).toBe(true);
   expect(rule.validate({ code: 'paint '.repeat(180) }, context)).toBe(false);
   const record = {

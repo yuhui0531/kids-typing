@@ -16,4 +16,7 @@ export const ACTIVITY_VIEWS: Readonly<
   'maze-draw': () => import('./maze-draw/View.svelte'),
   paper: () => import('./paper/View.svelte'),
   story: () => import('./story/View.svelte'),
+  cards: () => import('./cards/View.svelte'),
+  repair: () => import('./repair/View.svelte'),
+  grocery: () => import('./grocery/View.svelte'),
 };
