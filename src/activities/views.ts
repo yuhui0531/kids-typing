@@ -10,4 +10,8 @@ export const ACTIVITY_VIEWS: Readonly<
   seasons: () => import('./seasons/View.svelte'),
   notes: () => import('./notes/View.svelte'),
   relay: () => import('./relay/View.svelte'),
+  dive: () => import('./dive/View.svelte'),
+  beat: () => import('./beat/View.svelte'),
+  maze: () => import('./maze/View.svelte'),
+  'maze-draw': () => import('./maze-draw/View.svelte'),
 };

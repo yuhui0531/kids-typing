@@ -330,7 +330,7 @@
 />
 
 <section
-  class="screen on content-screen"
+  class="screen on content-screen activity-screen"
   class:still={profile.settings.animations === false}
   aria-label={activity?.title ?? '玩法'}
 >
@@ -382,7 +382,7 @@
         </button>
       </div>
     {:else}
-      <div class="activity-view" inert={phase !== 'run' || !!app.rest}>
+      <div class="activity-view playfield" inert={phase !== 'run' || !!app.rest}>
         <View
           {task}
           runId={run?.runId ?? ''}
@@ -408,11 +408,20 @@
 </section>
 
 <style>
+  .activity-screen {
+    overflow-y: auto;
+  }
   .still {
     animation: none;
   }
   .still :global(.cap) {
     transition: none;
+  }
+  .playfield {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    width: 100%;
   }
   .stage {
     display: grid;
@@ -432,6 +441,14 @@
     background: var(--card);
     padding: 24px 32px;
     width: min(100%, 560px);
+  }
+  @media (max-width: 560px) {
+    .activity-screen {
+      padding-inline: 12px;
+    }
+    .stage {
+      padding-inline: 2px;
+    }
   }
   .symbol {
     font-size: 52px;
