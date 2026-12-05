@@ -80,7 +80,7 @@ export const STORY_SCRIPTS: readonly StoryScriptDef[] = [
         id: 'lh-dock',
         title: '雾气码头',
         mood: 'harbor',
-        text: '收音机滋滋作响，{weather}笼罩着灯塔栈桥。岸边放着一盏{itemZh}，铁门虚掩着。',
+        text: '收音机滋滋作响，在{weather}中灯塔栈桥若隐若现。岸边石墩上放着{itemZh}，铁门虚掩着。',
         choices: [
           { label: '推开灯塔铁门', en: 'open gate', zh: '推开铁门', to: 'lh-hall' },
           { label: '沿着礁石小路绕行', en: 'walk reef', zh: '走礁石路', to: 'lh-reef' },
@@ -150,7 +150,7 @@ export const STORY_SCRIPTS: readonly StoryScriptDef[] = [
         id: 'lh-lens',
         title: '七彩棱镜阁楼',
         mood: 'star',
-        text: '巨大的水晶透镜就在眼前！只要转动发条并用暗号校准，光芒就能穿透{weather}。',
+        text: '巨大的水晶透镜就在眼前！只要转动发条并校准角度，光芒就能在{weather}中照亮海面。',
         choices: [
           { label: '转动主灯发条', en: 'wind clock', zh: '转动发条', to: 'lh-deck' },
           { label: '擦亮彩虹棱镜', en: 'clean glass', zh: '擦亮棱镜', to: 'lh-prism' },
@@ -192,7 +192,7 @@ export const STORY_SCRIPTS: readonly StoryScriptDef[] = [
         mood: 'star',
         text: '塔顶风声呼啸，云层裂开一道星河，主灯底座发出嗡嗡的预热声。',
         choices: [
-          { label: '喊出暗号点亮灯塔', en: 'light {codeWord}', zh: '点亮灯塔', to: 'lh-end-star' },
+          { label: '喊出暗号点亮灯塔', en: 'say {codeWord}', zh: '喊出暗号', to: 'lh-end-star' },
         ],
       },
       'lh-prism': {
@@ -207,7 +207,7 @@ export const STORY_SCRIPTS: readonly StoryScriptDef[] = [
       },
       'lh-broadcast': {
         id: 'lh-broadcast',
-        title: '午夜电台台',
+        title: '午夜电台',
         mood: 'music',
         text: '麦克风绿灯亮起，鲸鱼的歌声清澈地传进耳机，整个群岛都在等待开播！',
         choices: [{ label: '开启鲸歌广播', en: 'play song', zh: '开启广播', to: 'lh-end-whale' }],
@@ -352,7 +352,7 @@ export const STORY_SCRIPTS: readonly StoryScriptDef[] = [
         id: 'sub-letter',
         title: '百年邮袋室',
         mood: 'harbor',
-        text: '邮筒里躺着一封写给岸上小岛的百年纪念信，需要小心装进{itemZh}带回水面。',
+        text: '旧船舱的铜邮筒里躺着一封写给岸上小岛的百年纪念信，你小心把它封回玻璃漂流瓶，和{itemZh}一起稳稳收进潜艇储物格。',
         choices: [
           { label: '封好百年漂流瓶', en: 'pack mail', zh: '装好信件', to: 'sub-lift' },
           { label: '顺路听场彩排', en: 'hear band', zh: '听彩排曲', to: 'sub-shell' },
@@ -362,27 +362,27 @@ export const STORY_SCRIPTS: readonly StoryScriptDef[] = [
         id: 'sub-stage',
         title: '巨蚌音乐剧场',
         mood: 'music',
-        text: '贝壳舞台坐满了小鱼观众，巨蚌指挥正等着你帮忙调出最准的起音！',
+        text: '贝壳舞台坐满了小鱼观众，舞台边架着备用音叉，后方还闪着通往暗谷苗圃的声呐信号！',
         choices: [
           { label: '敲响清脆音叉', en: 'tap fork', zh: '敲响音叉', to: 'sub-shell' },
-          { label: '用声呐对暗号', en: 'send {codeWord}', zh: '发声呐码', to: 'sub-garden-prep' },
+          { label: '用声呐前往暗谷苗圃', en: 'send {codeWord}', zh: '发声呐码', to: 'sub-seed' },
         ],
       },
       'sub-vent': {
         id: 'sub-vent',
         title: '热泉气泡广场',
         mood: 'cave',
-        text: '温热泉水像天然电梯向上翻涌，旁边石台上长着珍贵的发光海藻苗。',
+        text: '温热泉水不断向上翻涌，气泡推开了礁石旁通往百年邮袋室的暗门，石台上还长着珍贵的发光珊瑚芽。',
         choices: [
-          { label: '搭气泡电梯上浮', en: 'go up', zh: '乘泡上浮', to: 'sub-lift' },
-          { label: '移栽发光海藻苗', en: 'plant bud', zh: '移栽藻苗', to: 'sub-seed' },
+          { label: '顺水流进百年邮袋室', en: 'enter room', zh: '进邮袋室', to: 'sub-letter' },
+          { label: '移栽发光珊瑚芽', en: 'plant bud', zh: '移栽芽苗', to: 'sub-seed' },
         ],
       },
       'sub-seed': {
         id: 'sub-seed',
         title: '暗谷苗圃台',
         mood: 'star',
-        text: '暗谷土壤肥沃却缺少光亮，只要把发光珊瑚芽安放好就能点亮整片山坡。',
+        text: '暗谷土壤肥沃却缺少光亮，只要把身旁的夜光珊瑚芽种进苗圃，就能点亮整片山坡。',
         choices: [
           { label: '种下夜光珊瑚芽', en: 'grow coral', zh: '种珊瑚芽', to: 'sub-garden-prep' },
         ],
@@ -409,7 +409,7 @@ export const STORY_SCRIPTS: readonly StoryScriptDef[] = [
         mood: 'star',
         text: '珊瑚芽吸饱了{weather}，一瓣瓣舒展开来，只需输入最后一道唤醒暗号！',
         choices: [
-          { label: '唤醒整片荧光谷', en: 'wake {codeWord}', zh: '唤醒花谷', to: 'sub-end-garden' },
+          { label: '喊出暗号唤醒花谷', en: 'say {codeWord}', zh: '喊出暗号', to: 'sub-end-garden' },
         ],
       },
       'sub-end-pearl': {
@@ -545,26 +545,26 @@ export const STORY_SCRIPTS: readonly StoryScriptDef[] = [
         id: 'cld-glass',
         title: '雨滴玻璃温室',
         mood: 'market',
-        text: '透明水珠像水晶葡萄挂满藤蔓，小岛上的花田正盼着一场清凉太阳雨呢。',
+        text: '透明水珠像水晶葡萄挂满藤蔓，小岛上的花田正盼着一场清凉太阳雨，屋檐外还传来鼓房的叮当声。',
         choices: [
           { label: '收集闪亮阳光雨', en: 'pack rain', zh: '收集雨露', to: 'cld-bridge' },
-          { label: '敲响风铃试音', en: 'test bell', zh: '试敲风铃', to: 'cld-chime-rack' },
+          { label: '循着铃声去鼓房', en: 'visit drum', zh: '去雷鼓房', to: 'cld-drum' },
         ],
       },
       'cld-chime-rack': {
         id: 'cld-chime-rack',
         title: '云端调音架',
         mood: 'music',
-        text: '七枚铜铃排成一列，微风穿过{weather}，正等待你用暗号调出最清脆的音阶。',
+        text: '六枚铜铃排成一列，微风穿过{weather}，正等待你把找回的第七枚高音铜铃挂上去。',
         choices: [
-          { label: '挂上第七枚风铃', en: 'hang {codeWord}', zh: '挂上风铃', to: 'cld-stage' },
+          { label: '挂上第七枚风铃', en: 'hang bell', zh: '挂上风铃', to: 'cld-stage' },
         ],
       },
       'cld-parade': {
         id: 'cld-parade',
         title: '万筝领航道',
         mood: 'sky',
-        text: '所有纸风筝排成整齐的人字队形，小八手里的{itemZh}绷得笔直！',
+        text: '所有纸风筝排成整齐的人字队形，风筝线绷得笔直，吊篮里的{itemZh}也跟着轻轻晃动！',
         choices: [{ label: '拉稳线轴出发', en: 'hold line', zh: '拉稳线轴', to: 'cld-dive' }],
       },
       'cld-bridge': {
@@ -579,7 +579,7 @@ export const STORY_SCRIPTS: readonly StoryScriptDef[] = [
         title: '天空音乐台',
         mood: 'music',
         text: '七音风铃随风摇摆，清亮音符顺着 FM 102.5 飘向整片群岛！',
-        choices: [{ label: '吹响风铃和弦', en: 'ring chime', zh: '奏响风铃', to: 'cld-end-chime' }],
+        choices: [{ label: '摇响风铃和弦', en: 'ring chime', zh: '奏响风铃', to: 'cld-end-chime' }],
       },
       'cld-dive': {
         id: 'cld-dive',
@@ -596,7 +596,7 @@ export const STORY_SCRIPTS: readonly StoryScriptDef[] = [
         mood: 'star',
         text: '晶莹水珠在阳光下像小星星一样飘落，喊出暗号就能织出最美彩虹！',
         choices: [
-          { label: '播撒彩虹太阳雨', en: 'drop {codeWord}', zh: '洒太阳雨', to: 'cld-end-rain' },
+          { label: '喊出暗号播撒太阳雨', en: 'say {codeWord}', zh: '喊出暗号', to: 'cld-end-rain' },
         ],
       },
       'cld-end-chime': {

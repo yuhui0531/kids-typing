@@ -35,7 +35,7 @@ const make = (
 export const ENGLISH_G12: readonly EnglishEntry[] = [
   // 家与身体与物品（35）
   ...make('en-g12', 'e1h', 'en_g12_home', [
-    ['mom', '妈妈'],
+    ['man', '男人'],
     ['dad', '爸爸'],
     ['boy', '男孩'],
     ['girl', '女孩'],
@@ -196,7 +196,7 @@ export const ENGLISH_G34: readonly EnglishEntry[] = [
     ['soup', '汤'],
     ['meat', '肉'],
     ['beef', '牛肉'],
-    ['noodle', '面条'],
+    ['noodles', '面条'],
     ['banana', '香蕉'],
     ['orange', '橙子'],
     ['lemon', '柠檬'],
