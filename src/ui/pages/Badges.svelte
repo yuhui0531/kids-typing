@@ -5,7 +5,7 @@
   import PageHeader from '../components/PageHeader.svelte';
   import { monthDay } from '../../engine/time';
   import { BADGES, BADGE_GROUPS, type Badge, type BadgeGroup } from '../../content/badges';
-  import { LESSONS } from '../../content/lessons';
+  import ReefScroll from '../../activities/reef/ReefScroll.svelte';
   import { app } from '../state.svelte';
   import Icon from '../components/Icon.svelte';
 
@@ -29,9 +29,6 @@
     Object.fromEntries(
       BADGES.filter((b) => Object.hasOwn(collected, b.id)).map((b) => [b.id, collected[b.id]]),
     ),
-  );
-  const corals = $derived(
-    LESSONS.filter((lesson) => collected[`coral:${lesson.id}`] !== undefined),
   );
   const collection = $derived(
     Object.entries(collected).flatMap(([key, at]) => {
@@ -166,25 +163,6 @@
         </div>
       </section>
     {/each}
-    <section class="cap pcard2" aria-labelledby="reef-title">
-      <header>
-        <span class="pbadge c-red emoji" aria-hidden="true">🪸</span>
-        <h2 class="ttl" id="reef-title">珊瑚礁</h2>
-        <span class="pill">{corals.length} 株</span>
-      </header>
-      {#if corals.length}
-        <div class="bw-grid">
-          {#each corals as lesson (lesson.id)}
-            <div class="bw-tile got">
-              <span class="medal got" aria-hidden="true">🪸</span>
-              <b>{lesson.id} · {lesson.title}</b>
-              <small class="when">{date(collected[`coral:${lesson.id}`]!)}修好</small>
-            </div>
-          {/each}
-        </div>
-      {:else}
-        <p class="muted">过关后，试试修补珊瑚吧。</p>
-      {/if}
-    </section>
+    <ReefScroll {collected} />
   </div>
 </section>
