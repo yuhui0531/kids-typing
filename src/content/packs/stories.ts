@@ -556,9 +556,7 @@ export const STORY_SCRIPTS: readonly StoryScriptDef[] = [
         title: '云端调音架',
         mood: 'music',
         text: '六枚铜铃排成一列，微风穿过{weather}，正等待你把找回的第七枚高音铜铃挂上去。',
-        choices: [
-          { label: '挂上第七枚风铃', en: 'hang bell', zh: '挂上风铃', to: 'cld-stage' },
-        ],
+        choices: [{ label: '挂上第七枚风铃', en: 'hang bell', zh: '挂上风铃', to: 'cld-stage' }],
       },
       'cld-parade': {
         id: 'cld-parade',
