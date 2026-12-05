@@ -27,6 +27,17 @@ const checkChallenge = (record, allowChallengeReplay) =>
     allowChallengeReplay,
   });
 const suspicious = { suspicious: true, rec: { score: null } };
+const posture = {
+  v: 1,
+  pairs: 10,
+  altRatio: 1.09,
+  distRatio: 1.36,
+  wordStartRatio: 1.7,
+  rollover: 0,
+  slowFinger: 'R:ring',
+  shiftWrongSide: 2,
+  flag: 'unknown',
+};
 
 it('字母雨按消掉数升级，即使叠满连击奖励仍低于每分钟 200 分', () => {
   const letters = GAMES.find((g) => g.id === 'letters');
@@ -59,6 +70,7 @@ it('字母雨按消掉数升级，即使叠满连击奖励仍低于每分钟 200
     durationMs: 13500,
   };
   expect(check(game)).toMatchObject({ suspicious: false, rec: { maxCombo: 10 } });
+  expect(check({ ...game, posture })).toEqual(check(game));
   expect(check({ ...game, durationMs: 4000 })).toMatchObject({ suspicious: true });
   expect(check({ ...game, maxCombo: 16 })).toMatchObject({ suspicious: true });
   expect(check({ ...game, targetChars: 0, firstTryCorrect: 0 })).toMatchObject({
@@ -111,6 +123,7 @@ it.each(LESSONS.filter((lesson) => lesson.ime))(
       coralAnswers: 6,
       rec: { coral: true, score: upload.score, maxCombo: 6 },
     });
+    expect(check({ ...upload, posture })).toEqual(checked);
     expect(
       applyRecord(
         checked.rec,
@@ -409,19 +422,8 @@ it('同一份 U2 赏金观测保持 v1 分数，并按 v2 放宽到 3000ms', () 
   expect(check({ ...v2.upload, scoreVer: 3 })).toEqual({ reason: 'bad score version' });
 });
 
-it('指法汇总限制版本、数值与枚举，合法信号不影响分数和防刷', () => {
-  const { upload } = run('f'.repeat(60));
-  const posture = {
-    v: 1,
-    pairs: 40,
-    altRatio: 1.09,
-    distRatio: 1.36,
-    wordStartRatio: 1.7,
-    rollover: 0,
-    slowFinger: 'R:ring',
-    shiftWrongSide: 2,
-    flag: 'hunt',
-  };
+it('忽略无效指法汇总，成绩、计分和防刷结果照常保留', () => {
+  const { upload } = run('f'.repeat(60), { unit: 2 }, { refId: '2-1' });
   const base = check(upload);
   expect(base.suspicious).toBe(false);
   expect(base.rec).not.toHaveProperty('posture');
@@ -444,5 +446,9 @@ it('指法汇总限制版本、数值与枚举，合法信号不影响分数和�
     { ...posture, slowFinger: 'L:other' },
     { ...posture, flag: 'bad' },
   ])
-    expect(check({ ...upload, posture: invalid })).toEqual({ reason: 'bad posture' });
+    expect(check({ ...upload, posture: invalid })).toEqual(base);
+  const partial = { ...upload, complete: false };
+  expect(check({ ...partial, posture })).toEqual(check(partial));
+  const firstLesson = run('f'.repeat(60), { unit: 1 }).upload;
+  expect(check({ ...firstLesson, posture })).toEqual(check(firstLesson));
 });

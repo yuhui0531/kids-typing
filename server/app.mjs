@@ -102,8 +102,10 @@ function checkWear(raw) {
 const hasWearItems = (wear, badges) =>
   Object.values(wear).every((id) => Object.hasOwn(badges, `own:${id}`));
 
-/** 家长观察是有界列表，手指只允许十个标准标识。 */
-function validPostureChecks(checks) {
+const POSTURE_CHECK_CLOCK_SKEW_MS = 5 * 60_000;
+
+/** 家长观察是有界列表，时间最多允许设备快五分钟。 */
+function validPostureChecks(checks, serverNow) {
   return (
     Array.isArray(checks) &&
     checks.length <= MAX_POSTURE_CHECKS &&
@@ -116,6 +118,7 @@ function validPostureChecks(checks) {
         Number.isSafeInteger(c.at) &&
         c.at > 0 &&
         c.at <= 8.64e15 &&
+        c.at <= serverNow + POSTURE_CHECK_CLOCK_SKEW_MS &&
         typeof c.lookedDown === 'boolean' &&
         Array.isArray(c.fingers) &&
         c.fingers.length <= FINGER_IDS.length &&
@@ -125,9 +128,10 @@ function validPostureChecks(checks) {
   );
 }
 
-/** 多设备的观察合并后按时间保留最新十条，重试写入同一时间点会覆盖。 */
-function mergePostureChecks(previous, incoming) {
-  const checks = new Map([...previous, ...incoming].map((check) => [check.at, check]));
+/** 合并时移除旧版接收的超前观察，重试写入同一时间点会覆盖。 */
+function mergePostureChecks(previous, incoming, serverNow) {
+  const usable = previous.filter((c) => c.at <= serverNow + POSTURE_CHECK_CLOCK_SKEW_MS);
+  const checks = new Map([...usable, ...incoming].map((check) => [check.at, check]));
   return [...checks.values()].sort((a, b) => a.at - b.at).slice(-MAX_POSTURE_CHECKS);
 }
 
@@ -143,7 +147,8 @@ const SETTINGS = {
   demoSpeed: (v) => ['slow', 'mid', 'fast'].includes(v),
   handOpacity: (v) => typeof v === 'number' && v >= 0.4 && v <= 1,
 };
-function checkSettings(s) {
+/** 仅返回可由家长修改且通过校验的设置。 */
+function checkSettings(s, serverNow) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
   const out = {};
   for (const [k, v] of Object.entries(s)) {
@@ -152,7 +157,7 @@ function checkSettings(s) {
       if (!wear) return null;
       out.wear = wear;
     } else {
-      if (!Object.hasOwn(SETTINGS, k) || !SETTINGS[k](v)) return null;
+      if (!Object.hasOwn(SETTINGS, k) || !SETTINGS[k](v, serverNow)) return null;
       out[k] = v;
     }
   }
@@ -773,13 +778,18 @@ export function createApp({
     const m = ownMember(ctx, params.id);
     if (body.avatar !== undefined && !okAvatar(body.avatar)) fail(400, 'bad input');
     if (!okNick(body.nickname)) fail(400, 'bad input');
-    const patch = body.settings === undefined ? {} : checkSettings(body.settings);
+    const serverNow = now();
+    const patch = body.settings === undefined ? {} : checkSettings(body.settings, serverNow);
     if (!patch || (patch.wear && !hasWearItems(patch.wear, JSON.parse(m.badges_json))))
       fail(400, 'bad settings');
     const t = clock();
     const settings = memberSettings(m);
     if (patch.postureChecks)
-      patch.postureChecks = mergePostureChecks(settings.postureChecks ?? [], patch.postureChecks);
+      patch.postureChecks = mergePostureChecks(
+        settings.postureChecks ?? [],
+        patch.postureChecks,
+        serverNow,
+      );
     q(
       'UPDATE members SET nickname=?, avatar=?, settings_json=?, edited_at=?, updated_at=?, wear_at=? WHERE id=?',
     ).run(

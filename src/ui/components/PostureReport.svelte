@@ -47,7 +47,7 @@
 
   /** 重试使用同一观察时间戳，提交后清空表单。 */
   async function saveCheck() {
-    if (saving || saved) return;
+    if (saving || saved || !fingers.length) return;
     saving = true;
     try {
       observationAt ??= Date.now();
@@ -84,10 +84,11 @@
     </p>
   {/if}
   <p>
-    键盘观察 · 本周疑似找键 {report.hunt} 局 · 疑似看键盘 {report.peek} 局 · 指法稳定 {report.ok} 局
+    键盘观察 · 本周疑似一指找键 {report.hunt} 局 · 疑似词首低头看键盘 {report.peek} 局 · 指法稳定 {report.ok}
+    局
   </p>
   <p>
-    对侧 Shift 用错 {report.shiftWrongSide} 次
+    左右 Shift 用错边 {report.shiftWrongSide} 次（左手键配右 Shift，右手键配左 Shift）
     {#if report.slowFinger}
       · 最常偏慢：{fingerName(report.slowFinger)}{/if}
   </p>
@@ -131,7 +132,12 @@
           {/each}
         </div>
       </fieldset>
-      <button class="cap btn small primary" type="submit" disabled={saving || saved}>
+      {#if !fingers.length && !saved}<p>至少勾选一根手指后保存。</p>{/if}
+      <button
+        class="cap btn small primary"
+        type="submit"
+        disabled={saving || saved || !fingers.length}
+      >
         {saving ? '保存中…' : '保存观察'}
       </button>
       {#if saved}<span role="status">已保存</span>{/if}

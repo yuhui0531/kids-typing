@@ -349,8 +349,8 @@
               </button>
             {/if}
             <div class="hand-prefs">
-              {#each [['startChord', '开局双手按住 F、J'], ['checkShiftSide', '检查左右 Shift']] as const as [key, label] (key)}
-                <label class="switch">
+              {#each [['startChord', '开局双手按住 F、J', '练习前用食指摸到 F、J 凸点；关闭后按空格或点击开始'], ['checkShiftSide', '检查左右 Shift', '从第 4 岛开始，提醒左手键配右 Shift、右手键配左 Shift']] as const as [key, label, description] (key)}
+                <label class="switch" title={description}>
                   <input
                     type="checkbox"
                     checked={p.settings[key] ?? true}

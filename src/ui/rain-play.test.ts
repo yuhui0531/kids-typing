@@ -11,6 +11,10 @@ it('雨类游戏为输入法、大写锁定、失焦和 Escape 暂停', () => {
   expect(rainPauseHint({ type: 'ime' })).toContain('切回英文');
   expect(rainPauseHint({ type: 'caps' })).toContain('Caps Lock');
   expect(rainPauseHint({ type: 'pause', reason: 'blur' })).toBe('');
-  expect(rainPauseHint({ type: 'key', key: 'Escape', code: 'Escape', t: 0 })).toBe('');
-  expect(rainPauseHint({ type: 'key', key: 'f', code: 'KeyF', t: 0 })).toBeUndefined();
+  expect(rainPauseHint({ type: 'key', key: 'Escape', code: 'Escape', t: 0, shiftKey: false })).toBe(
+    '',
+  );
+  expect(
+    rainPauseHint({ type: 'key', key: 'f', code: 'KeyF', t: 0, shiftKey: false }),
+  ).toBeUndefined();
 });

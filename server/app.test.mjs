@@ -418,6 +418,7 @@ it('指法开关和家长观察要求 PIN、校验结构并同步最近十条', 
       { at: -1 },
       { at: '2026' },
       { at: 9e15 },
+      { at: T + 5 * 60_000 + 1 },
       { lookedDown: 1 },
       { fingers: null },
       { fingers: ['R:unknown'] },
@@ -429,7 +430,17 @@ it('指法开关和家长观察要求 PIN、校验结构并同步最近十条', 
     const result = await f.c.call('PATCH', path, { settings });
     expect(result).toMatchObject({ status: 400, body: { error: 'bad settings' } });
   }
-  const last = { at: T, lookedDown: false, fingers: FINGER_IDS };
+  // 旧版本曾接收超前数天的观察，下一次保存须让正常观察重新排在最新。
+  const stored = db.prepare('SELECT settings_json FROM members WHERE id = ?').get(f.member.id);
+  const legacy = { ...sample, at: T + 3 * 86400000 };
+  db.prepare('UPDATE members SET settings_json = ? WHERE id = ?').run(
+    JSON.stringify({
+      ...JSON.parse(stored.settings_json),
+      postureChecks: [...checks.slice(1), legacy],
+    }),
+    f.member.id,
+  );
+  const last = { at: T + 5 * 60_000, lookedDown: false, fingers: FINGER_IDS };
   expect(
     (await f.c.call('PATCH', path, { settings: { postureChecks: [last] } })).body.settings,
   ).toMatchObject({
@@ -486,6 +497,18 @@ describe('上传和下载', () => {
         suspicious: false,
       }),
     ]);
+    const newer = {
+      ...upload,
+      clientId: randomUUID(),
+      startedAt: upload.startedAt + Math.ceil(upload.durationMs) + 1000,
+      posture: { ...posture, v: 2 },
+    };
+    const accepted = await f.c.call('POST', '/api/sync', { records: [newer] });
+    expect(accepted.body.dropped).toEqual([]);
+    const storedNewer = db
+      .prepare('SELECT score, posture_json, suspicious FROM records WHERE client_id = ?')
+      .get(newer.clientId);
+    expect(storedNewer).toMatchObject({ score: local.score, posture_json: null, suspicious: 0 });
   });
 
   it('服务器重算赏金词、分数和连击，覆盖客户端宣称的分数，旧记录留空', async () => {

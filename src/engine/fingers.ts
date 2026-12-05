@@ -158,7 +158,7 @@ export function wrongShiftSide(
   if (target?.shift && held.size && !held.has(target.shift)) return target.shift;
 }
 
-/** 同根手指离开基准位再回去，相邻同基准位的两组共用一次回位。 */
+/** 本排新键从同手食指定位，其他新键用负责该键的手指往返。 */
 export function fingerWarmup(keys: readonly string[]): string[] {
   const homes: Record<Hand, Record<FingerKind, string>> = {
     L: { pinky: 'a', ring: 's', middle: 'd', index: 'f', thumb: ' ' },
@@ -168,9 +168,11 @@ export function fingerWarmup(keys: readonly string[]): string[] {
   for (const key of keys) {
     const finger = fingerFor(keyFor(key)?.code ?? '');
     if (!finger) continue;
-    const home = homes[finger.hand][finger.kind];
+    const hand = homes[finger.hand];
+    const home = "asdfghjkl;'".includes(key) ? hand.index : hand[finger.kind];
     if (sequence.at(-1) !== home) sequence.push(home);
-    sequence.push(key, home);
+    // F/J 本身就是定位键，首次认识它们时各按一次即可。
+    if (key !== home) sequence.push(key, home);
   }
   return sequence;
 }

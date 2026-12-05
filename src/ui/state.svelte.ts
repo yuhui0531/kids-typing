@@ -939,7 +939,7 @@ export class AppState {
     try {
       const sessions = await repo.listSessions(profile.id);
       if (this.repo !== repo || this.profile?.id !== profile.id) return {};
-      const tip = summary.posture && fingeringTip(sessions);
+      const tip = fingeringTip(sessions, summary.posture);
       const fingerDrill = suggestedFinger(
         sessions,
         fingeringLearned(this.progress),

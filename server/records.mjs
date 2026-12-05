@@ -328,8 +328,6 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
   if (r.startedAt > now + MAX_FUTURE_START_MS) return { reason: CLOCK_TOO_FAR_AHEAD };
   if (r.scoreVer !== undefined && !isScoreVersion(r.scoreVer))
     return { reason: 'bad score version' };
-  const posture = r.posture === undefined ? undefined : readPosture(r.posture, r.targetChars);
-  if (posture === null) return { reason: 'bad posture' };
   const perKey = r.perKey ?? {};
   const obs = r.obs ?? [];
   if (refId === CHALLENGE_ID) {
@@ -375,6 +373,16 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
     !!postcard &&
     ['english', 'pinyin'].some((k) => postcard.parts[k].ms < postcard.parts[k].chars * 40);
   const ime = isIme(r);
+  // 观察只附在支持的完整英文练习上，汇总无效时主记录仍照常校验和计分。
+  const posture =
+    r.complete &&
+    kind !== 'game' &&
+    !mail &&
+    !ime &&
+    coralLesson?.kind !== 'guide' &&
+    refId !== '1-1'
+      ? readPosture(r.posture, r.targetChars)
+      : undefined;
   let charsPerMinute = r.cpm;
   if (kind !== 'game') {
     if (r.targetChars > 0 && Math.abs(r.accuracy - r.firstTryCorrect / r.targetChars) > 0.01)

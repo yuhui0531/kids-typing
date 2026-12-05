@@ -25,18 +25,17 @@ function latest(sessions: readonly Practice[]) {
     .sort((a, b) => b.startedAt - a.startedAt);
 }
 
-/** 要连续三次有结论，才提醒一次。 */
-export function fingeringTip(sessions: readonly Practice[]): PostureTip | undefined {
+/** 本局和最近三次有结论的练习同为异常节奏时才提醒。 */
+export function fingeringTip(
+  sessions: readonly Practice[],
+  current: Posture | undefined,
+): PostureTip | undefined {
+  const flag = current?.flag;
+  if (flag !== 'hunt' && flag !== 'peek') return;
   const three = latest(sessions)
     .filter((s) => s.posture && s.posture.flag !== 'unknown')
     .slice(0, 3);
-  const flag = three[0]?.posture?.flag;
-  if (
-    (flag === 'hunt' || flag === 'peek') &&
-    three.length === 3 &&
-    three.every((s) => s.posture?.flag === flag)
-  )
-    return flag;
+  if (three.length === 3 && three.every((s) => s.posture?.flag === flag)) return flag;
 }
 
 /** 本周观察按 UTC+8 周一划分，偏慢次数相同时保留最近一局的手指。 */
@@ -58,9 +57,9 @@ export function fingeringWeek(sessions: readonly Practice[], now: number) {
   };
 }
 
-/** 只使用已经通关的课程所覆盖的键。 */
+/** 从首节字母课通关后开始加练，引导课的空格不能单独出题。 */
 export function fingeringLearned(progress: Progress): string[] {
-  return LESSONS.findLast((l) => isCleared(progress[l.id]))?.learned ?? [];
+  return LESSONS.findLast((l) => l.kind !== 'guide' && isCleared(progress[l.id]))?.learned ?? [];
 }
 
 function keyFinger(key: string): FingerId | undefined {
@@ -74,14 +73,18 @@ export function suggestedFinger(
   observed?: readonly FingerId[],
 ): FingerId | undefined {
   const available = new Set(learned.map(keyFinger));
-  if (observed) {
-    const missing = [...available].find((id) => id && !observed.includes(id));
+  if (observed?.length) {
+    // 空格虽默认用右手演示，观察到任何一只拇指都算完成。
+    const thumbUsed = observed.includes('L:thumb') || observed.includes('R:thumb');
+    const missing = [...available].find(
+      (id) => id && (id === 'R:thumb' ? !thumbUsed : !observed.includes(id)),
+    );
     if (missing) return missing;
   }
   const slow = new Map<FingerId, number>();
   for (const { posture } of latest(sessions).slice(0, 5)) {
     const id = posture?.slowFinger;
-    if (!id || !available.has(id)) continue;
+    if (!id || id.endsWith(':thumb') || !available.has(id)) continue;
     const count = (slow.get(id) ?? 0) + 1;
     if (count >= 3) return id;
     slow.set(id, count);

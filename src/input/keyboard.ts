@@ -3,7 +3,7 @@
 export type PauseReason = 'blur' | 'hidden' | 'fullscreen';
 
 export type KeyInput =
-  | { type: 'key'; key: string; code: string; t: number }
+  | { type: 'key'; key: string; code: string; t: number; shiftKey: boolean }
   /** 输入法拦截：isComposing / Process / 229 */
   | { type: 'ime' }
   /** 死键或无法识别：键盘布局可能不是美式，跳过这次判定 */
@@ -22,6 +22,7 @@ export type KeyEventLike = Pick<
   | 'ctrlKey'
   | 'metaKey'
   | 'altKey'
+  | 'shiftKey'
   | 'timeStamp'
   | 'getModifierState'
 >;
@@ -45,13 +46,13 @@ export function classify(e: KeyEventLike, capsMatters = true): KeyInput | null {
   if (e.repeat) return null;
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
   if (e.key === 'Tab') return null;
-  if (e.key === 'Escape') return { type: 'key', key: e.key, code: e.code, t: e.timeStamp };
   if (e.key === 'Dead' || e.key === 'Unidentified') return { type: 'layout' };
   if (MODIFIERS.has(e.key))
     return e.key === 'CapsLock' && capsMatters && capsOn(e) ? { type: 'caps' } : null;
-  if (capsMatters && capsOn(e)) return { type: 'caps' };
-  if (e.key.length !== 1 && !['Backspace', 'Enter'].includes(e.key)) return null;
-  return { type: 'key', key: e.key, code: e.code, t: e.timeStamp };
+  // Escape 在大写锁定时也可以暂停或切换开局方式。
+  if (e.key !== 'Escape' && capsMatters && capsOn(e)) return { type: 'caps' };
+  if (e.key.length !== 1 && !['Backspace', 'Enter', 'Escape'].includes(e.key)) return null;
+  return { type: 'key', key: e.key, code: e.code, t: e.timeStamp, shiftKey: e.shiftKey };
 }
 
 function capsOn(e: Pick<KeyboardEvent, 'getModifierState'>): boolean {
@@ -62,7 +63,7 @@ function capsOn(e: Pick<KeyboardEvent, 'getModifierState'>): boolean {
 export function attachKeyboard(
   onInput: (i: KeyInput) => void,
   opts: {
-    capsMatters?: boolean;
+    capsMatters?: boolean | (() => boolean);
     onPhysicalKey?: (code: string) => void;
     /** 供双手动画、开局和指法观察读取物理松键。 */
     onPhysicalKeyUp?: (code: string, t: number) => void;
@@ -72,7 +73,9 @@ export function attachKeyboard(
     if (e.defaultPrevented) return;
     if (e.target instanceof HTMLButtonElement && (e.key === ' ' || e.key === 'Enter')) return;
     if (shouldPreventDefault(e)) e.preventDefault();
-    const i = classify(e, opts.capsMatters ?? true);
+    const capsMatters =
+      typeof opts.capsMatters === 'function' ? opts.capsMatters() : opts.capsMatters;
+    const i = classify(e, capsMatters);
     // 指法演示也接收修饰键，课程计分继续使用过滤后的输入。
     if (!e.repeat && i?.type !== 'ime' && i?.type !== 'layout') opts.onPhysicalKey?.(e.code);
     if (i) onInput(i);

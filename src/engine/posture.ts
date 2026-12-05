@@ -9,8 +9,9 @@ export const POSTURE = {
   minPairs: 35,
   minAlternating: 15,
   minSameHand: 10,
-  near: 2,
+  near: 4,
   far: 5,
+  minDistanceSamples: 6,
   rollover: 0.08,
   altRatio: 1.08,
   distRatio: 1.35,
@@ -66,11 +67,14 @@ const ratio = (a?: number, b?: number) =>
   a === undefined || b === undefined ? 1 : a / Math.max(1, b);
 
 /** 用标准键位对应的手指估算节奏，缺少松键的样本无法判断交叠。 */
-export function summarizePosture(pairs: readonly Pair[], shiftWrongSide = 0): Posture {
+export function summarizePosture(
+  pairs: readonly Pair[],
+  shiftWrongSide = 0,
+  newCodes: ReadonlySet<string> = new Set(),
+): Posture {
   const alt: number[] = [];
   const same: number[] = [];
-  const far: number[] = [];
-  const near: number[] = [];
+  const distances = new Map<string, { far: number[]; near: number[] }>();
   const starts: number[] = [];
   const inside: number[] = [];
   const fingers = new Map<FingerId, number[]>();
@@ -79,20 +83,39 @@ export function summarizePosture(pairs: readonly Pair[], shiftWrongSide = 0): Po
   let overlapPairs = 0;
   for (const { previous, next } of pairs) {
     if (previous.up === undefined) continue;
+    const iki = next.down - previous.down;
+    sampled++;
+    // 空格由任一拇指按，空格后的停顿只用于词首观察。
+    if (next.code === 'Space') continue;
+    if (previous.code === 'Space') {
+      starts.push(iki);
+      continue;
+    }
+    inside.push(iki);
     const from = geometry.get(previous.code)!;
     const to = geometry.get(next.code)!;
-    const iki = next.down - previous.down;
     const alternates = from.hand !== to.hand;
-    const distance = Math.hypot(from.x - to.x, from.y - to.y);
-    sampled++;
     if (from.id !== to.id) {
       overlapPairs++;
       if (next.down < previous.up) overlap++;
       (alternates ? alt : same).push(iki);
     }
-    if (alternates && distance >= POSTURE.far) far.push(iki);
-    if (distance <= POSTURE.near) near.push(iki);
-    if (next.code !== 'Space') (previous.code === 'Space' ? starts : inside).push(iki);
+    if (
+      alternates &&
+      from.kind !== 'pinky' &&
+      to.kind !== 'pinky' &&
+      !newCodes.has(previous.code) &&
+      !newCodes.has(next.code)
+    ) {
+      // 固定起手手指和目标键，避免用外侧弱指与熟练食指互作对照。
+      const distance = Math.hypot(from.x - to.x, from.y - to.y);
+      if (distance >= POSTURE.far || distance <= POSTURE.near) {
+        const group = `${from.id}/${next.code}`;
+        const samples = distances.get(group) ?? { far: [], near: [] };
+        (distance >= POSTURE.far ? samples.far : samples.near).push(iki);
+        distances.set(group, samples);
+      }
+    }
     const times = fingers.get(to.id) ?? [];
     times.push(iki);
     fingers.set(to.id, times);
@@ -103,7 +126,8 @@ export function summarizePosture(pairs: readonly Pair[], shiftWrongSide = 0): Po
   for (const [id, times] of fingers) {
     if (times.length < POSTURE.minFingerSamples || id.endsWith(':index')) continue;
     const index = fingers.get(id.startsWith('L:') ? 'L:index' : 'R:index');
-    const speed = ratio(median(times), median(index ?? []));
+    if (!index || index.length < POSTURE.minFingerSamples) continue;
+    const speed = ratio(median(times), median(index));
     if (speed > slowRatio) {
       slowFinger = id;
       slowRatio = speed;
@@ -111,9 +135,17 @@ export function summarizePosture(pairs: readonly Pair[], shiftWrongSide = 0): Po
   }
 
   const altRatio = ratio(median(alt), median(same));
-  const farMs = median(far);
-  const nearMs = median(near);
-  const distRatio = ratio(farMs, nearMs);
+  const distanceRatios: number[] = [];
+  const distanceGaps: number[] = [];
+  for (const { far, near } of distances.values()) {
+    if (far.length < POSTURE.minDistanceSamples || near.length < POSTURE.minDistanceSamples)
+      continue;
+    const farMs = median(far)!;
+    const nearMs = median(near)!;
+    distanceRatios.push(ratio(farMs, nearMs));
+    distanceGaps.push(farMs - nearMs);
+  }
+  const distRatio = median(distanceRatios) ?? 1;
   const rollover = overlapPairs ? overlap / overlapPairs : 0;
   const wordStartRatio = ratio(median(starts), median(inside));
   let flag: Posture['flag'] = 'ok';
@@ -127,9 +159,7 @@ export function summarizePosture(pairs: readonly Pair[], shiftWrongSide = 0): Po
     if (
       altRatio > POSTURE.altRatio &&
       distRatio > POSTURE.distRatio &&
-      farMs !== undefined &&
-      nearMs !== undefined &&
-      farMs - nearMs > POSTURE.distanceGapMs
+      (median(distanceGaps) ?? 0) > POSTURE.distanceGapMs
     )
       flag = 'hunt';
     else if (wordStartRatio > POSTURE.wordStartRatio) flag = 'peek';
@@ -161,8 +191,14 @@ export function fingerCoverage(keys: Iterable<string>): number {
 export class PostureTracker {
   private readonly held = new Map<string, Stroke>();
   private readonly pairs: Pair[] = [];
+  private readonly newCodes: ReadonlySet<string>;
   private previous?: Stroke;
   shiftWrongSide = 0;
+
+  /** 按物理键排除本课新键的所有大小写或符号变体。 */
+  constructor(newKeys: readonly string[] = []) {
+    this.newCodes = new Set(newKeys.flatMap((key) => keyFor(key)?.code ?? []));
+  }
 
   /** 清掉丢失 keyup 的按住状态，已确认的样本仍可用于整局统计。 */
   private expire(t: number) {
@@ -208,6 +244,6 @@ export class PostureTracker {
 
   /** 只返回汇总值，不保存按键序列或时间戳。 */
   summary(): Posture {
-    return summarizePosture(this.pairs, this.shiftWrongSide);
+    return summarizePosture(this.pairs, this.shiftWrongSide, this.newCodes);
   }
 }

@@ -10,6 +10,7 @@ const ev = (o: Partial<KeyEventLike> & { caps?: boolean }): KeyEventLike => ({
   ctrlKey: false,
   metaKey: false,
   altKey: false,
+  shiftKey: false,
   timeStamp: 123,
   getModifierState: (k: string) => k === 'CapsLock' && !!o.caps,
   ...o,
@@ -17,7 +18,13 @@ const ev = (o: Partial<KeyEventLike> & { caps?: boolean }): KeyEventLike => ({
 
 describe('classify', () => {
   it('普通按键', () => {
-    expect(classify(ev({}))).toEqual({ type: 'key', key: 'a', code: 'KeyA', t: 123 });
+    expect(classify(ev({}))).toEqual({
+      type: 'key',
+      key: 'a',
+      code: 'KeyA',
+      t: 123,
+      shiftKey: false,
+    });
   });
   it('长按忽略', () => expect(classify(ev({ repeat: true }))).toBeNull());
   it('Ctrl/Meta/Alt 组合键忽略，Shift 正常', () => {
@@ -25,7 +32,11 @@ describe('classify', () => {
     expect(classify(ev({ metaKey: true }))).toBeNull();
     expect(classify(ev({ altKey: true }))).toBeNull();
     expect(classify(ev({ key: 'Shift', code: 'ShiftLeft' }))).toBeNull();
-    expect(classify(ev({ key: 'A' }))).toMatchObject({ type: 'key', key: 'A' });
+    expect(classify(ev({ key: 'A', shiftKey: true }))).toMatchObject({
+      type: 'key',
+      key: 'A',
+      shiftKey: true,
+    });
   });
   it('输入法拦截：Process / 229 / isComposing', () => {
     expect(classify(ev({ key: 'Process' }))).toEqual({ type: 'ime' });
@@ -42,7 +53,10 @@ describe('classify', () => {
       type: 'caps',
     });
     expect(classify(ev({ key: 'CapsLock', code: 'CapsLock', caps: false }))).toBeNull();
-    expect(classify(ev({ key: 'A', caps: true }), false)).toMatchObject({ type: 'key' });
+    expect(classify(ev({ key: 'A', caps: true }), false)).toMatchObject({
+      type: 'key',
+      shiftKey: false,
+    });
   });
   it('Caps Lock 开着时 Escape 依然可以暂停或退出', () => {
     expect(classify(ev({ key: 'Escape', code: 'Escape', caps: true }))).toMatchObject({

@@ -83,6 +83,9 @@ it('只纠正明确的错侧 Shift，正确侧和没有证据时不提示', () =
 });
 
 it('去新键再回基准位，数字课的同手基准位可以共用', () => {
+  expect(fingerWarmup(['f', 'j'])).toEqual([...'fj']);
+  expect(fingerWarmup(['d', 'k'])).toEqual([...'fdfjkj']);
+  expect(fingerWarmup(['a', ';'])).toEqual([...'fafj;j']);
   expect(fingerWarmup(['e', 'i'])).toEqual([...'dedkik']);
   expect(fingerWarmup(['4', '5', '6', '7'])).toEqual([...'f4f5fj6j7j']);
   expect(fingerWarmup(['F', 'J'])).toEqual([...'fFfjJj']);

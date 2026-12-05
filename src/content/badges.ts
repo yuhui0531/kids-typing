@@ -78,14 +78,15 @@ export function bestWeekDays(s: BadgeInput): number {
 const minutes = (s: BadgeInput) => practice(s).reduce((m, x) => m + x.durationMs, 0) / 60000;
 const has = (b: boolean) => (b ? 1 : 0);
 
-/** 已完成的练习连续三局符合条件，覆盖根据练习文本的逐键计数计算。 */
+/** 只在有结论的完整练习中累计连胜，手指覆盖由逐键计数计算。 */
 function fingeringStreak({ sessions }: BadgeInput): number {
   let streak = 0;
   let best = 0;
   for (const run of sessions.filter((r) => r.complete).sort((a, b) => a.startedAt - b.startedAt)) {
+    if (!run.posture || run.posture.flag === 'unknown') continue;
     const keys = Object.entries(run.perKey ?? {}).filter(([, stat]) => stat.n > 0);
     streak =
-      run.posture?.flag === 'ok' && fingerCoverage(keys.map(([key]) => key)) >= 4 ? streak + 1 : 0;
+      run.posture.flag === 'ok' && fingerCoverage(keys.map(([key]) => key)) >= 4 ? streak + 1 : 0;
     best = Math.max(best, streak);
   }
   return best;
