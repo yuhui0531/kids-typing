@@ -18,6 +18,7 @@
   import { LESSONS } from '../../content/lessons';
   import { api, errorText } from '../../store/family';
   import FamilyCards from '../components/FamilyCards.svelte';
+  import ParentPacks from '../../activities/cards/ParentPacks.svelte';
 
   const repo = app.repo!;
   // 服务端 PIN，10 分钟有效
@@ -257,6 +258,7 @@
   {:else}
     <div class="parent-grid">
       <FamilyCards />
+      <ParentPacks />
 
       <!-- 备份 -->
       <section class="cap pcard2">
