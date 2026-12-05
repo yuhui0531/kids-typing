@@ -1,6 +1,7 @@
 <!-- 勋章墙：上面一张总览（得到几枚 + 快要得到的三枚），下面按组一张卡片。
      得到的亮起来并写上日期；没得到的灰着，写怎么得，能计数的显示进度条。Esc 回地图 -->
 <script lang="ts">
+  import { COLLECTIONS } from '../../activities/index';
   import PageHeader from '../components/PageHeader.svelte';
   import { monthDay } from '../../engine/time';
   import { BADGES, BADGE_GROUPS, type Badge, type BadgeGroup } from '../../content/badges';
@@ -31,6 +32,15 @@
   );
   const corals = $derived(
     LESSONS.filter((lesson) => collected[`coral:${lesson.id}`] !== undefined),
+  );
+  const collection = $derived(
+    Object.entries(collected).flatMap(([key, at]) => {
+      const [namespace, id] = key.split(':');
+      const entry = COLLECTIONS.get(namespace!);
+      return entry && id
+        ? [{ key, at, label: entry.rule.label(id), icon: entry.activity.icon }]
+        : [];
+    }),
   );
   const count = $derived(Object.keys(got).length);
   const date = (t: number) => {
@@ -111,6 +121,20 @@
         </div>
       {/if}
     </section>
+
+    {#if collection.length}
+      <section class="cap pcard2">
+        <header><div class="ttl">出海图鉴</div></header>
+        <div class="bw-grid">
+          {#each collection as item (item.key)}
+            <div class="bw-tile got">
+              <span class="medal got" aria-hidden="true">{item.icon}</span><b>{item.label}</b>
+              <small class="when">{date(item.at)}得到</small>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
 
     {#each BADGE_GROUPS as g (g)}
       {@const list = BADGES.filter((b) => b.group === g)}

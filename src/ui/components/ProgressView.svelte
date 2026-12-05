@@ -12,7 +12,14 @@
   import { ISLE_ICONS } from '../../content/badges';
   import { calendar, detectWeakHand, fingerStats, minutesByKind, streak } from '../../engine/stats';
   import { isMac } from '../state.svelte';
-  import { PART_NAMES, PARTS, partSpeed, totals, mailAccuracyLabel } from '../../engine/postcard';
+  import {
+    PART_NAMES,
+    PARTS,
+    mailHasReply,
+    partSpeed,
+    totals,
+    mailAccuracyLabel,
+  } from '../../engine/postcard';
   import Keyboard from './Keyboard.svelte';
   import Icon from './Icon.svelte';
 
@@ -86,7 +93,7 @@
   const todayGoal = $derived(today(sessions, now));
   const kinds = $derived(minutesByKind(sessions));
   /** 一共练了多久：有效练习（游戏另算，见时间分配） */
-  const totalMin = $derived(Math.round(kinds.lesson + kinds.drill));
+  const totalMin = $derived(Math.round(kinds.lesson + kinds.drill + kinds.activity));
   const fmtMin = (m: number) =>
     m >= 60 ? `${Math.floor(m / 60)}<i> 小时 </i>${m % 60}<i> 分</i>` : `${m}<i> 分钟</i>`;
   const days = $derived(streak(sessions, now));
@@ -143,7 +150,7 @@
             entry.accuracy,
           )} · {Math.round(entry.durationMs / 1000)} 秒
         </p>
-        {#each PARTS as k (k)}
+        {#each mailHasReply(card.edition) ? PARTS : PARTS.filter((part) => part !== 'reply') as k (k)}
           {@const speed = partSpeed(card.parts[k], k)}
           <small>
             {PART_NAMES[k]} · 首次正确 {card.parts[k].first}/{card.parts[k].chars} · {#if speed === null}计时不足{:else}{speed}
@@ -359,7 +366,7 @@
         少<i></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i>多
       </div>
       <div class="split">
-        {#each [['上课', kinds.lesson, 'var(--index)'], ['加练', kinds.drill, 'var(--ring)'], ['游戏', kinds.game, 'var(--pinky)']] as const as [name, m, color] (name)}
+        {#each [['上课', kinds.lesson, 'var(--index)'], ['加练', kinds.drill, 'var(--ring)'], ['游戏', kinds.game, 'var(--pinky)'], ['出海', kinds.activity, 'var(--middle)']] as const as [name, m, color] (name)}
           {#if m >= 0.5}<b
               style:flex={m}
               style:background={color}
@@ -371,6 +378,9 @@
         <span><i style:background="var(--index)"></i>上课 {Math.round(kinds.lesson)} 分</span>
         <span><i style:background="var(--ring)"></i>加练 {Math.round(kinds.drill)} 分</span>
         <span><i style:background="var(--pinky)"></i>游戏 {Math.round(kinds.game)} 分</span>
+        {#if kinds.activity}<span>
+            <i style:background="var(--middle)"></i>出海 {Math.round(kinds.activity)} 分
+          </span>{/if}
       </div>
     </section>
   </div>

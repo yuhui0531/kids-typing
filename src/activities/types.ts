@@ -1,0 +1,148 @@
+// 活动与同步的共享类型。by AI.Coding
+import type { KeyStat } from '../engine/adaptive';
+
+export const ACTIVITY_MAX_MS = 180_000;
+export const ACTIVITY_MAX_BYTES = 8192;
+
+export type ActivityCategory = 'learn' | 'play' | 'create' | 'family';
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+export interface FamilyItem {
+  id: string;
+  familyId: string;
+  memberId: string;
+  type: string;
+  json: Json;
+  ver: number;
+  createdAt: number;
+  updatedAt: number;
+  deleted: boolean;
+}
+
+export interface FamilyItemRule {
+  maxItems: number;
+  maxBytes?: number;
+  access: 'member' | 'parent';
+  validate(
+    json: unknown,
+    ctx: {
+      pin: boolean;
+      memberId: string;
+      previous: FamilyItem | undefined;
+      familyItem(id: string): FamilyItem | undefined;
+    },
+  ): boolean;
+}
+
+export interface UnlockCtx {
+  cleared(lessonId: string): boolean;
+  learnedKeys: readonly string[];
+}
+
+export interface ActivityContext extends UnlockCtx {
+  familyItem(id: string): FamilyItem | undefined;
+}
+
+export interface ActivityResult {
+  score: number;
+  chars: number;
+  passed: boolean;
+}
+
+export interface ActivityEvidence {
+  activityVer: number;
+  seed: number;
+  params: Json;
+  payload: Json;
+}
+
+export interface ActivityRun extends ActivityEvidence {
+  id: string;
+  runId: string;
+  profileId: string;
+  startedAt: number;
+  elapsedMs: number;
+}
+
+export interface FamilyBadgeContext {
+  memberId: string;
+  now: number;
+  records(
+    from: number,
+    to: number,
+  ): readonly (ActivityEvidencePartial & {
+    memberId: string;
+    kind: 'lesson' | 'drill' | 'game' | 'activity';
+    refId: string;
+    startedAt: number;
+    durationMs: number;
+    targetChars: number;
+    firstTryCorrect: number;
+  })[];
+  items(type: string): readonly FamilyItem[];
+}
+
+interface ActivityEvidencePartial {
+  activity?: ActivityEvidence;
+  activityPassed?: boolean;
+}
+
+export interface CollectionRule {
+  label(id: string): string;
+  /** 只接收服务端已校验且未标可疑的活动结果。 */
+  earn?(evidence: ActivityEvidence, result: ActivityResult): readonly string[];
+  verifyFamily?(id: string, ctx: FamilyBadgeContext): boolean;
+  verify?(id: string, evidence: ActivityEvidence, result: ActivityResult): boolean;
+}
+
+export interface ActivitySuggestion {
+  text: string;
+  label: string;
+  params?: Json;
+}
+
+export interface SuggestionContext extends UnlockCtx {
+  confusions: readonly { key: string; pressed: string; count: number }[];
+}
+
+export interface ActivityReplay<Task = unknown> {
+  build(seed: number, params: unknown, ctx: ActivityContext): Task | null;
+  verify(task: Task, evidence: unknown, elapsedMs: number): ActivityResult | null;
+}
+
+export interface Activity<Task = unknown> {
+  id: string;
+  version: number;
+  title: string;
+  icon: string;
+  desc: string;
+  category: ActivityCategory;
+  unlock(ctx: UnlockCtx): boolean;
+  unlockHint: string;
+  scoring: 'replay' | 'creative' | 'none';
+  replay?: ActivityReplay<Task>;
+  versions?: Readonly<Record<number, ActivityReplay<Task>>>;
+  validateCreation?(payload: unknown, ctx: ActivityContext): ActivityResult | null;
+  creativeVersions?: Readonly<Record<number, NonNullable<Activity['validateCreation']>>>;
+  /** 创作型硬上限，默认每天一局。 */
+  dailyLimit?: number;
+  /** 小于三分钟的玩法可声明自己的计时上限。 */
+  durationMs?: number;
+  coins: { perRun(result: ActivityResult): number; dailyFullCap: number };
+  ranked: boolean;
+  params?(ctx: ActivityContext, stats: Readonly<Record<string, KeyStat>>): Json;
+  familyItems?: Readonly<Record<string, FamilyItemRule>>;
+  collections?: Readonly<Record<string, CollectionRule>>;
+  suggest?(ctx: SuggestionContext): ActivitySuggestion | undefined;
+  harborPriority?(ctx: UnlockCtx): number;
+}
+
+export interface ActivityViewProps<Task = unknown> {
+  task: Task | null;
+  elapsedMs: number;
+  paused: boolean;
+  checkpoint: Json;
+  /** 保存纯 JSON 观测/作品，在每个可暂停点调用。 */
+  update(payload: Json, safePoint?: boolean): void;
+  finish(payload: Json): void;
+}

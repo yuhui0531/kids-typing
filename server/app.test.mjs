@@ -8,9 +8,14 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from './db.mjs';
-import { createApp } from './app.mjs';
+import { createApp, recordOut } from './app.mjs';
 import { initAdmin } from './admin.mjs';
 import { replayTombstones } from './main.mjs';
+import { ACTIVITIES } from '../src/activities/index';
+import { buildShells } from '../src/activities/shells/logic';
+import { GAMES } from '../src/content/games';
+import { RainRun } from '../src/engine/rain';
+import { coinsFor } from '../src/engine/combo';
 import { makeBottle } from '../src/content/bottle';
 import { POSTCARD, newMail, PARTS, totals, typeMail } from '../src/engine/postcard';
 import { LESSONS, legacyChallengeText, pickBounty } from '../src/content/lessons';
@@ -1434,4 +1439,279 @@ describe('管理员', () => {
       (await adm.call('GET', '/api/admin/dashboard?from=2025-01-01&to=2026-11-30')).status,
     ).toBe(400);
   });
+});
+
+// 只为接口用例构造已通关进度，证据重放仍走实际 /api/sync。
+function clearLesson(memberId, lessonId) {
+  db.prepare(
+    'INSERT INTO progress (member_id,lesson_id,data_json,updated_at) VALUES (?,?,?,?)',
+  ).run(
+    memberId,
+    lessonId,
+    JSON.stringify({ ...emptyProgress(), stars: 1, firstPassedAt: T - 1000 }),
+    T,
+  );
+}
+
+it('活动上传按版本和已学键重放，海星币与贝壳只能由有效记录产生', async () => {
+  const { c, member } = await family();
+  const params = ['d', 's'];
+  const task = buildShells(85, params, params);
+  const data = rec(member.id, {
+    kind: 'activity',
+    refId: 'shells',
+    activityVer: 1,
+    seed: 85,
+    params,
+    payload: task.targets.map((key, i) => [200 * i, key]),
+    durationMs: 4000,
+    score: 99999,
+  });
+  const locked = await c.call('POST', '/api/sync', { records: [data] });
+  expect(locked.body.dropped[0].reason).toBe('activity locked');
+  clearLesson(member.id, '1-3');
+  const result = await c.call('POST', '/api/sync', {
+    records: [
+      { ...data, clientId: randomUUID(), activityVer: 999 },
+      { ...data, clientId: randomUUID(), params: ['d', 'z'] },
+      { ...data, clientId: randomUUID(), payload: [[4001, 's']] },
+      data,
+    ],
+    members: [
+      {
+        id: member.id,
+        badges: {
+          'shell:z': T,
+          'fish:forged': T,
+          'free:badge': T,
+          'own:straw-hat': T,
+        },
+      },
+    ],
+  });
+  expect(result.status).toBe(200);
+  expect(result.body.dropped).toHaveLength(3);
+  expect(result.body.accepted).toHaveLength(1);
+  const pull = (await c.call('GET', '/api/pull?since=0')).body;
+  expect(pull.records).toMatchObject([
+    {
+      kind: 'activity',
+      refId: 'shells',
+      score: 200,
+      targetChars: 20,
+      activityPassed: true,
+      activity: { activityVer: 1, seed: 85, params, payload: data.payload },
+    },
+  ]);
+  expect(Object.keys(pull.members[0].badges).sort()).toEqual(['shell:d', 'shell:s']);
+  expect(coinsFor(pull.records, member.id)).toBe(10);
+  const retry = await c.call('POST', '/api/sync', { records: [{ ...data, ver: 2, payload: [] }] });
+  expect(retry.body.accepted).toMatchObject([{ clientId: data.clientId, ver: 2 }]);
+  expect((await c.call('GET', `/api/pull?since=${pull.cursor}`)).body.records).toEqual([]);
+});
+
+it('家庭共享数据支持 PIN、权限隔离、类型配额、版本冲突和增量墓碑', async () => {
+  const owner = await family();
+  const outside = await family();
+  const kid = client();
+  await kid.call('POST', '/api/auth/login', { account: owner.account, password: 'password1' });
+  const put = (device, item) => device.call('POST', '/api/sync', { familyItems: [item] });
+  const base = {
+    id: randomUUID(),
+    familyId: owner.id,
+    memberId: owner.member.id,
+    type: 'pack',
+    ver: 1,
+    deleted: false,
+    json: { title: '词语', cards: ['海岛'] },
+  };
+  expect((await put(kid, base)).body.familyItems[0].reason).toBe('pin required');
+  expect((await put(owner.c, { ...base, type: 'unregistered' })).body.familyItems[0].reason).toBe(
+    'unknown family item type',
+  );
+  expect(
+    (await put(owner.c, { ...base, json: { ...base.json, cards: ['海'.repeat(4000)] } })).body
+      .familyItems[0].reason,
+  ).toBe('bad family item content');
+  const initial = (await kid.call('GET', '/api/pull?since=0')).body.cursor;
+  expect((await put(owner.c, base)).body.familyItems[0].item).toMatchObject(base);
+  expect(
+    (await put(outside.c, { ...base, familyId: outside.id, memberId: outside.member.id })).body
+      .familyItems[0].reason,
+  ).toBe('family item owner mismatch');
+  expect((await outside.c.call('GET', '/api/pull?since=0')).body.familyItems).toEqual([]);
+  const first = (await kid.call('GET', `/api/pull?since=${initial}`)).body;
+  expect(first.familyItems).toMatchObject([base]);
+  expect(
+    (await put(owner.c, { ...base, json: { ...base.json, title: '重试' } })).body.familyItems[0]
+      .item.json,
+  ).toEqual(base.json);
+  const creations = Array.from({ length: 25 }, () => ({
+    ...base,
+    id: randomUUID(),
+  }));
+  const many = await owner.c.call('POST', '/api/sync', { familyItems: creations });
+  expect(many.body.familyItems.filter((ack) => ack.reason === 'family item limit')).toHaveLength(2);
+  expect(
+    (await put(owner.c, { ...base, ver: 2, deleted: true })).body.familyItems[0].item.deleted,
+  ).toBe(true);
+  expect((await put(owner.c, { ...base, ver: 3 })).body.familyItems[0].item.deleted).toBe(true);
+  const delta = (await kid.call('GET', `/api/pull?since=${first.cursor}`)).body;
+  expect(delta.familyItems).toContainEqual(
+    expect.objectContaining({ id: base.id, ver: 2, deleted: true, json: null }),
+  );
+  expect((await kid.call('GET', `/api/pull?since=${delta.cursor}`)).body.familyItems).toEqual([]);
+  const creation = { ...base, id: randomUUID(), type: 'creation', json: { text: '海岛故事' } };
+  expect((await put(kid, creation)).body.familyItems[0].item).toMatchObject(creation);
+  const sibling = (await owner.c.call('POST', '/api/members', { avatar: 'bear' })).body;
+  expect(
+    (await put(kid, { ...creation, memberId: sibling.id, ver: 2 })).body.familyItems[0].reason,
+  ).toBe('family item owner mismatch');
+});
+
+it('创作每日硬上限、统一发币和家庭成员心愿随同步生效', async () => {
+  const activity = {
+    id: 'test-paper',
+    version: 1,
+    unlock: () => true,
+    scoring: 'creative',
+    ranked: false,
+    validateCreation: (data) =>
+      typeof data === 'string' && data.length >= 4
+        ? { score: 0, chars: data.length, passed: true }
+        : null,
+    dailyLimit: 1,
+    coins: { perRun: () => 7, dailyFullCap: 1 },
+  };
+  ACTIVITIES.set(activity.id, activity);
+  try {
+    const f = await family();
+    const body = {
+      kind: 'activity',
+      refId: activity.id,
+      activityVer: 1,
+      seed: 0,
+      params: null,
+      payload: '海边的故事',
+      durationMs: 1000,
+    };
+    const result = await f.c.call('POST', '/api/sync', {
+      records: [rec(f.member.id, body), rec(f.member.id, body)],
+      members: [{ id: f.member.id, wish: 'crown', wishAt: T }],
+    });
+    expect(result.body.accepted).toHaveLength(1);
+    expect(result.body.dropped[0].reason).toBe('activity daily limit');
+    const data = (await f.c.call('GET', '/api/pull?since=0')).body;
+    expect(data.records[0].score).toBeNull();
+    expect(coinsFor(data.records, f.member.id)).toBe(7);
+    expect(data.members[0].wish).toBe('crown');
+  } finally {
+    ACTIVITIES.delete(activity.id);
+  }
+});
+
+it('短瓶、中瓶、长程瓶按通关解锁；新雨成绩使用实际重放分数', async () => {
+  const f = await family();
+  const { id } = f.member;
+  const prepared = (edition) => {
+    const bottle = makeBottle(21, edition);
+    const draft = newMail(bottle, { runId: randomUUID(), profileId: id, startedAt: T }, []);
+    for (const part of PARTS) {
+      const text = part === 'reply' ? bottle.replies[0] : bottle[part];
+      draft.parts[part] = {
+        chars: text.length,
+        first: text.length,
+        extra: 0,
+        ms: text.length * 90,
+        missed: '',
+      };
+    }
+    const t = totals(draft);
+    return rec(id, {
+      kind: 'drill',
+      refId: POSTCARD,
+      startedAt: T - 10_000,
+      postcard: { edition, seed: draft.seed, choice: 0, parts: draft.parts },
+      targetChars: t.chars,
+      firstTryCorrect: t.first,
+      durationMs: t.ms,
+      accuracy: 1,
+      extraErrors: 0,
+      cpm: 0,
+      wpm: 0,
+      perKey: {},
+      obs: [],
+    });
+  };
+  clearLesson(id, '3-6');
+  const first = await f.c.call('POST', '/api/sync', {
+    records: [prepared(4), prepared(5), prepared(6)],
+  });
+  expect(first.body.accepted).toHaveLength(1);
+  expect(first.body.dropped.map((r) => r.reason)).toEqual(['postcard locked', 'postcard locked']);
+  clearLesson(id, '6-4');
+  clearLesson(id, '10-4');
+  const second = await f.c.call('POST', '/api/sync', { records: [prepared(5), prepared(6)] });
+  expect(second.body.accepted).toHaveLength(2);
+  clearLesson(id, '1-1');
+  const keys = ['f', 'j'];
+  const run = new RainRun(GAMES[0], keys, 31);
+  run.advance(400);
+  const rain = { v: 1, seed: 31, keys, events: [[400, run.drops[0].item.answer]] };
+  const result = await f.c.call('POST', '/api/sync', {
+    records: [
+      rec(id, {
+        kind: 'game',
+        refId: 'rain:letters',
+        startedAt: T - 100_000,
+        targetChars: 999,
+        firstTryCorrect: 999,
+        perKey: {},
+        obs: [],
+        durationMs: 400,
+        rain,
+      }),
+    ],
+  });
+  expect(result.body.accepted).toHaveLength(1);
+  const data = (await f.c.call('GET', '/api/pull?since=0')).body;
+  expect(data.records).toContainEqual(
+    expect.objectContaining({
+      kind: 'game',
+      score: 1,
+      targetChars: 1,
+      maxCombo: 1,
+      rainLevel: 1,
+      rain,
+    }),
+  );
+  expect(coinsFor(data.records, id)).toBe(33);
+});
+
+it('从旧 SQLite 库升级保留课程分数和旧记录，重复打开不重复迁移', () => {
+  const path = join(dir, 'before-activities.sqlite');
+  const old = openDb(path);
+  old.exec('ALTER TABLE records DROP COLUMN payload_json');
+  old.exec('DROP TABLE family_items');
+  old
+    .prepare(
+      `INSERT INTO records (
+    member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms, complete,
+    target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, max_combo, received_at,
+    updated_at, score
+  ) VALUES (?, ?, ?, 1, 'lesson', '1-1', ?, 60000, 1, 40, 40, 0, 1, 40, 8, 40, ?, ?, 1100)`,
+    )
+    .run('member', randomUUID(), 'family', T, T, T);
+  old.close();
+  for (let i = 0; i < 2; i++) {
+    const upgraded = openDb(path);
+    expect(recordOut(upgraded.prepare('SELECT * FROM records').get())).toMatchObject({
+      kind: 'lesson',
+      refId: '1-1',
+      score: 1100,
+      scoreVer: 1,
+    });
+    expect(upgraded.prepare('SELECT count(*) n FROM family_items').get().n).toBe(0);
+    upgraded.close();
+  }
 });

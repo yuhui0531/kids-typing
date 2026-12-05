@@ -9,7 +9,7 @@ import { fingerCoverage, type Posture } from '../engine/posture';
 import { ISLES, LESSONS } from './lessons';
 
 export interface BadgeSession {
-  kind: 'lesson' | 'drill' | 'game';
+  kind: 'lesson' | 'drill' | 'game' | 'activity';
   startedAt: number;
   durationMs: number;
   complete: boolean;

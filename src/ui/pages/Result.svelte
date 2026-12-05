@@ -1,5 +1,7 @@
 <!-- 结算页：星星、成绩、新解锁；空格 = 主按钮，R = 再练一次 -->
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { nextPractice } from '../next-practice';
   import { prefersReducedMotion } from 'svelte/motion';
   import { inRange, lessonBests, lessonBoard, lessonTopRuns } from '../../engine/metrics';
   import { dayStart, DAY, monthDay } from '../../engine/time';
@@ -28,6 +30,15 @@
   const boardRef = challenge ? CHALLENGE_ID : res.lessonId;
   const nextLessonId = challenge ? undefined : res.nextLessonId;
   const lesson = LESSONS.find((l) => l.id === (res.lessonId ?? res.rescueFor));
+  onMount(() => {
+    app.restAt(
+      () => true,
+      () => {},
+    );
+  });
+  const suggestion = $derived(
+    nextPractice(res.confusions ?? [], app.activityContext, app.keyStats),
+  );
   const s = res.summary;
   const secs = Math.round(s.activeMs / 1000);
   const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
@@ -77,7 +88,7 @@
           challenge ? repo.listScoredChallenges(p.id) : repo.listScoredLessons(p.id, boardRef),
         ),
       ),
-      boardRef && s.breakdown ? repo.listCoinRecords(id) : [],
+      (boardRef && s.breakdown) || res.coralCorrect !== undefined ? repo.listCoinRecords(id) : [],
       repo.runSyncStatus(res.runId),
     ])
       .then(([records, coins, pending]) => {
@@ -171,18 +182,22 @@
   }
 
   const repairAgain = !res.passed && res.coralCorrect !== undefined ? res.coralDrill : undefined;
-  const primary: { label: string; go: () => Route } = repairAgain
-    ? { label: '↻ 再试一次', go: () => repairAgain }
-    : res.needRescue
-      ? { label: '去加练 →', go: rescueDrill }
-      : res.kind === 'lesson' && !res.passed
-        ? { label: '↻ 再来一次', go: () => ({ name: 'lesson', lessonId: lesson!.id }) }
-        : nextLessonId
-          ? {
-              label: `下一课 ${nextLessonId} →`,
-              go: () => ({ name: 'lesson', lessonId: nextLessonId }),
-            }
-          : { label: '回地图', go: () => ({ name: 'map' }) };
+  const primary = $derived<{ label: string; go: () => Route }>(
+    repairAgain
+      ? { label: '↻ 再试一次', go: () => repairAgain }
+      : res.needRescue
+        ? { label: '去加练 →', go: rescueDrill }
+        : res.kind === 'lesson' && !res.passed
+          ? { label: '↻ 再来一次', go: () => ({ name: 'lesson', lessonId: lesson!.id }) }
+          : app.graduated
+            ? { label: '出海码头', go: () => ({ name: 'harbor' }) }
+            : nextLessonId
+              ? {
+                  label: `下一课 ${nextLessonId} →`,
+                  go: () => ({ name: 'lesson', lessonId: nextLessonId }),
+                }
+              : { label: '回地图', go: () => ({ name: 'map' }) },
+  );
   const retry: Route | undefined = challenge
     ? { name: 'drill', challenge: true }
     : res.kind === 'lesson' && res.passed
@@ -192,7 +207,7 @@
   const canRepair = $derived(coralFor && app.profile?.badges?.[`coral:${coralFor}`] === undefined);
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.repeat) return;
+    if (e.repeat || app.rest) return;
     if (e.key === ' ' || e.key === 'Enter') {
       if (e.target instanceof HTMLButtonElement) return;
       e.preventDefault();
@@ -250,7 +265,7 @@
         {:else if boardRef && !res.passed}
           <p class="muted">过关后才记录成绩</p>
         {/if}
-        {#if boardRef && res.passed && !reading && !readFailed && coins > 0}
+        {#if res.passed && !reading && !readFailed && coins > 0}
           <b class="record">本局获得 {coins} 海星币</b>
         {/if}
         <dl class="score-parts">
@@ -366,6 +381,14 @@
         {@const drill = res.coralDrill}
         <button class="cap btn" onclick={() => (app.route = drill)}>修补珊瑚</button>
       {/if}
+      {#if suggestion}
+        <div class="cap next-practice">
+          <p>{suggestion.text}</p>
+          <button class="cap btn small" onclick={() => (app.route = suggestion.route)}>
+            {suggestion.label}
+          </button>
+        </div>
+      {/if}
       {#if primary.label !== '回地图'}
         <button class="cap btn" onclick={() => (app.route = { name: 'map' })}>回地图</button>
       {/if}
@@ -382,6 +405,14 @@
 </section>
 
 <style>
+  .next-practice {
+    background: #e1f4ec;
+    padding: 12px;
+    margin-block: 10px;
+  }
+  .next-practice p {
+    margin: 0 0 8px;
+  }
   .posture-tip {
     max-width: 36rem;
     margin: 0.5rem auto;

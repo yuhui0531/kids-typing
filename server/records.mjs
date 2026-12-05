@@ -1,6 +1,7 @@
 // 练习记录：校验（防刷，family-design 第 7 节）和服务端计算 progress / keyStats（1.8）。
+import { checkActivityRecord } from './activity-records.mjs';
 import { applyObservations } from '../src/engine/adaptive';
-import { applyAttempt, applyRescueDone } from '../src/engine/progress';
+import { applyAttempt, applyRescueDone, isCleared } from '../src/engine/progress';
 import { imeDrillLessonId, isIme, unitCleared } from '../src/engine/metrics';
 import { cpm, lessonStars, median } from '../src/engine/scoring';
 import { isScoreVersion, MAX_UPLOADED_CONFUSIONS, replayRun } from '../src/engine/combo';
@@ -26,10 +27,12 @@ import {
   CHALLENGE_MIN_WEAK_KEYS,
 } from '../src/content/challenge';
 import { CLOCK_TOO_FAR_AHEAD, ymd } from '../src/engine/time';
+import { activityContext } from '../src/activities/index';
+import { replayRain } from '../src/engine/rain';
 import { GAMES } from '../src/content/games';
 
 import { makeBottle } from '../src/content/bottle';
-import { POSTCARD, PARTS, totals } from '../src/engine/postcard';
+import { POSTCARD, PARTS, MAIL_TIERS, totals } from '../src/engine/postcard';
 
 const LESSON = new Map(LESSONS.map((l) => [l.id, l]));
 const GAME_IDS = new Set(GAMES.map((g) => `rain:${g.id}`));
@@ -99,8 +102,7 @@ function readPostcard(r) {
   const raw = r.postcard;
   if (!isObj(raw) || !int(raw.seed, 0, 0xffffffff) || !int(raw.choice, 0, 1) || !isObj(raw.parts))
     return null;
-  if (raw.edition !== undefined && raw.edition !== 1 && raw.edition !== 2 && raw.edition !== 3)
-    return null;
+  if (raw.edition !== undefined && !int(raw.edition, 1, 6)) return null;
   const bottle = makeBottle(raw.seed, raw.edition ?? 1);
   const card = {
     ...(raw.edition && { edition: raw.edition }),
@@ -283,7 +285,10 @@ function validChallengeSnapshot({ challengeSeed, challengeWeak, challengeWeakHan
  * 校验一条上传的记录。返回 { reason } 表示丢弃；否则返回规范化的记录和可疑标记。
  * memberCreatedAt：成员的原始创建时间（迁移来的成员用原 createdAt）。
  */
-export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChallengeReplay }) {
+export function checkRecord(
+  r,
+  { now, memberCreatedAt, progress = {}, allowChallengeReplay, familyItem },
+) {
   if (!isObj(r)) return { reason: 'bad' };
   if (typeof r.clientId !== 'string' || !UUID.test(r.clientId)) return { reason: 'bad clientId' };
   if (!int(r.ver, 1, 1e6)) return { reason: 'bad ver' };
@@ -301,7 +306,7 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
       return { reason: 'bad refId' };
   } else if (kind === 'game') {
     if (!GAME_IDS.has(refId)) return { reason: 'bad refId' };
-  } else return { reason: 'bad kind' };
+  } else if (kind !== 'activity') return { reason: 'bad kind' };
   const coralLesson = LESSON.get(refId);
   if (
     r.coral !== undefined &&
@@ -326,6 +331,10 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
     return { reason: 'out of range' };
   // 极端超前的时间无法很快追上，校验挑战前就永久拒绝，避免占住成员的同步队列。
   if (r.startedAt > now + MAX_FUTURE_START_MS) return { reason: CLOCK_TOO_FAR_AHEAD };
+  if (kind === 'activity') {
+    if (r.startedAt > now + 5 * 60000) return { reason: 'out of range', retryable: true };
+    return checkActivityRecord(r, { progress, familyItem });
+  }
   if (r.scoreVer !== undefined && !isScoreVersion(r.scoreVer))
     return { reason: 'bad score version' };
   const perKey = r.perKey ?? {};
@@ -367,6 +376,19 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
 
   const mail = kind === 'drill' && refId === POSTCARD;
   const postcard = mail ? readPostcard(r) : null;
+  const tier = MAIL_TIERS.find((t) => t.edition === postcard?.edition);
+  if (tier && progress[tier.lesson]?.firstPassedAt === undefined)
+    return { reason: 'postcard locked' };
+  const mode =
+    kind === 'game' && r.rain !== undefined
+      ? GAMES.find((g) => `rain:${g.id}` === refId)
+      : undefined;
+  const rain =
+    mode && isCleared(progress[mode.unlockAfter])
+      ? replayRain(mode.id, r.rain, r.durationMs, activityContext(progress).learnedKeys)
+      : null;
+  if (r.rain !== undefined && (!rain || !r.complete || obs.length || Object.keys(perKey).length))
+    return { reason: 'bad rain evidence' };
   if (mail && (!postcard || obs.length || Object.keys(perKey).length))
     return { reason: 'bad postcard' };
   let suspicious =
@@ -412,9 +434,11 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
     }
   } else {
     // 字母雨仍按消掉数升级，含连击奖励的最高可达速率也低于每分钟 200 分。
-    suspicious ||= r.maxCombo > r.targetChars;
-    suspicious ||=
-      r.durationMs > 0 ? r.targetChars / (r.durationMs / 60000) > 200 : r.targetChars > 0;
+    if (!rain) {
+      suspicious ||= r.maxCombo > r.targetChars;
+      suspicious ||=
+        r.durationMs > 0 ? r.targetChars / (r.durationMs / 60000) > 200 : r.targetChars > 0;
+    }
   }
   let scored;
   let coralAnswers = 0;
@@ -457,15 +481,16 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChall
       startedAt: r.startedAt,
       durationMs: r.durationMs,
       complete: r.complete,
-      targetChars: r.targetChars,
-      firstTryCorrect: r.firstTryCorrect,
+      targetChars: rain?.score ?? r.targetChars,
+      firstTryCorrect: rain?.score ?? r.firstTryCorrect,
       extraErrors: r.extraErrors,
       accuracy: scored ? r.firstTryCorrect / r.targetChars : r.accuracy,
       cpm: charsPerMinute,
       wpm: r.wpm,
-      maxCombo: scored?.maxCombo ?? r.maxCombo,
+      maxCombo: rain?.maxCombo ?? scored?.maxCombo ?? r.maxCombo,
       medianMs,
-      score: suspicious ? null : (scored?.breakdown.total ?? null),
+      score: suspicious ? null : (rain?.score ?? scored?.breakdown.total ?? null),
+      ...(rain && { rain: r.rain, rainLevel: rain.level }),
       ...(r.bounty && { bounty: r.bounty, bountySeed: r.bountySeed, bountyWeak: r.bountyWeak }),
       ...(hasChallengeSnapshot && { challengeSeed, challengeWeak, challengeWeakHand }),
       ...(postcard && { postcard }),
@@ -521,14 +546,17 @@ export function applyRecord(rec, obs, progressOf, keyStats, now) {
 export function recordOut(r) {
   const bounty = r.bounty_json && JSON.parse(r.bounty_json);
   return {
-    ...(r.coral && { coral: true }),
+    ...(r.payload_json && JSON.parse(r.payload_json)),
+    ...(r.coral && { coral: true, coralCorrect: r.coral_correct }),
     ...(r.postcard_json && { postcard: JSON.parse(r.postcard_json) }),
     ...(r.posture_json && { posture: JSON.parse(r.posture_json) }),
     ...(r.posture_keys_json && { perKey: JSON.parse(r.posture_keys_json) }),
     ...(r.challenge_json && JSON.parse(r.challenge_json)),
     ...(Array.isArray(bounty) ? { bounty } : bounty),
     score: r.score ?? null,
-    ...(r.score != null && { scoreVer: r.score_ver ?? 1 }),
+    ...(r.kind !== 'activity' &&
+      r.kind !== 'game' &&
+      r.score != null && { scoreVer: r.score_ver ?? 1 }),
     memberId: r.member_id,
     clientId: r.client_id,
     ver: r.ver,

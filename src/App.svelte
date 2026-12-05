@@ -10,6 +10,9 @@
   import Progress from './ui/pages/Progress.svelte';
   import Parent from './ui/pages/Parent.svelte';
   import PostOffice from './ui/pages/PostOffice.svelte';
+  import Harbor from './ui/pages/Harbor.svelte';
+  import Activity from './ui/pages/Activity.svelte';
+  import { focusControl } from './input/keyboard';
   import Rain from './ui/pages/Rain.svelte';
   import Games from './ui/pages/Games.svelte';
   import Badges from './ui/pages/Badges.svelte';
@@ -50,27 +53,42 @@
     </button>
   </div>
 {:else if app.ready}
-  {#key app.route}
-    {@const r = app.route}
-    {#if r.name === 'profiles'}<Profiles />
-    {:else if r.name === 'map'}<Map />
-    {:else if r.name === 'lesson' && LESSONS.find((l) => l.id === r.lessonId)?.ime}
-      <ImeLesson lesson={LESSONS.find((l) => l.id === r.lessonId)!} />
-    {:else if r.name === 'drill' && r.ime && (r.coralFor || r.rescueFor)}
-      <ImeLesson lesson={LESSONS.find((l) => l.id === (r.coralFor ?? r.rescueFor))!} drill={r} />
-    {:else if r.name === 'lesson' || r.name === 'drill'}<Lesson route={r} />
-    {:else if r.name === 'result'}<Result result={r.result} />
-    {:else if r.name === 'progress'}<Progress />
-    {:else if r.name === 'parent'}<Parent />
-    {:else if r.name === 'postoffice'}<PostOffice />
-    {:else if r.name === 'games'}<Games />
-    {:else if r.name === 'badges'}<Badges />
-    {:else if r.name === 'wardrobe'}<Wardrobe />
-    {:else if r.name === 'account'}<Account />
-    {:else if r.name === 'board'}<Board />
-    {:else if r.name === 'rain'}<Rain mode={r.mode} />
-    {/if}
-  {/key}
+  <div class="route-view" inert={!!app.rest?.ready}>
+    {#key app.route}
+      {@const r = app.route}
+      {#if r.name === 'profiles'}<Profiles />
+      {:else if r.name === 'map'}<Map />
+      {:else if r.name === 'lesson' && LESSONS.find((l) => l.id === r.lessonId)?.ime}
+        <ImeLesson lesson={LESSONS.find((l) => l.id === r.lessonId)!} />
+      {:else if r.name === 'drill' && r.ime && (r.coralFor || r.rescueFor)}
+        <ImeLesson lesson={LESSONS.find((l) => l.id === (r.coralFor ?? r.rescueFor))!} drill={r} />
+      {:else if r.name === 'lesson' || r.name === 'drill'}<Lesson route={r} />
+      {:else if r.name === 'result'}<Result result={r.result} />
+      {:else if r.name === 'progress'}<Progress />
+      {:else if r.name === 'parent'}<Parent />
+      {:else if r.name === 'postoffice'}<PostOffice from={r.from} />
+      {:else if r.name === 'harbor'}<Harbor />
+      {:else if r.name === 'activity'}<Activity route={r} />
+      {:else if r.name === 'games'}<Games />
+      {:else if r.name === 'badges'}<Badges />
+      {:else if r.name === 'wardrobe'}<Wardrobe />
+      {:else if r.name === 'account'}<Account />
+      {:else if r.name === 'board'}<Board />
+      {:else if r.name === 'rain'}<Rain mode={r.mode} />
+      {/if}
+    {/key}
+  </div>
+  {#if app.rest?.ready}
+    <div class="veil on eye-rest" role="dialog" aria-modal="true" aria-labelledby="eye-rest-title">
+      <div class="cap sheet">
+        <h2 id="eye-rest-title">休息一下，转转手腕</h2>
+        <p>看看远处，让眼睛歇一会儿。</p>
+        <button class="cap btn primary" onclick={() => app.finishRest()} use:focusControl>
+          休息好了
+        </button>
+      </div>
+    </div>
+  {/if}
   {#if app.notice && !app.busy}
     <div class="cap notice" role="status">
       <Mascot cheer={1} size={56} dressed={false} />
@@ -82,6 +100,12 @@
 {/if}
 
 <style>
+  .route-view {
+    display: contents;
+  }
+  .eye-rest {
+    z-index: 40;
+  }
   /* 小八播报：别的设备上的新成绩 */
   .notice {
     position: fixed;

@@ -1,9 +1,10 @@
 // 家庭平台：/api 接口调用，以及"上传队列 → 下载增量"的同步（family-design 3.2、4.1）。
 
+import type { FamilyItem } from '../activities/types';
 import { CHALLENGE_ID } from '../content/lessons';
 import { MAX_UPLOADED_CONFUSIONS } from '../engine/combo';
 import type { KeyStatRec, Profile, ProgressRec, SessionRec } from './db';
-import type { MemberStateAck, Repo } from './repo';
+import type { FamilyItemAck, MemberStateAck, Repo } from './repo';
 
 export interface FamilyInfo {
   id: string;
@@ -98,6 +99,7 @@ interface PullResult {
     perKey?: SessionRec['perKey'];
   })[];
   deleted: string[];
+  familyItems?: FamilyItem[];
 }
 
 const BATCH = 20;
@@ -112,10 +114,29 @@ export async function pushOutbox(
   onRejected?: (reasons: readonly string[]) => void,
 ): Promise<{ gone: string[]; confirmed?: boolean }> {
   const gone = new Set<string>();
+  let confirmed = false;
+  // 自定义内容先于引用它的活动记录提交。
+  const items = await repo.listPendingFamilyItems();
+  for (let i = 0; i < items.length; i += BATCH) {
+    const r = await api<{ familyItems?: FamilyItemAck[] }>(
+      'POST',
+      '/api/sync',
+      {
+        familyItems: items.slice(i, i + BATCH).map(({ pending: _pending, ...item }) => item),
+      },
+      signal,
+    );
+    signal?.throwIfAborted();
+    if (r.familyItems?.length) {
+      await repo.ackFamilyItems(r.familyItems);
+      confirmed = true;
+    }
+  }
   // 离线连练时，先上传解锁课程，再上传用到这些键的挑战。
   const queue = (await repo.listOutbox()).sort(
     (a, b) =>
       Number(a.rec.startedAt) - Number(b.rec.startedAt) ||
+      Number(a.rec.kind !== 'lesson') - Number(b.rec.kind !== 'lesson') ||
       Number(a.rec.refId === CHALLENGE_ID) - Number(b.rec.refId === CHALLENGE_ID),
   );
   for (let i = 0; i < queue.length; i += BATCH) {
@@ -144,7 +165,6 @@ export async function pushOutbox(
   }
   signal?.throwIfAborted();
   const profiles = await repo.listDirtyMembers();
-  let confirmed = false;
   if (profiles.length) {
     const members = profiles.map(({ profile: p }) => ({
       id: p.id,
@@ -154,6 +174,8 @@ export async function pushOutbox(
       soundAt: p.soundAt ?? 0,
       wear: p.settings.wear,
       wearAt: p.wearAt,
+      wish: p.wish ?? null,
+      wishAt: p.wishAt,
     }));
     const r = await api<{ gone: string[]; members?: MemberStateAck[] }>(
       'POST',
@@ -196,9 +218,10 @@ export function uploadShape(
     wordEnd?: true;
   }[],
 ) {
-  const { id: _id, profileId, suspicious: _s, syncRejection: _rejection, ...rest } = rec;
+  const { id: _id, profileId, activity, suspicious: _s, syncRejection: _rejection, ...rest } = rec;
   return {
     ...rest,
+    ...activity,
     memberId: profileId,
     medianMs: rec.medianMs ?? null,
     // 中文词尾追加标记；普通字符沿用原有四项。

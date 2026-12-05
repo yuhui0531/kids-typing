@@ -39,7 +39,7 @@ export const MEDALS = [
   { level: 10, icon: '🥇' },
 ] as const;
 
-/** 字母雨每段连击到达这些里程碑时额外加分。 */
+/** 各种雨每段连击到达这些里程碑时额外加分。 */
 export const RAIN_COMBO_BONUS: Readonly<Partial<Record<number, number>>> = {
   10: 5,
   25: 10,
@@ -85,7 +85,7 @@ export const GAMES: readonly GameMode[] = [
       const all = materialFor(learned).filter((w) => !w.includes(' '));
       const maxLen = Math.min(8, level + 2);
       const fit = all.filter((w) => w.length <= maxLen);
-      const w = pick(fit.length ? fit : all, rng);
+      const w = pick(fit.length ? fit : all, rng) ?? '';
       return { show: w, answer: w };
     },
   },

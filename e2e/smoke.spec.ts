@@ -1,6 +1,7 @@
 // 冒烟测试：注册家庭 → 新建档案 → 走完 U0 → 完成 1-1 → 地图显示星级 → 刷新后数据仍在
 import { expect, test, type Page } from '@playwright/test';
 import { LESSONS } from '../src/content/lessons';
+import { emptyProgress } from '../src/engine/progress';
 
 const text = (id: string) => LESSONS.find((l) => l.id === id)!.text;
 /** delay：每个键之间等多少毫秒。太快的成绩服务端当可疑记录，不算进度 */
@@ -284,11 +285,53 @@ test('进度在 4-1 时复习 1-3，连续进入 1-4、1-5，地图仍指向 4-1
   await expect(page.locator('#result')).toContainText('新纪录！');
 });
 
-test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4-1', async ({ page }) => {
+test('漂流瓶邮局：短瓶先开放，长程可盖章续投，主线停在 4-1', async ({ page }) => {
   test.setTimeout(120_000);
   await reachFourthIsland(page);
   await page.getByRole('button', { name: /漂流瓶邮局/ }).click();
+  await expect(page.getByRole('button', { name: '短瓶', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByRole('button', { name: /长程瓶/ })).toBeDisabled();
+  await page.getByRole('button', { name: '地图', exact: true }).click();
+  await page.context().setOffline(true);
+
+  // 测试档案直接补 10-4，省去逐关练完；保留 4-1 验证邮局不会推进主线。
+  await page.evaluate(
+    async (progress) => {
+      const familyDb = (await indexedDB.databases()).find((db) =>
+        db.name?.startsWith('kids-typing-f-'),
+      );
+      if (!familyDb?.name) throw new Error('找不到测试家庭库');
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open(familyDb.name!);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(['profiles', 'progress'], 'readwrite');
+        const members = tx.objectStore('profiles').getAllKeys();
+        members.onsuccess = () => {
+          tx.objectStore('progress').put({
+            ...progress,
+            profileId: members.result[0],
+            lessonId: '10-4',
+          });
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    },
+    { ...emptyProgress(), stars: 1, firstPassedAt: Date.now() },
+  );
+  await page.locator('.me').click();
+  await page.locator('.kid:not(.add)').first().click();
+  await page.getByRole('button', { name: /漂流瓶邮局/ }).click();
+  await page.getByRole('button', { name: '长程瓶', exact: true }).click();
   await page.getByRole('button', { name: '拆开漂流瓶 →' }).click();
+  const stampPage = page.getByRole('button', { name: '盖章，继续下一页' });
   const input = page.locator('#post-input');
   const prompt = () => page.locator('.copy').getAttribute('aria-label');
   await expect(page.getByRole('heading', { name: '修复瓶里的英文地址' })).toBeVisible();
@@ -334,7 +377,13 @@ test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4
   await expect(cells.nth(spaceAt)).toHaveClass(/done/);
   expect(await positions()).toEqual(before);
   await input.pressSequentially(firstPage.slice(spaceAt + 1));
-  for (let i = 1; i < englishPages; i++) await input.pressSequentially((await prompt())!);
+  await expect(stampPage).toBeVisible();
+  await page.getByRole('button', { name: '地图', exact: true }).click();
+  await page.getByRole('button', { name: /漂流瓶邮局/ }).click();
+  for (let i = 1; i < englishPages; i++) {
+    await stampPage.click();
+    await input.pressSequentially((await prompt())!);
+  }
   await expect(page.getByRole('heading', { name: '破译点心师的便签' })).toBeVisible();
   await expect(hands).toHaveCount(2);
   await expect(page.locator('.key-guide .k.target')).toHaveCount(0);
@@ -362,6 +411,7 @@ test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4
   await expect(page.locator('.hint')).toBeEmpty();
   await ime.detach();
   for (let i = 2; i < count; i++) {
+    if (await stampPage.isVisible()) await stampPage.click();
     await page.getByRole('button', { name: '提示这个音节' }).click();
     const syllable = await page.locator('.sound-tip').innerText();
     await input.pressSequentially(syllable + (i < count - 1 ? ' ' : ''));
@@ -379,7 +429,10 @@ test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4
   await page.getByRole('button', { name: '看拼音' }).click();
   await expect(page.locator('.sound-tip')).toBeVisible();
   const replyPages = await pages();
-  for (let i = 0; i < replyPages; i++) await page.keyboard.insertText((await prompt())!);
+  for (let i = 0; i < replyPages; i++) {
+    if (i) await stampPage.click();
+    await page.keyboard.insertText((await prompt())!);
+  }
   await page.getByRole('button', { name: '盖章投递 ✉' }).click();
   await expect(page.getByLabel('3 颗星')).toBeVisible();
   await page.getByRole('button', { name: '地图', exact: true }).click();

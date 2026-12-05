@@ -3,7 +3,12 @@ import { calendar, detectWeakHand, fingerStats, minutesByKind, streak, weekRepor
 import { weekday } from './time';
 
 const at = (y: number, m: number, d: number, h = 10) => Date.UTC(y, m - 1, d, h - 8); // UTC+8;
-const s = (ts: number, min = 5, kind: 'lesson' | 'drill' | 'game' = 'lesson', accuracy = 0.9) => ({
+const s = (
+  ts: number,
+  min = 5,
+  kind: 'lesson' | 'drill' | 'game' | 'activity' = 'lesson',
+  accuracy = 0.9,
+) => ({
   kind,
   refId: kind === 'game' ? 'rain:letters' : '1-1',
   startedAt: ts,
@@ -37,10 +42,13 @@ describe('stats', () => {
   });
 
   it('分类分钟数：上课加练只算有效练习', () => {
-    expect(minutesByKind([s(now, 3), s(now, 4, 'game'), s(now, 0.4, 'drill')])).toEqual({
+    expect(
+      minutesByKind([s(now, 3), s(now, 4, 'game'), s(now, 0.4, 'drill'), s(now, 0.5, 'activity')]),
+    ).toEqual({
       lesson: 3,
       drill: 0.4,
       game: 4,
+      activity: 0.5,
     });
     expect(minutesByKind([{ ...s(now, 0.4, 'drill'), complete: false }]).drill).toBe(0);
   });

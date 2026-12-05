@@ -8,8 +8,10 @@ export interface Neighbor {
   seal?: string;
 }
 
+export type BottleEdition = 1 | 2 | 3 | 4 | 5 | 6;
+
 export interface Bottle {
-  edition: 1 | 2 | 3;
+  edition: BottleEdition;
   seal?: string;
   seed: number;
   key: string;
@@ -507,9 +509,37 @@ function originalBottle(seed: number): Bottle {
 }
 
 // 第一版的种子仍用于恢复旧草稿和校验离线成绩。
-export function makeBottle(seed: number, edition: 1 | 2 | 3 = 3): Bottle {
+export function makeBottle(seed: number, edition: BottleEdition = 3): Bottle {
   const base = originalBottle(seed);
   if (edition === 1) return base;
+  if (edition === 4 || edition === 5) {
+    const recipient = base.neighbors[base.answer]!;
+    const place = [
+      'the lighthouse',
+      'the book house',
+      'the windmill hill',
+      'the tree house',
+      'the flower house',
+      'the stone pier',
+    ][PLACES.findIndex((place) => place.name === recipient.place)];
+    const taste = [
+      'feng mi song bing',
+      'cao mei guo jiang',
+      'hai yan jiao tang',
+      're ke ke',
+      'gui hua mi gao',
+      'ping guo pai',
+    ][TASTES.findIndex((taste) => taste.name === recipient.taste)];
+    return {
+      ...base,
+      edition,
+      english: edition === 4 ? `send this to ${place}` : base.english,
+      pinyin: edition === 4 ? `wo xi huan ${taste}` : base.pinyin,
+      englishHint: edition === 4 ? recipient.place : base.englishHint,
+      pinyinHint: edition === 4 ? recipient.taste : base.pinyinHint,
+      replies: ['', ''],
+    };
+  }
   const rng = seeded(base.seed ^ 0x4d41494c);
   const [a, b] = pickDistinct('23456789'.split(''), 2, rng);
   const prefix = pickOne(['NW', 'SE', 'BX', 'QF', 'JP', 'MK'], rng);
@@ -586,14 +616,14 @@ export function makeBottle(seed: number, edition: 1 | 2 | 3 = 3): Bottle {
     pinyinHint: base.pinyinHint + hanzi,
     replies: [base.replies[0] + warm, base.replies[1] + playful],
   };
-  return edition === 3 ? extendVoyage(advanced, rng) : advanced;
+  return edition === 3 || edition === 6 ? { ...extendVoyage(advanced, rng), edition } : advanced;
 }
 
-export function freshBottle(recent: readonly string[]): Bottle {
+export function freshBottle(recent: readonly string[], edition: BottleEdition = 3): Bottle {
   const avoid = new Set(recent.slice(0, 6));
   let seed = crypto.getRandomValues(new Uint32Array(1))[0]!;
-  let bottle = makeBottle(seed);
-  while (avoid.has(bottle.key)) bottle = makeBottle(++seed);
+  let bottle = makeBottle(seed, edition);
+  while (avoid.has(bottle.key)) bottle = makeBottle(++seed, edition);
   return bottle;
 }
 

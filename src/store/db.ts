@@ -1,5 +1,7 @@
 // IndexedDB 封装（design.md 3.5）：本机小库 kids-typing 只记当前家庭和令牌；登录的家庭各用一个 kids-typing-f-<familyId>（family-design 1.5）。
 
+import type { ActivityEvidence, ActivityRun, FamilyItem } from '../activities/types';
+import type { RainEvidence } from '../engine/rain';
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { KeyStat } from '../engine/adaptive';
 import type { LessonProgress } from '../engine/progress';
@@ -7,7 +9,7 @@ import type { Posture, PostureCheck } from '../engine/posture';
 import type { Wear } from '../engine/combo';
 
 export const DB_NAME = 'kids-typing';
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 export const familyDbName = (familyId: string) => `${DB_NAME}-f-${familyId}`;
 
 export interface Profile {
@@ -44,6 +46,8 @@ export interface Profile {
   soundAt?: number;
   /** 装扮独立合并，离线换装时保留家长设置。 */
   wearAt?: number;
+  wish?: string | null;
+  wishAt?: number;
 }
 
 export interface ProgressRec extends LessonProgress {
@@ -52,11 +56,16 @@ export interface ProgressRec extends LessonProgress {
 }
 
 export interface SessionRec extends Partial<import('../content/challenge').ChallengeSnapshot> {
+  activity?: ActivityEvidence;
+  activityPassed?: boolean;
+  rain?: RainEvidence;
+  rainLevel?: number;
+  coralCorrect?: number;
   postcard?: import('../engine/postcard').Postcard;
   runId?: string;
   id?: number;
   profileId: string;
-  kind: 'lesson' | 'drill' | 'game';
+  kind: 'lesson' | 'drill' | 'game' | 'activity';
   refId: string;
   startedAt: number;
   durationMs: number;
@@ -109,7 +118,14 @@ export interface Snapshot {
   json: string;
 }
 
+type FullBoard = ReturnType<typeof import('../engine/metrics').leaderboard>;
+export type CachedBoard = Pick<FullBoard, 'weekStart' | 'speed' | 'accuracy'> & Partial<FullBoard>;
+
 export interface Meta {
+  [rain: `rain:${string}`]:
+    { evidence: RainEvidence; elapsed: number; startedAt: number; runId: string } | undefined;
+  [activity: `activity:${string}`]: ActivityRun | undefined;
+  [board: `board:${string}`]: { at: number; data: CachedBoard } | undefined;
   [mail: `postcard:${string}`]: import('../engine/postcard').MailDraft | undefined;
   [tip: `posture-tip:${string}`]: { day: number; hunt: string[]; peek: string[] } | undefined;
   lastExportAt?: number;
@@ -140,6 +156,7 @@ export interface Schema extends DBSchema {
       byProfileScore: [string, SessionRec['kind'], string, number];
     };
   };
+  familyItems: { key: string; value: FamilyItem & { pending?: boolean } };
   outbox: { key: string; value: OutboxRec };
   keyStats: { key: [string, string]; value: KeyStatRec };
   meta: { key: string; value: Meta[keyof Meta] };
@@ -171,6 +188,7 @@ export async function openDb(ev: DbEvents = {}, name = DB_NAME): Promise<DB> {
         db.createObjectStore('outbox', { keyPath: 'clientId' });
         tx.objectStore('sessions').createIndex('byClient', 'clientId');
       }
+      if (oldVersion < 4) db.createObjectStore('familyItems', { keyPath: 'id' });
       if (oldVersion < 3) {
         // 复合键含 score，缺分或 null 的旧记录不会出现在索引中。
         tx.objectStore('sessions').createIndex('byProfileScore', [

@@ -1,3 +1,5 @@
+import { COLLECTIONS } from '../activities/index';
+import type { ActivityRun, FamilyItem } from '../activities/types';
 import type { IDBPObjectStore } from 'idb';
 import { applyObservations, type KeyStat } from '../engine/adaptive';
 import type { KeyObservation } from '../engine/session';
@@ -32,12 +34,21 @@ export interface PracticeWrite {
   /** 中文观测用于同步计分，沿用原样，不更新逐键熟练度。 */
   trackKeys?: boolean;
   lesson?: { ref: LessonRef; attempt: Attempt } | { rescueFor: string };
+  badgeIds?: string[];
+  draftKey?: string;
   game?: { mode: string; level: number; score: number };
 }
 
-export type MemberStateAck = Pick<Profile, 'id' | 'badges' | 'wearAt'> & {
+export type MemberStateAck = Pick<Profile, 'id' | 'badges' | 'wearAt' | 'wish' | 'wishAt'> & {
   settings: Pick<Profile['settings'], 'wear'>;
 };
+
+export interface FamilyItemAck {
+  id: string;
+  ver: number;
+  item?: FamilyItem;
+  reason?: string;
+}
 
 export class MissingProfileError extends Error {
   constructor() {
@@ -61,7 +72,7 @@ export interface ExportData {
 
 type MetaStore = IDBPObjectStore<
   Schema,
-  ('meta' | 'profiles' | 'sessions' | 'progress' | 'keyStats' | 'outbox')[],
+  ('meta' | 'profiles' | 'sessions' | 'progress' | 'keyStats' | 'outbox' | 'familyItems')[],
   'meta',
   'readwrite'
 >;
@@ -107,6 +118,7 @@ function mergeMember(local: Profile | undefined, remote: Profile): Profile {
   for (const [k, t] of Object.entries(local?.badges ?? {}))
     badges[k] = Object.hasOwn(badges, k) ? Math.min(t, badges[k]!) : t;
   const localSound = local && (local.soundAt ?? 0) > (remote.soundAt ?? 0);
+  const localWish = local && (local.wishAt ?? 0) > (remote.wishAt ?? 0);
   const localWear = local && (local.wearAt ?? 0) > (remote.wearAt ?? 0);
   return normalizeProfileWear({
     ...remote,
@@ -119,6 +131,7 @@ function mergeMember(local: Profile | undefined, remote: Profile): Profile {
     },
     ...(localSound && { soundAt: local.soundAt }),
     ...(localWear && { wearAt: local.wearAt }),
+    ...(localWish && { wish: local.wish, wishAt: local.wishAt }),
   });
 }
 
@@ -178,7 +191,9 @@ export class Repo {
       if (dirty[remote.id] === undefined) continue;
       for (const [key, time] of Object.entries(sent.badges ?? {})) {
         if (
-          (key.startsWith('own:') || key.startsWith('coral:')) &&
+          (key.startsWith('own:') ||
+            key.startsWith('coral:') ||
+            COLLECTIONS.has(key.split(':')[0]!)) &&
           local.badges?.[key] === time &&
           !Object.hasOwn(remote.badges ?? {}, key)
         )
@@ -187,6 +202,13 @@ export class Repo {
       if (local.wearAt === sent.wearAt) {
         local.settings.wear = remote.settings.wear;
         local.wearAt = remote.wearAt;
+      }
+      if (local.wishAt === sent.wishAt && remote.wishAt !== undefined) {
+        local.wish = remote.wish;
+        local.wishAt = remote.wishAt;
+      }
+      for (const [key, at] of Object.entries(remote.badges ?? {})) {
+        (local.badges ??= {})[key] = Math.min(local.badges[key] ?? at, at);
       }
       await profiles.put(normalizeProfileWear(local));
       if (dirty[remote.id] === revision) delete dirty[remote.id];
@@ -254,13 +276,93 @@ export class Repo {
     );
   }
 
-  /** 海星币需要课程与挑战的完整计分历史。 */
-  async listCoinRecords(profileId: string) {
-    const [lessons, challenges] = await Promise.all([
-      this.listScoredLessons(profileId),
-      this.listScoredChallenges(profileId),
-    ]);
-    return [...lessons, ...challenges];
+  /** 计分及发币历史包括无课程分数的邮局、雨和创作记录。 */
+  listCoinRecords(profileId: string) {
+    return this.listSessions(profileId);
+  }
+
+  /** 同步按成员和活动读取全部已计分记录。 */
+  listScoredActivities(profileId: string, refId: string) {
+    return this.db.getAllFromIndex(
+      'sessions',
+      'byProfileScore',
+      scoreRange(profileId, 'activity', refId),
+    );
+  }
+
+  /** 较老的标签页不能覆盖更新或已完成的活动存档。 */
+  async saveActivityDraft(key: `activity:${string}`, run: ActivityRun) {
+    const tx = this.db.transaction(['meta', 'sessions'], 'readwrite');
+    const meta = tx.objectStore('meta');
+    const previous = (await meta.get(key)) as ActivityRun | undefined;
+    const session = await tx.objectStore('sessions').index('byClient').get(run.runId);
+    if (
+      !session?.complete &&
+      (!previous ||
+        previous.startedAt < run.startedAt ||
+        (previous.runId === run.runId && previous.elapsedMs <= run.elapsedMs))
+    )
+      await meta.put(run, key);
+    await tx.done;
+  }
+
+  /** 只删除同一局，保留另一标签页已经开启的玩法。 */
+  async clearActivityDraft(key: `activity:${string}`, runId: string) {
+    const tx = this.db.transaction('meta', 'readwrite');
+    const current = (await tx.store.get(key)) as ActivityRun | undefined;
+    if (current?.runId === runId) await tx.store.delete(key);
+    await tx.done;
+  }
+
+  /** 读取家庭共享条目，墓碑不显示。 */
+  async listFamilyItems(type?: string) {
+    return (await this.db.getAll('familyItems')).filter(
+      (row) => !row.deleted && (type === undefined || row.type === type),
+    );
+  }
+
+  /** 本地改动使用同一个 ID 和递增版本；联网后由服务端按权限确认。 */
+  async saveFamilyItem(item: Omit<FamilyItem, 'ver' | 'createdAt' | 'updatedAt'>) {
+    const tx = this.db.transaction('familyItems', 'readwrite');
+    const old = await tx.store.get(item.id);
+    if (
+      old?.deleted ||
+      (old &&
+        (old.type !== item.type ||
+          old.familyId !== item.familyId ||
+          old.memberId !== item.memberId))
+    ) {
+      await tx.done;
+      throw new Error('这条家庭内容不能修改');
+    }
+    const at = Date.now();
+    const next = {
+      ...item,
+      ver: (old?.ver ?? 0) + 1,
+      createdAt: old?.createdAt ?? at,
+      updatedAt: at,
+      pending: true,
+    };
+    await tx.store.put(next);
+    await tx.done;
+    return next;
+  }
+
+  /** 同步只发送尚未获得服务器确认的条目。 */
+  async listPendingFamilyItems() {
+    return (await this.db.getAll('familyItems')).filter((item) => item.pending);
+  }
+
+  /** 旧确认不能覆盖上传途中产生的新本地修改。 */
+  async ackFamilyItems(acks: readonly FamilyItemAck[]) {
+    const tx = this.db.transaction('familyItems', 'readwrite');
+    for (const ack of acks) {
+      const local = await tx.store.get(ack.id);
+      if (!local?.pending || local.ver !== ack.ver || ack.reason === 'pin required') continue;
+      if (ack.item) await tx.store.put(ack.item);
+      else await tx.store.delete(ack.id);
+    }
+    await tx.done;
   }
 
   /** 一次事务写入：会话 + 进度 + 改动过的逐键统计 */
@@ -351,9 +453,18 @@ export class Repo {
       perKey?: SessionRec['perKey'];
     })[];
     deleted: string[];
+    familyItems?: FamilyItem[];
     cursor: number;
   }): Promise<Record<string, number> | undefined> {
-    const stores = ['profiles', 'progress', 'keyStats', 'sessions', 'outbox', 'meta'] as const;
+    const stores = [
+      'profiles',
+      'progress',
+      'keyStats',
+      'sessions',
+      'outbox',
+      'meta',
+      'familyItems',
+    ] as const;
     const tx = this.db.transaction(stores, 'readwrite');
     const pending = new Set((await tx.objectStore('outbox').getAll()).map((o) => o.memberId));
     const profiles = tx.objectStore('profiles');
@@ -391,6 +502,16 @@ export class Repo {
       });
       changed = true;
     }
+    const items = tx.objectStore('familyItems');
+    for (const item of p.familyItems ?? []) {
+      const local = await items.get(item.id);
+      if (local?.pending && !item.deleted) {
+        skipped = true;
+      } else if (!local || item.ver >= local.ver || item.deleted) {
+        await items.put(item);
+        changed = true;
+      }
+    }
     if (!skipped) await tx.objectStore('meta').put(p.cursor, 'pullCursor');
     await tx.done;
     for (const id of p.deleted) await this.dropProfile(id);
@@ -400,12 +521,26 @@ export class Repo {
 
   /** 删掉一个成员在本机的全部数据（家庭模式：服务端已删除） */
   async dropProfile(id: string): Promise<void> {
-    const stores = ['profiles', 'progress', 'keyStats', 'sessions', 'outbox', 'meta'] as const;
+    const stores = [
+      'profiles',
+      'progress',
+      'keyStats',
+      'sessions',
+      'outbox',
+      'meta',
+      'familyItems',
+    ] as const;
     const tx = this.db.transaction(stores, 'readwrite');
     const range = IDBKeyRange.bound([id, ''], [id, '￿']);
     await tx.objectStore('profiles').delete(id);
     const meta = tx.objectStore('meta');
     await meta.delete(`postcard:${id}`);
+    for (const key of await meta.getAllKeys()) {
+      if (key.startsWith(`activity:${id}:`) || key.startsWith(`rain:${id}:`))
+        await meta.delete(key);
+    }
+    const items = tx.objectStore('familyItems');
+    for (const item of await items.getAll()) if (item.memberId === id) await items.delete(item.id);
     await meta.delete(`posture-tip:${id}`);
     const dirty = dirtyRevisions((await meta.get('dirtyMembers')) as Meta['dirtyMembers']);
     if (Object.hasOwn(dirty, id)) {
@@ -429,7 +564,7 @@ export class Repo {
 
   /** Read and update mutable learning state in the same transaction across all tabs. */
   async commitPractice(write: PracticeWrite) {
-    const { session, observations, lesson, game, trackKeys = true } = write;
+    const { session, observations, lesson, game, badgeIds, draftKey, trackKeys = true } = write;
     const { profileId } = session;
     const tx = this.db.transaction(
       ['profiles', 'sessions', 'progress', 'keyStats', 'outbox', 'meta'],
@@ -466,7 +601,14 @@ export class Repo {
         };
       }
       const ver = (previous?.ver ?? 0) + 1;
-      const updated = { ...session, clientId, ver, ...(previous && { id: previous.id }) };
+      const updated = {
+        ...session,
+        clientId,
+        ver,
+        ...(previous && { id: previous.id }),
+        ...(session.coral &&
+          session.complete && { coralCorrect: coralCorrect(observations, isIme(session)) }),
+      };
       updated.id = await sessions.put(updated);
       await tx
         .objectStore('outbox')
@@ -500,6 +642,16 @@ export class Repo {
       ) {
         profile.badges = { ...profile.badges, [coralId]: Date.now() };
         profileChanged = true;
+      }
+      for (const id of badgeIds ?? []) {
+        if (profile.badges?.[id] !== undefined) continue;
+        (profile.badges ??= {})[id] = Date.now();
+        profileChanged = true;
+      }
+      if (draftKey) {
+        const draft = (await tx.objectStore('meta').get(draftKey)) as
+          { runId?: string } | undefined;
+        if (draft?.runId === clientId) await tx.objectStore('meta').delete(draftKey);
       }
       if (game) {
         const best = profile.games?.[game.mode];
@@ -552,6 +704,20 @@ export class Repo {
     return profile;
   }
 
+  /** 同一成员只保留一件心愿。 */
+  async setWish(id: string, wish: string | undefined) {
+    const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
+    const store = tx.objectStore('profiles');
+    const profile = await store.get(id);
+    if (!profile) throw new MissingProfileError();
+    profile.wish = wish;
+    profile.wishAt = Math.max(Date.now(), (profile.wishAt ?? 0) + 1);
+    await store.put(profile);
+    await markMember(tx.objectStore('meta'), id);
+    await tx.done;
+    return profile;
+  }
+
   /** 同一事务读取历史和购买标记，防止多个标签页同时用掉同一笔币。 */
   async buyItem(id: string, item: (typeof SHOP)[number]) {
     const tx = this.db.transaction(['profiles', 'sessions', 'meta'], 'readwrite');
@@ -561,12 +727,11 @@ export class Repo {
     normalizeProfileWear(profile);
     const key = `own:${item.id}`;
     if (profile.badges?.[key] === undefined) {
-      const scored = tx.objectStore('sessions').index('byProfileScore');
-      const [lessons, challenges] = await Promise.all([
-        scored.getAll(scoreRange(id, 'lesson')),
-        scored.getAll(scoreRange(id, 'drill', CHALLENGE_ID)),
-      ]);
-      if (coinsFor([...lessons, ...challenges], id, profile.badges) < item.price) {
+      const records = await tx
+        .objectStore('sessions')
+        .index('byProfile')
+        .getAll(IDBKeyRange.bound([id, 0], [id, Infinity]));
+      if (coinsFor(records, id, profile.badges) < item.price) {
         await tx.done;
         return undefined;
       }
@@ -617,6 +782,16 @@ export class Repo {
     await tx.done;
 
     return { profile: p, fresh };
+  }
+
+  /** 每个家庭库保留最近八周，断线后仍能翻看。 */
+  async cacheBoard(key: `board:${string}`, value: NonNullable<Meta[typeof key]>) {
+    const tx = this.db.transaction('meta', 'readwrite');
+    const old = (await tx.store.get(key)) as Meta[typeof key];
+    if (!old || old.at <= value.at) await tx.store.put(value, key);
+    const keys = (await tx.store.getAllKeys()).filter((entry) => entry.startsWith('board:')).sort();
+    for (const entry of keys.slice(0, -8)) await tx.store.delete(entry);
+    await tx.done;
   }
 
   // ---- meta ----

@@ -1,4 +1,17 @@
-import type { Bottle } from '../content/bottle';
+import type { Bottle, BottleEdition } from '../content/bottle';
+
+export const MAIL_TIERS = [
+  { edition: 4, lesson: '3-6', label: '短瓶' },
+  { edition: 5, lesson: '6-4', label: '中瓶' },
+  { edition: 6, lesson: '10-4', label: '长程瓶' },
+] as const;
+
+/** 旧瓶有回信；短瓶和中瓶练完英文与拼音即可投递。 */
+export const mailHasReply = (edition: BottleEdition | undefined) => edition !== 4 && edition !== 5;
+
+/** 历史长程瓶保留原档位，发币时和新版合并计算。 */
+export const mailTier = (edition: BottleEdition | undefined) =>
+  edition === 3 || edition === 6 ? 3 : edition === 2 || edition === 5 ? 2 : 1;
 
 export const POSTCARD = 'postcard-v1';
 export type Part = 'english' | 'pinyin' | 'reply';
@@ -19,6 +32,7 @@ export interface Postcard {
 }
 export interface MailDraft extends Postcard {
   savedAt?: number;
+  gate?: boolean;
   run: { runId: string; startedAt: number; profileId: string };
   step: 'cover' | Part | 'neighbors' | 'choose' | 'seal' | 'delivered';
   recent: string[];
@@ -49,9 +63,12 @@ export function totals(card: Postcard) {
   const chars = sum('chars'),
     first = sum('first');
   const accuracy = chars ? first / chars : 0;
-  const advanced = (card.edition ?? 1) >= 2;
+  const advanced = mailTier(card.edition) >= 2;
   const threeStars = advanced
-    ? accuracy >= 0.98 && parts.every((p) => p.chars > 0 && p.first / p.chars >= 0.95)
+    ? accuracy >= 0.98 &&
+      parts
+        .filter((p) => mailHasReply(card.edition) || p !== card.parts.reply)
+        .every((p) => p.chars > 0 && p.first / p.chars >= 0.95)
     : accuracy >= 0.95;
   return {
     chars,

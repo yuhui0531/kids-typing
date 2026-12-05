@@ -1,4 +1,8 @@
 // 连击、计分和海星币规则，由客户端与服务端共用。
+import { ACTIVITIES } from '../activities/index';
+import { MEDALS } from '../content/games';
+import { mailTier, POSTCARD, totals, type Postcard } from './postcard';
+import { CORAL_PASS } from './coral';
 import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS } from '../content/lessons';
 import { accuracy, lessonStars, passLine } from './scoring';
 import type { KeyObservation } from './session';
@@ -313,7 +317,7 @@ export function normalizeWear(raw: unknown): Wear {
 }
 
 interface PassRecord {
-  kind: 'lesson' | 'drill' | 'game';
+  kind: 'lesson' | 'drill' | 'game' | 'activity';
   refId: string;
   complete: boolean;
   targetChars: number;
@@ -335,31 +339,95 @@ export function isGamificationPass(r: PassRecord): boolean {
   return !!lesson && lesson.kind !== 'guide' && lessonStars(lesson, { ...r, accuracy: acc }) > 0;
 }
 
-type CoinRecord = PassRecord & { startedAt: number; score?: number | null; clientId?: string } & (
-    { profileId: string } | { memberId: string }
-  );
+export type CoinRecord = PassRecord & {
+  startedAt: number;
+  score?: number | null;
+  clientId?: string;
+  syncRejection?: string;
+  activityPassed?: boolean;
+  postcard?: Postcard;
+  rainLevel?: number;
+  coral?: true;
+  coralCorrect?: number;
+} & ({ profileId: string } | { memberId: string });
 
-/** 按 UTC+8 和每课分别计次，衣橱余额和结算页共用发币顺序。 */
-function* coinAwards(records: readonly CoinRecord[], memberId: string) {
-  const mine = records.filter((r) => ('profileId' in r ? r.profileId : r.memberId) === memberId);
+/** 按 UTC+8 发放；课程、挑战沿用原有首通与递减规则。 */
+export function* coinAwards(records: readonly CoinRecord[], memberId: string) {
+  const mine = records.filter(
+    (r) =>
+      ('profileId' in r ? r.profileId : r.memberId) === memberId &&
+      r.complete &&
+      !r.suspicious &&
+      !r.syncRejection,
+  );
+  const validLessons = new Set(
+    mine.filter((r) => r.kind === 'lesson' && isGamificationPass(r)).map((r) => r.refId),
+  );
   const passed = new Set<string>();
+  const repaired = new Set<string>();
   const daily = new Map<string, number>();
-  // 同毫秒开始时按分数排定先后，避免不同设备的记录顺序改变余额。
+  const rain = new Map<string, { score: number; level: number }>();
   for (const r of mine.sort(
     (a, b) =>
       a.startedAt - b.startedAt ||
       (a.score ?? 0) - (b.score ?? 0) ||
       (a.clientId ?? '').localeCompare(b.clientId ?? ''),
   )) {
-    if (typeof r.score !== 'number' || !Number.isFinite(r.score) || !isGamificationPass(r))
-      continue;
-    const key = `${dayIndex(r.startedAt)}:${r.refId}`;
-    const count = daily.get(key) ?? 0;
-    const coins = Math.floor(r.score / 100);
-    const award = count >= 2 ? Math.floor(coins / 5) : passed.has(r.refId) ? coins : 2 * coins;
-    passed.add(r.refId);
-    daily.set(key, count + 1);
-    yield { clientId: r.clientId, award };
+    const day = dayIndex(r.startedAt);
+    const spend = (key: string, n = 1) => {
+      const id = `${day}:${key}`;
+      const used = daily.get(id) ?? 0;
+      daily.set(id, used + n);
+      return used;
+    };
+    let award = 0;
+    if (r.kind === 'activity') {
+      const activity = ACTIVITIES.get(r.refId);
+      if (!activity || r.activityPassed === undefined) continue;
+      const count = spend(`activity:${r.refId}`);
+      if (activity.scoring === 'creative' && count >= (activity.dailyLimit ?? 1)) continue;
+      const coins = Math.max(
+        0,
+        Math.floor(
+          activity.coins.perRun({
+            score: r.score ?? 0,
+            passed: r.activityPassed,
+            chars: r.targetChars,
+          }),
+        ),
+      );
+      award = count >= activity.coins.dailyFullCap ? Math.floor(coins / 5) : coins;
+    } else if (r.refId === POSTCARD && r.postcard) {
+      const tier = mailTier(r.postcard.edition);
+      if (spend('postcard') < 3) award = 2 * tier + 2 * totals(r.postcard).stars;
+    } else if (
+      r.kind === 'game' &&
+      r.refId.startsWith('rain:') &&
+      r.rainLevel !== undefined &&
+      r.score != null
+    ) {
+      const best = rain.get(r.refId) ?? { score: 0, level: 0 };
+      const medals = MEDALS.filter(
+        (medal) => best.level < medal.level && (r.rainLevel ?? 0) >= medal.level,
+      );
+      const coins =
+        (r.score > best.score ? 3 : 0) + medals.reduce((n, medal) => n + medal.level, 0);
+      rain.set(r.refId, {
+        score: Math.max(best.score, r.score),
+        level: Math.max(best.level, r.rainLevel),
+      });
+      award = Math.max(0, Math.min(coins, 18 - spend('rain', coins)));
+    } else if (r.coral && (r.coralCorrect ?? 0) >= CORAL_PASS && validLessons.has(r.refId)) {
+      if (repaired.has(r.refId)) continue;
+      repaired.add(r.refId);
+      if (spend('coral') < 3) award = 4;
+    } else if (typeof r.score === 'number' && Number.isFinite(r.score) && isGamificationPass(r)) {
+      const count = spend(r.refId);
+      const coins = Math.floor(r.score / 100);
+      award = count >= 2 ? Math.floor(coins / 5) : passed.has(r.refId) ? coins : 2 * coins;
+      passed.add(r.refId);
+    }
+    yield { clientId: r.clientId, award, record: r };
   }
 }
 

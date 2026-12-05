@@ -269,7 +269,7 @@ it('投递跨天草稿记到当天，立即备份、发加练勋章并累计用�
     const draft = newMail(makeBottle(123), { ...state.newRun(), startedAt: midnight - 60000 }, []);
     draft.parts.english = { chars: 10, first: 10, extra: 0, ms: 6000, missed: '' };
     await state.deliverMail(draft);
-    expect(state.practiceMs).toBe(6000);
+    expect(state.practiceMs).toBe(0); // 邮局页面已按前台时间报告，投递不重复累加。
     expect(snapshot).toHaveBeenCalledOnce();
     expect((await repo.listProfiles())[0]?.badges?.comeback).toBeDefined();
     expect(await repo.listSessions(child.id)).toMatchObject([

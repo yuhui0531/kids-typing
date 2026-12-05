@@ -40,7 +40,7 @@ export function calendar(sessions: readonly SessionLite[], now: number, weeks = 
 
 /** 上课、加练（只算有效练习）、游戏各练了几分钟 */
 export function minutesByKind(sessions: readonly SessionLite[]) {
-  const out = { lesson: 0, drill: 0, game: 0 };
+  const out = { lesson: 0, drill: 0, game: 0, activity: 0 };
   for (const s of sessions) if (s.kind === 'game' || played(s)) out[s.kind] += s.durationMs / 60000;
   return out;
 }

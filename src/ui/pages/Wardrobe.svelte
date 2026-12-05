@@ -2,6 +2,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { SHOP, coinsFor, type Wear } from '../../engine/combo';
+  import { earningTip } from '../earning-tip';
   import type { SessionRec } from '../../store/db';
   import { STAR_PATH } from '../art';
   import { app } from '../state.svelte';
@@ -60,6 +61,15 @@
   const balance = $derived(
     records && profile ? coinsFor(records, profile.id, profile.badges) : undefined,
   );
+  const wish = $derived(SHOP.find((item) => item.id === profile?.wish && !owns(item)));
+  const wishLeft = $derived(
+    wish && balance !== undefined ? Math.max(0, wish.price - balance) : undefined,
+  );
+  const earning = $derived(
+    wish && records && profile
+      ? earningTip(records, profile.id, app.activityContext, app.currentLesson.id)
+      : undefined,
+  );
   const ownsSomething = $derived(SHOP.some((item) => owns(item)));
 
   onMount(() => app.syncIfStale());
@@ -96,6 +106,16 @@
   /** 时间戳为 0 也是有效的拥有标记。 */
   function owns(item: Item) {
     return profile?.badges?.[`own:${item.id}`] !== undefined;
+  }
+
+  /** 只保留一件未拥有的心愿装扮。 */
+  async function markWish(item: Item) {
+    try {
+      await app.setWish(wish?.id === item.id ? undefined : item.id);
+      message = wish?.id === item.id ? `已许愿：${item.name}` : '已取下心愿';
+    } catch {
+      message = '心愿暂时没存好，请再试一次。';
+    }
   }
 
   /** 结束本次试穿，舞台恢复档案里实际穿戴的装扮。 */
@@ -331,6 +351,22 @@
       </div>
 
       <div class="stage-tray">
+        {#if wish}
+          <section class="wish-note" aria-label="心愿装扮">
+            <strong>心愿 · {wish.name}</strong>
+            {#if wishLeft !== undefined}
+              <p>{wishLeft ? `还差 ${wishLeft} 个海星币` : '海星币攒够啦！'}</p>
+              <progress max={wish.price} value={wish.price - wishLeft} aria-label="心愿进度"
+              ></progress>
+              {#if wishLeft && earning}
+                {#if earning.rate > 0}<small>最近攒币最快</small>{/if}
+                <button class="cap btn small" onclick={() => (app.route = earning.route)}>
+                  {earning.label}
+                </button>
+              {/if}
+            {/if}
+          </section>
+        {/if}
         <section class="outfit" aria-labelledby="wardrobe-outfit-title">
           <div class="outfit-heading">
             <h3 id="wardrobe-outfit-title">今天的搭配</h3>
@@ -380,6 +416,15 @@
                 <button class="text-button" disabled={busy} onclick={resetPreview}>换回原样</button>
               {/if}
             </div>
+            {#if !owned && !confirm}
+              <button
+                class="cap btn small"
+                aria-pressed={wish?.id === activeItem.id}
+                onclick={() => markWish(activeItem)}
+              >
+                {wish?.id === activeItem.id ? '取消心愿' : '设为心愿装扮'}
+              </button>
+            {/if}
             {#if confirm}
               <p class="buy-prompt" id="wardrobe-buy-prompt">
                 要花 {activeItem.price} 个海星币买{activeItem.name}吗？
@@ -423,7 +468,7 @@
               </div>
             {:else if balance !== undefined}
               <p class="shortfall">
-                还差 <b class="number">{activeItem.price - balance}</b> 个海星币，通关课程或每日挑战就能攒够啦！
+                还差 <b class="number">{activeItem.price - balance}</b> 个海星币。
               </p>
               <div class="coin-progress">
                 <progress
@@ -530,6 +575,15 @@
 </section>
 
 <style>
+  .wish-note {
+    display: grid;
+    gap: 6px;
+    justify-items: start;
+    margin-block: 12px;
+  }
+  .wish-note p {
+    margin: 0;
+  }
   #wardrobe {
     --page: 1180px;
     gap: 20px;

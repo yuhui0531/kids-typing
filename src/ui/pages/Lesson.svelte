@@ -29,7 +29,8 @@
   } from '../../content/lessons';
   import { CORAL_QUESTIONS } from '../../engine/coral';
   import { challengeText } from '../../content/challenge';
-  import { app, drillRef, isMac, REST_AFTER_MS, type Route } from '../state.svelte';
+  import { ActiveSample } from '../../engine/rest';
+  import { app, drillRef, isMac, type Route } from '../state.svelte';
   import Keyboard from '../components/Keyboard.svelte';
   import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
   import { DEMO_DELAY_MS, DEMO_REPEAT_MS } from '../../engine/fingerReach';
@@ -295,7 +296,7 @@
     }
   }
 
-  function pause(to: LessonPhase) {
+  function pause(to: LessonPhase, save = true) {
     resetChord();
     posture?.reset();
     shiftsHeld.clear();
@@ -305,12 +306,15 @@
     const next = lessonPausePhase(phase, to);
     if (next === phase) return;
     now = performance.now();
+    app.activeTick(active.sample(now, phase === 'run'));
+    active.sample(now, false);
     session.pause(now);
     phase = next;
-    if (to === 'paused' || to === 'rest') void flush();
+    if (save && (to === 'paused' || to === 'rest')) void flush();
   }
 
   async function resume() {
+    if (app.rest) return;
     unlockAudio();
     now = performance.now();
     session.resume(now);
@@ -462,7 +466,7 @@
 
   /** 输入提示解除时保留准备页的第一颗暗号键，正文仍按原流程恢复。 */
   function onInput(i: KeyInput) {
-    if (phase === 'done' || leaving || saveError) return;
+    if (app.rest || phase === 'done' || leaving || saveError) return;
     if (i.type === 'pause') return pause('paused');
     if (i.type === 'ime') return pause('ime');
     if (i.type === 'caps') return pause('caps');
@@ -538,11 +542,15 @@
       setTimeout(() => (home = false), 450);
     }
     if (res.done) return void finish();
-    if (app.practiceMs + session.activeMs(t) >= REST_AFTER_MS) {
-      app.practiceMs = -session.activeMs(t);
-      pause('rest');
+    if (text[res.index] === ' ' || text[res.index + 1] === ' ') {
+      app.restAt(() => {
+        pause('rest', false);
+        return flush();
+      }, resume);
     }
   }
+
+  const active = new ActiveSample();
 
   onMount(() => {
     // 正文保留大写课程的规则；手影要明确练小写和对侧 Shift。
@@ -571,7 +579,10 @@
     };
     window.addEventListener('keydown', onAnyKey, true);
     window.addEventListener('pointerdown', onPointer, true);
-    const tick = setInterval(() => (now = performance.now()), 200);
+    const tick = setInterval(() => {
+      now = performance.now();
+      app.activeTick(active.sample(now, phase === 'run' && document.visibilityState === 'visible'));
+    }, 200);
     const onHide = () => {
       resetChord();
       posture?.reset();

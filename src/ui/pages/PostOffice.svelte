@@ -1,13 +1,17 @@
+<!-- 邮局档位、分段存档与护眼安全点。by AI.Coding -->
 <script lang="ts">
   import Keyboard from '../components/Keyboard.svelte';
   import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
   import { fingerFor, keyFor } from '../../engine/fingers';
   import PageHeader from '../components/PageHeader.svelte';
   import { onMount, tick } from 'svelte';
-  import { freshBottle, makeBottle, replySounds } from '../../content/bottle';
+  import { freshBottle, makeBottle, replySounds, type BottleEdition } from '../../content/bottle';
   import {
     newMail,
     readingPages,
+    MAIL_TIERS,
+    mailHasReply,
+    mailTier,
     PART_NAMES,
     PARTS,
     partSpeed,
@@ -18,13 +22,22 @@
     type Part,
     typeMail,
   } from '../../engine/postcard';
+  import { ActiveSample } from '../../engine/rest';
+  import { coinsForRun } from '../../engine/combo';
   import { app, isMac } from '../state.svelte';
   import Stars from '../components/Stars.svelte';
   import SyncChip from '../components/SyncChip.svelte';
   import harbor from '../art/bottle-harbor.webp';
 
+  let { from: backTo }: { from?: 'harbor' } = $props();
   let draft = $state<MailDraft>();
+  let earned = $state(0);
+  let focused = $state(false);
+  const active = new ActiveSample();
+  const available = $derived(MAIL_TIERS.filter((tier) => app.activityContext.cleared(tier.lesson)));
   let bottle = $derived(draft ? makeBottle(draft.seed, draft.edition ?? 1) : undefined);
+  const hasReply = $derived(mailHasReply(bottle?.edition));
+  const displayParts = $derived(hasReply ? PARTS : PARTS.filter((part) => part !== 'reply'));
   let part = $derived(
     draft && PARTS.includes(draft.step as Part) ? (draft.step as Part) : undefined,
   );
@@ -38,7 +51,7 @@
           : bottle.replies[draft.choice],
   );
   let cursor = $derived(part && draft ? draft.parts[part].chars : 0);
-  const spelling = $derived(part === 'pinyin' && (bottle?.edition ?? 1) >= 2);
+  const spelling = $derived(part === 'pinyin' && mailTier(bottle?.edition) >= 2);
   const syllables = $derived(spelling ? target.split(' ') : []);
   const syllableIndex = $derived(spelling ? target.slice(0, cursor).split(' ').length - 1 : 0);
   const characters = $derived(spelling ? (bottle?.pinyinHint.match(/\p{Script=Han}/gu) ?? []) : []);
@@ -78,7 +91,7 @@
     }
   }
   function persist() {
-    if (!draft) return;
+    if (!draft) return Promise.resolve();
     draft.savedAt = Date.now();
     const snapshot = $state.snapshot(draft);
     unflushed = true;
@@ -91,10 +104,11 @@
       .catch(() => {
         error = '邮袋暂时没存好，请重试保存。';
       });
+    return write;
   }
   function focusTask() {
     void tick().then(() => {
-      if (part) box?.focus({ preventScroll: true });
+      if (part && !draft?.gate && !app.rest) box?.focus({ preventScroll: true });
       else if (draft?.step === 'cover')
         document
           .querySelector<HTMLButtonElement>('.cover-story .primary')
@@ -103,11 +117,13 @@
     });
   }
 
-  function another() {
+  /** 默认使用目前最高档，也可以在封面挑选其他已解锁的瓶。 */
+  function another(edition: BottleEdition = available.at(-1)?.edition ?? 4) {
     const recent = draft?.recent ?? [];
-    draft = newMail(freshBottle(recent), app.newRun(), recent);
+    draft = newMail(freshBottle(recent, edition), app.newRun(), recent);
     hint = '';
-    persist();
+    earned = 0;
+    void persist();
     focusTask();
   }
   async function load() {
@@ -135,21 +151,52 @@
       } catch {
         /* Storage may be disabled. */
       }
-      if (!draft || ((draft.edition ?? 1) < 3 && draft.step === 'cover')) another();
-      else focusTask();
+      if (!draft || ((draft.edition ?? 1) < 4 && draft.step === 'cover')) another();
+      else {
+        if (draft.step === 'delivered') {
+          const records = await repo.listCoinRecords(draft.run.profileId);
+          earned = coinsForRun(records, draft.run.profileId, draft.run.runId);
+        }
+        focusTask();
+      }
     } catch {
       error = '暂时打不开邮袋，请再试一次。';
     }
   }
   onMount(() => {
     void load();
-    window.addEventListener('pagehide', checkpoint);
-    return () => window.removeEventListener('pagehide', checkpoint);
+    const timer = setInterval(() => {
+      app.activeTick(
+        active.sample(
+          performance.now(),
+          !!part && focused && !draft?.gate && !app.rest && document.visibilityState === 'visible',
+        ),
+      );
+    }, 200);
+    const hide = () => {
+      last = 0;
+      active.sample(performance.now(), false);
+      if (part && draft) void persist();
+      checkpoint();
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') hide();
+    };
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('blur', hide);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('blur', hide);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   });
   function step(to: MailDraft['step']) {
     if (!draft) return;
     if (draft.step === 'cover' && to === 'english') draft.run.startedAt = Date.now();
     draft.step = to;
+    draft.gate = false;
     showSound = false;
     hintedSyllable = -1;
     hint = '';
@@ -159,7 +206,7 @@
     focusTask();
   }
   function accept(el: HTMLInputElement) {
-    if (!draft || !part || composing || !el.value || el !== box) return;
+    if (app.rest || draft?.gate || !draft || !part || composing || !el.value || el !== box) return;
     let input = el.value;
     el.value = '';
     const selectedChinese = spelling && /\p{Script=Han}/u.test(input);
@@ -185,6 +232,7 @@
       input = input.replace(/[,.!?:]/g, (c) => punctuation[c]!);
     }
     const now = performance.now();
+    const beforePage = pageIndex;
     const ok = typeMail(draft, part, target, input, last ? now - last : 0);
     last = now;
     const next = target[draft.parts[part].chars];
@@ -196,11 +244,34 @@
           ? '再拼一次，也可以点「提示这个音节」。'
           : `再试一下，当前是「${next === ' ' ? '空格' : next}」。`;
     if (!next) step(part === 'english' ? 'pinyin' : part === 'pinyin' ? 'neighbors' : 'seal');
-    else persist();
+    else if ((bottle?.edition === 3 || bottle?.edition === 6) && pageIndex > beforePage) {
+      // 盖章后保留页边界；退出和重新打开会停在这枚章。
+      draft.gate = true;
+      last = 0;
+      void persist();
+    } else void persist();
+    if (
+      ok &&
+      (!next ||
+        draft.gate ||
+        next === ' ' ||
+        target[draft.parts[part]?.chars - 1] === ' ' ||
+        part === 'reply')
+    ) {
+      app.restAt(async () => {
+        last = 0;
+        try {
+          await pendingWrite;
+          return true;
+        } catch {
+          return false;
+        }
+      }, focusTask);
+    }
   }
   function choose(i: number) {
-    if (!bottle || !draft) return;
-    if (i === bottle.answer) return step('choose');
+    if (app.rest || !bottle || !draft) return;
+    if (i === bottle.answer) return step(hasReply ? 'choose' : 'seal');
     const n = bottle.neighbors[i]!,
       answer = bottle.neighbors[bottle.answer]!;
     hint =
@@ -211,11 +282,11 @@
           : `${n.name}也喜欢${n.taste}，可是它住在${n.place}。再看看地址。`;
   }
   async function deliver() {
-    if (!draft || draft.step !== 'seal' || busy) return;
+    if (app.rest || !draft || draft.step !== 'seal' || busy) return;
     busy = true;
     error = '';
     try {
-      await app.deliverMail($state.snapshot(draft));
+      earned = await app.deliverMail($state.snapshot(draft));
       step('delivered');
     } catch {
       error = '成绩还没有存好，请再点一次投递。';
@@ -224,10 +295,10 @@
     }
   }
   async function leave() {
-    if (busy) return;
+    if (busy || app.rest) return;
     try {
       await pendingWrite;
-      app.route = { name: 'map' };
+      app.route = backTo === 'harbor' ? { name: 'harbor' } : { name: 'map' };
     } catch {
       error = '邮袋还没有存好，请重试保存。';
     }
@@ -243,7 +314,11 @@
     '🐧': '66.6667% 100%',
     '🐼': '100% 100%',
   };
-  const steps = ['读地址', '破译便签', '找收件人', '写回信', '盖邮戳'];
+  const steps = $derived(
+    hasReply
+      ? ['读地址', '破译便签', '找收件人', '写回信', '盖邮戳']
+      : ['读地址', '破译便签', '找收件人', '盖邮戳'],
+  );
   const stepIndex = {
     cover: 0,
     english: 0,
@@ -254,7 +329,9 @@
     seal: 4,
     delivered: 4,
   } satisfies Record<MailDraft['step'], number>;
-  const index = $derived(stepIndex[draft?.step ?? 'cover']);
+  const index = $derived(
+    !hasReply && draft?.step === 'seal' ? 3 : stepIndex[draft?.step ?? 'cover'],
+  );
 </script>
 
 <svelte:window
@@ -279,7 +356,9 @@
           <div class="postmark"><span aria-hidden="true">✉</span> 海岛特快专递</div>
           <h2 tabindex="-1">收件人的名字，<br /><em>被海水泡掉了！</em></h2>
           <p class="intro">
-            潮水弄乱了小八的邮袋。读懂英文航海日志，拼出点心师的口信，帮它把回信送到真正的收件人手里。
+            {hasReply
+              ? '读航海日志，拼出口信，再给岛民写回信。'
+              : '打出地址和拼音，帮小八找到收件人。'}
           </p>
           <dl class="manifest">
             <div>
@@ -290,22 +369,39 @@
               <dt>拼音音节</dt>
               <dd>{bottle.pinyin.split(' ').length}<small> 个</small></dd>
             </div>
-            <div>
-              <dt>回信汉字</dt>
-              <dd>
-                {Math.min(...bottle.replies.map((r) => r.match(/\p{Script=Han}/gu)!.length))}<small>
-                  起
-                </small>
-              </dd>
-            </div>
+            {#if hasReply}<div>
+                <dt>回信汉字</dt>
+                <dd>
+                  {Math.min(
+                    ...bottle.replies.map((r) => r.match(/\p{Script=Han}/gu)!.length),
+                  )}<small> 起 </small>
+                </dd>
+              </div>{/if}
           </dl>
+          <div class="tier-buttons" role="group" aria-label="漂流瓶档位">
+            {#each MAIL_TIERS as tier (tier.edition)}
+              {@const open = available.includes(tier)}
+              <button
+                class="cap btn small"
+                disabled={!open}
+                aria-pressed={bottle.edition === tier.edition}
+                onclick={() => another(tier.edition)}
+              >
+                {tier.label}{open ? '' : ` · ${tier.lesson}`}
+              </button>
+            {/each}
+          </div>
           <button class="cap btn primary dispatch" onclick={() => step('english')}>
             拆开漂流瓶 →
           </button>
-          <p class="save-note">每段自动翻页，回地图后也能接着练。</p>
+          <p class="save-note">
+            {hasReply ? '每页盖章，回地图后也能接着练。' : '打到一半也可以下次继续。'}
+          </p>
           <details class="rules">
-            <summary>怎样获得星星？</summary>送达得一星。首次正确率达 90% 得两星，总体达 98%
-            且每段达 95% 得三星。
+            <summary>怎样获得星星？</summary>
+            {mailTier(bottle.edition) === 1
+              ? '送达得一星，首次正确率达 85% 得两星，达 95% 得三星。'
+              : '送达得一星，正确率达 90% 得两星，总体达 98% 且每段达 95% 得三星。'}
           </details>
         </div>
       {:else}
@@ -365,6 +461,7 @@
                 <input
                   id="post-input"
                   bind:this={box}
+                  disabled={!!draft.gate || !!app.rest}
                   placeholder={part === 'reply'
                     ? '在这里选字上屏…'
                     : part === 'pinyin'
@@ -376,6 +473,7 @@
                   autocapitalize="off"
                   spellcheck="false"
                   onfocus={() => {
+                    focused = true;
                     last = performance.now();
                   }}
                   onkeydown={(e) => {
@@ -384,6 +482,7 @@
                   }}
                   onkeyup={(e) => handGuide?.release(e.code)}
                   onblur={() => {
+                    focused = false;
                     handGuide?.releaseAll();
                     last = 0;
                   }}
@@ -443,6 +542,19 @@
                 </div>
               {/if}
 
+              {#if draft.gate}
+                <button
+                  class="cap btn primary"
+                  onclick={() => {
+                    if (!draft || app.rest) return;
+                    draft.gate = false;
+                    void persist();
+                    focusTask();
+                  }}
+                >
+                  盖章，继续下一页
+                </button>
+              {/if}
               <div class="hint" role="status">{hint}</div>
             </div>
             {#if part !== 'reply'}
@@ -529,14 +641,17 @@
               <h2 tabindex="-1">{bottle.neighbors[bottle.answer]!.name}收到信啦！</h2>
               <p>
                 {bottle.arrival}
-                {draft.choice === 0
-                  ? '它把你的祝福工整地贴进了生日手账。'
-                  : '读到你的留言，它笑着给小八也念了一遍。'}
+                {hasReply
+                  ? draft.choice === 0
+                    ? '它把你的祝福工整地贴进了生日手账。'
+                    : '读到你的留言，它笑着给小八也念了一遍。'
+                  : ''}
               </p>
               <Stars n={t.stars} size={56} />
+              {#if earned}<p>海星币 +{earned}</p>{/if}
               <p>首次正确 {t.first} / {t.chars} 字符 · 准确率 {mailAccuracyLabel(t.accuracy)}</p>
               <div class="tiles receipts">
-                {#each PARTS as k (k)}
+                {#each displayParts as k (k)}
                   {@const speed = partSpeed(draft.parts[k], k)}
                   <div class="cap tile">
                     <small class="l">{PART_NAMES[k]}</small><b class="v">
@@ -545,7 +660,7 @@
                     </b>
                   </div>{/each}
               </div>
-              {#each PARTS as k (k)}
+              {#each displayParts as k (k)}
                 {#if draft.parts[k].missed}<p>
                     {PART_NAMES[k]}里第一次打错的位置涉及「{draft.parts[k].missed.replaceAll(
                       ' ',
@@ -553,11 +668,17 @@
                     )}」。
                   </p>{/if}
               {/each}
-              <details class="sent-text">
-                <summary>查看整封回信</summary>
-                <blockquote>{bottle.replies[draft.choice]}</blockquote>
-              </details>
-              <button class="cap btn primary" onclick={another}>再捞一瓶 →</button>
+              {#if hasReply}<details class="sent-text">
+                  <summary>查看整封回信</summary>
+                  <blockquote>{bottle.replies[draft.choice]}</blockquote>
+                </details>{/if}
+              <button
+                class="cap btn primary"
+                onclick={() =>
+                  another(bottle?.edition && bottle.edition >= 4 ? bottle.edition : undefined)}
+              >
+                再捞一瓶 →
+              </button>
             {:else if draft.step === 'choose'}
               <h2 tabindex="-1">你想怎么回信？</h2>
               <p>找到收件人了！挑一封你想亲手写的回信。</p>
@@ -578,19 +699,16 @@
             {:else}
               <h2 tabindex="-1">盖上小八的邮戳</h2>
               <p>写给{bottle.neighbors[bottle.answer]!.name}的明信片已经准备好了。</p>
-              <details class="sent-text">
-                <summary>查看整封回信</summary>
-                <blockquote>{bottle.replies[draft.choice]}</blockquote>
-              </details>
+              {#if hasReply}<details class="sent-text">
+                  <summary>查看整封回信</summary>
+                  <blockquote>{bottle.replies[draft.choice]}</blockquote>
+                </details>{/if}
               <button class="cap btn primary dispatch" disabled={busy} onclick={deliver}>
                 {busy ? '正在投递…' : '盖章投递 ✉'}
               </button>
             {/if}
           </div>
         {/if}
-        {#if bottle.edition < 3}<button class="cap btn small" onclick={another}>
-            换一封长程瓶（从头开始）
-          </button>{/if}
       {/if}
     {:else if !error}<p class="mail-status" role="status">正在打开邮袋…</p>{/if}
     {#if error}<p role="alert">

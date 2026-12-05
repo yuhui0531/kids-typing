@@ -13,78 +13,73 @@
 - 只做两类计分：**可重放型**（服务端用同一纯函数按 seed+参数+观测重建并判定，才可发海星币、进榜）；**创作型**（不进榜，只按每日次数给少量固定币，服务端只校验长度/结构/次数）。
 - 每个玩法自带单元测试（logic 纯函数）；新增服务端逻辑有服务端测试。
 
-## 1. 架构契约
+## 1. 架构契约（Round 0 已定稿）
 
-### 1.1 目录
+### 1.1 目录与登记
 
-```
+```text
 src/activities/
-  types.ts            Activity 接口、ActivityRun、证据类型（纯 TS，服务端可 import）
-  index.ts            ACTIVITIES：所有玩法的 logic 注册表（服务端可 import，禁止 import .svelte）
-  views.ts            id → () => import('./<id>/View.svelte')（只给客户端）
-  calendar.ts         UTC+8 周键、季节、每周主题轮换（纯函数）
-  <id>/logic.ts       该玩法的纯逻辑：build / verify / 内容生成
-  <id>/logic.test.ts
-  <id>/View.svelte    该玩法的界面（可拆多个组件放同目录）
-src/content/packs/    内置内容包（数据文件，按 id 分文件）
-src/ui/pages/Harbor.svelte   出海码头（玩法大厅）
-src/ui/pages/Activity.svelte 通用玩法外壳：加载 View、护眼计时、暂停/存档、结算
+  types.ts             活动、证据、通用 View、家庭共享条目及收藏接口
+  index.ts             ACTIVITIES、家庭共享类型及收藏注册表，客户端与服务端共用
+  views.ts             id → () => import('./<id>/View.svelte')，仅客户端使用
+  calendar.ts          UTC+8 周键、季节和主题
+  <id>/logic.ts        导出名为 activity 的纯逻辑定义
+  <id>/logic.test.ts   玩法逻辑测试
+  <id>/View.svelte     玩法界面，可在同目录拆分组件
+src/content/packs/     内置内容包，按活动分文件
+src/ui/pages/Harbor.svelte    出海码头
+src/ui/pages/Activity.svelte  玩法外壳、局时钟、存档、护眼、结算与家庭榜位置
 ```
 
-新增一个玩法 = 新建 `src/activities/<id>/` + 在 `index.ts`、`views.ts` 各加一行。其他共享文件尽量不碰。
+新增玩法只需建目录，在 `index.ts` 的 Vite 路径名单加一行，再在 `views.ts` 加一行动态 import。服务端由现有 `build:server` 打包，Vitest 使用同一份注册表。逻辑目录只可引用纯模块，界面和浏览器 API 留在 View。完整示例见 [玩法开发指南](activity-howto.md)。
 
-### 1.2 Activity 接口（草图，Round 0 定稿）
+### 1.2 Activity 接口及生命周期
 
-```ts
-export type ActivityCategory = 'learn' | 'play' | 'create' | 'family';
+- `Activity<Task>` 定义 `id`、`version`、展示标题、图标、说明、`category`、`unlock`、`unlockHint`、`scoring`、`coins` 和 `ranked`。类别为 `learn | play | create | family`，码头按类别读取目录。活动、邮局的新档位和毕业按实际通关判断，课程的待回炉进度继续按原规则放行。
+- `replay` 包含 `build(seed, params, ctx)` 和 `verify(task, payload, elapsedMs)`。`build` 校验开局参数并构建任务，`verify` 从实际输入重放。返回 `null` 表示记录无效。有效结果为 `{ score, chars, passed }`，`chars` 只计有效输入。默认上限 3 分钟，玩法可用 `durationMs` 声明更短时长。贝壳辨键为已确认的 30 秒例外。
+- `creative` 提供 `validateCreation(payload, ctx)`，每日次数上限由 `dailyLimit` 指定，默认为 1。返回相同的结果结构，固定币按是否完成发放。创作型不进入排行榜。纯展示、聚合型使用 `none`，可读取家庭条目而无需上传活动成绩。
+- `ActivityContext` 提供 `cleared(id)`、`learnedKeys` 和当前家庭的 `familyItem(id)`。需要跨设备重放的内容用不可变条目或其内容快照。开局可用 `params(ctx, keyStats)` 选择参数，服务端以自己的已学键和家庭内容校验。保留历史重放器可用 `versions`，创作的旧版校验可用 `creativeVersions`。
+- `View.svelte` 接收 `task`、`elapsedMs`、`paused`、`checkpoint`、`update(payload, safePoint?)` 和 `finish(payload)`。暂停及恢复沿用原种子、参数和证据。活动页面统一用 IndexedDB 保存每成员每玩法的在局进度，完成后清除对应草稿。View 在到达玩法时间上限时负责交付最后观测。
+- `harborPriority(ctx)` 将可玩的任务推荐到码头首屏。已有存档优先，往后是玩法推荐、可用的灯塔或卡包以及随时可玩的任务。Round 0 的可玩入口是贝壳辨键与漂流瓶邮局。
+- `suggest(ctx)` 可给课程/加练结算页返回一句建议、按钮和可选的玩法参数。`ctx.confusions` 按本局同一对预期键和首个错键计数。低于 12 个观测或同一对少于 3 次时省略建议。无匹配玩法时，提供已学弱键短练。
 
-export interface UnlockCtx {
-  /** 当前成员已通关课程等，用现有 progress 推导 */
-  cleared(lessonId: string): boolean;
-  learnedKeys: readonly string[];
-}
+### 1.3 记录、奖励与收藏
 
-export interface Activity<Task = unknown, Evidence = unknown> {
-  id: string;                 // kebab-case，同时是记录的 refId
-  version: number;            // 逻辑版本，记录里保存，服务端按版本重放
-  title: string; icon: string; desc: string;
-  category: ActivityCategory;
-  unlock(ctx: UnlockCtx): boolean;
-  unlockHint: string;         // 未解锁时的说明，如 "通关 3-6 后开放"
-  scoring: 'replay' | 'creative' | 'none';
-  /** replay 型：同一 seed + params 必须生成同一任务（客户端/服务端共用） */
-  build?(seed: number, params: unknown, ctx: { learnedKeys: readonly string[] }): Task;
-  /**
-   * replay 型：服务端/客户端共用判定。返回 null = 证据不合法（丢弃记录）。
-   * chars：有效输入字符数（用于护眼/勤奋/家庭合建贡献），score：玩法内分数。
-   */
-  verify?(task: Task, evidence: Evidence): { score: number; chars: number; passed: boolean } | null;
-  /** creative 型：结构/长度校验 */
-  validateCreation?(payload: unknown): boolean;
-  coins: { perRun(result: { score: number; passed: boolean }): number; dailyFullCap: number };
-  ranked: boolean;            // 是否有"本玩法家庭榜"
-}
-```
+- 使用 `kind: 'activity'`，`refId` 为玩法 ID。上传沿用现有记录队列，证据为顶层 `activityVer`、`seed`、`params`、`payload`。本机及下载时收进 `activity` 对象，另有服务端重算的 `activityPassed`。至少用整数版本与 uint32 种子，完整证据 JSON 上限 8 KiB。SQLite 只迁移一个 `payload_json` 列。
+- 暂停写本机草稿，完成才入 outbox。服务端按活动 ID 和逻辑版本查找，检查实际通关、用时、证据、时间窗与重叠。未知版本或无效内容丢弃。已接受的完成记录不再接受改写。分数、有效字符数和通过状态从重放结果派生。活动有效字数计入勤奋和家庭贡献，课程速度和准确率沿用原样本口径。
+- `coinsFor` 和 `coinsForRun` 共用奖励计算，余额继续由记录减去已购装扮。课程与挑战保留原规则。活动每成员每 UTC+8 日按玩法计次，前 `dailyFullCap` 局全额，之后 20% 向下取整。创作另受 `dailyLimit` 硬上限。
+- 邮局每天最多前三次送达发币，每次为 `2 × 档位 + 2 × 星级`。邮局新版短/中/长使用 4/5/6 号证据，旧版 1/2/3 仍可续玩与同步。长程瓶在阅读分页处盖章续玩。
+- 雨用固定步长重放。新证据 `rain.v = 1` 保存种子、学键和按键时间，重算关数、分数和连击，沿用 `kind: 'game'`。首次或刷新可重放的个人最高分发 3 币。首次到铜、银、金发 3、6、10 币，各雨模式每天合计最多 18 币。旧记录继续保留原成绩与牌面。
+- 珊瑚按原规则通过后，每课只发一次 4 币，每天最多三株。
+- 收藏保存在成员 `badges['namespace:id']`。原 `own:`、`coral:` 和勋章 ID 保留；`stamp:`、`story:`、`wonder:`、`card:`、`shell:`、`fish:` 预留。活动的 `collections` 可登记命名空间、标签、`earn`、`verify` 和 `verifyFamily`。服务端只信已校验、非可疑的记录和同一家庭的数据。`earn` 在客户端和服务端从当局结果发放，客户端补传前需由 `verify` 或 `verifyFamily` 证明资格。缺少凭证函数的命名空间只能由服务端发放。
 
-### 1.3 记录与同步
+### 1.4 家庭共享数据
 
-- 新增记录类型 `kind: 'activity'`，`refId = activity.id`，附带 `activityVer`、`seed`、`params`、`payload`（玩法证据或作品），通用列 `payload_json`（服务端迁移一次，以后新玩法不再加列）。
-- 服务端 `checkRecord`：`kind === 'activity'` 时按 `refId` 查 `ACTIVITIES`；未知 id / 版本 → 丢弃；replay 型重建任务并 `verify`；creative 型 `validateCreation` + 每成员每日次数上限；时间/时长/重叠判定沿用现有规则。
-- 海星币：`coinsFor` 扩展为统一的奖励函数，活动记录按 `coins.perRun` 计，**每个活动每成员每天前 `dailyFullCap` 次全额，之后 20%**（与课程一致的递减思路）。余额仍"按记录推导，不存"。
-- 收藏：继续用成员 `badges`，命名空间 `namespace:id`：现有 `own:`、`coral:`、勋章 id；新增 `stamp:`（邮票）、`story:`（故事结局）、`wonder:`（合建奇观）、`card:`（知识图鉴）、`shell:`（贝壳图鉴）、`fish:`（寻宝图鉴）等。服务端白名单命名空间 + 每个命名空间的"凭证校验"函数登记在 activity logic 中（无凭证校验的命名空间只接受由服务端自己发放）。
+SQLite 使用 `family_items(id, family_id, member_id, type, json, ver, created_at, updated_at, deleted)`，客户端使用 IndexedDB v4 的 `familyItems`。经 `/api/sync` 的 `familyItems` 上传，通过 `/api/pull` 返回增量和删除墓碑，复用原 pullCursor。服务端分配时间戳；同一 ID 的家庭、作者和类型一经创建即固定。较高版本覆盖较低版本，同版本并发时先入库者生效。协作的独立作品/章节使用不同 ID，已删除 ID 保留为墓碑，恢复内容应使用新 ID。
 
-### 1.4 家庭共享数据（一个通用表）
+`activity.familyItems` 通过 `FamilyItemRule` 登记每类型校验、最多条目数和可选字节上限。每条 JSON 的 UTF-8 上限为 8 KiB，条数配额以每家庭每类型的未删除条目计。服务端依家庭会话、所属成员和 PIN 校验，沿用现有全家共用登录的身份模型。家庭会话内的档案由设备选择，成员 ID 用于归属与更新一致性。
 
-`family_items(id TEXT PK, family_id, member_id, type TEXT, json TEXT, ver INTEGER, created_at, updated_at, deleted INTEGER)`，随 `/api/sync` 上传、`/api/pull` 增量拉取（复用 pullCursor），客户端 IndexedDB 新 store `familyItems`。
-`type` 由活动登记校验函数与大小上限（单条 ≤ 8KB，每家庭每类型条数上限）。用于：家长自定义内容包（`pack`）、作品（`creation`）、纸条（`note`）、接力章节（`relay`）、家庭纪念册（`memory`）。删除用软删除。只有家长 PIN 能写 `pack`；孩子能写自己的 `creation`/`relay`/回信。
+| 类型 | 默认内容 | 权限 | 数量上限 |
+| --- | --- | --- | --- |
+| `pack` | `{ title, cards }` | 家长 PIN | 24 |
+| `creation` | `{ text }` | 所属成员 | 120 |
+| `note` | `{ text, replyTo? }` | 家长发纸条，成员可引用已有纸条回信 | 120 |
+| `relay` | `{ thread, text }` | 所属成员 | 160 |
+| `memory` | `{ title }` | 所属成员 | 80 |
 
-### 1.5 活动日历
+玩法可在本目录收紧相应类型的数据校验和配额。已有类型的多个开发者须先约定同一 schema，尤其是 `creation`。发表自定义内容包须使用有效的家长 PIN 会话，离线产生的待上传项会保留至验证 PIN 后重传。服务端返回每条的版本、权威条目或拒绝原因。
 
-`calendar.ts`：`weekKey(ymd)`（UTC+8，周一开始，如 `2026-W50`）、`season(ymd)`、`weeklyTheme(weekKey)`（从主题表按周号轮换）、`seasonEvent(ymd)`（季节限定装扮/主题）。全部确定性，无需发版即可轮换。
+### 1.5 活动日历与周榜缓存
+
+`weekKey(ymd)` 取 UTC+8 的 ISO 周键，周一开始，跨年按 ISO 周年归属。比如 `2026-12-07` 为 `2026-W50`。`season(ymd)` 按自然月份取四季。`weeklyTheme(weekKey)` 按周号轮换 12 套主题。`seasonEvent(ymd)` 返回季节主题与限定商品 ID，供后续季节活动调用。
+
+周榜将最近八周成功结果按家庭 ID 和 ISO 周键写入该家庭 IndexedDB，离线显示最近刷新时间，恢复联网后自动刷新。
 
 ### 1.6 统一护眼计时
 
-`AppState` 提供 `activeTick(ms)` / 统一休息浮层；Lesson、ImeLesson、Rain、PostOffice、Activity 外壳都上报前台活跃时长；在词尾/小节末/玩法提供的安全点弹出，弹出前自动存档。
+`AppState.activeTick(ms)` 汇总同一成员在本次应用会话中实际开练的前台时间。中途切换课程、活动、雨或邮局会继续累计。准备、暂停、前后台切换间隙以及已经显示的休息层不计入。课程和邮局的记录计时继续使用原计分口径。
+
+各页面在词尾、可暂停的小节或 `update(..., true)` 后调用 `AppState.restAt(save, resume)`。达到 15 分钟后先暂停并等待存档成功，再由 App 显示同一个休息层。点「休息好了」后归零。页面刷新或切换成员会开始新的计时会话。
 
 ## 2. 改进现有体验（Round 0）
 

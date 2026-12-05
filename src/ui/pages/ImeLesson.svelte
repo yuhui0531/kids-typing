@@ -2,6 +2,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
+  import { ActiveSample } from '../../engine/rest';
   import { Session } from '../../engine/session';
   import { CORAL_QUESTIONS } from '../../engine/coral';
   import { focusControl } from '../../input/keyboard';
@@ -26,6 +27,7 @@
   const text = words.map((word) => word.hanzi).join('');
   /** 每个词在 text 里的起点 */
   const starts = words.map((_, i) => words.slice(0, i).reduce((n, w) => n + w.hanzi.length, 0));
+  const wordBoundaries = new Set(starts);
   /** 英文标点 → 中文标点（输入法在英文标点模式时也算对） */
   const FULL: Record<string, string> = { ',': '，', '.': '。', '?': '？', '!': '！' };
   const PUNCT_KEY: Record<string, string> = { '，': ',', '。': '.', '？': '?', '！': '!' };
@@ -86,6 +88,7 @@
   }
 
   async function start() {
+    if (app.rest) return;
     unlockAudio();
     imeField.clear(box);
     now = performance.now();
@@ -96,13 +99,15 @@
     if (phase === 'run') box?.focus();
   }
 
-  function pause() {
+  function pause(flush = true) {
     if (phase !== 'run') return;
     now = performance.now();
+    app.activeTick(active.sample(now, true));
+    active.sample(now, false);
     session.pause(now);
     phase = 'paused';
     imeField.clear(box);
-    void save();
+    if (flush) void save();
   }
 
   async function finish() {
@@ -132,7 +137,7 @@
 
   /** 处理上屏的文字：逐字比对，遇到错字就停（后面的字丢掉，重新选） */
   function commit(s: string) {
-    if (phase !== 'run' || leaving || saveError) return;
+    if (app.rest || phase !== 'run' || leaving || saveError) return;
     // 整批上屏共用时间戳。提示音只播一次，错字优先，否则取最后一个得分词尾。
     const t = performance.now();
     let combo: number | undefined;
@@ -162,6 +167,11 @@
     else if (combo !== undefined) beep('ok', combo);
     if (combo !== undefined) feedback.checkShadow(session, t);
     if (session.done) void finish();
+    else if (wordBoundaries.has(session.cursor))
+      app.restAt(() => {
+        pause(false);
+        return save();
+      }, start);
   }
 
   function take(composing: boolean) {
@@ -169,10 +179,14 @@
     if (s) commit(s);
   }
 
+  const active = new ActiveSample();
   onMount(() => {
-    const tick = setInterval(() => (now = performance.now()), 200);
+    const tick = setInterval(() => {
+      now = performance.now();
+      app.activeTick(active.sample(now, phase === 'run' && document.visibilityState === 'visible'));
+    }, 200);
     const onKey = (e: KeyboardEvent) => {
-      if (leaving || saveError) return;
+      if (app.rest || leaving || saveError) return;
       if (
         (phase === 'ready' || phase === 'paused') &&
         (e.key === 'Enter' || e.key === ' ') &&
@@ -182,16 +196,17 @@
         start();
       }
     };
+    const onBlur = () => pause();
     const onVis = () => document.visibilityState === 'hidden' && pause();
     const onHide = () => void save();
     window.addEventListener('keydown', onKey);
-    window.addEventListener('blur', pause);
+    window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pagehide', onHide);
     return () => {
       clearInterval(tick);
       window.removeEventListener('keydown', onKey);
-      window.removeEventListener('blur', pause);
+      window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', onHide);
     };

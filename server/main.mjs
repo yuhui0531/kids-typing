@@ -21,7 +21,7 @@ export function replayTombstones(db, dataDir) {
     if (!line.trim()) continue;
     const e = JSON.parse(line);
     if (e.t === 'member') {
-      for (const t of ['records', 'record_keys', 'progress', 'key_stats'])
+      for (const t of ['records', 'record_keys', 'progress', 'key_stats', 'family_items'])
         n += Number(db.prepare(`DELETE FROM ${t} WHERE member_id = ?`).run(e.memberId).changes);
       n += Number(db.prepare('DELETE FROM members WHERE id = ?').run(e.memberId).changes);
       db.prepare(
@@ -30,7 +30,7 @@ export function replayTombstones(db, dataDir) {
     } else if (e.t === 'family') {
       const ids = db.prepare('SELECT id FROM members WHERE family_id = ?').all(e.familyId);
       for (const { id } of ids)
-        for (const t of ['records', 'record_keys', 'progress', 'key_stats'])
+        for (const t of ['records', 'record_keys', 'progress', 'key_stats', 'family_items'])
           db.prepare(`DELETE FROM ${t} WHERE member_id = ?`).run(id);
       db.prepare('DELETE FROM members WHERE family_id = ?').run(e.familyId);
       n += Number(db.prepare('DELETE FROM families WHERE id = ?').run(e.familyId).changes);

@@ -7,7 +7,7 @@ import { isCleared, type LessonProgress, type LessonRef } from './progress';
 import { DAY, dayIndex, weekStart, weekday } from './time';
 
 export interface RecLite {
-  kind: 'lesson' | 'drill' | 'game';
+  kind: 'lesson' | 'drill' | 'game' | 'activity';
   refId: string;
   startedAt: number;
   durationMs: number;
@@ -23,6 +23,7 @@ export interface RecLite {
   medianMs?: number | null;
   /** 服务端防刷标记；本机记录没有 */
   suspicious?: boolean;
+  syncRejection?: string;
 }
 
 export const MIN_EFFECTIVE_MS = 30000;
@@ -46,17 +47,23 @@ export const isIme = (r: Pick<RecLite, 'kind' | 'refId' | 'coral'>) =>
     (imeDrillLessonId(r.refId) !== null || (r.coral === true && unitOf(r.refId) === IME_UNIT)));
 
 /** 判断有效练习只需要这几个字段 */
-export type EffLite = Pick<RecLite, 'kind' | 'refId' | 'durationMs' | 'complete' | 'targetChars'>;
+export type EffLite = Pick<
+  RecLite,
+  'kind' | 'refId' | 'durationMs' | 'complete' | 'targetChars' | 'suspicious' | 'syncRejection'
+>;
 
 /** 有效练习：上课或加练，不是引导课，有内容，完成了或练满 30 秒 */
 export const isEffective = (r: EffLite) =>
-  (r.kind === 'lesson' || r.kind === 'drill') &&
+  (r.kind === 'lesson' ||
+    r.kind === 'drill' ||
+    (r.kind === 'activity' && !r.suspicious && !r.syncRejection)) &&
   !isGuide(r) &&
   r.targetChars > 0 &&
   (r.complete || r.durationMs >= MIN_EFFECTIVE_MS);
 
 /** 学习效果样本：已完成的有效练习，排除可疑记录 */
-export const isSample = (r: RecLite) => isEffective(r) && r.complete && !r.suspicious;
+export const isSample = (r: RecLite) =>
+  r.kind !== 'activity' && isEffective(r) && r.complete && !r.suspicious;
 
 const weighted = (rs: readonly RecLite[], v: (r: RecLite) => number) => {
   let num = 0;

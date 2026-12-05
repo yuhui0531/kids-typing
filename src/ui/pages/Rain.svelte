@@ -1,65 +1,67 @@
 <!-- 各种"雨"（玩法见 content/games.ts）：掉下来的东西打对就消掉；多字的先打第一个字就锁定它。
-     按错或漏掉都少一颗心，心没了结束；每局最长 3 分钟；连玩 2 局后提示去上课 -->
+     入门关只有漏掉扣心；每局最长 3 分钟。by AI.Coding -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { attachKeyboard, focusControl, type KeyInput } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
-  import { GAMES, MEDALS, RAIN_COMBO_BONUS, type RainItem } from '../../content/games';
+  import { GAMES, MEDALS, RAIN_COMBO_BONUS } from '../../content/games';
   import type { Badge } from '../../content/badges';
   import NewBadges from '../components/NewBadges.svelte';
   import { app } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
+  import {
+    RainRun,
+    RAIN_STEP,
+    RAIN_HEIGHT,
+    RAIN_LIVES,
+    type RainEvidence,
+    type RainDrop,
+  } from '../../engine/rain';
   import { rainPauseHint, rainRemainingMs } from '../rain-play';
 
   let { mode }: { mode: string } = $props();
 
   const game = GAMES.find((g) => g.id === mode) ?? GAMES[0]!;
-  const learned = app.learnedKeys;
-  const LIVES = 5;
   const best = app.profile?.games?.[game.id];
-  const letterRain = game.id === 'letters';
   const reduced = $derived(
     app.profile?.settings.animations === false || prefersReducedMotion.current,
   );
-
-  interface Drop {
-    id: number;
-    item: RainItem;
-    x: number;
-    y: number;
-    /** 已经打对了几个字 */
-    typed: number;
-    pop?: boolean;
-  }
-  let drops = $state<Drop[]>([]);
+  const evidence: RainEvidence = {
+    v: 1,
+    keys: [...app.learnedKeys],
+    seed: crypto.getRandomValues(new Uint32Array(1))[0]!,
+    events: [],
+  };
+  let run = new RainRun(game, evidence.keys, evidence.seed);
+  let drops = $state.raw<readonly RainDrop[]>([]);
   let lockId = $state<number>();
   let score = $state(0);
-  let cleared = $state(0);
   let combo = $state(0);
   let maxCombo = $state(0);
   let comboReward = $state<{ at: number; bonus: number }>();
   let comboTimer: ReturnType<typeof setTimeout> | undefined;
   let missed = $state(0);
+  let level = $state(1);
   let phase = $state<'ready' | 'run' | 'paused' | 'saving' | 'saveError' | 'over'>('ready');
   let exitAfterSave = false;
   let elapsed = $state(0);
+  let earned = $state(0);
   const remaining = $derived(rainRemainingMs(elapsed));
   let pauseHint = $state('');
   let cheer = $state(0);
   let banner = $state('');
   let record = $state(false);
   let badges = $state<Badge[]>([]);
-  let field = $state<HTMLDivElement>();
+  let height = $state(RAIN_HEIGHT);
   let screen: HTMLElement;
-  let nextId = 0;
-  let spawnIn = 0;
-  let last = 0;
+  let last: number | undefined;
+  let clock = 0;
   let raf = 0;
   const startedAt = Date.now();
   const runId = crypto.randomUUID();
-
-  const level = $derived(Math.floor(cleared / game.perLevel) + 1);
+  const saveKey = `rain:${app.profile!.id}:${game.id}` as const;
+  const repo = app.repo!;
   const medal = $derived([...MEDALS].reverse().find((m) => level >= m.level));
 
   function say(t: string, ms = 1400) {
@@ -67,69 +69,83 @@
     setTimeout(() => banner === t && (banner = ''), ms);
   }
 
-  function lose() {
-    missed++;
-    combo = 0;
-    beep('bad');
+  /** 同步模拟状态，只由视图决定渲染时的比例。 */
+  function render() {
+    drops = run.drops.map((drop) => ({ ...drop }));
+    lockId = run.lockId;
+    score = run.score;
+    combo = run.combo;
+    maxCombo = run.maxCombo;
+    missed = run.missed;
+    level = run.level;
+    elapsed = run.elapsed;
+  }
+
+  /** 暂停立即留下可重放的快照。 */
+  async function pause(reason: string) {
+    pauseHint = reason;
+    phase = 'paused';
+    last = undefined;
+    cancelAnimationFrame(raf);
+    try {
+      await repo.setMeta(saveKey, { evidence, elapsed, startedAt: attemptAt, runId: attemptId });
+      return true;
+    } catch {
+      pauseHint = '暂时没存好，点继续可重试。';
+      return false;
+    }
   }
 
   function frame(t: number) {
     if (phase !== 'run') return;
-    const dt = last ? Math.min(100, t - last, rainRemainingMs(elapsed)) : 0;
+    const before = run.elapsed;
+    const lives = run.missed;
+    if (last !== undefined) clock += Math.max(0, Math.min(100, t - last));
     last = t;
-    elapsed += dt;
-    const h = field?.clientHeight ?? 500;
-    spawnIn -= dt;
-    if (spawnIn <= 0) {
-      spawnIn = game.spawnEvery(level);
-      const item = game.next(level, learned, Math.random);
-      // 长的东西离两边远一点
-      const pad = Math.min(30, 6 + item.show.length * 3);
-      drops.push({
-        id: nextId++,
-        item,
-        x: pad + Math.random() * (100 - 2 * pad),
-        y: -70,
-        typed: 0,
-      });
-    }
-    const v = (game.speed(level) * dt) / 1000;
-    for (const d of drops) if (!d.pop) d.y += v;
-    const fallen = drops.filter((d) => !d.pop && d.y > h - 50);
-    if (fallen.length) {
-      fallen.forEach(lose);
-      if (fallen.some((d) => d.id === lockId)) lockId = undefined;
-      drops = drops.filter((d) => !fallen.includes(d));
-    }
-    if (missed >= LIVES || !rainRemainingMs(elapsed)) return void end();
+    run.advance(clock);
+    app.activeTick(run.elapsed - before);
+    if (run.elapsed !== before) render();
+    if (run.missed > lives) beep('bad');
+    if (run.ended) return void end();
+    if ((run.missed > lives || !run.drops.length) && app.restAt(() => pause(''), start)) return;
     raf = requestAnimationFrame(frame);
   }
 
   async function start() {
+    if (app.rest || phase === 'run' || !loaded) return;
     unlockAudio();
     pauseHint = '';
     phase = 'run';
-    last = 0;
+    last = undefined;
     raf = requestAnimationFrame(frame);
     await tick();
     screen.focus({ preventScroll: true });
   }
 
+  let loaded = $state(false);
+  let attemptAt = startedAt;
+  let attemptId: string = runId;
   async function end(exit = false) {
-    if (phase === 'saving' || phase === 'over') return;
+    if (app.rest || phase === 'saving' || phase === 'over') return;
     exitAfterSave = exit;
     phase = 'saving';
     cancelAnimationFrame(raf);
     try {
-      ({ record, badges } = await app.saveGame(
+      ({
+        record,
+        badges,
+        coins: earned,
+      } = await app.saveGame(
         game.id,
-        startedAt,
+        attemptAt,
         elapsed,
         score,
         level,
-        runId,
+        attemptId,
         maxCombo,
+        evidence,
       ));
+      await repo.setMeta(saveKey, undefined).catch(() => {});
       app.gamesInRow++;
       phase = 'over';
       if (exit) app.route = { name: 'games' };
@@ -138,57 +154,42 @@
     }
   }
 
-  function hit(d: Drop) {
-    d.pop = true;
-    lockId = undefined;
-    const before = level;
-    cleared++;
-    score++;
-    if (letterRain) {
-      combo++;
-      maxCombo = Math.max(maxCombo, combo);
+  /** 同一模拟步只记录一次有效键盘事件。 */
+  function press(key: string) {
+    if (
+      evidence.events.length >= 1500 ||
+      (evidence.events.at(-1)?.[0] ?? -RAIN_STEP) + RAIN_STEP > run.elapsed
+    )
+      return;
+    const before = run.level;
+    evidence.events.push([run.elapsed, key]);
+    const result = run.press(key);
+    render();
+    if (result === 'wrong') beep('bad');
+    if (result === 'part') beep('ok', combo);
+    if (result === 'hit') {
       const bonus = RAIN_COMBO_BONUS[combo];
+      beep('ok', combo);
       if (bonus) {
-        score += bonus;
-        comboReward = { at: cleared, bonus };
+        comboReward = { at: run.cleared, bonus };
         clearTimeout(comboTimer);
         comboTimer = setTimeout(() => (comboReward = undefined), 1000);
       }
+      if (level > before) {
+        cheer++;
+        const m = MEDALS.find((x) => x.level === level);
+        say(m ? `第 ${level} 关！拿到 ${m.icon}` : `第 ${level} 关！`);
+      }
+      if (!run.ended) app.restAt(() => pause(''), start);
     }
-    beep('pop');
-    if (level > before) {
-      cheer++;
-      const m = MEDALS.find((x) => x.level === level);
-      say(m ? `第 ${level} 关！拿到 ${m.icon}` : `第 ${level} 关！`);
-    }
-    setTimeout(() => (drops = drops.filter((x) => x.id !== d.id)), 200);
-  }
-
-  function press(k: string) {
-    const live = drops.filter((d) => !d.pop);
-    const locked = live.find((d) => d.id === lockId);
-    if (locked) {
-      // 已锁定：只看这一个的下一个字
-      if (locked.item.answer[locked.typed] !== k) return lose();
-      locked.typed++;
-      if (locked.typed === locked.item.answer.length) hit(locked);
-      return;
-    }
-    // 没锁定：找第一个字对得上、离地面最近的
-    const d = live.filter((x) => x.item.answer[0] === k).sort((a, b) => b.y - a.y)[0];
-    if (!d) return lose();
-    d.typed = 1;
-    if (d.item.answer.length === 1) hit(d);
-    else lockId = d.id;
   }
 
   function onInput(i: KeyInput) {
+    if (app.rest) return;
     if (phase === 'run') {
       const reason = rainPauseHint(i);
       if (reason !== undefined) {
-        pauseHint = reason;
-        phase = 'paused';
-        cancelAnimationFrame(raf);
+        void pause(reason);
         return;
       }
     }
@@ -208,17 +209,45 @@
       return;
     }
     if (phase !== 'run') return;
-    if (i.key.length !== 1 || i.key === ' ') return;
+    if (!/^[!-~]$/.test(i.key)) return;
     press(game.id === 'letters' ? i.key.toLowerCase() : i.key);
-    if (missed >= LIVES) void end();
+    if (missed >= RAIN_LIVES) void end();
   }
 
   onMount(() => {
+    let live = true;
+    void repo
+      .getMeta(saveKey)
+      .then((draft) => {
+        if (!live || !draft) return;
+        run = new RainRun(game, draft.evidence.keys, draft.evidence.seed);
+        for (const [at, key] of draft.evidence.events) {
+          run.advance(at);
+          run.press(key);
+        }
+        run.advance(draft.elapsed);
+        Object.assign(evidence, draft.evidence);
+        attemptAt = draft.startedAt;
+        attemptId = draft.runId;
+        clock = draft.elapsed;
+        phase = 'paused';
+        render();
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (live) loaded = true;
+      });
+    const onHide = () => {
+      if (phase === 'run') void pause('');
+    };
+    window.addEventListener('pagehide', onHide);
     // 大小写雨要打大写，Caps Lock 开着也照常玩
     const detach = attachKeyboard(onInput, {
       capsMatters: game.id !== 'caps' && game.id !== 'letters',
     });
     return () => {
+      live = false;
+      window.removeEventListener('pagehide', onHide);
       detach();
       cancelAnimationFrame(raf);
       clearTimeout(comboTimer);
@@ -244,7 +273,7 @@
       {/if}
     </div>
     <div class="acc">
-      {'❤️'.repeat(Math.max(0, LIVES - missed))}{'🤍'.repeat(Math.min(LIVES, missed))}
+      {'❤️'.repeat(Math.max(0, RAIN_LIVES - missed))}{'🤍'.repeat(Math.min(RAIN_LIVES, missed))}
     </div>
     <div class="acc timer">
       ⏱{Math.floor(remaining / 60000)}:{String(Math.floor((remaining % 60000) / 1000)).padStart(
@@ -253,15 +282,14 @@
       )}
     </div>
   </div>
-  <div class="field cap pagecol" bind:this={field}>
+  <div class="field cap pagecol" bind:clientHeight={height}>
     {#each drops as d (d.id)}
       <div
         class="drop"
-        class:pop={d.pop}
         class:long={d.item.show.length > 1}
         class:lock={d.id === lockId}
         style:left="{d.x}%"
-        style:transform="translate(-50%, {d.y}px)"
+        style:transform="translate(-50%, {(d.y * height) / RAIN_HEIGHT}px)"
       >
         {#if d.item.show === d.item.answer && d.typed > 0}
           <span>
@@ -270,7 +298,15 @@
         {:else}
           <span>{d.item.show}</span>
         {/if}
-        {#if d.item.show !== d.item.answer && d.typed > 0}
+        {#if level <= 2 && d.item.show !== d.item.answer}
+          <small class="answer">{d.item.answer}</small>
+        {:else if d.id === lockId}
+          <small>
+            {d.item.show !== d.item.answer
+              ? d.item.answer.slice(0, d.typed) + ' · '
+              : ''}接着打这一个
+          </small>
+        {:else if d.item.show !== d.item.answer && d.typed > 0}
           <small class="done">{d.item.answer.slice(0, d.typed)}</small>
         {:else if d.item.sub}
           <small>{d.item.sub}</small>
@@ -285,7 +321,7 @@
   <div class="veil on">
     <button class="cap sheet" onclick={start} use:focusControl>
       <div class="h2">{game.icon} {game.title}</div>
-      <div class="big">{game.desc}<br />按错或漏掉，都会少一颗心</div>
+      <div class="big">{game.desc}<br />前两关只有漏掉才扣心</div>
       {#if pauseHint}<div role="status">{pauseHint}</div>{/if}
       {#if best}<div class="muted">最好成绩：第 {best.level} 关，{best.score} 分</div>{/if}
       <div class="big">准备好了按 <span class="kbd" style="padding:2px 40px">空格</span></div>
@@ -324,7 +360,7 @@
       <h2 class="h2" tabindex="-1" use:focusControl>
         {record ? '🎉 新纪录！' : ''}到了第 {level} 关，得了 {score} 分
       </h2>
-      {#if letterRain}<p>最高连击 {maxCombo}</p>{/if}
+      <p>最高连击 {maxCombo}{earned ? ` · 海星币 +${earned}` : ''}</p>
       <div class="medals big">
         {#each MEDALS as m (m.level)}
           <span class:got={level >= m.level}>{m.icon}</span>
@@ -353,6 +389,18 @@
 {/if}
 
 <style>
+  .field .drop.lock {
+    outline: 3px solid var(--ink);
+    background: #fff1a6;
+    z-index: 2;
+  }
+  .answer {
+    color: var(--ink);
+    font-weight: 800;
+  }
+  .field .drop.lock small {
+    color: var(--ink);
+  }
   .rain-combo {
     font-weight: 800;
     color: var(--ink-soft);

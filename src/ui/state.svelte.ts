@@ -1,3 +1,17 @@
+// 应用路由、同步与全站护眼计时。by AI.Coding
+import { activityBadges, activityContext } from '../activities/index';
+import type {
+  Activity,
+  ActivityRun,
+  ActivityResult,
+  FamilyItem,
+  Json,
+  SuggestionContext,
+} from '../activities/types';
+import type { RainEvidence } from '../engine/rain';
+import { coinsForRun } from '../engine/combo';
+import { summarizeConfusions } from './next-practice';
+import { AppRest } from '../engine/rest';
 import {
   fingeringLearned,
   fingeringTip,
@@ -86,7 +100,9 @@ export type Route =
       mode?: 'login' | 'register' | 'recover' | 'change' | 'pin';
       parentFrom?: 'profiles' | 'map';
     }
-  | { name: 'postoffice' }
+  | { name: 'postoffice'; from?: 'harbor' }
+  | { name: 'harbor' }
+  | { name: 'activity'; id: string; params?: Json; resume?: boolean }
   | { name: 'games' }
   | { name: 'badges' }
   | { name: 'wardrobe' }
@@ -98,6 +114,7 @@ export interface LessonResult {
   inputMode?: 'ime';
   retryWords?: ImeWord[];
   saveNotice?: string;
+  confusions?: SuggestionContext['confusions'];
   postureTip?: PostureTip;
   fingerDrill?: FingerId;
   lessonId?: string;
@@ -126,7 +143,7 @@ const SYNC_STALE_MS = 15000;
 const SYNC_POLL_MS = 60000;
 /** 同步失败后的重试间隔 */
 const SYNC_BACKOFF = [5000, 15000, 60000, 300000];
-const BUSY_ROUTES: readonly Route['name'][] = ['lesson', 'drill', 'rain', 'postoffice'];
+const BUSY_ROUTES: readonly Route['name'][] = ['lesson', 'drill', 'rain', 'postoffice', 'activity'];
 
 interface PracticeRun extends Partial<ChallengeSnapshot> {
   startedAt: number;
@@ -177,6 +194,10 @@ export class AppState {
       const lesson = LESSONS.find((l) => l.id === lessonId);
       if (lesson) this.lastOpenedUnit = lesson.unit;
     }
+    if (next !== this.activeRoute) {
+      this.rest = null;
+      this.activitySettled = false;
+    }
     this.activeRoute = next;
   }
 
@@ -186,8 +207,46 @@ export class AppState {
   }
   /** 连续玩了几局游戏（上课后清零） */
   gamesInRow = $state(0);
+  activitySettled = $state(false);
   /** 距离上次休息累计练习的毫秒数 */
-  practiceMs = 0;
+  get practiceMs() {
+    return this.restClock.elapsedMs;
+  }
+
+  private restClock = new AppRest(REST_AFTER_MS);
+  rest = $state<{ ready: boolean; resume: () => void } | null>(null);
+
+  /** 仅累计当前成员在前台、实际开练时的时长。 */
+  activeTick(ms: number) {
+    if (globalThis.document?.visibilityState !== 'hidden') this.restClock.add(ms);
+  }
+
+  /** 安全点先暂停，等本局存下后再出现休息提示。 */
+  restAt(save: () => Promise<boolean> | boolean, resume: () => void) {
+    if (this.rest || !this.restClock.due) return false;
+    const entry = { ready: false, resume };
+    const route = this.route;
+    this.rest = entry;
+    void Promise.resolve()
+      .then(save)
+      .then((saved) => {
+        if (this.route !== route || this.rest?.resume !== resume) return;
+        this.rest = saved ? { ...entry, ready: true } : null;
+      })
+      .catch(() => {
+        if (this.route === route && this.rest?.resume === resume) this.rest = null;
+      });
+    return true;
+  }
+
+  /** 继续后全站重新累计十五分钟。 */
+  finishRest() {
+    if (!this.rest?.ready) return;
+    const { resume } = this.rest;
+    this.rest = null;
+    this.restClock.reset();
+    resume();
+  }
   /** 云同步 */
   syncState = $state<'idle' | 'syncing' | 'ok' | 'error'>('idle');
   syncError = $state('');
@@ -251,6 +310,8 @@ export class AppState {
   }
 
   private clearProfileData() {
+    this.rest = null;
+    this.restClock.reset();
     this.progress = {};
     this.keyStats = {};
     this.sessions = [];
@@ -449,6 +510,7 @@ export class AppState {
   async verifyPin(pin: string) {
     const r = await api<{ pinUntil: number }>('POST', '/api/pin/verify', { pin });
     this.pinUntil = r.pinUntil;
+    this.requestSync(0);
   }
 
   // ---------- 云同步 ----------
@@ -470,7 +532,10 @@ export class AppState {
 
   /** 正在打字或玩游戏：不下载（不在打字时做整库写入） */
   get busy() {
-    return BUSY_ROUTES.includes(this.route.name);
+    return (
+      BUSY_ROUTES.includes(this.route.name) &&
+      !(this.route.name === 'activity' && this.activitySettled)
+    );
   }
 
   private get canSync() {
@@ -977,7 +1042,6 @@ export class AppState {
       },
       !lesson.ime,
     );
-    this.practiceMs += summary.activeMs;
     this.gamesInRow = 0;
     const nextLesson = reviewing
       ? LESSONS[LESSONS.findIndex((l) => l.id === lesson.id) + 1]
@@ -1000,6 +1064,7 @@ export class AppState {
       kind: 'lesson',
       coralDrill,
       summary: rest,
+      confusions: summarizeConfusions(summary.observations),
       stars,
       passed: lesson.kind === 'guide' || stars > 0,
       needRescue,
@@ -1019,7 +1084,6 @@ export class AppState {
     );
     const saved = await this.saveDrill(route, summary, run);
     const correct = route.coralFor ? coralCorrect(summary.observations, !!route.ime) : undefined;
-    this.practiceMs += summary.activeMs;
     const { observations: _, ...rest } = summary;
     return {
       ...(await this.finishExtras()),
@@ -1031,6 +1095,7 @@ export class AppState {
       ...(correct !== undefined && { coralCorrect: correct, coralDrill: route }),
       nextLessonId: this.nextLesson?.id,
       summary: rest,
+      confusions: summarizeConfusions(summary.observations),
       stars: 0,
       passed: route.challenge
         ? isGamificationPass(saved.session)
@@ -1040,6 +1105,85 @@ export class AppState {
         ? LESSONS.find((l) => this.isUnlocked(l.id) && !wasUnlocked.has(l.id))
         : undefined,
     };
+  }
+
+  /** 家庭共享条目先存本机，后续同步按服务端规则确认。 */
+  async saveFamilyItem(
+    item: Omit<FamilyItem, 'ver' | 'createdAt' | 'updatedAt' | 'familyId' | 'memberId'>,
+  ) {
+    if (!this.repo || !this.family || !this.profile) throw new Error('请先选择档案');
+    const saved = await this.repo.saveFamilyItem({
+      ...item,
+      familyId: this.family.id,
+      memberId: this.profile.id,
+    });
+    this.dataRev++;
+    this.changes?.postMessage(true);
+    this.requestSync(0);
+    return saved;
+  }
+
+  /** 贝壳、创作等活动复用原子结算和上传队列。 */
+  async finishActivity(
+    activity: Activity,
+    run: ActivityRun,
+    result: ActivityResult,
+    draftKey: string,
+  ) {
+    const { activityVer, params, payload, seed } = run;
+    const data = { activityVer, params, payload, seed };
+    const badgeIds = activityBadges(activity, data, result);
+    const repo = this.repo!;
+    const written = await this.commit({
+      session: {
+        runId: run.runId,
+        profileId: run.profileId,
+        startedAt: run.startedAt,
+        kind: 'activity',
+        refId: activity.id,
+        durationMs: run.elapsedMs,
+        complete: true,
+        activity: data,
+        activityPassed: result.passed,
+        score: activity.scoring === 'replay' ? result.score : null,
+        targetChars: result.chars,
+        firstTryCorrect: result.chars,
+        extraErrors: 0,
+        accuracy: result.chars ? 1 : 0,
+        wpm: 0,
+        cpm: run.elapsedMs ? Math.min(100000, (result.chars * 60000) / run.elapsedMs) : 0,
+        maxCombo: 0,
+        perKey: {},
+      },
+      observations: [],
+      badgeIds,
+      draftKey,
+    });
+    await this.finishExtras();
+    const coins = await repo
+      .listCoinRecords(run.profileId)
+      .then((records) => coinsForRun(records, run.profileId, run.runId))
+      .catch(() => 0);
+    return { coins, badgeIds: badgeIds.filter((id) => written.profile.badges?.[id] !== undefined) };
+  }
+
+  /** 更新单件心愿，使用已有成员状态同步。 */
+  async setWish(id: string | undefined) {
+    const repo = this.repo;
+    if (!repo || !this.profile) return;
+    const p = await repo.setWish(this.profile.id, id);
+    if (repo !== this.repo) return;
+    this.showProfile(p);
+    this.changes?.postMessage(true);
+    this.requestSync(0);
+  }
+
+  get activityContext() {
+    return activityContext(this.progress);
+  }
+
+  get graduated() {
+    return this.activityContext.cleared(LESSONS.at(-1)!.id);
   }
 
   async deliverMail(d: MailDraft) {
@@ -1069,8 +1213,10 @@ export class AppState {
       observations: [],
     });
     this.gamesInRow = 0;
-    this.practiceMs += t.ms;
     await this.finishExtras();
+    return this.repo!.listCoinRecords(d.run.profileId)
+      .then((records) => coinsForRun(records, d.run.profileId, d.run.runId))
+      .catch(() => 0);
   }
 
   async saveGame(
@@ -1081,6 +1227,7 @@ export class AppState {
     level: number,
     runId?: string,
     maxCombo = 0,
+    rain?: RainEvidence,
   ) {
     const saved = await this.commit({
       session: {
@@ -1088,6 +1235,7 @@ export class AppState {
         profileId: this.profile!.id,
         kind: 'game',
         refId: 'rain:' + mode,
+        ...(rain && { rain, rainLevel: level, score }),
         startedAt,
         durationMs,
         complete: true,
@@ -1105,7 +1253,12 @@ export class AppState {
     });
     this.requestSync(0);
     const badges = await this.checkBadges().catch(() => []);
-    return { record: saved.record, badges };
+    const coins = runId
+      ? await this.repo!.listCoinRecords(saved.profile.id)
+          .then((records) => coinsForRun(records, saved.profile.id, runId))
+          .catch(() => 0)
+      : 0;
+    return { record: saved.record, badges, coins };
   }
 
   isUnlocked(id: string) {

@@ -4,6 +4,7 @@
   import PageHeader from '../components/PageHeader.svelte';
   import { BOARD_MIN_CHARS, BOARD_MIN_SAMPLES, type BoardRow } from '../../engine/metrics';
   import { DAY, monthDay, weekStart, weekday, ymd } from '../../engine/time';
+  import { weekKey } from '../../activities/calendar';
   import { api, errorText } from '../../store/family';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
@@ -25,6 +26,13 @@
   let board = $state<Board | null>(null);
   /** 再往前一周，用来算进步；拿不到就不显示涨跌 */
   let prev = $state<Board | null>(null);
+  let updated = $state<number>();
+  const updatedLabel = new Intl.DateTimeFormat('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'Etc/GMT-8',
+  });
   let msg = $state('');
   let retry = $state(0);
   const week = $derived(weekStart(Date.now()) - back * 7 * DAY);
@@ -35,6 +43,9 @@
 
   $effect(() => {
     const w = week;
+    const online = app.online;
+    const repo = app.repo;
+    const family = app.family?.id;
     void retry;
     void app.dataRev;
     untrack(() => {
@@ -49,26 +60,49 @@
       requestedWeek = w;
       board = null;
       prev = null;
+      updated = undefined;
     }
     msg = '';
-    const fetchWeek = async (start: number) => {
+    const ctrl = new AbortController();
+    const fetchWeek = async (start: number, set: (data: Board, at: number) => void) => {
+      if (!repo || !family) return;
+      const key = `board:${family}:${weekKey(ymd(start))}` as const;
+      const cached = await repo.getMeta(key).catch(() => undefined);
+      if (!live || repo !== app.repo) return;
+      if (cached) set(cached.data, cached.at);
+      if (!online) {
+        if (!cached && start === w) msg = '离线时可以看上次更新的排行。';
+        return;
+      }
       await entrySync;
-      return live ? load(start) : null;
+      if (!live) return;
+      const data = await api<Board>(
+        'GET',
+        `/api/leaderboard?week=${ymd(start)}`,
+        undefined,
+        ctrl.signal,
+      );
+      const at = Date.now();
+      if (!live || repo !== app.repo) return;
+      set(data, at);
+      void repo.cacheBoard(key, { data, at }).catch(() => {});
     };
-    void fetchWeek(w)
-      .then((b) => live && (board = b))
-      .catch(async (e) => {
-        if (!live) return;
-        const handled = await app.onApiError(e);
-        if (live && !handled && !board) msg = errorText(e);
-      });
-    void fetchWeek(w - 7 * DAY)
-      .then((b) => live && (prev = b))
-      .catch(() => {});
-    return () => (live = false);
+    void fetchWeek(w, (value, at) => {
+      board = value;
+      updated = at;
+    }).catch(async (e) => {
+      if (!live) return;
+      const handled = await app.onApiError(e);
+      if (live && !handled && !board) msg = errorText(e);
+    });
+    void fetchWeek(w - 7 * DAY, (value) => {
+      prev = value;
+    }).catch(() => {});
+    return () => {
+      live = false;
+      ctrl.abort();
+    };
   });
-
-  const load = (w: number) => api<Board>('GET', `/api/leaderboard?week=${ymd(w)}`);
 
   const label = (t: number) => {
     const a = monthDay(t);
@@ -258,6 +292,9 @@
     {:else if !board}
       <div class="cap pcard2 muted" role="status">正在读取排行…</div>
     {:else}
+      {#if updated}<small class="muted" role="status">
+          更新于 {updatedLabel.format(updated)}{app.online ? '' : ' · 离线缓存'}
+        </small>{/if}
       <!-- 总览：小八播报 + 全家合计 -->
       <section class="cap pcard2 hero">
         <div class="talk">

@@ -1,0 +1,99 @@
+# 出海玩法开发指南
+
+先读 [扩展计划第 1 节](expansion-plan.md)。可直接对照 [贝壳辨键逻辑](../src/activities/shells/logic.ts)、[界面](../src/activities/shells/View.svelte) 和 [服务端测试](../server/app.test.mjs)。
+
+## 新增一个玩法
+
+1. 在 `src/activities/<id>/` 建立 `logic.ts`、`logic.test.ts` 和 `View.svelte`。内容包放在 `src/content/packs/`。
+2. 在 `logic.ts` 导出 `activity`，`id` 使用 kebab-case 并与目录名相同。设置类别、解锁条件、短说明、计分方式和奖励。`ActivityContext` 会提供已学键和本家庭内容。
+3. 在 `src/activities/index.ts` 的名单加一行 `'./<id>/logic.ts'`，在 `views.ts` 加一行 `'<id>': () => import('./<id>/View.svelte')`。码头分类、锁定提示、结算与同步均走已有入口。
+4. View 读取 `task` 和 `checkpoint`，按键或提交后调用 `update` 更新整份观测。安全点接上 `update(payload, true)`，完成调用 `finish(payload)`。`paused` 为真时停止处理输入与任何内部时钟。把局内进度放回 checkpoint，别只放在组件变量里。
+5. 需要出现在码头推荐时登记 `harborPriority`。如能解决课程常见错键，登记 `suggest`，返回 `{ text, label, params }`。直达路由会带同一份参数。
+
+## 可重放玩法
+
+把**任务**与**玩家实际输入**分开。`build` 用开局 seed、参数和同一份内容生成题目，`verify` 按观测重算分数、通过状态和输入量。不要把客户端上报的正确次数、分数或完成标记当作证据。将规则、时间窗、题量和 JSON 大小限制放在逻辑层。课程解锁、家庭归属、时间窗和重叠由共享服务端处理。
+
+下面的示意为按一个键分类。正式玩法应校验完整时间线和所有输入，按扩展计划设计成一局可暂停的任务。
+
+```ts
+import type { Activity } from '../types';
+
+type Task = { key: string };
+
+export const activity: Activity<Task> = {
+  id: 'key-demo',
+  version: 1,
+  title: '认一认',
+  icon: '🐚',
+  desc: '按下贝壳上的字母。',
+  category: 'learn',
+  unlock: (ctx) => ctx.cleared('1-3'),
+  unlockHint: '通关 1-3 后开放',
+  scoring: 'replay',
+  ranked: true,
+  params: (ctx) => ctx.learnedKeys.filter((key) => /^[a-z]$/.test(key)).slice(0, 2),
+  replay: {
+    build(seed, params, ctx) {
+      if (!Array.isArray(params) || params.length !== 2 ||
+          !params.every((key) => typeof key === 'string' && /^[a-z]$/.test(key) &&
+            ctx.learnedKeys.includes(key))) return null;
+      return { key: params[seed % params.length] };
+    },
+    verify(task, evidence, elapsedMs) {
+      if (elapsedMs < 80 || typeof evidence !== 'string' || !/^[a-z]$/.test(evidence))
+        return null;
+      const passed = task.key === evidence;
+      return { score: passed ? 10 : 0, chars: passed ? 1 : 0, passed };
+    },
+  },
+  coins: { perRun: ({ passed }) => (passed ? 2 : 0), dailyFullCap: 2 },
+};
+```
+
+`scoring: 'creative'` 以 `validateCreation(payload, ctx)` 代替 `replay`。校验内容结构、长度和归属，返回 `{ score: 0, chars, passed }`，照常登记固定奖励和 `dailyLimit`。只展示日历或读取家庭聚合的玩法用 `scoring: 'none'`。
+
+玩法改题目生成或判定时递增 `version`，把仍需续玩或离线上传的旧逻辑放进 `versions` 或 `creativeVersions`。有限的活动证据写进通用列，新增玩法无需增加服务端路由或 SQL 列。
+
+## 家庭共享条目
+
+在逻辑定义上登记 `familyItems`。界面经 `app.saveFamilyItem` 保存，`app.repo.listFamilyItems(type)` 读取该家庭本机已有的条目。离线可以提交；进到新页面或收到同步后用 `app.dataRev` 读取最新状态。使用确定的业务前缀或 UUID 生成 ID，编辑和删除沿用本条 ID。协作章节各用不同 ID。
+
+```ts
+// 在 Activity 对象中登记，由服务端检查字符串、权限和配额。
+familyItems: {
+  relay: {
+    access: 'member',
+    maxItems: 160,
+    validate(value) {
+      if (!value || typeof value !== 'object') return false;
+      const { thread, text } = value as Record<string, unknown>;
+      return typeof thread === 'string' && thread.length > 0 && thread.length <= 80 &&
+        typeof text === 'string' && text.trim().length >= 20 && text.length <= 120;
+    },
+  },
+},
+```
+
+```ts
+await app.saveFamilyItem({
+  id: crypto.randomUUID(),
+  type: 'relay',
+  json: { thread: 'tide-story', text: chapter },
+  deleted: false,
+});
+```
+
+- `access: 'parent'` 在服务端要求有效的家长 PIN，`pack` 始终如此。校验函数可读取 `previous`、`memberId` 和 `familyItem(id)`。所有 JSON 限制 8 KiB 且按 UTF-8 字节计算。
+- 活动证据若引用 `pack`，把条目 ID 和版本一起放进参数。需要长期重放的包按新 ID 发布修订或保存经过校验的不可变内容。编辑同一 ID 会替换旧版本，已删除的条目无法用来重放。客户端先同步共享条目，再提交依赖它的记录。
+
+## 收藏
+
+通过 `collections` 登记命名空间。显示名由 `label(id)` 提供。`earn(evidence, result)` 可直接从已重放成果生成 ID，`verify(id, evidence, result)` 校验随成员同步上传的收藏凭证。需要查家庭合建或纪念册时使用 `verifyFamily(id, ctx)`，明确约束日期及数据类型。避免重复登记同一个命名空间或共享条目类型。
+
+## 提交前验证
+
+- 在玩法目录覆盖同 seed 同任务、最低解锁、非法参数、无效/有效观测、暂停后续玩、完成边界及版本兼容。
+- 如果发币或发收藏，用服务端测试覆盖真实 `/api/sync` 到 `/api/pull`、伪造完成证据、重复同步、限额以及跨家庭内容边界。创作型另测固定奖励和每日上限。
+- 涉及界面时检查锁定文案、键盘操作、离线可用和减弱动画设置。Lazy View 在生产构建中由 PWA 预缓存。
+- 本地执行 `npm run lint`、`npm run typecheck`、`npm test`。HTTP 套件在沙箱无法监听时自动用同一处理器和 SQLite 做进程内验证。

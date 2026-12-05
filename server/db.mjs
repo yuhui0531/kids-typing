@@ -43,6 +43,14 @@ CREATE INDEX IF NOT EXISTS records_family_time ON records(family_id, started_at)
 CREATE INDEX IF NOT EXISTS records_family_updated ON records(family_id, updated_at);
 CREATE INDEX IF NOT EXISTS records_suspicious ON records(family_id) WHERE suspicious = 1;
 CREATE UNIQUE INDEX IF NOT EXISTS records_legacy ON records(member_id, legacy_key) WHERE legacy_key IS NOT NULL;
+CREATE TABLE IF NOT EXISTS family_items (
+  id TEXT PRIMARY KEY, family_id TEXT NOT NULL, member_id TEXT NOT NULL, type TEXT NOT NULL,
+  json TEXT NOT NULL, ver INTEGER NOT NULL, created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS family_items_updated ON family_items(family_id, updated_at);
+CREATE INDEX IF NOT EXISTS family_items_type ON family_items(family_id, type, deleted);
+CREATE INDEX IF NOT EXISTS family_items_member ON family_items(member_id);
 CREATE TABLE IF NOT EXISTS record_keys (
   member_id TEXT NOT NULL, client_id TEXT NOT NULL, per_key_json TEXT NOT NULL,
   PRIMARY KEY (member_id, client_id)
@@ -100,6 +108,7 @@ export function openDb(path) {
           .all()
           .map((c) => c.name),
       );
+      if (!columns.has('payload_json')) db.exec('ALTER TABLE records ADD COLUMN payload_json TEXT');
       if (!columns.has('postcard_json'))
         db.exec('ALTER TABLE records ADD COLUMN postcard_json TEXT');
       if (!columns.has('score')) db.exec('ALTER TABLE records ADD COLUMN score INTEGER');

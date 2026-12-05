@@ -10,7 +10,7 @@
   import { CHALLENGE_UNIT, ISLES, LESSONS, materialFor } from '../../content/lessons';
   import { GAMES } from '../../content/games';
   import { BADGES } from '../../content/badges';
-  import { coinsFor } from '../../engine/combo';
+  import { coinsFor, SHOP } from '../../engine/combo';
   import type { SessionRec } from '../../store/db';
   import { unlockAudio } from '../../audio/sound';
   import { app } from '../state.svelte';
@@ -42,29 +42,33 @@
   );
   const weakHand = $derived(detectWeakHand(app.keyStats)?.hand);
   const weak = $derived(drillWeakKeys(app.keyStats, app.learnedKeys, weakHand).slice(0, 2));
-  let challenges = $state.raw<SessionRec[]>();
+  let coinHistory = $state.raw<SessionRec[]>();
   const balance = $derived(
-    challenges && app.profile
-      ? coinsFor([...app.scoredLessons, ...challenges], app.profile.id, app.profile.badges)
+    coinHistory && app.profile
+      ? coinsFor(coinHistory, app.profile.id, app.profile.badges)
       : undefined,
   );
+  const wish = $derived(
+    SHOP.find((item) => item.id === app.profile?.wish && !app.profile?.badges?.[`own:${item.id}`]),
+  );
+  const harborOpen = $derived(app.activityContext.cleared('3-6'));
   const badgeCount = $derived(
     BADGES.filter((b) => Object.hasOwn(app.profile?.badges ?? {}, b.id)).length,
   );
 
-  // 课程分数已在地图内存中，补读挑战记录即可计算总余额。
+  // 读取所有可兑换的练习奖励。
   $effect(() => {
     const id = app.profile?.id;
     const repo = app.repo;
     void app.dataRev;
     if (!id || !repo) return;
     let live = true;
-    void repo.listScoredChallenges(id).then(
+    void repo.listCoinRecords(id).then(
       (rows) => {
-        if (live) challenges = rows;
+        if (live) coinHistory = rows;
       },
       () => {
-        if (live) challenges = undefined;
+        if (live) coinHistory = undefined;
       },
     );
     return () => (live = false);
@@ -86,6 +90,12 @@
     });
     if (d.text) app.route = { name: 'drill', text: d.text, weak: d.weak };
   }
+  /** 毕业后的地图主动作与键盘快捷键使用同一个入口。 */
+  function continueFromMap() {
+    if (app.graduated) app.route = { name: 'harbor' };
+    else startLesson(cur.id);
+  }
+
   function onkeydown(e: KeyboardEvent) {
     if (
       e.defaultPrevented ||
@@ -99,7 +109,7 @@
       return;
     if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
       e.preventDefault();
-      startLesson(cur.id);
+      continueFromMap();
     }
   }
 </script>
@@ -242,7 +252,13 @@
       {/if}
       <button class="cap btn" onclick={() => (app.route = { name: 'wardrobe' })}>
         <span><span aria-hidden="true">👒</span> 小八衣橱</span>
-        <span class="hint">{balance === undefined ? '给小八换装' : `海星币 ${balance}`}</span>
+        <span class="hint">
+          {balance === undefined
+            ? '给小八换装'
+            : wish
+              ? `${wish.name}还差 ${Math.max(0, wish.price - balance)} 币`
+              : `海星币 ${balance}`}
+        </span>
       </button>
       {#if drillOpen && weak.length}
         <button class="cap btn sun" onclick={startDrill}>
@@ -251,18 +267,23 @@
           </span>
         </button>
       {/if}
-      <button class="cap btn primary" onclick={() => startLesson(cur.id)}>
-        ▶ {app.nextLesson ? '继续上课' : '再练最后一课'}<span class="hint">
-          {cur.id} · {cur.title} · 按空格
+      <button class="cap btn primary" onclick={continueFromMap}>
+        ▶ {app.graduated ? '出海码头' : '继续上课'}<span class="hint">
+          {app.graduated ? '用学到的本领去探险' : `${cur.id} · ${cur.title} · 按空格`}
         </span>
       </button>
+      {#if harborOpen && !app.graduated}
+        <button class="cap btn" onclick={() => (app.route = { name: 'harbor' })}>
+          ⛵ 出海码头
+        </button>
+      {/if}
       <button
         class="cap btn post-entry"
-        disabled={!isCleared(app.progress['3-6'])}
+        disabled={!harborOpen}
         onclick={() => (app.route = { name: 'postoffice' })}
       >
         💌 漂流瓶邮局<span class="hint">
-          {isCleared(app.progress['3-6']) ? '自由练习 · 帮小八送一封信' : '完成 3-6 开放'}
+          {harborOpen ? '自由练习 · 帮小八送一封信' : '完成 3-6 开放'}
         </span>
       </button>
       {#if app.learnedKeys.length > 1}
