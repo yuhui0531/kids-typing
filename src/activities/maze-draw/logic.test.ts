@@ -17,8 +17,31 @@ it('画笔可以重复画出方形，留白和跳格在预览中保留', () => {
 });
 
 it('作品经同一注册校验，创作每日第一幅固定发币且不进榜', () => {
-  const payload = { code: 'paint go 2' };
-  expect(activity.validateCreation?.(payload, ctx)).toEqual({ score: 0, chars: 8, passed: true });
+  const payload = { code: 'paint go 3' };
+  expect(activity.validateCreation?.(payload, ctx)).toBeNull();
+  const saved = {
+    id: 'art',
+    familyId: 'f',
+    memberId: 'm',
+    type: PATTERN_TYPE,
+    json: payload,
+    ver: 1,
+    createdAt: 0,
+    updatedAt: 0,
+    deleted: false,
+  };
+  expect(
+    activity.validateCreation?.(payload, {
+      ...ctx,
+      identity: { memberId: 'm', runId: 'art' },
+      familyItem: (id) => (id === saved.id ? saved : undefined),
+    }),
+  ).toEqual({ score: 0, chars: 8, passed: true });
+  expect(activity.creativeVersions?.[1]?.({ code: 'paint go 2' }, ctx)).toEqual({
+    score: 0,
+    chars: 8,
+    passed: true,
+  });
   expect(activity.ranked).toBe(false);
   const rule = FAMILY_ITEM_RULES.get(PATTERN_TYPE)!;
   const context = {

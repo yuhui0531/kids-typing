@@ -392,15 +392,26 @@ export class Repo {
     await tx.done;
   }
 
-  /** 读取家庭共享条目，墓碑不显示。 */
-  async listFamilyItems(type?: string) {
-    return (await this.db.getAll('familyItems')).filter(
-      (row) => !row.deleted && (type === undefined || row.type === type),
+  /** 每日状态只读当天的奖励索引区间。 */
+  listCoinRecordsOnDay(profileId: string, from: number, to: number) {
+    return this.db.getAllFromIndex(
+      'coinRecords',
+      'byProfileDate',
+      IDBKeyRange.bound([profileId, from], [profileId, to], false, true),
     );
   }
 
+  /** 读取家庭共享条目，墓碑不显示。 */
+  async listFamilyItems(type?: string) {
+    const items =
+      type === undefined
+        ? await this.db.getAll('familyItems')
+        : await this.db.getAllFromIndex('familyItems', 'byType', type);
+    return items.filter((row) => !row.deleted);
+  }
+
   /** 本地改动使用同一个 ID 和递增版本；联网后由服务端按权限确认。 */
-  async saveFamilyItem(item: Omit<FamilyItem, 'ver' | 'createdAt' | 'updatedAt'>) {
+  async saveFamilyItem(item: Omit<FamilyItem, 'ver' | 'createdAt' | 'updatedAt'>, parent = false) {
     const tx = this.db.transaction('familyItems', 'readwrite');
     const old = await tx.store.get(item.id);
     if (
@@ -408,7 +419,7 @@ export class Repo {
       (old &&
         (old.type !== item.type ||
           old.familyId !== item.familyId ||
-          old.memberId !== item.memberId))
+          (old.memberId !== item.memberId && !(parent && (item.type === 'pack' || item.deleted)))))
     ) {
       await tx.done;
       throw new Error('这条家庭内容不能修改');
@@ -416,11 +427,28 @@ export class Repo {
     const at = Date.now();
     const next = {
       ...item,
+      memberId: old?.memberId ?? item.memberId,
       ver: Math.max(old?.ver ?? 0, old?.remote?.ver ?? 0) + 1,
       createdAt: old?.createdAt ?? at,
       updatedAt: at,
       pending: true,
       ...(old?.remote && { remote: old.remote }),
+      ...(old?.pending &&
+        !old.remote &&
+        item.type === 'pack' &&
+        item.deleted && {
+          packBeforeDelete: {
+            id: old.id,
+            familyId: old.familyId,
+            memberId: old.memberId,
+            type: old.type,
+            json: old.json,
+            ver: old.ver,
+            createdAt: old.createdAt,
+            updatedAt: old.updatedAt,
+            deleted: false,
+          } satisfies FamilyItem,
+        }),
     };
     await tx.store.put(next);
     await tx.done;
@@ -437,7 +465,14 @@ export class Repo {
     const tx = this.db.transaction('familyItems', 'readwrite');
     for (const ack of acks) {
       const local = await tx.store.get(ack.id);
-      if (!local?.pending || ack.reason === 'pin required') continue;
+      if (!local?.pending || ack.reason === 'pin required' || ack.reason === 'family item limit')
+        continue;
+      if (local.packBeforeDelete?.ver === ack.ver && !ack.item) {
+        // 卡包校验永久失败时仍可送出墓碑，避免快照堵塞其余队列。
+        const { packBeforeDelete: _snapshot, ...rest } = local;
+        await tx.store.put(rest);
+        continue;
+      }
       const remote = newerFamilyItem(local.remote, ack.item);
       if (remote?.deleted || (remote && local.ver === ack.ver)) await tx.store.put(remote);
       else if (local.ver === ack.ver) await tx.store.delete(ack.id);

@@ -15,10 +15,21 @@
     type RepairTask,
   } from './logic';
 
-  let { task, elapsedMs, paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let {
+    task,
+    elapsedMs,
+    time,
+    activityVer,
+    paused,
+    checkpoint,
+    update,
+    finish,
+  }: ActivityViewProps = $props();
   const repairTask = $derived(task as RepairTask);
   const events = $derived((Array.isArray(checkpoint) ? checkpoint : []) as RepairKeyEvent[]);
-  const replayed = $derived(replayRepair(repairTask, events, Math.min(elapsedMs, REPAIR_MS)));
+  const replayed = $derived(
+    replayRepair(repairTask, events, events.at(-1)?.[0] ?? 0, activityVer === 1),
+  );
   const currentTicket = $derived(repairTask.tickets[replayed?.ticketIndex ?? 0]);
   const charIdx = $derived(replayed?.charIndex ?? 0);
   const expected = $derived(currentTicket?.code[charIdx]);
@@ -77,9 +88,9 @@
     }
     if (input.type !== 'key' || input.key.length !== 1) return;
 
-    const at = Math.floor(Math.min(elapsedMs, REPAIR_MS));
+    const at = time();
     const last = events.at(-1)?.[0] ?? -35;
-    if (events.length >= 320 || at < last + 35) return;
+    if (events.length >= 320 || at < last + (activityVer === 1 ? 35 : 0)) return;
 
     const shiftCode = currentShiftCode(input.shiftKey);
     const next: Json = [...events, [at, input.key, shiftCode]];
@@ -417,7 +428,7 @@
 <style>
   .repair-wrap {
     background: linear-gradient(180deg, #e2f2fc 0%, #fffdf8 100%);
-    width: min(680px, calc(100vw - 32px));
+    width: min(680px, 100%);
     padding: 18px 20px;
     display: grid;
     gap: 12px;

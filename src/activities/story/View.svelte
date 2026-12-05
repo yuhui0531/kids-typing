@@ -6,7 +6,6 @@
   import RadioScene from './RadioScene.svelte';
   import {
     STORY_MIN_STEP_GAP_MS,
-    STORY_MIN_TIMEOUT_STEPS,
     STORY_MS,
     STORY_SCRIPTS,
     matchStoryChoice,
@@ -19,7 +18,7 @@
     type StoryTask,
   } from './logic';
 
-  let { task, elapsedMs, paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let { task, elapsedMs, time, paused, checkpoint, update, finish }: ActivityViewProps = $props();
 
   const storyTask = $derived(task as StoryTask);
   const payload = $derived<StoryPayload>(restoreStoryPayload(checkpoint, storyTask.defaultScript));
@@ -89,8 +88,8 @@
       return;
     }
     const lastAt = payload.steps.at(-1)?.[0] ?? -STORY_MIN_STEP_GAP_MS;
-    const at = Math.min(STORY_MS, Math.max(Math.floor(elapsedMs), lastAt + STORY_MIN_STEP_GAP_MS));
-    if (at > elapsedMs) {
+    const at = time();
+    if (at < lastAt + STORY_MIN_STEP_GAP_MS) {
       feedback = '慢慢来，再按一次回车出发！';
       return;
     }
@@ -99,7 +98,7 @@
       scriptId: payload.scriptId,
       steps: [...payload.steps, [at, clean]],
     };
-    const nextState = replayStory(storyTask, nextPayload, Math.min(elapsedMs, STORY_MS));
+    const nextState = replayStory(storyTask, nextPayload, at);
     if (!nextState) {
       feedback = '指令还没送出去，再试一次吧。';
       beep('bad');
@@ -120,13 +119,7 @@
   }
 
   $effect(() => {
-    if (
-      elapsedMs >= STORY_MS &&
-      !paused &&
-      (replay.ended || stepsCount >= STORY_MIN_TIMEOUT_STEPS)
-    ) {
-      finish(payload as unknown as Json);
-    }
+    if (elapsedMs >= STORY_MS && !paused) finish(payload as unknown as Json);
   });
 </script>
 
@@ -160,6 +153,8 @@
   <section class="cap stage-card" aria-label={`当前场景：${node.title}`}>
     <RadioScene
       mood={node.mood}
+      scriptId={script.id}
+      sceneId={node.id}
       freq={script.freq}
       sceneTitle={node.title}
       color={script.color}
@@ -247,7 +242,7 @@
 
 <style>
   .story-shell {
-    width: min(760px, calc(100vw - 32px));
+    width: min(760px, 100%);
     display: grid;
     gap: 14px;
     text-align: left;

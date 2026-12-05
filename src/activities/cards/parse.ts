@@ -15,6 +15,7 @@ export interface CustomPackJson {
 
 export const CUSTOM_MAX_CARDS = 60;
 const HAS_HANZI = /[\u4e00-\u9fff]/;
+const LEADING_NUMBER = /^\d+(?:\.(?!\d)|[、)\]])\s*/;
 const ONLY_ASCII_WORD = /^[a-zA-Z][a-zA-Z0-9\s'-]{0,39}$/;
 
 function clip(s: string, max: number) {
@@ -23,10 +24,7 @@ function clip(s: string, max: number) {
 
 /** 识别一行粘贴文本为 { q, a } 卡片。 */
 function parseLine(line: string): CustomCardRaw | null {
-  const trimmed = line
-    .trim()
-    .replace(/^\d+[.、)\]]\s*/, '')
-    .trim();
+  const trimmed = line.trim().replace(LEADING_NUMBER, '').trim();
   if (!trimmed) return null;
 
   // 1. 显式分隔符：|、Tab、=、—、–、中文/英文冒号（排除时间如 7:30）
@@ -43,11 +41,11 @@ function parseLine(line: string): CustomCardRaw | null {
   }
 
   // 2. 常见空格分隔英文单词表："apple 苹果" 或 "苹果 apple"
-  const enFirst = trimmed.match(/^([a-zA-Z][a-zA-Z'-]{0,39})\s+(.+)$/);
+  const enFirst = trimmed.match(/^([a-zA-Z][a-zA-Z '-]{0,39})\s+([\u4e00-\u9fff].*)$/);
   if (enFirst && HAS_HANZI.test(enFirst[2]!)) {
     return { q: clip(enFirst[2]!, 120), a: clip(enFirst[1]!, 40) };
   }
-  const zhFirst = trimmed.match(/^(.+?)\s+([a-zA-Z][a-zA-Z'-]{0,39})$/);
+  const zhFirst = trimmed.match(/^(.+?)\s+([a-zA-Z][a-zA-Z '-]{0,39})$/);
   if (zhFirst && HAS_HANZI.test(zhFirst[1]!)) {
     return { q: clip(zhFirst[1]!, 120), a: clip(zhFirst[2]!, 40) };
   }
@@ -100,7 +98,8 @@ export function parsePastedCards(rawText: string, maxCards = CUSTOM_MAX_CARDS): 
     out.push(card.hint ? { q, a, hint: clip(card.hint, 80) } : { q, a });
   };
 
-  for (const line of lines) {
+  for (const rawLine of lines) {
+    const line = rawLine.replace(LEADING_NUMBER, '');
     // 若单行不含显式问答分隔符，但包含 2 个及以上顿号/空格/逗号分隔短词，按生词表拆分
     if (
       !/[|｜\t=：:]/.test(line) &&

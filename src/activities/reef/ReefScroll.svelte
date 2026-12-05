@@ -56,7 +56,7 @@
       viewBox={`0 0 ${viewW} ${VIEW_H}`}
       class="reef-svg"
       style:min-width={`${Math.max(760, reef.zones.length * 108)}px`}
-      role="img"
+      role="group"
       aria-label={`十座小岛的珊瑚礁画卷，已点亮 ${reef.litZones} 座礁区，共修好 ${reef.repairedCorals} 株珊瑚`}
     >
       <defs>
@@ -113,6 +113,7 @@
           <!-- 选中光晕 -->
           {#if isSelected}
             <rect
+              class="zone-focus"
               x={x0 + 5}
               y="10"
               width={ZONE_W - 10}
@@ -286,23 +287,25 @@
 
           <!-- 生长阶段 >= 3：小鱼来访 -->
           {#if zone.stage >= 3}
-            <g class="fish-swim" transform={`translate(${cx - 18}, ${84 + (zi % 3) * 14})`}>
-              <polygon
-                points="-10,0 -19,-6 -19,6"
-                fill="#ff7b6b"
-                stroke="#2a2838"
-                stroke-width="2"
-              />
-              <ellipse
-                cx="0"
-                cy="0"
-                rx="11"
-                ry="7"
-                fill="#ffbe2e"
-                stroke="#2a2838"
-                stroke-width="2.2"
-              />
-              <circle cx="5" cy="-1.5" r="1.8" fill="#2a2838" />
+            <g transform={`translate(${cx - 18}, ${84 + (zi % 3) * 14})`}>
+              <g class="fish-swim">
+                <polygon
+                  points="-10,0 -19,-6 -19,6"
+                  fill="#ff7b6b"
+                  stroke="#2a2838"
+                  stroke-width="2"
+                />
+                <ellipse
+                  cx="0"
+                  cy="0"
+                  rx="11"
+                  ry="7"
+                  fill="#ffbe2e"
+                  stroke="#2a2838"
+                  stroke-width="2.2"
+                />
+                <circle cx="5" cy="-1.5" r="1.8" fill="#2a2838" />
+              </g>
             </g>
           {/if}
 
@@ -418,7 +421,7 @@
     cursor: pointer;
     outline: none;
   }
-  .zone-group:focus-visible rect:first-of-type {
+  .zone-group:focus-visible > .zone-focus {
     stroke: var(--index);
     stroke-width: 4;
   }

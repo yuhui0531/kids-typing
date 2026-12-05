@@ -9,7 +9,8 @@
 
   type Draft = { thread: string; pageId: string; order: number; text: string; writing: boolean };
   const empty: Draft = { thread: '', pageId: '', order: 0, text: '', writing: false };
-  let { runId, elapsedMs, paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let { runId, elapsedMs, paused, checkpoint, compose, update, finish }: ActivityViewProps =
+    $props();
   let items = $state.raw<FamilyItem[]>();
   let refresh = $state(0);
   let error = $state('');
@@ -59,6 +60,8 @@
 
   /** 翻页后把焦点带回正文标题，屏幕阅读器也能接着读。 */
   async function read(thread: string, pageId = '') {
+    if (draft.writing && draft.text.trim() && !window.confirm('返回会丢掉这一页草稿，确定返回吗？'))
+      return;
     error = '';
     update({ ...empty, thread, pageId }, true);
     await tick();
@@ -184,6 +187,8 @@
         maxlength={2 * CHAPTER_MAX}
         readonly={busy || published}
         disabled={paused}
+        oncompositionstart={() => compose(true)}
+        oncompositionend={() => compose(false)}
         oninput={capture}
         aria-describedby="relay-count"></textarea>
       <p id="relay-count">{length} 字 · 写 {CHAPTER_MIN} 到 {CHAPTER_MAX} 字</p>

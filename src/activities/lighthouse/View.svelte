@@ -6,16 +6,17 @@
   import { app, REST_AFTER_MS } from '../../ui/state.svelte';
   import { AVATARS } from '../../ui/art';
   import { weekKey, weeklyTheme } from '../calendar';
-  import { buildProgress, memoryId, memoryWeek } from './logic';
+  import { buildProgress, canLightAt, memoryId, memoryWeek } from './logic';
   import type { ActivityViewProps } from '../types';
   import LighthouseArt from './LighthouseArt.svelte';
 
-  let { elapsedMs, paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let { elapsedMs, paused, checkpoint, update, leave }: ActivityViewProps = $props();
   let now = $state(Date.now());
   const monday = $derived(weekStart(now));
   const week = $derived(weekKey(ymd(now)));
   const last = $derived(weekKey(ymd(monday - DAY)));
   let cache = $state.raw<{
+    at: number;
     rows: Parameters<typeof buildProgress>[0];
     archive: { key: string; pending: boolean }[];
   }>();
@@ -23,8 +24,18 @@
   let retry = $state(0);
   let busy = $state(false);
   let notice = $state('');
-  const current = $derived(buildProgress(cache?.rows ?? [], monday, now));
-  const previous = $derived(buildProgress(cache?.rows ?? [], monday - 7 * DAY, now));
+  const currentBuild = $derived(buildProgress(cache?.rows ?? [], monday, cache?.at ?? monday));
+  const previousBuild = $derived(
+    buildProgress(cache?.rows ?? [], monday - 7 * DAY, cache?.at ?? monday),
+  );
+  const current = $derived({
+    ...currentBuild,
+    canLight: canLightAt(currentBuild.bricks, currentBuild.goal, monday, now),
+  });
+  const previous = $derived({
+    ...previousBuild,
+    canLight: canLightAt(previousBuild.bricks, previousBuild.goal, monday - 7 * DAY, now),
+  });
   const selected = $derived(typeof checkpoint === 'string' ? checkpoint : week);
   const archived = $derived(cache?.archive.find((memory) => memory.key === selected));
   const viewingLast = $derived(!archived && selected === last);
@@ -43,7 +54,7 @@
     void app.pending;
     void retry;
     const repo = app.repo;
-    const since = monday - 7 * DAY;
+    const since = monday - 14 * DAY;
     const people = app.profiles.map((member) => member.id);
     if (!repo) return;
     let live = true;
@@ -56,6 +67,7 @@
         if (!live) return;
         const pending = new Set(outbox.map((r) => r.clientId));
         cache = {
+          at: Date.now(),
           rows: groups
             .flat()
             .flatMap((row) =>
@@ -207,9 +219,7 @@
     </div>
   </details>
   <p role="status">{notice}</p>
-  <button class="cap btn small" disabled={busy || paused} onclick={() => finish(checkpoint)}>
-    回码头
-  </button>
+  <button class="cap btn small" disabled={busy || paused} onclick={leave}> 回码头 </button>
 </section>
 
 <style>

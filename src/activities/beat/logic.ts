@@ -35,7 +35,7 @@ export function buildBeat(
 }
 
 /** 慢拍仍得基础分，并将下一拍对齐到孩子刚才的节奏。 */
-export function readBeat(task: BeatTask, evidence: unknown, ms: number) {
+export function readBeat(task: BeatTask, evidence: unknown, ms: number, legacy = false) {
   if (!Number.isInteger(ms) || ms < 0 || ms > BEAT_MS) return null;
   if (evidence === null)
     return { chars: 0, score: 0, wordIndex: 0, offset: 0, next: null, streak: 0 };
@@ -53,6 +53,7 @@ export function readBeat(task: BeatTask, evidence: unknown, ms: number) {
     hits.length > BEAT_MAX_KEYS
   )
     return null;
+  const maxNotes = Math.floor((BEAT_MS - start) / period);
   let chars = 0;
   let wordIndex = 0;
   let offset = 0;
@@ -75,8 +76,11 @@ export function readBeat(task: BeatTask, evidence: unknown, ms: number) {
     )
       return null;
     last = at;
-    if (key !== task.notes[chars]) continue;
-    const onBeat = Math.abs(at - next) <= BEAT_WINDOW;
+    if (key !== task.notes[chars] || (!legacy && chars >= maxNotes)) continue;
+    // 漏拍时沿曲谱前进；抢拍不能消耗一个尚未开始的拍点。
+    if (!legacy && (at < next - BEAT_WINDOW || next > BEAT_MS)) continue;
+    const aligned = legacy ? next : alignBeat(next, at, period);
+    const onBeat = Math.abs(at - aligned) <= BEAT_WINDOW;
     const gap = lastCorrect === undefined ? undefined : at - lastCorrect;
     // 平稳的慢节奏也能拿稳定分，连打抢拍则始终只给基础分。
     const steady =
@@ -86,7 +90,7 @@ export function readBeat(task: BeatTask, evidence: unknown, ms: number) {
       Math.abs(gap - interval) <= BEAT_WINDOW;
     score += 5 + (onBeat ? 3 : 0) + (steady ? 3 : 0);
     streak = onBeat || steady ? streak + 1 : 0;
-    next = (onBeat ? next : at) + period;
+    next = legacy ? (onBeat ? next : at) + period : aligned + (onBeat ? period : 0);
     lastCorrect = at;
     interval = gap;
     chars++;
@@ -98,10 +102,21 @@ export function readBeat(task: BeatTask, evidence: unknown, ms: number) {
   return { chars, score, wordIndex, offset, next, streak };
 }
 
-/** 完整曲目在时钟归零时结算。 */
-function verifyBeat(task: BeatTask, evidence: unknown, ms: number): ActivityResult | null {
-  const result = readBeat(task, evidence, ms);
-  return ms === BEAT_MS && result
+/** 跳过已经错过的拍点，跟灯光使用同一条等间隔时间轴。 */
+export function alignBeat(next: number, at: number, period: number) {
+  return next + Math.max(0, Math.ceil((at - next - BEAT_WINDOW) / period)) * period;
+}
+
+/** 曲目计时结束或证据达到上限时结算。 */
+function verifyBeat(
+  task: BeatTask,
+  evidence: unknown,
+  ms: number,
+  legacy = false,
+): ActivityResult | null {
+  const result = readBeat(task, evidence, ms, legacy);
+  const full = (evidence as BeatTake | null)?.hits?.length === BEAT_MAX_KEYS;
+  return (ms === BEAT_MS || full) && result
     ? { score: result.score, chars: result.chars, passed: result.chars >= 16 }
     : null;
 }
@@ -114,8 +129,17 @@ function earnedTones(result: ActivityResult): string[] {
 
 export const activity: Activity<BeatTask> = {
   id: 'beat',
-  version: 1,
-  evidenceFields: { 1: { payload: ['tempo', 'start', 'hits'] } },
+  version: 2,
+  evidenceFields: {
+    1: { payload: ['tempo', 'start', 'hits'] },
+    2: { payload: ['tempo', 'start', 'hits'] },
+  },
+  versions: {
+    1: {
+      build: (seed, params, ctx) => buildBeat(seed, params, ctx.learnedKeys),
+      verify: (task, evidence, ms) => verifyBeat(task, evidence, ms, true),
+    },
+  },
   title: '潮汐节拍乐队',
   icon: '🥁',
   desc: '跟着灯光打字，敲出你自己的节拍。',

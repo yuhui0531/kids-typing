@@ -462,9 +462,17 @@ export function createApp({
       r.scoreVer ?? null,
       r.posture ? JSON.stringify(r.posture) : null,
       r.activity
-        ? JSON.stringify({ activity: r.activity, activityPassed: r.activityPassed })
+        ? JSON.stringify({
+            activity: r.activity,
+            activityPassed: r.activityPassed,
+            activityRewardVer: r.activityRewardVer,
+          })
         : r.rain
-          ? JSON.stringify({ rain: r.rain, rainLevel: r.rainLevel })
+          ? JSON.stringify({
+              rain: r.rain,
+              rainLevel: r.rainLevel,
+              rainCorrectChars: r.rainCorrectChars,
+            })
           : r.postcardVerified
             ? JSON.stringify({ postcardVerified: true })
             : null,
@@ -651,13 +659,10 @@ export function createApp({
           if (
             !shopItemAvailable(item, Math.min(t, now())) ||
             ('season' in item &&
-              !memberProgress
-                .all(m.id)
-                .some(
-                  (row) =>
-                    row.lesson_id === '3-6' &&
-                    JSON.parse(row.data_json).firstPassedAt !== undefined,
-                ))
+              (t > now() ||
+                t < now() - 3 * DAY ||
+                t < m.created_at ||
+                !(rewardProgress(m.id)['3-6']?.firstPassedAt <= t)))
           )
             continue;
           balance ??= coinsFor(
@@ -947,7 +952,7 @@ export function createApp({
       body.nickname?.trim() || null,
       body.avatar,
       JSON.stringify(DEFAULT_SETTINGS),
-      t,
+      now(),
       t,
       t,
       t,
@@ -1139,7 +1144,7 @@ export function createApp({
           memberCreatedAt: m.created_at,
           progress,
           allowChallengeReplay,
-          familyItem: (id) => familyItems.get(fid, id),
+          familyItem: (id, ver) => familyItems.forRecord(fid, id, ver),
         });
         if (c.reason) {
           dropped.push({
@@ -1155,11 +1160,12 @@ export function createApp({
           c.suspicious = true;
           c.rec.score = null;
         }
-        if (c.activity?.scoring === 'creative') {
+        if (c.activity?.scoring === 'creative' && c.result.passed) {
           const day = dayStart(c.rec.startedAt);
           const used =
             q(`SELECT count(*) n FROM records WHERE member_id=? AND kind='activity' AND ref_id=?
-            AND complete=1 AND suspicious=0 AND started_at>=? AND started_at<?`).get(
+            AND complete=1 AND suspicious=0 AND started_at>=? AND started_at<?
+            AND json_extract(payload_json, '$.activityPassed')=1`).get(
               mid,
               c.rec.refId,
               day,

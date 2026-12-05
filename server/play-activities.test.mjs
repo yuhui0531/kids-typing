@@ -83,7 +83,7 @@ it('服务端乐队只按节拍输入结算并拒绝倒拨时钟或版本', () =
     'beat-tone:wood',
     'beat-tone:bass',
   ]);
-  expect(checkActivityRecord({ ...data, activityVer: 2 }, { progress, familyItem })).toEqual({
+  expect(checkActivityRecord({ ...data, activityVer: 3 }, { progress, familyItem })).toEqual({
     reason: 'bad activity evidence',
   });
   expect(
@@ -92,7 +92,7 @@ it('服务端乐队只按节拍输入结算并拒绝倒拨时钟或版本', () =
 });
 
 it('服务端迷宫按指令验证星星，拒绝穿墙和创作冒充通关', () => {
-  const progress = progressAt('4-1');
+  const progress = progressAt('5-5');
   const island = buildMaze(seed, null).islands[0];
   const programs = [];
   let walk = startWalk(island);
@@ -101,7 +101,7 @@ it('服务端迷宫按指令验证星星，拒绝穿墙和创作冒充通关', (
     walk = walkProgram(island, walk, code).walk;
     programs.push([2000 * (programs.length + 1), code]);
   }
-  const data = entry('maze', null, programs, MAZE_MS);
+  const data = { ...entry('maze', null, programs, MAZE_MS), activityVer: 2 };
   expect(checkActivityRecord(data, { progress, familyItem }).rec).toMatchObject({
     score: 150,
     activityPassed: true,
@@ -112,14 +112,30 @@ it('服务端迷宫按指令验证星星，拒绝穿墙和创作冒充通关', (
   expect(
     checkActivityRecord({ ...data, payload: { code: 'paint' } }, { progress, familyItem }),
   ).toEqual({ reason: 'bad activity evidence' });
-  const drawing = entry('maze-draw', null, { code: 'paint go 2' }, 1000);
-  expect(checkActivityRecord(drawing, { progress, familyItem }).rec).toMatchObject({
+  const drawing = {
+    ...entry('maze-draw', null, { code: 'paint go 3' }, 1000),
+    activityVer: 2,
+    memberId: 'm',
+  };
+  const lookup = (id) =>
+    id === drawing.clientId
+      ? { id, type: 'maze-pattern', memberId: 'm', json: drawing.payload }
+      : undefined;
+  expect(checkActivityRecord(drawing, { progress, familyItem, now: 9000 })).toMatchObject({
+    reason: 'bad activity evidence',
+  });
+  expect(
+    checkActivityRecord(drawing, { progress, familyItem: lookup, now: 9000 }).rec,
+  ).toMatchObject({
     score: null,
     targetChars: 8,
     activityPassed: true,
   });
   expect(
-    checkActivityRecord({ ...drawing, payload: { code: 'go 2' } }, { progress, familyItem }),
+    checkActivityRecord(
+      { ...drawing, payload: { code: 'go 2' } },
+      { progress, familyItem, now: 9000 },
+    ),
   ).toEqual({ reason: 'bad activity evidence' });
   expect(ACTIVITIES.get('maze-draw')).toMatchObject({ dailyLimit: 1, ranked: false });
 });

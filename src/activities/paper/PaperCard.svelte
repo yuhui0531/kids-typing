@@ -309,7 +309,7 @@
 
     <footer class="card-foot">
       <div class="word-pills" aria-label="灵感词">
-        {#each words as word, i (word)}
+        {#each words as word, i (`${i}:${word}`)}
           <span class="word-pill" class:lit={matched[i]}>
             {#if matched[i]}★
             {/if}{word}

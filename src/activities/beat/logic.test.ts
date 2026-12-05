@@ -26,7 +26,7 @@ it('曲谱稳定并限制在基准键，不能改参数指定曲目', () => {
 it('±300ms 包边，慢拍不判错，持续稳定比抢拍得分高', () => {
   expect(readBeat(task, play(700, 1), 700)?.score).toBe(8);
   expect(readBeat(task, play(1300, 1), 1300)?.score).toBe(8);
-  expect(readBeat(task, play(1301, 1), 1301)).toMatchObject({ score: 5, chars: 1, next: 2301 });
+  expect(readBeat(task, play(1301, 1), 1301)).toMatchObject({ score: 5, chars: 1, next: 2000 });
   const slow = readBeat(task, play(1450), BEAT_MS)!;
   const rushed = readBeat(task, play(90), BEAT_MS)!;
   const steady = readBeat(task, play(1000), BEAT_MS)!;

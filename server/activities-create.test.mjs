@@ -215,14 +215,42 @@ describe('paper 与 story 服务端集成校验', () => {
       durationMs: 5_000,
     });
 
-    const res = await fam.c.call('POST', '/api/sync', { records: [tooShort, spam, rec1, rec2] });
+    db.prepare('UPDATE members SET created_at=? WHERE id=?').run(T - 7 * 86400000, fam.member.id);
+    const old = { ...rec2, clientId: randomUUID(), startedAt: T - 4 * 86400000 };
+    const wrongDate = {
+      ...rec2,
+      clientId: randomUUID(),
+      payload: { ...validDraft, date: '2026-12-05' },
+    };
+    const stored = (r) => ({
+      id: r.clientId,
+      familyId: fam.id,
+      memberId: fam.member.id,
+      type: 'creation',
+      ver: 1,
+      deleted: false,
+      json: toPaperCreation(validDraft, true, '小记者'),
+    });
+    const res = await fam.c.call('POST', '/api/sync', {
+      familyItems: [stored(rec1), stored(rec2)],
+      records: [
+        tooShort,
+        spam,
+        { ...rec1, activityVer: 2 },
+        { ...rec2, activityVer: 2 },
+        old,
+        wrongDate,
+      ],
+    });
     expect(res.status).toBe(200);
     expect(res.body.accepted).toHaveLength(1);
     expect(res.body.accepted[0].clientId).toBe(rec1.clientId);
     expect(res.body.dropped.map((d) => d.reason)).toEqual([
-      'bad activity evidence',
-      'bad activity evidence',
+      'activity outside offline window',
+      'bad paper date or text',
+      'bad paper date or text',
       'activity daily limit',
+      'bad paper date or text',
     ]);
 
     const pull = (await kidDevice.call('GET', '/api/pull?since=0')).body;
@@ -264,7 +292,7 @@ describe('paper 与 story 服务端集成校验', () => {
 
     const validRec = activityRec(fam.member.id, {
       refId: 'story',
-      activityVer: 1,
+      activityVer: 2,
       seed,
       params: 'lighthouse',
       payload: { scriptId: 'lighthouse', steps },
@@ -281,7 +309,7 @@ describe('paper 与 story 服务端集成校验', () => {
 
     const badCmd = activityRec(fam.member.id, {
       refId: 'story',
-      activityVer: 1,
+      activityVer: 2,
       seed,
       params: 'lighthouse',
       payload: { scriptId: 'lighthouse', steps: [[500, 'cheat command']] },
@@ -290,7 +318,7 @@ describe('paper 与 story 服务端集成校验', () => {
     });
     const badScript = activityRec(fam.member.id, {
       refId: 'story',
-      activityVer: 1,
+      activityVer: 2,
       seed,
       params: 'invalid-script',
       payload: { scriptId: 'lighthouse', steps },

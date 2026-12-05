@@ -68,7 +68,8 @@ it('根纸条需要 PIN，回信与回执需要收件人和已有原件', () => 
     records: () => [],
   };
   expect(write(original.json, ruleCtx)).toBe(false);
-  expect(write(original.json, { ...ruleCtx, pin: true })).toBe(true);
+  expect(write(original.json, { ...ruleCtx, pin: true })).toBe(false);
+  expect(write(original.json, { ...ruleCtx, memberId: 'adult', pin: true })).toBe(true);
   expect(write({ to: 'outsider', text: '你好' }, { ...ruleCtx, pin: true })).toBe(false);
   expect(write(copied, ruleCtx)).toBe(true);
   expect(write(copied, { ...ruleCtx, familyItem: () => undefined })).toBe(false);

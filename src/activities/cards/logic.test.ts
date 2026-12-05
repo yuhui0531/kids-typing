@@ -83,10 +83,15 @@ describe('家长粘贴文本解析与 pack 校验', () => {
   });
 
   it('兼容字符串简写与对象格式，拒绝非法 pack', () => {
-    expect(isValidPackJson({ title: '词语', cards: ['海岛'] })).toBe(true);
-    expect(isValidPackJson({ title: '单词', mode: 'en', cards: [{ q: '猫', a: 'cat' }] })).toBe(
-      true,
-    );
+    expect(isValidPackJson({ title: '词语', cards: ['海岛'] })).toBe(false);
+    expect(isValidPackJson({ title: '词语', cards: ['海岛', '小八', '鲸鱼', '珊瑚'] })).toBe(true);
+    expect(
+      isValidPackJson({
+        title: '单词',
+        mode: 'en',
+        cards: [{ q: '猫', a: 'cat' }, 'dog', 'whale', 'sun'],
+      }),
+    ).toBe(true);
     expect(isValidPackJson({ title: '', cards: ['海岛'] })).toBe(false);
     expect(isValidPackJson({ title: '空包', cards: [] })).toBe(false);
     expect(isValidPackJson({ title: '超长', cards: ['海'.repeat(50)] })).toBe(false);
@@ -192,6 +197,7 @@ describe('知识卡包重放与图鉴', () => {
           { q: '春天的花', a: '春暖花开' },
           { q: '认真学习', a: '专心致志' },
           { q: '坚持努力', a: '水滴石穿' },
+          { q: '勤奋读书', a: '手不释卷' },
         ],
       },
     };
@@ -218,7 +224,7 @@ describe('知识卡包重放与图鉴', () => {
 
     const ctx = makeCtx(['3-6', '10-1'], [packItem]);
     const task = buildCards(5, { kind: 'custom', packId: 'pack-demo1', ver: 2 }, ctx)!;
-    expect(task.cards).toHaveLength(3);
+    expect(task.cards).toHaveLength(4);
     const payload: CardAttempt[] = task.cards.map((c, i) => [1000 + i * 2000, i, c.answer]);
     const res = replayActivity(
       cardsActivity,
@@ -231,7 +237,7 @@ describe('知识卡包重放与图鉴', () => {
       10_000,
       ctx,
     )!;
-    expect(res).toMatchObject({ passed: true, chars: 12 });
+    expect(res).toMatchObject({ passed: true, chars: 16 });
     expect(
       activityBadges(
         cardsActivity,

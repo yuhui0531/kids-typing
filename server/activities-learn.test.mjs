@@ -242,6 +242,7 @@ describe('服务端校验：cards / repair / grocery', () => {
           { q: '太阳', a: 'sun' },
           { q: '月亮', a: 'moon' },
           { q: '星星', a: 'star' },
+          { q: '大海', a: 'sea' },
         ],
       },
     };
@@ -276,6 +277,15 @@ describe('服务端校验：cards / repair / grocery', () => {
     });
     expect(crossFam.body.dropped[0].reason).toBe('bad activity evidence');
 
+    // PIN 家长从另一个档案删除卡包后，未同步的局仍能读取原版本。
+    const sibling = (await f.c.call('POST', '/api/members', { avatar: 'bear' })).body;
+    const deleted = await f.c.call('POST', '/api/sync', {
+      familyItems: [{ ...customPack, memberId: sibling.id, ver: 2, deleted: true, json: null }],
+    });
+    expect(deleted.body.familyItems[0].item).toMatchObject({
+      deleted: true,
+      memberId: f.member.id,
+    });
     // 本家庭成功重放并点亮 card:custom_pack
     const ownCustom = await f.c.call('POST', '/api/sync', {
       records: [
@@ -290,7 +300,9 @@ describe('服务端校验：cards / repair / grocery', () => {
     });
     expect(ownCustom.body.dropped).toEqual([]);
     const pull2 = (await f.c.call('GET', '/api/pull?since=0')).body;
-    expect(pull2.members[0].badges['card:custom_pack']).toBeDefined();
+    expect(
+      pull2.members.find(({ id }) => id === f.member.id).badges['card:custom_pack'],
+    ).toBeDefined();
   });
 
   it('repair 港口报修校验 5-1 解锁、对侧 Shift 重放与防伪造', async () => {
@@ -411,6 +423,20 @@ describe('服务端校验：cards / repair / grocery', () => {
       records: [{ ...run1, ver: 2, payload: [] }],
     });
     expect(overwrite.body.accepted).toMatchObject([{ clientId: run1.clientId, ver: 2 }]);
+
+    clearUpTo(f.member.id, '9-1');
+    const narrowed = await f.c.call('POST', '/api/sync', {
+      records: [
+        actRec(f.member.id, 'grocery', {
+          startedAt: T - 150_000,
+          seed: 99,
+          params: { lang: 'en', digits: '' },
+          payload: [],
+          durationMs: 120_000,
+        }),
+      ],
+    });
+    expect(narrowed.body.dropped[0].reason).toBe('bad activity params');
 
     const pull = (await f.c.call('GET', '/api/pull?since=0')).body;
     expect(pull.records).toHaveLength(1);

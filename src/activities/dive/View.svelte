@@ -17,10 +17,18 @@
     type DiveTask,
   } from './logic';
 
-  let { task, elapsedMs, paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let { task, elapsedMs, time, paused, checkpoint, update, finish }: ActivityViewProps = $props();
   const dive = $derived(task as DiveTask);
   const keys = $derived((checkpoint ?? []) as DiveKeys);
-  const run = $derived(readDive(dive, keys, elapsedMs));
+  const observedAt = $derived(keys.at(-1)?.[0] ?? 0);
+  const replay = $derived(readDive(dive, keys, observedAt));
+  const run = $derived(
+    replay && {
+      ...replay,
+      oxygen: Math.max(0, replay.oxygen - Math.max(0, elapsedMs - observedAt)),
+      done: elapsedMs >= DIVE_MS || elapsedMs - observedAt >= replay.oxygen,
+    },
+  );
   const prompt = $derived(run && dive.prompts[run.index]);
   const seconds = $derived(Math.ceil((DIVE_MS - elapsedMs) / 1000));
   const oxygen = $derived(Math.ceil((run?.oxygen ?? 0) / 1000));
@@ -54,8 +62,10 @@
   /** 所有按键用活动时钟留证；只对正确字母推进光标。 */
   function press(key: string) {
     if (paused || !run || run.done || !target || keys.length >= DIVE_MAX_KEYS) return;
-    if (elapsedMs - (keys.at(-1)?.[0] ?? -DIVE_KEY_GAP) < DIVE_KEY_GAP) return;
-    const next = readDive(dive, [...keys, [elapsedMs, key]], elapsedMs);
+    const at = time();
+    if (at - (keys.at(-1)?.[0] ?? -DIVE_KEY_GAP) < DIVE_KEY_GAP) return;
+    const evidence = [...keys, [at, key] as [number, string]];
+    const next = readDive(dive, evidence, at);
     if (!next) return;
     if (next.fish.length > run.fish.length) {
       const id = next.fish.at(-1);
@@ -65,7 +75,8 @@
       feedback = key === target ? '' : '看亮起来的字母，再试一次。';
       if (key === target) beep('ok');
     }
-    update([...keys, [elapsedMs, key]], next.index > run.index);
+    if (evidence.length === DIVE_MAX_KEYS) finish(evidence);
+    else update(evidence, next.index > run.index);
   }
 
   /** 英文练习沿用项目的输入法、组合键和长按过滤。 */
@@ -78,7 +89,7 @@
   onMount(() => attachKeyboard(onInput));
 
   $effect(() => {
-    if (paused || !run?.done) return;
+    if (paused || (!run?.done && keys.length < DIVE_MAX_KEYS)) return;
     finish(keys);
   });
   $effect(() => {
@@ -333,7 +344,8 @@
     margin-block: 5px;
   }
   .touch-key {
-    width: min(8vw, 38px);
+    width: 38px;
+    min-height: 40px;
     min-height: 38px;
     border-width: 2px;
     border-radius: 8px;

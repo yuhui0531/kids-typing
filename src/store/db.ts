@@ -10,7 +10,7 @@ import type { Posture, PostureCheck } from '../engine/posture';
 import { isCoinCandidate, type CoinRecord, type Wear } from '../engine/combo';
 
 export const DB_NAME = 'kids-typing';
-export const DB_VERSION = 5;
+export const DB_VERSION = 6;
 export const familyDbName = (familyId: string) => `${DB_NAME}-f-${familyId}`;
 
 export interface Profile {
@@ -59,9 +59,11 @@ export interface ProgressRec extends LessonProgress {
 export interface SessionRec extends Partial<import('../content/challenge').ChallengeSnapshot> {
   activity?: ActivityEvidence;
   activityPassed?: boolean;
+  activityRewardVer?: number;
   activeIntervals?: ActiveInterval[];
   rain?: RainEvidence;
   rainLevel?: number;
+  rainCorrectChars?: number;
   coralCorrect?: number;
   postcard?: import('../engine/postcard').Postcard;
   postcardVerified?: boolean;
@@ -143,6 +145,8 @@ export function projectCoinRecord(r: SessionRec, id: number): CoinRow | undefine
     medianMs,
     score,
     activityPassed,
+    activityVer: r.activity?.activityVer,
+    activityRewardVer: r.activityRewardVer,
     postcard,
     postcardVerified,
     rainLevel,
@@ -204,7 +208,12 @@ export interface Meta {
 }
 
 /** 待上传版本仍用于本地显示，远端版本随游标一起保存。 */
-export type LocalFamilyItem = FamilyItem & { pending?: boolean; remote?: FamilyItem };
+export type LocalFamilyItem = FamilyItem & {
+  pending?: boolean;
+  remote?: FamilyItem;
+  /** 删除尚未同步的卡包时，先送出其初版供已完成的成绩重放。 */
+  packBeforeDelete?: FamilyItem;
+};
 
 export interface Schema extends DBSchema {
   profiles: { key: string; value: Profile };
@@ -218,8 +227,12 @@ export interface Schema extends DBSchema {
       byProfileScore: [string, SessionRec['kind'], string, number];
     };
   };
-  coinRecords: { key: number; value: CoinRow; indexes: { byProfile: string } };
-  familyItems: { key: string; value: LocalFamilyItem };
+  coinRecords: {
+    key: number;
+    value: CoinRow;
+    indexes: { byProfile: string; byProfileDate: [string, number] };
+  };
+  familyItems: { key: string; value: LocalFamilyItem; indexes: { byType: string } };
   outbox: { key: string; value: OutboxRec };
   keyStats: { key: [string, string]; value: KeyStatRec };
   meta: { key: string; value: Meta[keyof Meta] };
@@ -252,6 +265,7 @@ export async function openDb(ev: DbEvents = {}, name = DB_NAME): Promise<DB> {
         tx.objectStore('sessions').createIndex('byClient', 'clientId');
       }
       if (oldVersion < 4) db.createObjectStore('familyItems', { keyPath: 'id' });
+      if (oldVersion < 6) tx.objectStore('familyItems').createIndex('byType', 'type');
       // v3 前端可能已消费包含家庭条目的游标，v4 安装也需要补拉一次。
       if (oldVersion > 0 && oldVersion < 5) void tx.objectStore('meta').delete('pullCursor');
       if (oldVersion < 5) {
@@ -269,6 +283,8 @@ export async function openDb(ev: DbEvents = {}, name = DB_NAME): Promise<DB> {
           }
         })().catch(() => tx.abort());
       }
+      if (oldVersion < 6)
+        tx.objectStore('coinRecords').createIndex('byProfileDate', ['profileId', 'startedAt']);
       if (oldVersion < 3) {
         // 复合键含 score，缺分或 null 的旧记录不会出现在索引中。
         tx.objectStore('sessions').createIndex('byProfileScore', [

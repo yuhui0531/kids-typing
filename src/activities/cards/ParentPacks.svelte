@@ -39,7 +39,7 @@
     void repo
       .listFamilyItems('pack')
       .then((list) => {
-        if (live) packs = list.filter((item) => !item.deleted && isValidPackJson(item.json));
+        if (live) packs = list.filter((item) => !item.deleted && isValidPackJson(item.json, true));
       })
       .catch(() => {});
     return () => (live = false);
@@ -58,7 +58,7 @@
   const byteSize = $derived(new TextEncoder().encode(JSON.stringify(payloadJson)).byteLength);
   const canSave = $derived(
     !saving &&
-      activeCards.length > 0 &&
+      activeCards.length >= 4 &&
       byteSize <= MAX_BYTES &&
       isValidPackJson(payloadJson) &&
       packs.length < 24 &&
@@ -186,6 +186,11 @@
       <div class="preview">
         <div class="preview-head">
           <strong>已识别 {activeCards.length} 张卡片</strong>
+          {#if activeCards.length < 4}
+            <span class="muted">每个卡包至少需要 4 张卡片</span>
+          {:else if !isValidPackJson(payloadJson)}
+            <span class="muted">有答案无法用当前模式输入，请检查答案或切换模式。</span>
+          {/if}
           <span class="muted" class:over={byteSize > MAX_BYTES}>
             {byteSize} / {MAX_BYTES} 字节
           </span>

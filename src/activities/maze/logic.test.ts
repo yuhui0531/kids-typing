@@ -24,11 +24,11 @@ it('短指令支持转向、跳跃和重复，给孩子可操作的语法反馈'
   });
   expect(parseProgram('go 0')).toMatchObject({ error: expect.stringContaining('1 到 9') });
   expect(parseProgram('turn up')).toMatchObject({
-    error: expect.stringContaining('left 或 right'),
+    error: expect.stringContaining('left、right 或 back'),
   });
-  expect(parseProgram('jump }')).toMatchObject({ error: expect.stringContaining('没有配对') });
+  expect(parseProgram('jump }')).toMatchObject({ error: expect.stringContaining('没写完整') });
   expect(parseProgram('repeat 2 { jump')).toMatchObject({
-    error: expect.stringContaining('少一个 }'),
+    error: expect.stringContaining('还没写完'),
   });
   expect(parseProgram('repeat 9 { repeat 9 { jump } }')).toMatchObject({
     error: expect.stringContaining('太多'),

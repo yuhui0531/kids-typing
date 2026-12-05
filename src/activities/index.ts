@@ -2,13 +2,13 @@
 import { LESSONS } from '../content/lessons';
 import { isCleared, isClearedAt, type LessonProgress } from '../engine/progress';
 import { boundedJson, limitedJson } from '../engine/bounded-json';
+import { TEMPOS } from './beat/content';
 import { ACTIVITY_MAX_BYTES, ACTIVITY_MAX_MS } from './types';
 import type {
   Activity,
   ActivityContext,
   ActivityEvidence,
   ActivityResult,
-  FamilyItem,
   FamilyItemRule,
   Json,
 } from './types';
@@ -45,7 +45,9 @@ export function checkActivityEvidence(
   ctx: ActivityContext,
 ) {
   if (
-    !activity.unlock(ctx) ||
+    !(data.activityVer < activity.version && activity.legacyUnlock
+      ? activity.legacyUnlock(ctx)
+      : activity.unlock(ctx)) ||
     !Number.isFinite(elapsedMs) ||
     elapsedMs < 0 ||
     elapsedMs > Math.min(ACTIVITY_MAX_MS, activity.durationMs ?? ACTIVITY_MAX_MS) ||
@@ -80,8 +82,66 @@ export function checkActivityEvidence(
     result.score >= 0 &&
     result.score <= 1_000_000 &&
     typeof result.passed === 'boolean'
-    ? { result, evidence }
+    ? { result, evidence, suspicious: suspiciousActivity(activity.id, evidence, result) }
     : null;
+}
+
+/** 用提交动作的时间检查速度，局末等待不会稀释异常。 */
+export function suspiciousActivity(id: string, evidence: ActivityEvidence, result: ActivityResult) {
+  if (result.chars === 0) return false;
+  const payload = dataObject(evidence.payload);
+  if (id === 'beat') {
+    const period = TEMPOS.find((tempo) => tempo.id === payload?.tempo)?.period;
+    const hits = payload?.hits;
+    const last = Array.isArray(hits) ? hits.at(-1) : null;
+    if (
+      !period ||
+      typeof payload?.start !== 'number' ||
+      !Array.isArray(last) ||
+      typeof last[0] !== 'number'
+    )
+      return false;
+    return (
+      result.chars >
+      Math.min(
+        Math.floor((last[0] - payload.start + 300) / period),
+        Math.floor((75_000 - payload.start) / period),
+      )
+    );
+  }
+  const events = id === 'story' ? payload?.steps : evidence.payload;
+  if (!['cards', 'story', 'dive', 'maze'].includes(id) || !Array.isArray(events)) return false;
+  const last = events.at(-1);
+  if (!Array.isArray(last) || typeof last[0] !== 'number') return false;
+  const maxCpm = id === 'maze' ? 1200 : 900;
+  if (last[0] < Math.max(id === 'maze' ? 0 : 250, (result.chars * 60_000) / maxCpm)) return true;
+  if (id === 'dive') {
+    // 多次瞬发连打仍可检测，局末插入一笔慢事件不会冲淡速度。
+    return events.some((entry, i) => {
+      const before = events[i - 24];
+      return (
+        Array.isArray(entry) &&
+        typeof entry[0] === 'number' &&
+        Array.isArray(before) &&
+        typeof before[0] === 'number' &&
+        entry[0] - before[0] < 1200
+      );
+    });
+  }
+  if (id === 'maze') return false;
+  let previous = 0;
+  return events.some((entry) => {
+    if (!Array.isArray(entry) || typeof entry[0] !== 'number') return false;
+    const gap = entry[0] - previous;
+    previous = entry[0];
+    const answer = entry[id === 'story' ? 1 : 2];
+    // 给 IME 分段提交留余量，单个判断键走上面的整局速率限制。
+    return typeof answer === 'string' && [...answer].length >= 4 && gap < [...answer].length * 30;
+  });
+}
+
+function dataObject(value: Json) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
 }
 
 /** 界面只需要重放结果，服务端同时使用规范化后的证据。 */
@@ -122,7 +182,7 @@ export function replayVersion(activity: Activity, version: number) {
 /** 只从已通关进度推导键位，客户端和服务端口径一致。 */
 export function activityContext(
   progress: Readonly<Record<string, LessonProgress>>,
-  familyItem: (id: string) => FamilyItem | undefined = () => undefined,
+  familyItem: ActivityContext['familyItem'] = () => undefined,
   identity?: ActivityContext['identity'],
   startedAt = Infinity,
 ): ActivityContext {
@@ -138,56 +198,32 @@ export function activityContext(
       )?.learned ?? [],
     familyItem,
     identity,
+    startedAt: Number.isFinite(startedAt) ? startedAt : undefined,
   };
 }
 
-const text = (value: unknown, max: number) =>
-  typeof value === 'string' && value.trim().length > 0 && value.length <= max;
-const data = (json: unknown): Record<string, unknown> =>
-  json && typeof json === 'object' && !Array.isArray(json) ? (json as Record<string, unknown>) : {};
-
-/** 基础格式供同步使用；具体玩法可在自己的逻辑模块登记业务验证。 */
-export const FAMILY_ITEM_RULES = new Map<string, FamilyItemRule>(
-  Object.entries({
-    pack: {
-      access: 'parent',
-      maxItems: 24,
-      validate: (json) =>
-        text(data(json).title, 80) &&
-        Array.isArray(data(json).cards) &&
-        (data(json).cards as unknown[]).length > 0,
-    },
-    creation: { access: 'member', maxItems: 120, validate: (json) => text(data(json).text, 1000) },
-    note: {
-      access: 'member',
-      maxItems: 120,
-      validate: (json, ctx) => {
-        const { replyTo, text: message } = data(json);
-        return (
-          text(message, 500) &&
-          (ctx.pin || (typeof replyTo === 'string' && ctx.familyItem(replyTo)?.type === 'note'))
-        );
-      },
-    },
-    relay: {
-      access: 'member',
-      maxItems: 160,
-      validate: (json) => text(data(json).text, 120) && text(data(json).thread, 80),
-    },
-    memory: { access: 'member', maxItems: 80, validate: (json) => text(data(json).title, 80) },
-  } satisfies Record<string, FamilyItemRule>),
-);
-for (const activity of activities) {
-  for (const [type, rule] of Object.entries(activity.familyItems ?? {}))
-    FAMILY_ITEM_RULES.set(type, rule);
+/** 在启动时拒绝重复的家庭条目类型和收藏命名空间。 */
+export function uniqueRegistry<T>(entries: Iterable<readonly [string, T]>, name: string) {
+  const result = new Map<string, T>();
+  for (const [key, value] of entries) {
+    if (result.has(key)) throw new Error(`Duplicate ${name}: ${key}`);
+    result.set(key, value);
+  }
+  return result;
 }
 
-export const COLLECTIONS = new Map(
+export const FAMILY_ITEM_RULES = uniqueRegistry<FamilyItemRule>(
+  activities.flatMap((activity) => Object.entries(activity.familyItems ?? {})),
+  'family item type',
+);
+
+export const COLLECTIONS = uniqueRegistry(
   activities.flatMap((activity) =>
     Object.entries(activity.collections ?? {}).map(
       ([namespace, rule]) => [namespace, { activity, rule }] as const,
     ),
   ),
+  'collection namespace',
 );
 /** 自动收藏由已重放的成绩产生，合并时仍按同一个命名空间校验。 */
 export function activityBadges(activity: Activity, data: ActivityEvidence, result: ActivityResult) {

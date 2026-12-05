@@ -12,7 +12,7 @@ const PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
 export function unlockAudio(): void {
   try {
     ctx ??= new AudioContext();
-    void ctx.resume();
+    void ctx.resume().catch(() => undefined);
     const src = ctx.createBufferSource();
     src.buffer = ctx.createBuffer(1, 1, 22050);
     src.connect(ctx.destination);
@@ -20,6 +20,11 @@ export function unlockAudio(): void {
   } catch {
     // 没有 Web Audio 就静音
   }
+}
+
+/** 乐队与页面提示共用已经解锁的音频设备。 */
+export function audioContext() {
+  return ctx;
 }
 
 export function setSound(on: boolean): void {

@@ -21,6 +21,6 @@ export type Tempo = (typeof TEMPOS)[number]['id'];
 export const TONES = [
   { id: 'bell', label: '贝壳铃', hint: '现在就能用。' },
   { id: 'wood', label: '珊瑚木琴', hint: '弹完 16 个音后解锁。' },
-  { id: 'bass', label: '鲸鱼贝斯', hint: '弹完 24 个音，平均每音拿 8 分后解锁。' },
+  { id: 'bass', label: '鲸鱼贝斯', hint: '弹完 24 个音，多跟上亮灯的节拍后解锁。' },
 ] as const;
 export type Tone = (typeof TONES)[number]['id'];

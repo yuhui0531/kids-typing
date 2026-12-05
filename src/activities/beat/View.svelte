@@ -16,10 +16,23 @@
   } from './logic';
   import { BandSound } from './sound';
 
-  let { task, elapsedMs, paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let {
+    task,
+    elapsedMs,
+    time,
+    activityVer,
+    hold,
+    paused,
+    checkpoint,
+    update,
+    finish,
+  }: ActivityViewProps = $props();
   const chart = $derived(task as BeatTask);
   const take = $derived(checkpoint as unknown as BeatTake | null);
-  const run = $derived(readBeat(chart, checkpoint, elapsedMs));
+  const run = $derived(
+    readBeat(chart, checkpoint, take?.hits.at(-1)?.[0] ?? take?.start ?? 0, activityVer === 1),
+  );
+  $effect(() => hold(!take));
   const word = $derived(chart.words[run?.wordIndex ?? 0] ?? '');
   const target = $derived(word[run?.offset ?? 0]);
   const code = $derived(target && keyFor(target)?.code);
@@ -27,7 +40,7 @@
   const tempo = $derived(TEMPOS.find((entry) => entry.id === take?.tempo));
   const seconds = $derived(Math.ceil((BEAT_MS - elapsedMs) / 1000));
   const pulseAt = $derived(
-    run?.next != null && tempo
+    run?.next != null && tempo && elapsedMs >= run.next
       ? run.next + Math.floor((elapsedMs - run.next) / tempo.period) * tempo.period
       : -1000,
   );
@@ -50,7 +63,7 @@
   function chooseTempo(id: Tempo) {
     if (paused || take || elapsedMs >= BEAT_MS) return;
     if (soundOn) sound.unlock();
-    update({ tempo: id, start: elapsedMs, hits: [] }, true);
+    update({ tempo: id, start: time(), hits: [] }, true);
   }
 
   /** 乐器只影响音色，可随时试听已解锁的音色。 */
@@ -73,17 +86,19 @@
       take.hits.length >= BEAT_MAX_KEYS
     )
       return;
-    if (elapsedMs - (take.hits.at(-1)?.[0] ?? take.start - BEAT_KEY_GAP) < BEAT_KEY_GAP) return;
-    const hits = [...take.hits, [elapsedMs, key] as [number, string]];
+    const at = time();
+    if (at - (take.hits.at(-1)?.[0] ?? take.start - BEAT_KEY_GAP) < BEAT_KEY_GAP) return;
+    const hits = [...take.hits, [at, key] as [number, string]];
     const next = { tempo: take.tempo, start: take.start, hits };
-    const played = readBeat(chart, next, elapsedMs);
+    const played = readBeat(chart, next, at, activityVer === 1);
     if (!played) return;
     if (soundOn) sound.unlock();
-    if (key === target) {
+    if (played.chars > run.chars) {
       if (soundOn) sound.play(tone, run.chars);
       feedback = played.streak ? '拍子很稳！' : '弹出来啦，按自己的速度继续。';
-    } else feedback = '看看亮起来的字母。';
-    update(next, played.wordIndex > run.wordIndex);
+    } else feedback = key === target ? '等灯亮了再按。' : '看看亮起来的字母。';
+    if (hits.length === BEAT_MAX_KEYS) finish(next);
+    else update(next, played.wordIndex > run.wordIndex);
   }
 
   /** 沿用英文键盘的长按、组合键和输入法过滤。 */
@@ -97,7 +112,7 @@
     const detach = attachKeyboard(onInput);
     return () => {
       detach();
-      sound.dispose();
+      sound.stop();
     };
   });
 
@@ -109,7 +124,7 @@
     }
   });
   $effect(() => {
-    if (seconds === 0 && !paused) finish(checkpoint);
+    if (!paused && (seconds === 0 || take?.hits.length === BEAT_MAX_KEYS)) finish(checkpoint);
     // 长拍和选速度的间隙也能停下来休息。
     else if (seconds > 0)
       untrack(() => {

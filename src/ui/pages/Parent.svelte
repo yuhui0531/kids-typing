@@ -18,6 +18,7 @@
   import { LESSONS } from '../../content/lessons';
   import { api, errorText } from '../../store/family';
   import FamilyCards from '../components/FamilyCards.svelte';
+  import FamilyContentCleanup from '../components/FamilyContentCleanup.svelte';
   import ParentPacks from '../../activities/cards/ParentPacks.svelte';
 
   const repo = app.repo!;
@@ -259,6 +260,7 @@
     <div class="parent-grid">
       <FamilyCards />
       <ParentPacks />
+      {#if app.profile}<FamilyContentCleanup />{/if}
 
       <!-- 备份 -->
       <section class="cap pcard2">

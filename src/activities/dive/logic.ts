@@ -140,7 +140,8 @@ export function readDive(task: DiveTask, evidence: unknown, ms: number): DiveSta
 /** 下潜结束后才结算，捞到第一只宝箱即可通过。 */
 function verifyDive(task: DiveTask, evidence: unknown, ms: number): ActivityResult | null {
   const result = readDive(task, evidence, ms);
-  if (!result?.done) return null;
+  if (!result || (!result.done && (!Array.isArray(evidence) || evidence.length !== DIVE_MAX_KEYS)))
+    return null;
   return {
     score: result.chars + result.pearls * 5,
     chars: result.chars,
@@ -157,7 +158,13 @@ function earnedFish(record: ActivityEvidence, result: ActivityResult): string[] 
 
 export const activity: Activity<DiveTask> = {
   id: 'dive',
-  version: 1,
+  version: 2,
+  versions: {
+    1: {
+      build: (seed, params, ctx) => buildDive(seed, params, ctx.learnedKeys),
+      verify: verifyDive,
+    },
+  },
   title: '海底寻宝',
   icon: '🤿',
   desc: '打词给潜艇充氧，打开宝箱认识海里的鱼。',

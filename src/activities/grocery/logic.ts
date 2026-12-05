@@ -190,6 +190,7 @@ export function replayGrocery(
   task: GroceryTask,
   evidence: unknown,
   elapsedMs: number,
+  legacy = false,
 ): GroceryReplayState | null {
   if (!Array.isArray(evidence) || evidence.length > MAX_EVENTS || elapsedMs > GROCERY_MS) {
     return null;
@@ -207,14 +208,15 @@ export function replayGrocery(
   let chars = 0;
   let score = 0;
   let baggedCount = 0;
-  let last = -MIN_GAP_MS;
+  const gap = legacy ? MIN_GAP_MS : 0;
+  let last = -gap;
 
   for (const ev of evidence) {
     if (!Array.isArray(ev) || ev.length !== 2) return null;
     const [at, key] = ev;
     if (
       !Number.isInteger(at) ||
-      at < last + MIN_GAP_MS ||
+      at < last + gap ||
       at > elapsedMs ||
       typeof key !== 'string' ||
       !VALID_KEY.test(key) ||
@@ -282,8 +284,9 @@ export function verifyGrocery(
   task: GroceryTask,
   evidence: unknown,
   elapsedMs: number,
+  legacy = false,
 ): ActivityResult | null {
-  const state = replayGrocery(task, evidence, elapsedMs);
+  const state = replayGrocery(task, evidence, elapsedMs, legacy);
   if (!state) return null;
   if (!state.done && elapsedMs < GROCERY_MS) return null;
   const passed = state.served >= 3;
@@ -298,8 +301,18 @@ export function verifyGrocery(
 
 export const groceryActivity: Activity<GroceryTask> = {
   id: 'grocery',
-  version: 1,
-  evidenceFields: { 1: { params: ['lang', 'digits'] } },
+  version: 2,
+  evidenceFields: { 1: { params: ['lang', 'digits'] }, 2: { params: ['lang', 'digits'] } },
+  versions: {
+    1: {
+      build: buildGrocery,
+      verify: (task, evidence, ms) => verifyGrocery(task, evidence, ms, true),
+    },
+  },
+  uploadParams: (params, ctx) =>
+    isObject(params) &&
+    params.digits === groceryParamsFor(ctx).digits &&
+    (params.lang === 'pinyin' || (params.lang === 'en' && ctx.cleared('9-1'))),
   title: '潮汐杂货铺',
   icon: '🧺',
   desc: '看顾客订单打品名和数量装袋，连胜涨口碑解锁新货架！',

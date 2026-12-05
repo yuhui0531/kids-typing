@@ -87,8 +87,8 @@ export function walkable(island: Island, { x, y }: Pose) {
 }
 
 /** 一段指令全部走得通才执行，冲出格子会保留原位置。 */
-export function walkProgram(island: Island, walk: Walk, code: string) {
-  const parsed = parseProgram(code);
+export function walkProgram(island: Island, walk: Walk, code: string, legacy = false) {
+  const parsed = parseProgram(code, false, legacy);
   if ('error' in parsed) return parsed;
   let pose = walk.pose;
   const collected = new Set(walk.collected);
@@ -132,8 +132,7 @@ export function nextDirection(island: Island, walk: Walk): string {
     if (goal.has(tile) && current.route.length) {
       const facing = current.route[0]!;
       const diff = (facing - pose.facing + 4) % 4;
-      if (diff)
-        return diff === 3 ? 'turn left' : diff === 2 ? 'repeat 2 { turn right }' : 'turn right';
+      if (diff) return diff === 3 ? 'turn left' : diff === 2 ? 'turn back' : 'turn right';
       const bend = current.route.findIndex((dir) => dir !== facing);
       return `go ${bend < 0 ? current.route.length : bend}`;
     }
@@ -149,7 +148,7 @@ export function nextDirection(island: Island, walk: Walk): string {
 }
 
 /** 分数只来自实际捡到的星星和出岛次数。 */
-export function readMaze(task: MazeTask, evidence: unknown, ms: number) {
+export function readMaze(task: MazeTask, evidence: unknown, ms: number, legacy = false) {
   if (
     !Array.isArray(evidence) ||
     evidence.length > MAX_PROGRAMS ||
@@ -169,7 +168,7 @@ export function readMaze(task: MazeTask, evidence: unknown, ms: number) {
     const island = task.islands[level];
     if (!island || !Number.isInteger(at) || at > ms || at >= MAZE_MS || typeof code !== 'string')
       return null;
-    const result = walkProgram(island, walk, code);
+    const result = walkProgram(island, walk, code, legacy);
     if ('error' in result || at < last + result.chars * MS_PER_CHAR) return null;
     last = at;
     chars += result.chars;
@@ -190,21 +189,31 @@ export function readMaze(task: MazeTask, evidence: unknown, ms: number) {
 }
 
 /** 未走完全程时，等计时结束再按走过的岛结算。 */
-function verifyMaze(task: MazeTask, evidence: unknown, ms: number): ActivityResult | null {
-  const result = readMaze(task, evidence, ms);
-  if (!result || (!result.done && ms !== MAZE_MS)) return null;
+function verifyMaze(
+  task: MazeTask,
+  evidence: unknown,
+  ms: number,
+  legacy = false,
+): ActivityResult | null {
+  const result = readMaze(task, evidence, ms, legacy);
+  const full = Array.isArray(evidence) && evidence.length === MAX_PROGRAMS;
+  if (!result || (!result.done && !full && ms !== MAZE_MS)) return null;
   return { score: result.score, chars: result.chars, passed: result.level > 0 };
 }
 
 export const activity: Activity<MazeTask> = {
   id: 'maze',
-  version: 1,
+  version: 2,
+  versions: {
+    1: { build: buildMaze, verify: (task, evidence, ms) => verifyMaze(task, evidence, ms, true) },
+  },
   title: '小八走迷宫',
   icon: '🧭',
   desc: '打指令带小八过三座岛，捡星星找出口。',
   category: 'play',
-  unlock: (ctx) => ctx.cleared('4-1'),
-  unlockHint: '通关 4-1 后开放',
+  unlock: (ctx) => ctx.cleared('5-5'),
+  legacyUnlock: (ctx) => ctx.cleared('4-1'),
+  unlockHint: '通关 5-5 后开放',
   scoring: 'replay',
   durationMs: MAZE_MS,
   ranked: true,

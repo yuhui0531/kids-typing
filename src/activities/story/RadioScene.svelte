@@ -1,16 +1,18 @@
 <!-- 海岛电台场景插画：按场景氛围渲染内联 SVG 海岛画面与电台调频表。 -->
 <script lang="ts">
-  import type { SceneMood } from '../../content/packs/stories';
+  import type { SceneMood, ScriptId } from '../../content/packs/stories';
 
   interface Props {
     mood: SceneMood;
+    scriptId: ScriptId;
+    sceneId: string;
     freq: string;
     sceneTitle: string;
     color: string;
     still?: boolean;
   }
 
-  let { mood, freq, sceneTitle, color, still = false }: Props = $props();
+  let { mood, scriptId, sceneId, freq, sceneTitle, color, still = false }: Props = $props();
 </script>
 
 <div class="radio-frame" class:still style:--accent={color}>
@@ -23,7 +25,42 @@
   </div>
 
   <svg viewBox="0 0 360 148" class="scene-svg" role="img" aria-label={`场景插画：${sceneTitle}`}>
-    {#if mood === 'tower'}
+    {#if scriptId === 'lighthouse' && (mood === 'harbor' || mood === 'sea')}
+      <rect width="360" height="148" rx="14" fill="#334365" />
+      <path d="M0 94q60-10 120 0t120 0t120 0v54H0Z" fill="#496887" />
+      <path d="M244 109l10-64h22l10 64Z" fill="#edf2e9" />
+      <path d="M251 45h28l-14-14Zm26 4 83-22v55l-83-21Z" fill="#ffe6a0" />
+      <path
+        d="M0 77h210m-191 32h289M44 126h309"
+        stroke="#b9cad7"
+        stroke-width="6"
+        opacity=".45"
+        stroke-linecap="round"
+      />
+      <path d="M30 112h101l-20 14H51Z" fill="#a68873" />
+    {:else if scriptId === 'submarine' && /wreck|arch|vent|lift|stage|garden/.test(sceneId)}
+      <rect width="360" height="148" rx="14" fill="#204967" />
+      <path d="M0 119q60-14 120 0t120 0t120 0v29H0Z" fill="#3c8394" />
+      <path d="M83 100l182-17-31 36-120 4Z" fill="#a27a64" stroke="#152d44" stroke-width="3" />
+      <path
+        d="M165 91l-8-56m47 50-4-39m-49 5 64-14"
+        fill="none"
+        stroke="#c4a383"
+        stroke-width="5"
+      />
+      <path
+        d="M57 132c18-17-7-23 4-39m235 33c-12-14 9-26 0-42"
+        fill="none"
+        stroke="#72c6a3"
+        stroke-width="6"
+      />
+      <circle cx="285" cy="49" r="5" fill="#9fd8ea" /><circle
+        cx="302"
+        cy="34"
+        r="3"
+        fill="#9fd8ea"
+      />
+    {:else if mood === 'tower'}
       <rect width="360" height="148" rx="14" fill="#d7ecfa" />
       <circle cx="298" cy="34" r="18" fill="#ffe184" stroke="#2a2838" stroke-width="3" />
       <path d="M0 118q60-16 120 0t120 0t120 0v30H0Z" fill="#7ec8e3" />

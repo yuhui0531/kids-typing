@@ -44,7 +44,8 @@ export interface UnlockCtx {
 }
 
 export interface ActivityContext extends UnlockCtx {
-  familyItem(id: string): FamilyItem | undefined;
+  familyItem(id: string, version?: number): FamilyItem | undefined;
+  startedAt?: number;
   /** 校验创作成果确实属于这一局和当前成员。 */
   identity?: { memberId: string; runId: string };
 }
@@ -83,6 +84,7 @@ export interface FamilyBadgeContext {
     refId: string;
     startedAt: number;
     durationMs: number;
+    complete: boolean;
     targetChars: number;
     firstTryCorrect: number;
   })[];
@@ -127,6 +129,7 @@ export interface Activity<Task = unknown> {
   category: ActivityCategory;
   unlock(ctx: UnlockCtx): boolean;
   unlockHint: string;
+  legacyUnlock?(ctx: UnlockCtx): boolean;
   scoring: 'replay' | 'creative' | 'none';
   /** 对象型证据按玩法版本声明允许持久化的字段。 */
   evidenceFields?: Readonly<
@@ -142,6 +145,9 @@ export interface Activity<Task = unknown> {
   durationMs?: number;
   coins: { perRun(result: ActivityResult): number; dailyFullCap: number };
   ranked: boolean;
+  rankEvidence?(evidence: ActivityEvidence): boolean;
+  /** 验证新上传的参数快照，历史重放仍使用原版本。 */
+  uploadParams?(params: Json, ctx: ActivityContext): boolean;
   params?(ctx: ActivityContext, stats: Readonly<Record<string, KeyStat>>): Json;
   familyItems?: Readonly<Record<string, FamilyItemRule>>;
   collections?: Readonly<Record<string, CollectionRule>>;
@@ -153,6 +159,15 @@ export interface ActivityViewProps<Task = unknown> {
   task: Task | null;
   runId: string;
   elapsedMs: number;
+  activityVer: number;
+  startedAt: number;
+  time(): number;
+  leave(): void;
+  discard(): Promise<void>;
+  restart(params: Json): Promise<void>;
+  hold(value: boolean): void;
+  compose(value: boolean): void;
+  print(value: boolean): void;
   paused: boolean;
   checkpoint: Json;
   /** 保存纯 JSON 观测/作品，在每个可暂停点调用。 */

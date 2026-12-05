@@ -10,7 +10,8 @@
   type Mode = 'inbox' | 'write' | 'copy' | 'reply' | 'read';
   type Draft = { mode: Mode; id: string; to: string; text: string };
   const empty: Draft = { mode: 'inbox', id: '', to: '', text: '' };
-  let { runId, paused, elapsedMs, checkpoint, update, finish }: ActivityViewProps = $props();
+  let { runId, paused, elapsedMs, checkpoint, compose, update, finish }: ActivityViewProps =
+    $props();
   let items = $state.raw<(FamilyItem & { pending?: boolean })[]>();
   let refresh = $state(0);
   let editor = $state<HTMLTextAreaElement>();
@@ -61,7 +62,10 @@
   );
   const canOpen = $derived(
     !!(savedAnswer && readNote(savedAnswer.json)?.replyTo === draft.id) ||
-      (!!answer && validAnswer(answer, member, source)),
+      (!!answer &&
+        !opened.has(draft.id) &&
+        answer.to !== member &&
+        validAnswer(answer, member, source)),
   );
 
   $effect(() => {
@@ -92,7 +96,13 @@
   });
 
   /** 切换纸条时把焦点带到新标题或正在写的纸条。 */
-  async function switchTo(mode: Mode, id = '') {
+  async function switchTo(mode: Mode, id = '', saved = false) {
+    if (
+      !saved &&
+      draft.text.trim() &&
+      !window.confirm('离开这张纸条会丢掉刚才写的内容，确定返回吗？')
+    )
+      return;
     notice = '';
     pinMessage = '';
     pin = '';
@@ -110,6 +120,7 @@
 
   /** 输入法候选过程保留文字，上屏后再给护眼安全点。 */
   function capture(event: Event & { currentTarget: HTMLTextAreaElement }) {
+    if ('isComposing' in event && event.isComposing) return;
     update(
       { ...draft, text: event.currentTarget.value },
       !(event instanceof InputEvent && event.isComposing),
@@ -165,7 +176,7 @@
   async function send() {
     if (paused || busy || draft.mode !== 'write' || !app.repo) return;
     const note = readNote({ to: draft.to, text: draft.text.trim() });
-    if (!note) return;
+    if (!note || note.to === member) return;
     const route = app.route;
     const id = draft.id;
     busy = true;
@@ -181,7 +192,7 @@
         });
       if (app.route !== route) return;
       beep('ok');
-      await switchTo('inbox');
+      await switchTo('inbox', '', true);
       notice = app.pinOk ? '纸条已存好，等同步送达。' : '纸条已存，请家长用 PIN 寄出。';
     } catch {
       notice = '纸条暂时没存好，请再试一次。';
@@ -190,6 +201,34 @@
     }
   }
 </script>
+
+{#snippet pinForm()}
+  {#if !app.pinOk}
+    <label for="note-pin">寄新纸条请家长输入 PIN</label>
+    <div class="actions">
+      <input
+        id="note-pin"
+        type="password"
+        inputmode="numeric"
+        maxlength="4"
+        autocomplete="off"
+        bind:value={pin}
+        disabled={paused || busy}
+        onkeydown={(event) => {
+          if (event.key === 'Enter') void verify();
+        }}
+      />
+      <button
+        class="cap btn small"
+        disabled={paused || busy || !/^\d{4}$/.test(pin)}
+        onclick={verify}
+      >
+        验证 PIN
+      </button>
+    </div>
+  {/if}
+  <p role="status">{pinMessage}</p>
+{/snippet}
 
 <section class="cap mailbox" aria-label="家庭信箱">
   <header>
@@ -253,6 +292,7 @@
     {#if sent.length}
       <details>
         <summary>寄过的纸条</summary>
+        {#if sent.some(({ item }) => item.pending)}{@render pinForm()}{/if}
         <ul aria-label="寄过的纸条">
           {#each sent as { item, note } (item.id)}
             <li class="letter">
@@ -277,9 +317,9 @@
         onchange={(event) => update({ ...draft, to: event.currentTarget.value }, true)}
       >
         <option value="">选一位家人</option>
-        {#each app.profiles as profile (profile.id)}
+        {#each app.profiles.filter((profile) => profile.id !== member) as profile (profile.id)}
           <option value={profile.id}>
-            {name(profile.id)}{profile.id === member ? '（我）' : ''}
+            {name(profile.id)}
           </option>
         {/each}
       </select>
@@ -308,32 +348,13 @@
         maxlength={NOTE_MAX}
         disabled={paused}
         readonly={busy}
-        oninput={capture}></textarea>
-      {#if !app.pinOk}
-        <label for="note-pin">寄新纸条请家长输入 PIN</label>
-        <div class="actions">
-          <input
-            id="note-pin"
-            type="password"
-            inputmode="numeric"
-            maxlength="4"
-            autocomplete="off"
-            bind:value={pin}
-            disabled={paused || busy}
-            onkeydown={(event) => {
-              if (event.key === 'Enter') void verify();
-            }}
-          />
-          <button
-            class="cap btn small"
-            disabled={paused || busy || !/^\d{4}$/.test(pin)}
-            onclick={verify}
-          >
-            验证 PIN
-          </button>
-        </div>
-      {/if}
-      <p role="status">{pinMessage}</p>
+        oninput={capture}
+        oncompositionstart={() => compose(true)}
+        oncompositionend={(event) => {
+          compose(false);
+          capture(event);
+        }}></textarea>
+      {@render pinForm()}
       <div class="actions">
         <button
           class="cap btn small sun"
@@ -363,6 +384,11 @@
           readonly={busy || !!savedAnswer}
           aria-describedby="note-source"
           oninput={capture}
+          oncompositionstart={() => compose(true)}
+          oncompositionend={(event) => {
+            compose(false);
+            capture(event);
+          }}
           onpaste={(event) => {
             if (draft.mode === 'copy') event.preventDefault();
           }}></textarea>

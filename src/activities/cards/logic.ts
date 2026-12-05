@@ -1,4 +1,5 @@
 // 知识卡包闯关：内置卡包与家长自定义卡包（family_items(pack)）的确定性出题与重放校验。
+import { LEGACY_CARDS } from './legacy-v1';
 import { seeded } from '../../content/lessons';
 import {
   BUILTIN_PACKS,
@@ -12,7 +13,8 @@ import { CUSTOM_MAX_CARDS, inferPackMode, type CustomCardRaw, type CustomPackJso
 
 export const CARD_MS = 90_000;
 export const CARDS_PER_RUN = 10;
-const MAX_EVENTS = 120;
+export const MAX_EVENTS = 120;
+export const WRONG_CARD_ATTEMPT = '\u0000';
 const MIN_GAP_MS = 80;
 const HAS_HANZI = /[\u4e00-\u9fff]/;
 
@@ -29,6 +31,7 @@ export type CardParams =
   { kind: 'builtin'; packId: string } | { kind: 'custom'; packId: string; ver: number };
 
 export interface CardsTask {
+  legacy?: boolean;
   kind: 'builtin' | 'custom';
   packId: string;
   ver?: number;
@@ -60,13 +63,14 @@ function isObject(v: unknown): v is Record<string, unknown> {
 }
 
 /** 校验 family_items(pack) 内容（兼容简写字符串数组和 { q, a, hint? } 对象数组）。 */
-export function isValidPackJson(value: unknown): value is CustomPackJson {
+export function isValidPackJson(value: unknown, legacy = false): value is CustomPackJson {
   if (!isObject(value)) return false;
   const { title, cards, mode } = value;
   if (typeof title !== 'string' || title.trim().length === 0 || title.length > 80) return false;
   if (mode !== undefined && mode !== 'en' && mode !== 'zh' && mode !== 'tf') return false;
-  if (!Array.isArray(cards) || cards.length === 0 || cards.length > CUSTOM_MAX_CARDS) return false;
-  return cards.every((item) => {
+  if (!Array.isArray(cards) || cards.length < (legacy ? 1 : 4) || cards.length > CUSTOM_MAX_CARDS)
+    return false;
+  const validShape = cards.every((item) => {
     if (typeof item === 'string') return item.trim().length > 0 && item.length <= 40;
     if (!isObject(item)) return false;
     const { q, a, hint } = item;
@@ -80,6 +84,18 @@ export function isValidPackJson(value: unknown): value is CustomPackJson {
       (hint === undefined || (typeof hint === 'string' && hint.length <= 80))
     );
   });
+  if (!validShape || legacy) return validShape;
+  const answers = (cards as CustomPackJson['cards']).map((item) =>
+    typeof item === 'string' ? item : item.a,
+  );
+  const actualMode = mode ?? inferPackMode(answers.map((a) => ({ q: a, a })));
+  return answers.every((answer) =>
+    actualMode === 'tf'
+      ? parseTfAnswer(answer) !== null
+      : actualMode === 'en'
+        ? /^[ -~]+$/.test(answer.trim())
+        : !!normalizeText(answer, 'zh') && !/\p{Cc}/u.test(answer.trim()),
+  );
 }
 
 function normalizeCustomPack(json: CustomPackJson): {
@@ -134,59 +150,95 @@ export function parseTfAnswer(raw: string): boolean | null {
 }
 
 /** 标准化答案比对：英文忽略大小写与首尾空白；中文统一常见标点与空白。 */
-export function normalizeText(text: string, mode: CardMode): string {
+export function normalizeText(text: string, mode: CardMode, legacy = false): string {
   const trimmed = text.trim();
   if (mode === 'en') return trimmed.toLowerCase().replace(/\s+/g, ' ');
   if (mode === 'zh') {
-    return [...trimmed]
+    const normalized = [...trimmed]
       .filter((ch) => ch !== ' ' && ch !== '\u3000')
       .map((ch) => FULL_PUNCT[ch] ?? ch)
       .join('');
+    return legacy ? normalized : normalized.replace(/[。！？]+$/u, '');
   }
   return trimmed.toLowerCase();
 }
 
-export function matchesCard(card: CardItem, input: string, mode: CardMode): boolean {
+export function matchesCard(
+  card: CardItem,
+  input: string,
+  mode: CardMode,
+  legacy = false,
+): boolean {
   if (mode === 'tf') {
     const ans = parseTfAnswer(input);
     const expected = card.truth ?? parseTfAnswer(card.answer);
     return ans !== null && expected !== null && ans === expected;
   }
-  return normalizeText(input, mode) === normalizeText(card.answer, mode);
+  if (input === WRONG_CARD_ATTEMPT) return false;
+  return normalizeText(input, mode, legacy) === normalizeText(card.answer, mode, legacy);
 }
 
 /** 构建内置卡包任务（供 build 与收藏重放复用）。 */
-export function buildBuiltinCards(seed: number, packId: string): CardsTask | null {
+export function buildBuiltinCards(seed: number, packId: string, legacy = false): CardsTask | null {
   const pack = BUILTIN_PACK_MAP.get(packId);
   if (!pack) return null;
+  const source = !legacy
+    ? pack.cards
+    : pack.id === 'science'
+      ? LEGACY_CARDS.science.map(([id, prompt, truth, explain, badge]) => ({
+          id,
+          prompt,
+          truth,
+          answer: truth ? 'y' : 'n',
+          explain,
+          badge,
+        }))
+      : pack.id in LEGACY_CARDS
+        ? LEGACY_CARDS[pack.id as Exclude<keyof typeof LEGACY_CARDS, 'science'>].map(
+            ([id, prompt, answer, badge]) => ({
+              id,
+              prompt,
+              answer,
+              badge,
+              hint: `${answer.length} 个字母，首字母 ${answer[0]}`,
+            }),
+          )
+        : pack.cards;
   return {
+    legacy,
     kind: 'builtin',
     packId: pack.id,
     title: pack.title,
     icon: pack.icon,
     mode: pack.mode,
     requiresIme: pack.requiresIme,
-    cards: pickCards(pack.cards, seed),
+    cards: pickCards(source, seed),
   };
 }
 
 /** 按参数和上下文构建一局卡包任务；校验中文 IME 解锁与自定义包版本。 */
-export function buildCards(seed: number, params: unknown, ctx: ActivityContext): CardsTask | null {
+export function buildCards(
+  seed: number,
+  params: unknown,
+  ctx: ActivityContext,
+  legacy = false,
+): CardsTask | null {
   if (!isObject(params) || typeof params.packId !== 'string') return null;
   if (params.kind === 'builtin') {
-    const task = buildBuiltinCards(seed, params.packId);
+    const task = buildBuiltinCards(seed, params.packId, legacy);
     if (!task) return null;
     if (task.requiresIme && !ctx.cleared('10-1')) return null;
     return task;
   }
   if (params.kind === 'custom') {
     if (!Number.isInteger(params.ver) || (params.ver as number) < 1) return null;
-    const item = ctx.familyItem(params.packId);
+    const item = ctx.familyItem(params.packId, params.ver as number);
     if (!item || item.deleted || item.type !== 'pack' || item.ver !== params.ver) return null;
-    if (!isValidPackJson(item.json)) return null;
+    if (!isValidPackJson(item.json, legacy)) return null;
     const { cards, mode, requiresIme } = normalizeCustomPack(item.json);
     if (requiresIme && !ctx.cleared('10-1')) return null;
     return {
+      legacy,
       kind: 'custom',
       packId: item.id,
       ver: item.ver,
@@ -201,6 +253,21 @@ export function buildCards(seed: number, params: unknown, ctx: ActivityContext):
 }
 
 /** 逐步重放观测，供 View 渲染实时进度与服务端校验共用。 */
+/** 规范化旧草稿证据的文本表示，答案和重放结果保持一致。 */
+export function compactCardAttempt(task: CardsTask, [at, index, input]: CardAttempt): CardAttempt {
+  const card = task.cards[index];
+  if (!input || !card) return [at, index, input];
+  if (task.mode === 'tf') {
+    const answer = parseTfAnswer(input);
+    return [at, index, answer === null ? input : answer ? 'y' : 'n'];
+  }
+  return [
+    at,
+    index,
+    matchesCard(card, input, task.mode, task.legacy) ? card.answer : WRONG_CARD_ATTEMPT,
+  ];
+}
+
 export function replayCards(
   task: CardsTask,
   evidence: unknown,
@@ -267,7 +334,7 @@ export function replayCards(
       continue;
     }
 
-    if (matchesCard(card, text, task.mode)) {
+    if (matchesCard(card, text, task.mode, task.legacy)) {
       correct++;
       combo++;
       if (combo > maxCombo) maxCombo = combo;
@@ -312,7 +379,12 @@ export function verifyCards(
   const state = replayCards(task, evidence, elapsedMs);
   if (!state) return null;
   const doneAll = state.index === task.cards.length;
-  if (!doneAll && elapsedMs < CARD_MS) return null;
+  if (
+    !doneAll &&
+    elapsedMs < CARD_MS &&
+    (!Array.isArray(evidence) || evidence.length !== MAX_EVENTS)
+  )
+    return null;
   const passed = state.correct >= passThreshold(task.cards.length);
   const timeBonus = doneAll && passed ? Math.min(30, Math.floor((CARD_MS - elapsedMs) / 3000)) : 0;
   return {
@@ -329,15 +401,21 @@ function cardBadges(record: ActivityEvidence, result: ActivityResult): string[] 
   }
   if (record.params.kind === 'custom') return ['custom_pack'];
   if (record.params.kind !== 'builtin') return [];
-  const task = buildBuiltinCards(record.seed, record.params.packId);
+  const task = buildBuiltinCards(record.seed, record.params.packId, record.activityVer === 1);
   if (!task) return [];
   return replayCards(task, record.payload, CARD_MS)?.earnedBadges ?? [];
 }
 
 export const cardsActivity: Activity<CardsTask> = {
   id: 'cards',
-  version: 1,
-  evidenceFields: { 1: { params: ['kind', 'packId', 'ver'] } },
+  version: 2,
+  evidenceFields: {
+    1: { params: ['kind', 'packId', 'ver'] },
+    2: { params: ['kind', 'packId', 'ver'] },
+  },
+  versions: {
+    1: { build: (seed, params, ctx) => buildCards(seed, params, ctx, true), verify: verifyCards },
+  },
   title: '知识卡包闯关',
   icon: '🃏',
   desc: '90 秒知识卡包挑战：英语、百科、古诗、成语与家庭自制卡包。',
@@ -359,7 +437,16 @@ export const cardsActivity: Activity<CardsTask> = {
     perRun: (result) => (result.passed ? 6 + Math.min(6, Math.floor(result.score / 50)) : 0),
     dailyFullCap: 3,
   },
+  uploadParams: (params, ctx) => {
+    if (!isObject(params) || params.kind !== 'custom') return true;
+    return (
+      typeof params.packId === 'string' &&
+      typeof params.ver === 'number' &&
+      isValidPackJson(ctx.familyItem(params.packId, params.ver)?.json)
+    );
+  },
   ranked: true,
+  rankEvidence: (evidence) => isObject(evidence.params) && evidence.params.kind === 'builtin',
   harborPriority: (ctx) => (ctx.cleared('3-6') ? 20 : 0),
   familyItems: {
     pack: {

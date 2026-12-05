@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DB_VERSION, openDb, type Profile, type SessionRec } from './db';
 import { Repo, SNAPSHOT_KEEP } from './repo';
 import { coinsFor } from '../engine/combo';
@@ -382,4 +382,94 @@ it('奖励索引保留未同步的旧挑战余额，同步无关内容时复用�
   await repo.ackOutbox([{ clientId: runId, ver: 1, reason: 'activity locked' }]);
   expect(coinsFor(await other.listCoinRecords(member.id), member.id)).toBe(10);
   other.db.close();
+});
+
+it('配额用完时保留本地作品、同类型索引过滤其他条目和墓碑', async () => {
+  const base = {
+    familyId: 'f',
+    memberId: 'm',
+    type: 'creation',
+    deleted: false,
+    json: { text: '海边故事' },
+  };
+  const work = await repo.saveFamilyItem({ ...base, id: 'work' });
+  await repo.saveFamilyItem({ ...base, id: 'another', type: 'memory' });
+  await repo.saveFamilyItem({ ...base, id: 'old', deleted: true });
+  await repo.ackFamilyItems([{ id: work.id, ver: work.ver, reason: 'family item limit' }]);
+  expect(await repo.listFamilyItems('creation')).toEqual([work]);
+  expect(await repo.listPendingFamilyItems()).toContainEqual(work);
+  const { pending: _pending, ...confirmed } = work;
+  await repo.ackFamilyItems([{ id: work.id, ver: work.ver, item: confirmed }]);
+  expect(await repo.listFamilyItems('creation')).toEqual([confirmed]);
+});
+
+it('PIN 过期时卡包成绩留待下次同步，离线删包先上传历史快照', async () => {
+  const { pushOutbox } = await import('./family');
+  const pack = await repo.saveFamilyItem({
+    id: 'pack-pending',
+    familyId: 'f',
+    memberId: 'child-a',
+    type: 'pack',
+    deleted: false,
+    json: { title: '我的词语', cards: ['海边', '贝壳', '珊瑚', '灯塔'] },
+  });
+  await repo.saveFamilyItem(
+    {
+      id: pack.id,
+      familyId: pack.familyId,
+      memberId: 'child-b',
+      type: pack.type,
+      deleted: true,
+      json: null,
+    },
+    true,
+  );
+  await repo.db.put('outbox', {
+    memberId: 'child-b',
+    clientId: 'round',
+    ver: 1,
+    rec: {
+      startedAt: 1,
+      clientId: 'round',
+      kind: 'activity',
+      refId: 'cards',
+      params: { kind: 'custom', packId: pack.id, ver: pack.ver },
+    },
+  });
+  let pin = false;
+  const sent: string[] = [];
+  const requests = vi.fn(async (_url: string, req: RequestInit) => {
+    const body = JSON.parse(String(req.body));
+    if (body.familyItems) {
+      const item = body.familyItems[0];
+      sent.push(item.deleted ? 'remove' : 'archive');
+      return Response.json({
+        familyItems: [
+          {
+            id: item.id,
+            ver: item.ver,
+            ...(pin ? { item } : { reason: 'pin required' }),
+          },
+        ],
+      });
+    }
+    sent.push('result');
+    return Response.json({ accepted: [{ clientId: 'round', ver: 1 }], dropped: [], gone: [] });
+  });
+  vi.stubGlobal('fetch', requests);
+  try {
+    const rejected = vi.fn();
+    await pushOutbox(repo, undefined, rejected);
+    expect(rejected).toHaveBeenCalledWith(['pin required']);
+    expect(sent).toEqual(['archive']);
+    expect(await repo.countOutbox()).toBe(1);
+    pin = true;
+    sent.length = 0;
+    await pushOutbox(repo);
+    expect(sent).toEqual(['archive', 'remove', 'result']);
+    expect(await repo.countOutbox()).toBe(0);
+    expect(await repo.listFamilyItems('pack')).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -57,6 +57,14 @@ CREATE TABLE IF NOT EXISTS family_items (
 CREATE INDEX IF NOT EXISTS family_items_updated ON family_items(family_id, updated_at);
 CREATE INDEX IF NOT EXISTS family_items_type ON family_items(family_id, type, deleted);
 CREATE INDEX IF NOT EXISTS family_items_member ON family_items(member_id);
+CREATE INDEX IF NOT EXISTS family_note_reply ON family_items(family_id, member_id, json_extract(json, '$.replyTo'))
+  WHERE type='note';
+CREATE TABLE IF NOT EXISTS family_pack_versions (
+  id TEXT NOT NULL REFERENCES family_items(id) ON DELETE CASCADE, ver INTEGER NOT NULL, json TEXT NOT NULL,
+  PRIMARY KEY (id, ver)
+);
+CREATE INDEX IF NOT EXISTS records_activity_valid ON records(member_id, ref_id, started_at)
+  WHERE kind='activity' AND complete=1 AND suspicious=0;
 CREATE TABLE IF NOT EXISTS record_keys (
   member_id TEXT NOT NULL, client_id TEXT NOT NULL, per_key_json TEXT NOT NULL,
   PRIMARY KEY (member_id, client_id)

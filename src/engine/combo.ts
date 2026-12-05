@@ -356,6 +356,9 @@ export type CoinRecord = PassRecord & {
   clientId?: string;
   syncRejection?: string;
   activityPassed?: boolean;
+  activityVer?: number;
+  activityRewardVer?: number;
+  activity?: { activityVer: number };
   postcard?: Postcard;
   postcardVerified?: boolean;
   rainLevel?: number;
@@ -377,6 +380,8 @@ export function isCoinCandidate(r: CoinRecord): boolean {
     (r.coral === true && (r.coralCorrect ?? 0) >= CORAL_PASS)
   );
 }
+
+export const REPLAY_DAILY_COINS = 60;
 
 /** 按 UTC+8 发放；课程、挑战沿用原有首通与递减规则。 */
 export function* coinAwards(records: readonly CoinRecord[], memberId: string) {
@@ -408,8 +413,7 @@ export function* coinAwards(records: readonly CoinRecord[], memberId: string) {
     if (r.kind === 'activity') {
       const activity = ACTIVITIES.get(r.refId);
       if (!activity || r.activityPassed === undefined) continue;
-      const count = spend(`activity:${r.refId}`);
-      if (activity.scoring === 'creative' && count >= (activity.dailyLimit ?? 1)) continue;
+
       const coins = Math.max(
         0,
         Math.floor(
@@ -420,7 +424,22 @@ export function* coinAwards(records: readonly CoinRecord[], memberId: string) {
           }),
         ),
       );
-      award = count >= activity.coins.dailyFullCap ? Math.floor(coins / 5) : coins;
+      const legacy = (r.activityRewardVer ?? r.activityVer ?? r.activity?.activityVer ?? 1) === 1;
+      const count = legacy ? spend(`activity-v1:${r.refId}`) : 0;
+      const qualifying = r.activityPassed && coins > 0;
+      const eligible = qualifying ? spend(`activity:${r.refId}`) : 0;
+      if (!legacy && !qualifying) continue;
+      const dailyLimit = legacy && r.refId === 'notes' ? 120 : (activity.dailyLimit ?? 1);
+      const used = legacy ? count : eligible;
+      if (activity.scoring === 'creative' && used >= dailyLimit) continue;
+      award = used >= activity.coins.dailyFullCap ? Math.floor(coins / 5) : coins;
+      if (activity.scoring === 'replay') {
+        const paid = spend('activity-replay-coins', legacy ? award : 0);
+        if (!legacy) {
+          award = Math.max(0, Math.min(award, REPLAY_DAILY_COINS - paid));
+          spend('activity-replay-coins', award);
+        }
+      }
     } else if (r.refId === POSTCARD && r.postcard && r.postcardVerified) {
       const tier = mailTier(r.postcard.edition);
       if (spend('postcard') < 3) award = 2 * tier + 2 * totals(r.postcard).stars;

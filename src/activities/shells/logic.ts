@@ -92,7 +92,13 @@ function shellBadges(record: ActivityEvidence, result: ActivityResult): string[]
 
 export const shells: Activity<ShellTask> = {
   id: 'shells',
-  version: 1,
+  version: 2,
+  versions: {
+    1: {
+      build: (seed, params, ctx) => buildShells(seed, params, ctx.learnedKeys),
+      verify: verifyShells,
+    },
+  },
   title: '贝壳辨键',
   icon: '🐚',
   desc: '看字母，把贝壳放进对应的盒子。',

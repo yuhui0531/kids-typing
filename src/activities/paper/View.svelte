@@ -2,7 +2,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { beep } from '../../audio/sound';
-  import { dayIndex, ymd } from '../../engine/time';
+  import { DAY, dayIndex, dayStart, ymd } from '../../engine/time';
   import { app } from '../../ui/state.svelte';
   import type { ActivityViewProps, Json } from '../types';
   import PaperCard from './PaperCard.svelte';
@@ -29,15 +29,28 @@
     type PaperStickerId,
   } from './logic';
 
-  let { paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let {
+    runId,
+    elapsedMs,
+    paused,
+    checkpoint,
+    update,
+    finish,
+    discard,
+    print,
+    compose,
+    leave,
+  }: ActivityViewProps = $props();
 
-  const todayYmd = ymd(Date.now());
+  let todayYmd = $state(ymd(Date.now()));
   // svelte-ignore state_referenced_locally
-  let draft = $state<PaperDraft>(restorePaperDraft(checkpoint, todayYmd));
+  let draft = $state<PaperDraft>({ ...restorePaperDraft(checkpoint, todayYmd), date: todayYmd });
   let tab = $state<'write' | 'book' | 'wall'>('write');
   let shareToWall = $state(true);
   let publishedItem = $state<PaperCardItem | null>(null);
-  let printingId = $state<string>('__preview__');
+  let printingId = $state<string>();
+  let visibleCount = $state(12);
+  let savedWithoutReward = $state(false);
   let saving = $state(false);
   let statusMsg = $state('');
   let confirmDeleteId = $state<string | null>(null);
@@ -51,6 +64,9 @@
   const authorName = $derived(app.profile?.name?.trim() || '小岛作者');
   const myBooks = $derived(items.filter((item) => item.memberId === app.profile?.id));
   const wallBooks = $derived(items.filter((item) => item.data.shared));
+  const printDefault = $derived(
+    tab === 'write' ? '__preview__' : (tab === 'book' ? myBooks : wallBooks)[0]?.id,
+  );
   const still = $derived(app.profile?.settings.animations === false);
 
   const countHint = $derived.by(() => {
@@ -62,11 +78,12 @@
     return '字数刚刚好，随时可以出版！';
   });
 
-  function syncDraft(next: PaperDraft, safePoint = true) {
-    draft = next;
+  function syncDraft(next: PaperDraft, safePoint = false) {
+    draft = { ...next, date: ymd(Date.now()) };
+    savedWithoutReward = false;
     publishedItem = null;
     statusMsg = '';
-    if (!paused) update(next as unknown as Json, safePoint);
+    if (!paused) update(draft as unknown as Json, safePoint);
   }
 
   function insertPrompt(word: string) {
@@ -115,9 +132,19 @@
     saving = true;
     statusMsg = '';
     try {
-      const id = `paper-${crypto.randomUUID()}`;
-      const json = toPaperCreation(draft, shareToWall, authorName);
+      const repo = app.repo;
+      const profile = app.profile;
+      const route = app.route;
+      if (!repo || !profile) return;
+      const day = dayStart(Date.now());
+      const next = { ...draft, date: ymd(day) };
+      const records = await repo.listCoinRecordsOnDay(profile.id, day, day + DAY);
+      if (app.route !== route || app.profile?.id !== profile.id) return;
+      const alreadyRewarded = records.some((r) => r.refId === 'paper' && r.activityPassed);
+      const id = alreadyRewarded ? `paper-${crypto.randomUUID()}` : runId;
+      const json = toPaperCreation(next, shareToWall, authorName);
       const saved = await app.saveFamilyItem({ id, type: 'creation', json, deleted: false });
+      if (app.route !== route || app.profile?.id !== profile.id) return;
       const parsed = parsePaperCreation(saved);
       publishedItem = parsed;
       printingId = parsed?.id ?? '__preview__';
@@ -125,6 +152,10 @@
       statusMsg = shareToWall
         ? '小报已存入你的故事书，并贴上了家庭墙！'
         : '小报已存入你的个人故事书！';
+      if (alreadyRewarded) {
+        await discard();
+        savedWithoutReward = true;
+      } else finish(next as unknown as Json);
     } catch {
       statusMsg = '保存失败了，请再试一次。';
       beep('bad');
@@ -133,16 +164,16 @@
     }
   }
 
-  function claimReward() {
-    if (paused || !validResult) return;
-    beep('pop');
-    finish(draft as unknown as Json);
-  }
-
   async function printCard(targetId: string) {
     printingId = targetId;
+    print(true);
     await tick();
-    window.print();
+    try {
+      window.print();
+    } finally {
+      printingId = undefined;
+      print(false);
+    }
   }
 
   async function toggleShare(card: PaperCardItem) {
@@ -187,14 +218,36 @@
     }
   }
 
+  $effect(() => {
+    // 跨午夜只换命题日期，已输入的段落继续保留。
+    if (elapsedMs >= 0) {
+      const date = ymd(Date.now());
+      if (todayYmd !== date) {
+        todayYmd = date;
+        draft = { ...draft, date };
+      }
+    }
+  });
+
+  function openTab(next: typeof tab) {
+    tab = next;
+    visibleCount = 12;
+    printingId = undefined;
+  }
+
   // 加载个人故事书、家庭墙作品及今日是否已领币
   $effect(() => {
     const repo = app.repo;
     const profileId = app.profile?.id;
+    void todayYmd;
     void app.dataRev;
     if (!repo || !profileId) return;
     let live = true;
-    void Promise.all([repo.listFamilyItems('creation'), repo.listCoinRecords(profileId)])
+    const day = dayStart(Date.now());
+    void Promise.all([
+      repo.listFamilyItems('creation'),
+      repo.listCoinRecordsOnDay(profileId, day, day + DAY),
+    ])
       .then(([rawItems, records]) => {
         if (!live) return;
         items = rawItems
@@ -207,6 +260,7 @@
             r.kind === 'activity' &&
             r.refId === 'paper' &&
             r.complete &&
+            r.activityPassed &&
             !r.suspicious &&
             !r.syncRejection &&
             dayIndex(r.startedAt) === todayIdx,
@@ -219,14 +273,24 @@
   });
 </script>
 
+<svelte:window
+  onkeydown={(event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p' && printDefault) {
+      event.preventDefault();
+      void printCard(printDefault);
+    }
+  }}
+/>
+
 <div class="paper-shell" class:still>
+  {#if !printDefault}<p class="print-empty">这一页还没有可打印的小报。</p>{/if}
   <nav class="paper-tabs no-print" aria-label="群岛小报视图切换">
     <button
       type="button"
       class="cap tab-btn"
       class:active={tab === 'write'}
       aria-pressed={tab === 'write'}
-      onclick={() => (tab = 'write')}
+      onclick={() => openTab('write')}
     >
       ✍️ 写小报
     </button>
@@ -235,7 +299,7 @@
       class="cap tab-btn"
       class:active={tab === 'book'}
       aria-pressed={tab === 'book'}
-      onclick={() => (tab = 'book')}
+      onclick={() => openTab('book')}
     >
       📚 我的故事书 ({myBooks.length})
     </button>
@@ -244,7 +308,7 @@
       class="cap tab-btn"
       class:active={tab === 'wall'}
       aria-pressed={tab === 'wall'}
-      onclick={() => (tab = 'wall')}
+      onclick={() => openTab('wall')}
     >
       🏡 家庭墙 ({wallBooks.length})
     </button>
@@ -259,7 +323,7 @@
             <span class="date-pill">{draft.date}</span>
           </div>
           <div class="prompt-chips">
-            {#each prompts as word, i (word.zh)}
+            {#each prompts as word, i (`${i}:${word.zh}`)}
               <button
                 type="button"
                 class="cap prompt-chip"
@@ -281,7 +345,9 @@
             maxlength={PAPER_MAX_TITLE}
             placeholder="例如：小八在彩虹码头拾到发光贝壳"
             value={draft.title}
-            oninput={(e) => syncDraft({ ...draft, title: e.currentTarget.value }, true)}
+            oncompositionstart={() => compose(true)}
+            oncompositionend={() => compose(false)}
+            oninput={(e) => syncDraft({ ...draft, title: e.currentTarget.value })}
           />
         </label>
 
@@ -292,7 +358,9 @@
             maxlength="240"
             placeholder="写下你的奇思妙想吧！可以用中文，也可以用英文写哦。"
             value={draft.text}
-            oninput={(e) => syncDraft({ ...draft, text: e.currentTarget.value }, true)}></textarea>
+            oncompositionstart={() => compose(true)}
+            oncompositionend={() => compose(false)}
+            oninput={(e) => syncDraft({ ...draft, text: e.currentTarget.value })}></textarea>
         </label>
 
         <div class="meter-row">
@@ -372,10 +440,10 @@
           <button
             type="button"
             class="cap btn primary"
-            disabled={!validResult || saving}
+            disabled={!validResult || saving || savedWithoutReward}
             onclick={publishPaper}
           >
-            {saving ? '正在排版…' : '🗞️ 存入故事书'}
+            {saving ? '正在排版…' : rewardedToday ? '存进故事书' : '存进故事书并领币'}
           </button>
           <button
             type="button"
@@ -384,20 +452,15 @@
           >
             🖨️ 打印卡片
           </button>
-          {#if !rewardedToday}
-            <button type="button" class="cap btn sun" disabled={!validResult} onclick={claimReward}>
-              ⭐ 完成并领 {PAPER_COINS} 币
-            </button>
+          {#if savedWithoutReward}
+            <button type="button" class="cap btn" onclick={leave}>回出海码头</button>
           {/if}
         </div>
         {#if rewardedToday}
-          <p class="reward-note">
-            今日首篇 {PAPER_COINS} 海星币已领过啦，继续写的作品都会好好存进故事书！
-          </p>
-        {:else if publishedItem}
-          <p class="reward-note">
-            已经收进故事书啦！现在点「⭐ 完成并领 {PAPER_COINS} 币」就能结算今日海星币。
-          </p>
+          <p class="reward-note">今天的 {PAPER_COINS} 海星币已经领完啦。</p>
+        {/if}
+        {#if elapsedMs >= 150_000}
+          <p class="reward-note">这一段快结束了，草稿会保留。</p>
         {/if}
       </section>
 
@@ -413,7 +476,9 @@
           stamp={draft.stamp}
           stickers={draft.stickers}
           {authorName}
-          printTarget={printingId === '__preview__' || printingId === publishedItem?.id}
+          printTarget={printingId === undefined ||
+            printingId === '__preview__' ||
+            printingId === publishedItem?.id}
         />
       </section>
     </div>
@@ -423,13 +488,13 @@
       {#if myBooks.length === 0}
         <div class="cap empty-box no-print">
           <p>你的故事书还是空的，快写第一张群岛小报吧！</p>
-          <button type="button" class="cap btn primary" onclick={() => (tab = 'write')}>
+          <button type="button" class="cap btn primary" onclick={() => openTab('write')}>
             去写第一篇
           </button>
         </div>
       {:else}
         <div class="card-grid">
-          {#each myBooks as card (card.id)}
+          {#each myBooks.slice(0, visibleCount) as card (card.id)}
             <div class="gallery-item">
               <PaperCard
                 title={card.data.title}
@@ -440,7 +505,8 @@
                 stamp={card.data.stamp}
                 stickers={card.data.stickers}
                 authorName={card.data.authorName}
-                printTarget={printingId === card.id}
+                printTarget={printingId === card.id ||
+                  (printingId === undefined && card.id === myBooks[0]?.id)}
                 compact
               />
               <div class="item-actions no-print">
@@ -457,6 +523,9 @@
             </div>
           {/each}
         </div>
+        {#if myBooks.length > visibleCount}
+          <button class="cap btn no-print" onclick={() => (visibleCount += 12)}>再看 12 张</button>
+        {/if}
       {/if}
     </section>
   {:else}
@@ -464,13 +533,13 @@
       {#if wallBooks.length === 0}
         <div class="cap empty-box no-print">
           <p>家庭墙还没有贴出小报，把你的故事分享上来做第一位小记者吧！</p>
-          <button type="button" class="cap btn primary" onclick={() => (tab = 'write')}>
+          <button type="button" class="cap btn primary" onclick={() => openTab('write')}>
             去投稿
           </button>
         </div>
       {:else}
         <div class="card-grid">
-          {#each wallBooks as card (card.id)}
+          {#each wallBooks.slice(0, visibleCount) as card (card.id)}
             <div class="gallery-item">
               <PaperCard
                 title={card.data.title}
@@ -481,7 +550,8 @@
                 stamp={card.data.stamp}
                 stickers={card.data.stickers}
                 authorName={card.data.authorName}
-                printTarget={printingId === card.id}
+                printTarget={printingId === card.id ||
+                  (printingId === undefined && card.id === wallBooks[0]?.id)}
                 compact
               />
               <div class="item-actions no-print">
@@ -492,6 +562,9 @@
             </div>
           {/each}
         </div>
+        {#if wallBooks.length > visibleCount}
+          <button class="cap btn no-print" onclick={() => (visibleCount += 12)}>再看 12 张</button>
+        {/if}
       {/if}
     </section>
   {/if}
@@ -499,7 +572,7 @@
 
 <style>
   .paper-shell {
-    width: min(1040px, calc(100vw - 32px));
+    width: min(1040px, 100%);
     display: grid;
     gap: 16px;
     text-align: left;
@@ -781,7 +854,13 @@
     }
   }
 
+  .print-empty {
+    display: none;
+  }
   @media print {
+    .print-empty {
+      display: block;
+    }
     :global(body) {
       overflow: visible !important;
       background: #fff !important;
@@ -793,6 +872,9 @@
       padding: 0 !important;
       overflow: visible !important;
     }
+    :global(.sheet),
+    :global(.eye-rest),
+    :global(.stage > p),
     :global(header.ptop),
     :global(.stage > button),
     .no-print {
@@ -814,6 +896,8 @@
       max-width: 620px !important;
       margin: 24px auto !important;
       box-shadow: none !important;
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
       break-inside: avoid;
     }
   }

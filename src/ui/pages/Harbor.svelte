@@ -1,6 +1,7 @@
 <!-- 出海码头展示玩法分类、解锁条件和可续玩的任务。by AI.Coding -->
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { shouldSaveActivityDraft } from '../../activities/session-rules';
   import { ACTIVITIES } from '../../activities/index';
   import { weekKey, weeklyTheme } from '../../activities/calendar';
   import { currentPoster } from '../../activities/seasons/logic';
@@ -57,7 +58,9 @@
     ])
       .then(([drafts, mail]) => {
         if (!live) return;
-        saves = drafts.filter((d) => d !== undefined).sort((a, b) => b.startedAt - a.startedAt);
+        saves = drafts
+          .filter((d): d is ActivityRun => !!d && shouldSaveActivityDraft(d.id, d.payload))
+          .sort((a, b) => b.startedAt - a.startedAt);
         mailSaved = !!mail && !['cover', 'delivered'].includes(mail.step);
       })
       .catch(() => {});
@@ -74,6 +77,7 @@
     <SyncChip />
   </PageHeader>
   <main class="pagecol">
+    {#if app.familyItemNotice}<p role="status">{app.familyItemNotice}</p>{/if}
     <div class="cap hero" style:--season-water={poster.water}>
       <div>
         <p>{poster.theme} · 本周 {weeklyTheme(weekKey(date))}</p>
@@ -182,6 +186,16 @@
   }
   svg {
     width: min(36%, 260px);
+  }
+  @media (max-width: 560px) {
+    .hero {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .hero svg {
+      align-self: center;
+      width: min(100%, 240px);
+    }
   }
   .cards {
     display: grid;

@@ -7,7 +7,9 @@
     replayActivity,
     replayVersion,
     COLLECTIONS,
+    suspiciousActivity,
   } from '../../activities/index';
+  import { activityTime, shouldSaveActivityDraft } from '../../activities/session-rules';
   import { ACTIVITY_VIEWS } from '../../activities/views';
   import {
     ACTIVITY_MAX_MS,
@@ -16,6 +18,7 @@
     type ActivityViewProps,
     type Json,
   } from '../../activities/types';
+  import { dayStart } from '../../engine/time';
   import { coinsForRun } from '../../engine/combo';
   import { initialActive, snapshotActive } from '../../engine/active-intervals';
   import { ActiveSample } from '../../engine/rest';
@@ -34,6 +37,10 @@
   const tabKey = `kids-typing.${app.family?.id}.${key}`;
   const active = new ActiveSample();
   let windowAt = 0;
+  let sampledAt = 0;
+  let held = false;
+  let printing = false;
+  let composing = false;
   let windowElapsed = 0;
   let ctx = $state.raw(activityContext(app.progress));
   let View = $state<Component<ActivityViewProps>>();
@@ -57,7 +64,9 @@
   const limit = Math.min(ACTIVITY_MAX_MS, activity?.durationMs ?? ACTIVITY_MAX_MS);
   const timedDraft =
     activity?.scoring === 'none' ||
-    (activity?.scoring === 'creative' && activity.durationMs !== undefined);
+    (activity?.scoring === 'creative' &&
+      activity.id !== 'maze-draw' &&
+      activity.durationMs !== undefined);
   const timeUp = $derived(timedDraft && elapsed >= limit);
 
   /** 用活动版本和本机已同步内容打开玩法。 */
@@ -67,7 +76,7 @@
     try {
       const [stored, items, module] = await Promise.all([
         repo.getMeta(key),
-        repo.listFamilyItems(),
+        activity?.id === 'cards' ? repo.listFamilyItems('pack') : [],
         activity && ACTIVITY_VIEWS[activity.id]?.(),
       ]);
       if (app.route !== entry) return;
@@ -90,7 +99,8 @@
         // IndexedDB 是主存档。
       }
       View = module?.default;
-      if (entry.resume && draft && View) start(draft);
+      if (entry.fresh && View) start();
+      else if (entry.resume && draft && View) start(draft);
     } catch {
       loadErr = true;
     } finally {
@@ -100,7 +110,7 @@
 
   /** 存档为一份完整的纯 JSON，可重放并继续同一局。 */
   async function checkpoint() {
-    if (!run || phase === 'result') return true;
+    if (!run || phase === 'result' || !hasDraft()) return true;
     try {
       const saved = phase === 'run' ? withTiming(run) : run;
       await repo.saveActivityDraft(key, saved);
@@ -113,7 +123,7 @@
 
   /** 页面刷新前补记本局在当前标签页的最后一个检查点。 */
   function journal() {
-    if (!run || phase === 'result') return;
+    if (!run || phase === 'result' || !hasDraft()) return;
     try {
       sessionStorage.setItem(tabKey, JSON.stringify(phase === 'run' ? withTiming(run) : run));
     } catch {
@@ -157,14 +167,16 @@
     pending = undefined;
     retryEvidence = undefined;
     error = '';
-    active.sample(performance.now(), true);
+    sampledAt = performance.now();
+    held = false;
+    active.sample(sampledAt, true);
     phase = 'run';
   }
 
   /** 停表、存档，再允许外壳弹出护眼层。 */
   function pause() {
     if (phase !== 'run') return true;
-    if (run) run = withTiming(run);
+    if (run) run = withTiming({ ...run, elapsedMs: time() });
     phase = 'paused';
     active.sample(performance.now(), false);
     journal();
@@ -177,7 +189,8 @@
     unlockAudio();
     error = '';
     openWindow(run);
-    active.sample(performance.now(), true);
+    sampledAt = performance.now();
+    active.sample(sampledAt, !held);
     phase = 'run';
   }
 
@@ -206,17 +219,86 @@
     };
   }
 
+  /** 插值只读最近有效采样，真实按键不受 50ms 画面刷新间隔影响。 */
+  function time() {
+    const current = run?.elapsedMs ?? 0;
+    if (phase !== 'run' || held || document.visibilityState !== 'visible') return current;
+    return activityTime(current, sampledAt, performance.now(), limit);
+  }
+
+  /** 选择卡包、节拍和打印时暂停计时，保留已经累计的活动区间。 */
+  function hold(value: boolean) {
+    if (held === value) return;
+    if (value && run && phase === 'run') {
+      run = withTiming({ ...run, elapsedMs: time() });
+      windowElapsed = run.elapsedMs;
+    }
+    held = value;
+    sampledAt = performance.now();
+    active.sample(sampledAt, phase === 'run' && !held);
+    windowAt = Date.now();
+  }
+
+  function compose(value: boolean) {
+    composing = value;
+  }
+
+  /** 打印对话框抢占焦点时暂停采样，返回后恢复原视图。 */
+  function print(value: boolean) {
+    printing = value;
+    hold(value);
+  }
+
+  /** 翻读纸条和接力故事的浏览状态不占据码头续玩。 */
+  function hasDraft() {
+    return shouldSaveActivityDraft(activity?.id, run?.payload ?? null);
+  }
+
+  /** 离开前清理当前活动存档，避免旧卡包或语言覆盖新局。 */
+  async function discard() {
+    if (phase === 'saving') return;
+    if (run) await repo.clearActivityDraft(key, run.runId);
+    clearJournal();
+    redirect = true;
+  }
+
+  async function restart(params: Json) {
+    await discard();
+    if (app.route === entry) app.route = { name: 'activity', id: entry.id, params, fresh: true };
+  }
+
   /** 由玩法提供安全点，护眼无需了解具体游戏过程。 */
   function update(payload: Json, safePoint = false) {
     if (!run || phase !== 'run' || app.rest) return;
     run = { ...run, payload };
+    redirect = false;
     if (safePoint) app.restAt(pause, resume);
   }
 
   /** 客户端判定和服务端重放调用相同版本。 */
   async function finish(payload: Json) {
     if (!activity || !run || app.rest || (phase !== 'run' && phase !== 'paused')) return;
-    const submitted = { ...(phase === 'run' ? withTiming(run) : run), payload };
+    let submitted = {
+      ...(phase === 'run' ? withTiming({ ...run, elapsedMs: time() }) : run),
+      payload,
+    };
+    if (activity.id === 'paper' && dayStart(submitted.startedAt) !== dayStart(Date.now())) {
+      // 跨日续写的旧区间仍已计入护眼，今日奖励只使用今天的活跃区间。
+      const midnight = dayStart(Date.now());
+      const activeIntervals = (submitted.activeIntervals ?? []).flatMap(
+        ([start, end]): [number, number][] =>
+          end > midnight ? [[Math.max(start, midnight), end]] : [],
+      );
+      submitted = {
+        ...submitted,
+        startedAt: activeIntervals[0]?.[0] ?? Date.now(),
+        elapsedMs: Math.min(
+          limit,
+          activeIntervals.reduce((sum, [a, b]) => sum + b - a, 0),
+        ),
+        activeIntervals,
+      };
+    }
     run = submitted;
     windowElapsed = submitted.elapsedMs;
     windowAt = Date.now();
@@ -225,11 +307,19 @@
     try {
       if (activity.scoring === 'creative' && activity.familyItems) {
         // 创作可能引用本局刚保存的纸条或章节。
-        const items = new Map((await repo.listFamilyItems()).map((item) => [item.id, item]));
-        ctx = activityContext(app.progress, (id) => items.get(id), {
-          memberId: submitted.profileId,
-          runId: submitted.runId,
-        });
+        const groups = await Promise.all(
+          Object.keys(activity.familyItems).map((type) => repo.listFamilyItems(type)),
+        );
+        const items = new Map(groups.flat().map((item) => [item.id, item]));
+        ctx = activityContext(
+          app.progress,
+          (id) => items.get(id),
+          {
+            memberId: submitted.profileId,
+            runId: submitted.runId,
+          },
+          submitted.startedAt,
+        );
       }
       if (app.route !== entry) return;
       const viewing = activity.scoring === 'none';
@@ -269,8 +359,11 @@
   /** 返回码头前先等待当前存档写完。 */
   async function leave() {
     if (app.rest || phase === 'saving') return;
-    if (phase === 'run') await pause();
-    if (phase === 'paused' && !(await checkpoint())) return;
+    if (!redirect) {
+      if (!hasDraft()) await discard();
+      else if (phase === 'run') await pause();
+      if (phase === 'paused' && hasDraft() && !(await checkpoint())) return;
+    }
     redirect = true;
     app.route = { name: 'harbor' };
   }
@@ -278,28 +371,39 @@
   onMount(() => {
     void load();
     const timer = setInterval(() => {
-      if (!run || phase !== 'run' || app.rest) return;
-      const ms = active.sample(performance.now(), document.visibilityState === 'visible');
+      if (!run || phase !== 'run' || app.rest || held) return;
+      sampledAt = performance.now();
+      const ms = active.sample(sampledAt, document.visibilityState === 'visible');
       app.activeTick(ms);
       run = { ...run, elapsedMs: Math.min(limit, run.elapsedMs + Math.round(ms)) };
       // 玩法在时间到时主动交付，外壳的上限始终有效。
       if (run.elapsedMs >= limit) {
-        if (timedDraft) {
+        if (timedDraft && !composing) {
           if (!app.restAt(pause, resume)) void pause();
         } else if (!activity?.durationMs) void finish(run.payload);
       }
     }, 50);
     const hide = () => {
-      if (phase === 'run') void pause();
+      if (phase === 'run' && !printing && !redirect) void pause();
     };
     const visibility = () => {
       if (document.visibilityState === 'hidden') hide();
     };
+    const beforePrint = () => {
+      if (entry.id === 'paper') print(true);
+    };
+    const afterPrint = () => {
+      if (printing) print(false);
+    };
+    window.addEventListener('beforeprint', beforePrint);
+    window.addEventListener('afterprint', afterPrint);
     window.addEventListener('blur', hide);
     window.addEventListener('pagehide', hide);
     document.addEventListener('visibilitychange', visibility);
     return () => {
       clearInterval(timer);
+      window.removeEventListener('beforeprint', beforePrint);
+      window.removeEventListener('afterprint', afterPrint);
       window.removeEventListener('blur', hide);
       window.removeEventListener('pagehide', hide);
       document.removeEventListener('visibilitychange', visibility);
@@ -314,7 +418,11 @@
     void app.dataRev;
     void app.pending;
     if (!id || !complete || !activity || activity.scoring === 'none') return;
-    const ranked = activity.ranked && activity.scoring === 'replay';
+    const ranked =
+      activity.ranked &&
+      activity.scoring === 'replay' &&
+      !!run &&
+      (activity.rankEvidence?.(run) ?? true);
     let live = true;
     void Promise.all([
       ranked
@@ -331,7 +439,11 @@
         const scores = groups.map((group) =>
           group.reduce(
             (best, r) =>
-              r.activityPassed && !r.suspicious && !r.syncRejection
+              r.activityPassed &&
+              !r.suspicious &&
+              !r.syncRejection &&
+              r.activity &&
+              (activity.rankEvidence?.(r.activity) ?? true)
                 ? Math.max(best, r.score ?? -1)
                 : best,
             -1,
@@ -392,7 +504,7 @@
           {@const [namespace, id] = badge.split(':')}
           <p>收藏 · {COLLECTIONS.get(namespace!)?.rule.label(id!) ?? badge}</p>
         {/each}
-        {#if activity.ranked && activity.scoring === 'replay'}
+        {#if run && activity.ranked && activity.scoring === 'replay' && (activity.rankEvidence?.(run) ?? true)}
           <p>
             {rank ? `本玩法家庭榜第 ${rank} 名` : '这局暂未上榜'}
           </p>
@@ -406,17 +518,28 @@
         </button>
       </div>
     {:else}
-      <div class="activity-view playfield" inert={phase !== 'run' || !!app.rest}>
-        <View
-          {task}
-          runId={run?.runId ?? ''}
-          elapsedMs={Math.floor(elapsed)}
-          paused={phase !== 'run' || !!app.rest}
-          checkpoint={run?.payload ?? null}
-          {update}
-          {finish}
-        />
-      </div>
+      {#key run?.runId}
+        <div class="activity-view playfield" inert={phase !== 'run' || !!app.rest}>
+          <View
+            {task}
+            runId={run?.runId ?? ''}
+            elapsedMs={Math.floor(elapsed)}
+            startedAt={run?.startedAt ?? 0}
+            activityVer={run?.activityVer ?? activity.version}
+            {time}
+            {hold}
+            {compose}
+            {print}
+            {leave}
+            {discard}
+            {restart}
+            paused={phase !== 'run' || !!app.rest}
+            checkpoint={run?.payload ?? null}
+            {update}
+            {finish}
+          />
+        </div>
+      {/key}
       {#if phase === 'run'}<button class="cap btn" onclick={pause}>暂停并存档</button>{/if}
       {#if phase === 'paused' && !app.rest}
         {#if timeUp}<p>这段时间到了，进度已经留好。</p>{/if}
@@ -427,6 +550,10 @@
       {/if}
       {#if phase === 'saving'}<p role="status">正在保存成绩…</p>{/if}
     {/if}
+    {#if phase === 'result' && run && result && activity && suspiciousActivity(activity.id, run, result)}
+      <p role="status">本局速度异常，成绩和奖励暂不计入。</p>
+    {/if}
+    {#if app.familyItemNotice}<p role="status">{app.familyItemNotice}</p>{/if}
     {#if error}<p role="alert">{error}</p>{/if}
   </main>
 </section>

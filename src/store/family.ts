@@ -116,7 +116,7 @@ export async function pushOutbox(
   const gone = new Set<string>();
   let confirmed = false;
   // 离线连练时，先上传解锁课程，再上传用到这些键的挑战。
-  const queue = (await repo.listOutbox()).sort(
+  const sortedQueue = (await repo.listOutbox()).sort(
     (a, b) =>
       Number(a.rec.startedAt) - Number(b.rec.startedAt) ||
       Number(a.rec.kind !== 'lesson') - Number(b.rec.kind !== 'lesson') ||
@@ -124,23 +124,52 @@ export async function pushOutbox(
   );
   // 先截取记录，再读并提交它们引用的家庭条目；同步期间完成的新局留到下一批。
   const items = await repo.listPendingFamilyItems();
-  for (let i = 0; i < items.length; i += BATCH) {
-    const r = await api<{ familyItems?: FamilyItemAck[] }>(
-      'POST',
-      '/api/sync',
-      {
-        familyItems: items
-          .slice(i, i + BATCH)
-          .map(({ pending: _pending, remote: _remote, ...item }) => item),
-      },
-      signal,
-    );
-    signal?.throwIfAborted();
-    if (r.familyItems?.length) {
+  // 先提交普通清理；离线创建又删除的卡包要先归档其题目版本。
+  items.sort((a, b) => Number(b.deleted) - Number(a.deleted));
+  const blocked = new Set<string>();
+  const pushItems = async (batch: readonly FamilyItem[]) => {
+    for (let i = 0; i < batch.length; i += BATCH) {
+      const r = await api<{ familyItems?: FamilyItemAck[] }>(
+        'POST',
+        '/api/sync',
+        { familyItems: batch.slice(i, i + BATCH) },
+        signal,
+      );
+      signal?.throwIfAborted();
+      if (!r.familyItems?.length) continue;
+      for (const ack of r.familyItems) {
+        if (ack.reason === 'pin required' || ack.reason === 'family item limit')
+          blocked.add(ack.id);
+      }
+      onRejected?.(r.familyItems.flatMap((ack) => (ack.reason ? [ack.reason] : [])));
       await repo.ackFamilyItems(r.familyItems);
       confirmed = true;
     }
-  }
+  };
+  const plain = ({
+    pending: _pending,
+    remote: _remote,
+    packBeforeDelete: _snapshot,
+    ...item
+  }: (typeof items)[number]) => item;
+  await pushItems(items.filter((item) => !item.packBeforeDelete).map(plain));
+  await pushItems(items.flatMap((item) => (item.packBeforeDelete ? [item.packBeforeDelete] : [])));
+  await pushItems(
+    items.filter((item) => item.packBeforeDelete && !blocked.has(item.id)).map(plain),
+  );
+  const queue = sortedQueue.filter(({ clientId, rec }) => {
+    if (rec.kind !== 'activity') return true;
+    const params = rec.params as { kind?: string; packId?: string } | undefined;
+    return (
+      !blocked.has(clientId) &&
+      !(
+        rec.refId === 'cards' &&
+        params?.kind === 'custom' &&
+        params.packId &&
+        blocked.has(params.packId)
+      )
+    );
+  });
   for (let i = 0; i < queue.length; i += BATCH) {
     const batch = queue.slice(i, i + BATCH);
     const r = await api<{
@@ -229,6 +258,7 @@ export function uploadShape(
     activity,
     postcardVerified: _verified,
     suspicious: _s,
+    rainCorrectChars: _rainChars,
     syncRejection: _rejection,
     ...rest
   } = rec;

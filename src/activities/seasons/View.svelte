@@ -67,7 +67,7 @@
     busy = true;
     try {
       const ok = await app.updateWardrobe(owned ? 'wear' : 'buy', item);
-      message = ok ? '已经存进小八的衣橱啦！' : '货架刚更新，请再看一眼。';
+      message = ok ? '已经换上这件装扮啦！' : '货架刚更新，请再看一眼。';
       if (ok) beep('ok');
     } catch {
       message = '暂时没能保存，请再试一次。';

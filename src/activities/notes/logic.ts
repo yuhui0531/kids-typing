@@ -50,7 +50,8 @@ export function validAnswer(note: Note, memberId: string, source: FamilyItem | u
 
 export const activity: Activity = {
   id: 'notes',
-  version: 1,
+  version: 2,
+  creativeVersions: { 1: validateNoteCreation },
   title: '家庭纸条',
   icon: '💌',
   desc: '打一遍纸条，或者给家人回一句。',
@@ -59,7 +60,7 @@ export const activity: Activity = {
   unlockHint: '通关 3-6 后开放',
   scoring: 'creative',
   durationMs: ACTIVITY_MAX_MS,
-  dailyLimit: 120,
+  dailyLimit: 8,
   ranked: false,
   coins: { perRun: ({ passed }) => (passed ? 2 : 0), dailyFullCap: 1 },
   familyItems: {
@@ -68,30 +69,18 @@ export const activity: Activity = {
       maxItems: 120,
       validate(value, ctx) {
         const note = readNote(value);
-        if (!note || ctx.previous || !ctx.hasMember(note.to)) return false;
+        if (!note || ctx.previous || note.to === ctx.memberId || !ctx.hasMember(note.to))
+          return false;
         return note.replyTo
           ? validAnswer(note, ctx.memberId, ctx.familyItem(note.replyTo))
           : ctx.pin;
       },
     },
   },
-  validateCreation(payload, ctx) {
-    if (!ctx.identity || typeof payload !== 'string' || !ID.test(payload)) return null;
-    const item = ctx.familyItem(ctx.identity.runId);
-    if (!item || item.type !== 'note' || item.deleted || item.memberId !== ctx.identity.memberId)
-      return null;
-    const note = readNote(item.json);
-    if (
-      !note?.replyTo ||
-      note.replyTo !== payload ||
-      !validAnswer(note, item.memberId, ctx.familyItem(note.replyTo))
-    )
-      return null;
-    return { score: 0, chars: [...note.text.trim()].length, passed: true };
-  },
+  validateCreation: validateNoteCreation,
   collections: {
     stamp: {
-      label: () => '家庭纸条邮票',
+      label: (id) => `家庭纸条邮票 · ${id.slice(-6)}`,
       earn: (evidence, result) => {
         const note = evidence.payload;
         return result.passed && typeof note === 'string' && note.length <= 75
@@ -102,3 +91,19 @@ export const activity: Activity = {
     },
   },
 };
+
+/** 回执和当局保存的纸条使用同一编号。 */
+function validateNoteCreation(payload: unknown, ctx: import('../types').ActivityContext) {
+  if (!ctx.identity || typeof payload !== 'string' || !ID.test(payload)) return null;
+  const item = ctx.familyItem(ctx.identity.runId);
+  if (!item || item.type !== 'note' || item.deleted || item.memberId !== ctx.identity.memberId)
+    return null;
+  const note = readNote(item.json);
+  if (
+    !note?.replyTo ||
+    note.replyTo !== payload ||
+    !validAnswer(note, item.memberId, ctx.familyItem(note.replyTo))
+  )
+    return null;
+  return { score: 0, chars: [...note.text.trim()].length, passed: true };
+}

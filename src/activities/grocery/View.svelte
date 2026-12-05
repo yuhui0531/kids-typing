@@ -19,10 +19,22 @@
     type GroceryTask,
   } from './logic';
 
-  let { task, elapsedMs, paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let {
+    task,
+    elapsedMs,
+    time,
+    activityVer,
+    restart,
+    paused,
+    checkpoint,
+    update,
+    finish,
+  }: ActivityViewProps = $props();
   const groceryTask = $derived(task as GroceryTask);
   const events = $derived((Array.isArray(checkpoint) ? checkpoint : []) as GroceryKeyEvent[]);
-  const replayed = $derived(replayGrocery(groceryTask, events, Math.min(elapsedMs, GROCERY_MS)));
+  const replayed = $derived(
+    replayGrocery(groceryTask, events, events.at(-1)?.[0] ?? 0, activityVer === 1),
+  );
   const order = $derived(replayed ? activeOrder(groceryTask, replayed) : undefined);
   const currentLine = $derived(order?.lines[replayed?.lineIndex ?? 0]);
   const charIdx = $derived(replayed?.charIndex ?? 0);
@@ -64,11 +76,7 @@
 
   function switchLang(lang: GroceryLang) {
     const base = groceryParamsFor(app.activityContext);
-    app.route = {
-      name: 'activity',
-      id: 'grocery',
-      params: { ...base, lang } as unknown as Json,
-    };
+    void restart({ ...base, lang } as unknown as Json);
   }
 
   function onInput(input: KeyInput) {
@@ -87,9 +95,9 @@
     }
     if (input.type !== 'key' || !/^[a-z0-9 ]$/.test(input.key)) return;
 
-    const at = Math.floor(Math.min(elapsedMs, GROCERY_MS));
+    const at = time();
     const last = events.at(-1)?.[0] ?? -35;
-    if (events.length >= 480 || at < last + 35) return;
+    if (events.length >= 480 || at < last + (activityVer === 1 ? 35 : 0)) return;
 
     const next: Json = [...events, [at, input.key]];
     if (input.key !== expected) {
@@ -321,7 +329,7 @@
             </span>
             <span class="mode-badge">
               {groceryTask.lang === 'en' ? '英文品名' : '拼音品名'} ·
-              {groceryTask.usesDigits ? '数字数量' : '拼音数量词'}
+              {groceryTask.usesDigits ? '数字数量' : '数量词'}
             </span>
           </div>
         {/if}
@@ -346,7 +354,7 @@
 <style>
   .shop-wrap {
     background: linear-gradient(180deg, #fff2d8 0%, #fffdf8 100%);
-    width: min(700px, calc(100vw - 32px));
+    width: min(700px, 100%);
     padding: 18px 20px;
     display: grid;
     gap: 12px;

@@ -1,4 +1,5 @@
 // 海岛电台故事的任务构建、步骤重放与结局收藏纯逻辑。
+import { STORY_SCRIPTS as LEGACY_SCRIPTS } from './legacy-v1';
 import { seeded } from '../../content/lessons';
 import {
   STORY_BY_ID,
@@ -50,6 +51,7 @@ export interface BuiltScript {
 
 export interface StoryTask {
   defaultScript: ScriptId;
+  legacy?: boolean;
   scripts: Record<ScriptId, BuiltScript>;
 }
 
@@ -83,7 +85,7 @@ export function normalizeStoryCommand(raw: string): string {
 }
 
 /** 用同一个 seed 确定性实例化全部 3 个剧本的事件模板。 */
-export function buildStory(seed: number, params: unknown): StoryTask | null {
+export function buildStory(seed: number, params: unknown, legacy = false): StoryTask | null {
   let defaultScript: ScriptId = STORY_SCRIPTS[seed % STORY_SCRIPTS.length]!.id;
   if (params !== null && params !== undefined) {
     if (typeof params !== 'string' || !SCRIPT_IDS.has(params)) return null;
@@ -91,7 +93,7 @@ export function buildStory(seed: number, params: unknown): StoryTask | null {
   }
   const rng = seeded(seed);
   const scripts = {} as Record<ScriptId, BuiltScript>;
-  for (const def of STORY_SCRIPTS) {
+  for (const def of legacy ? LEGACY_SCRIPTS : STORY_SCRIPTS) {
     const event = def.events[Math.floor(rng() * def.events.length)]!;
     const nodes: Record<string, BuiltNode> = {};
     for (const [id, node] of Object.entries(def.nodes)) {
@@ -125,7 +127,7 @@ export function buildStory(seed: number, params: unknown): StoryTask | null {
       nodes,
     };
   }
-  return { defaultScript, scripts };
+  return { defaultScript, scripts, legacy };
 }
 
 /** 匹配当前节点的候选行动（支持英文短指令或中文行动词）。 */
@@ -193,7 +195,11 @@ export function replayStory(
 
   const ended = Boolean(current.ending);
   if (ended) {
-    const speedBonus = Math.max(0, Math.floor((STORY_MS - elapsedMs) / 3000));
+    const speedBonus = Math.max(
+      0,
+      Math.floor((STORY_MS - (task.legacy ? elapsedMs : lastAt)) / 3000),
+    );
+    if (!task.legacy) score = 125;
     score += 100 + speedBonus;
   }
 
@@ -208,7 +214,7 @@ export function replayStory(
   };
 }
 
-/** 只有走到结局，或时间耗尽且至少推进 3 步时，才允许结算。 */
+/** 走到结局或时间耗尽都可结算，短失败局不记分。 */
 export function verifyStory(
   task: StoryTask,
   payload: unknown,
@@ -217,11 +223,9 @@ export function verifyStory(
   const replayed = replayStory(task, payload, elapsedMs);
   if (!replayed) return null;
   const stepsCount = replayed.trail.length - 1;
-  if (!replayed.ended && !(elapsedMs >= STORY_MS && stepsCount >= STORY_MIN_TIMEOUT_STEPS)) {
-    return null;
-  }
+  if (!replayed.ended && elapsedMs < STORY_MS) return null;
   return {
-    score: replayed.score,
+    score: !replayed.ended && stepsCount < STORY_MIN_TIMEOUT_STEPS ? 0 : replayed.score,
     chars: replayed.chars,
     passed: replayed.ended,
   };
@@ -230,7 +234,7 @@ export function verifyStory(
 /** 从已重放的活动证据中提取抵达的结局 ID。 */
 function storyEndingBadges(evidence: ActivityEvidence, result: ActivityResult): string[] {
   if (!result.passed) return [];
-  const task = buildStory(evidence.seed, evidence.params);
+  const task = buildStory(evidence.seed, evidence.params, evidence.activityVer === 1);
   if (!task) return [];
   const replayed = replayStory(task, evidence.payload, STORY_MS);
   return replayed?.ended && replayed.endingId ? [replayed.endingId] : [];
@@ -257,8 +261,9 @@ export function restoreStoryPayload(checkpoint: unknown, fallbackScript: ScriptI
 
 export const story: Activity<StoryTask> = {
   id: 'story',
-  version: 1,
-  evidenceFields: { 1: { payload: ['scriptId', 'steps'] } },
+  version: 2,
+  evidenceFields: { 1: { payload: ['scriptId', 'steps'] }, 2: { payload: ['scriptId', 'steps'] } },
+  versions: { 1: { build: (seed, params) => buildStory(seed, params, true), verify: verifyStory } },
   title: '海岛电台故事',
   icon: '📻',
   desc: '收听海岛电台，打出行动指令决定故事结局。',

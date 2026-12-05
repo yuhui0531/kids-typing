@@ -357,7 +357,7 @@ export function checkRecord(
   if (r.startedAt > now + MAX_FUTURE_START_MS) return { reason: CLOCK_TOO_FAR_AHEAD };
   if (kind === 'activity') {
     if (r.startedAt > now + 5 * 60000) return { reason: 'out of range', retryable: true };
-    const checked = checkActivityRecord(r, { progress, familyItem });
+    const checked = checkActivityRecord(r, { progress, familyItem, now });
     if (checked.reason || r.activeIntervals === undefined) return checked;
     const intervals = readActiveIntervals(
       r.activeIntervals,
@@ -549,7 +549,11 @@ export function checkRecord(
       maxCombo: rain?.maxCombo ?? mailReplay?.best ?? scored?.maxCombo ?? r.maxCombo,
       medianMs,
       score: suspicious ? null : (rain?.score ?? scored?.breakdown.total ?? null),
-      ...(rain && { rain: verifiedRain.evidence, rainLevel: rain.level }),
+      ...(rain && {
+        rain: verifiedRain.evidence,
+        rainLevel: rain.level,
+        rainCorrectChars: rain.correctChars,
+      }),
       ...(r.bounty && { bounty: r.bounty, bountySeed: r.bountySeed, bountyWeak: r.bountyWeak }),
       ...(hasChallengeSnapshot && { challengeSeed, challengeWeak, challengeWeakHand }),
       ...(postcard && { postcard }),
@@ -612,10 +616,14 @@ export function recordOut(r) {
     ...(payload?.activity && {
       activity: payload.activity,
       activityPassed: payload.activityPassed,
+      ...(payload.activityRewardVer && { activityRewardVer: payload.activityRewardVer }),
     }),
     ...(rain && {
       rain: { v: rain.v, seed: rain.seed, keys: rain.keys, events: rain.events },
       rainLevel: payload.rainLevel,
+      ...(Number.isSafeInteger(payload.rainCorrectChars) && {
+        rainCorrectChars: payload.rainCorrectChars,
+      }),
     }),
     ...(payload?.postcardVerified === true && { postcardVerified: true }),
     ...(r.coral && { coral: true, coralCorrect: r.coral_correct }),

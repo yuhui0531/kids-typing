@@ -6,10 +6,14 @@
   import { ImeField, preventTextTransfer } from '../../input/ime-field';
   import { beep } from '../../audio/sound';
   import { app } from '../../ui/state.svelte';
+  import { limitedJson } from '../../engine/bounded-json';
+  import { ACTIVITY_MAX_BYTES } from '../types';
   import type { ActivityViewProps, FamilyItem, Json } from '../types';
   import {
     BUILTIN_PACKS,
     CARD_MS,
+    MAX_EVENTS,
+    compactCardAttempt,
     isValidPackJson,
     matchesCard,
     parseTfAnswer,
@@ -19,10 +23,24 @@
     type CardsTask,
   } from './logic';
 
-  let { task, elapsedMs, paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let {
+    task,
+    elapsedMs,
+    time,
+    restart,
+    hold,
+    paused,
+    checkpoint,
+    update,
+    finish,
+  }: ActivityViewProps = $props();
   const cardsTask = $derived(task as CardsTask);
-  const events = $derived((Array.isArray(checkpoint) ? checkpoint : []) as CardAttempt[]);
-  const replayed = $derived(replayCards(cardsTask, events, Math.min(elapsedMs, CARD_MS)));
+  const events = $derived(
+    ((Array.isArray(checkpoint) ? checkpoint : []) as CardAttempt[]).map((entry) =>
+      compactCardAttempt(cardsTask, entry),
+    ),
+  );
+  const replayed = $derived(replayCards(cardsTask, events, events.at(-1)?.[0] ?? 0));
   const currentIdx = $derived(replayed?.index ?? 0);
   const currentCard = $derived(cardsTask.cards[currentIdx]);
   const total = $derived(cardsTask.cards.length);
@@ -85,20 +103,41 @@
     });
   }
 
-  function nextAt(): number {
-    const at = Math.floor(Math.min(elapsedMs, CARD_MS));
-    const last = events.at(-1)?.[0] ?? -80;
-    return Math.max(at, last + 80);
-  }
+  let autoSubmit: ReturnType<typeof setTimeout> | undefined;
 
   function commitAttempt(text: string) {
-    if (paused || !currentCard || elapsedMs >= CARD_MS || !replayed) return;
-    const at = Math.floor(Math.min(elapsedMs, CARD_MS));
+    if (paused || pickerOpen || !currentCard || elapsedMs >= CARD_MS || !replayed) return;
+    const at = time();
     const last = events.at(-1)?.[0] ?? -80;
-    if (events.length >= 120 || at < last + 80) return;
+    if (events.length >= MAX_EVENTS || at >= CARD_MS) return;
+    if (at < last + 80) {
+      if (text && matchesCard(currentCard, text, cardsTask.mode, cardsTask.legacy)) {
+        clearTimeout(autoSubmit);
+        const card = currentCard;
+        autoSubmit = setTimeout(
+          () => {
+            if (currentCard === card && draft.trim() === text.trim()) commitAttempt(text);
+          },
+          last + 81 - at,
+        );
+      }
+      return;
+    }
 
     const clean = text.slice(0, 60);
-    const next: Json = [...events, [at, currentIdx, clean]];
+    const correct = !!clean && matchesCard(currentCard, clean, cardsTask.mode, cardsTask.legacy);
+    // 正答只存规范答案，错答仅存标记，UTF-8 体积不会随重试次数膨胀。
+    const next: Json = [...events, compactCardAttempt(cardsTask, [at, currentIdx, clean])];
+    if (!limitedJson(next, ACTIVITY_MAX_BYTES - 512)) {
+      feedback = '这份答案太长，请精简后再提交。';
+      feedbackKind = 'info';
+      return;
+    }
+    const full = events.length + 1 === MAX_EVENTS;
+    const record = (safePoint: boolean) => {
+      if (full) finish(next);
+      else update(next, safePoint);
+    };
 
     if (clean === '') {
       feedback = `跳过啦！正确答案是「${cardsTask.mode === 'tf' ? (currentCard.truth ? '对' : '错') : currentCard.answer}」`;
@@ -106,7 +145,7 @@
       lastExplain = currentCard.explain ?? '';
       beep('bad');
       if (currentIdx >= total - 1) finish(next);
-      else update(next, true);
+      else record(true);
       return;
     }
 
@@ -119,11 +158,11 @@
       beep(ok ? 'ok' : 'bad', ok ? (replayed.combo + 1) * 5 : 0);
       if (!ok) triggerShake();
       if (currentIdx >= total - 1) finish(next);
-      else update(next, true);
+      else record(true);
       return;
     }
 
-    const ok = matchesCard(currentCard, clean, cardsTask.mode);
+    const ok = correct;
     if (ok) {
       feedback = replayed.combo >= 2 ? `连对 ${replayed.combo + 1} 张，太棒啦！` : '答对啦！';
       feedbackKind = 'ok';
@@ -132,13 +171,13 @@
       imeField.clear(imeBox);
       beep('ok', (replayed.combo + 1) * 5);
       if (currentIdx >= total - 1) finish(next);
-      else update(next, true);
+      else record(true);
     } else {
       feedback = currentCard.hint ? `再试一次！${currentCard.hint}` : '不太对哦，检查一下再试！';
       feedbackKind = 'bad';
       beep('bad');
       triggerShake();
-      update(next, false);
+      record(false);
     }
   }
 
@@ -174,15 +213,10 @@
       if (draft.trim()) commitAttempt(draft.trim());
       return;
     }
-    if (/^[a-zA-Z0-9\s'-]$/.test(input.key) && draft.length < 40) {
+    if (/^[ -~]$/.test(input.key) && draft.length < 40) {
       const nextDraft = draft + input.key;
       draft = nextDraft;
-      if (matchesCard(currentCard, nextDraft, 'en')) {
-        // 拼写正好匹配时立刻提交，手感更畅快
-        if (nextAt() <= Math.floor(elapsedMs)) {
-          commitAttempt(nextDraft);
-        }
-      }
+      if (matchesCard(currentCard, nextDraft, 'en', cardsTask.legacy)) commitAttempt(nextDraft);
     }
   }
 
@@ -191,26 +225,33 @@
     if (!s || paused || !currentCard) return;
     const cleaned = s.replace(/[\r\n]/g, '');
     if (!cleaned) return;
-    if (/^[a-zA-Z]+$/.test(cleaned.trim()) && cardsTask.mode === 'zh') {
-      feedback = '请切换到中文输入法打汉字哦。';
-      feedbackKind = 'info';
-      return;
-    }
     draft = (draft + cleaned).slice(0, 40);
-    if (matchesCard(currentCard, draft, 'zh')) {
+    if (matchesCard(currentCard, draft, 'zh', cardsTask.legacy)) {
       commitAttempt(draft);
     }
   }
 
   function switchPack(params: CardParams) {
     pickerOpen = false;
-    app.route = { name: 'activity', id: 'cards', params: params as unknown as Json };
+    void restart(params as unknown as Json);
   }
 
-  onMount(() => attachKeyboard(onEnglishOrTfKey, { capsMatters: false }));
+  onMount(() => {
+    const detach =
+      cardsTask.mode === 'zh'
+        ? undefined
+        : attachKeyboard(onEnglishOrTfKey, { capsMatters: false });
+    return () => {
+      detach?.();
+      clearTimeout(autoSubmit);
+    };
+  });
+
+  $effect(() => hold(pickerOpen));
 
   $effect(() => {
-    if (elapsedMs >= CARD_MS && !paused) finish(events as unknown as Json);
+    if (!paused && (elapsedMs >= CARD_MS || events.length === MAX_EVENTS))
+      finish(events as unknown as Json);
   });
 </script>
 
@@ -390,9 +431,9 @@
       {:else}
         <div class="zh-area">
           <div class="zh-preview" aria-live="polite">
-            {#each [...currentCard.answer] as ch, i (i)}
+            {#each Array.from( { length: Math.max([...draft].length, [...currentCard.answer].length) } ) as _, i (i)}
               <span class="zh-cell" class:filled={i < [...draft].length}>
-                {[...draft][i] ?? (showHint && i === 0 ? ch : '')}
+                {[...draft][i] ?? (showHint && i === 0 ? [...currentCard.answer][0] : '')}
               </span>
             {/each}
           </div>
@@ -478,7 +519,7 @@
 <style>
   .cards-wrap {
     background: linear-gradient(180deg, #fff5dc 0%, #fffdf8 100%);
-    width: min(680px, calc(100vw - 32px));
+    width: min(680px, 100%);
     padding: 18px 20px 20px;
     display: grid;
     gap: 12px;

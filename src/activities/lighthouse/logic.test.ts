@@ -33,7 +33,7 @@ describe('全家合建灯塔', () => {
     expect(mondayOf('2021-W53')).toBeNull();
   });
 
-  it('日内先加总再换砖，单人目标自动缩小，周末才能点亮', () => {
+  it('日内先加总再换砖，新成员不会抬高已经达标的周目标', () => {
     expect(buildProgress(solo, monday, saturday - 1)).toMatchObject({
       bricks: 30,
       goal: 30,
@@ -45,13 +45,21 @@ describe('全家合建灯塔', () => {
       buildProgress([...solo, practice('b', 0, 9), practice('b', 0, 7)], monday, saturday),
     ).toMatchObject({
       bricks: 31,
-      goal: 60,
-      stage: 2,
-      canLight: false,
+      goal: 30,
+      stage: 4,
+      canLight: true,
     });
   });
 
-  it('计入有效的部分练习，排除引导、拒绝、可疑和跨周记录', () => {
+  it('上周至少在同一天攒够一块砖才计入本周目标', () => {
+    const prior = [practice('a', -1, 10), practice('b', -2, 5), practice('b', -1, 5)];
+    expect(buildProgress([...solo, ...prior], monday, saturday).goal).toBe(30);
+    expect(buildProgress([...solo, ...prior, practice('b', -1, 5)], monday, saturday).goal).toBe(
+      60,
+    );
+  });
+
+  it('只取完整练习，排除引导、拒绝、可疑和跨周记录', () => {
     const rows = [
       { ...practice('a', 0, 20), kind: 'game' as const, refId: 'rain:letters' },
       { ...practice('a', 0, 20), complete: false },
@@ -63,7 +71,7 @@ describe('全家合建灯塔', () => {
       practice('b', 7, 100),
       practice('b', 5, 100),
     ];
-    expect(buildProgress(rows, monday, saturday)).toMatchObject({ bricks: 2, goal: 30 });
+    expect(buildProgress(rows, monday, saturday)).toMatchObject({ bricks: 0, goal: 30 });
   });
 
   it('纪念册只有达标的相应周能写入正式条目', () => {
@@ -83,6 +91,8 @@ describe('全家合建灯塔', () => {
     const rule = activity.familyItems!.memory!;
     expect(rule.validate(json, ctx)).toBe(true);
     expect(rule.validate(json, { ...ctx, now: saturday - 1 })).toBe(false);
+    expect(rule.validate(json, { ...ctx, now: monday + 14 * DAY - 1 })).toBe(true);
+    expect(rule.validate(json, { ...ctx, now: monday + 14 * DAY })).toBe(false);
     expect(rule.validate(json, { ...ctx, records: () => solo.slice(0, 2) })).toBe(false);
     expect(rule.validate({ title: json.title }, ctx)).toBe(false);
     const item = {

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { classify, shouldPreventDefault, type KeyEventLike } from './keyboard';
+import { describe, expect, it, vi } from 'vitest';
+import { classify, editableKey, shouldPreventDefault, type KeyEventLike } from './keyboard';
 
 const ev = (o: Partial<KeyEventLike> & { caps?: boolean }): KeyEventLike => ({
   key: 'a',
@@ -75,4 +75,34 @@ describe('shouldPreventDefault', () => {
     expect(shouldPreventDefault({ key: 'a', ctrlKey: false, metaKey: false })).toBe(false);
     expect(shouldPreventDefault({ key: '/', ctrlKey: false, metaKey: true })).toBe(false);
   });
+});
+
+it('全局监听保留编辑控件和组合输入的默认行为', () => {
+  class Editable extends EventTarget {
+    constructor(
+      readonly kind: string,
+      readonly isContentEditable = false,
+    ) {
+      super();
+    }
+    matches(selector: string) {
+      return selector.split(', ').includes(this.kind);
+    }
+  }
+  vi.stubGlobal('Element', Editable);
+  vi.stubGlobal('HTMLElement', Editable);
+  try {
+    expect(editableKey({ isComposing: true, target: null })).toBe(true);
+    expect(editableKey({ isComposing: false, target: new Editable('input') })).toBe(true);
+    expect(
+      editableKey(
+        { isComposing: false, target: null },
+        new Editable('textarea') as unknown as Element,
+      ),
+    ).toBe(true);
+    expect(editableKey({ isComposing: false, target: new Editable('span', true) })).toBe(true);
+    expect(editableKey({ isComposing: false, target: new Editable('button') })).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

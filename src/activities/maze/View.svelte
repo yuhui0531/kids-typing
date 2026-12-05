@@ -16,7 +16,16 @@
     type Programs,
   } from './logic';
 
-  let { task, elapsedMs, paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let {
+    task,
+    elapsedMs,
+    time,
+    activityVer,
+    paused,
+    checkpoint,
+    update,
+    finish,
+  }: ActivityViewProps = $props();
   const maze = $derived(task as MazeTask);
   const saved = $derived(
     Array.isArray(checkpoint) ? null : (checkpoint as { programs: Programs; code: string } | null),
@@ -25,13 +34,13 @@
     Array.isArray(checkpoint) ? (checkpoint as Programs) : (saved?.programs ?? []),
   );
   const code = $derived(saved?.code ?? '');
-  const run = $derived(readMaze(maze, programs, elapsedMs));
+  const run = $derived(readMaze(maze, programs, programs.at(-1)?.[0] ?? 0, activityVer === 1));
   const walk = $derived(run?.walk);
   const done = $derived(run?.done ?? false);
   const level = $derived(run?.level ?? 0);
   const island = $derived(maze.islands[Math.min(level, maze.islands.length - 1)]!);
   const seconds = $derived(Math.ceil((MAZE_MS - elapsedMs) / 1000));
-  const syntax = $derived(code.trim() ? parseProgram(code) : null);
+  const syntax = $derived(code.trim() ? parseProgram(code, false, activityVer === 1) : null);
   const place = $derived(
     walk &&
       `第 ${walk.pose.y + 1} 行第 ${walk.pose.x + 1} 列，朝${DIRECTIONS[walk.pose.facing]?.label}，前方${walkable(island, ahead(walk.pose)) ? '能走' : '是海水'}。`,
@@ -49,13 +58,14 @@
   /** 只提交成功执行的原始指令，走不通就保留在编辑器里。 */
   function runCode() {
     if (paused || !walk || elapsedMs >= MAZE_MS || programs.length >= MAX_PROGRAMS) return;
-    const proposed = walkProgram(island, walk, code);
+    const proposed = walkProgram(island, walk, code, activityVer === 1);
     if ('error' in proposed) {
       note = proposed.error;
       return;
     }
-    const next: Programs = [...programs, [elapsedMs, code]];
-    const replay = readMaze(maze, next, elapsedMs);
+    const at = time();
+    const next: Programs = [...programs, [at, code]];
+    const replay = readMaze(maze, next, at, activityVer === 1);
     if (!replay) {
       note = '等一下，再让小八出发。';
       return;
@@ -186,6 +196,20 @@
         spellcheck="false"
         aria-describedby="maze-syntax"
         placeholder="go 2"></textarea>
+      {#if activityVer > 1}
+        <div class="actions" aria-label="快捷输入指令">
+          {#each ['go', 'turn left', 'turn right', 'turn back', 'jump', 'repeat 2 go'] as command (command)}
+            <button
+              type="button"
+              class="cap btn"
+              onclick={() =>
+                update({ programs, code: `${code} ${command}`.trim().slice(0, MAX_CODE) })}
+            >
+              {command}
+            </button>
+          {/each}
+        </div>
+      {/if}
       <p id="maze-syntax" role="status">
         {note || (syntax && 'error' in syntax ? syntax.error : '捡齐星星，再走到小旗子。')}
       </p>
@@ -204,25 +228,29 @@
         </button>
       </div>
       {#if clue}<p class="clue" role="status">试试 <code>{clue}</code></p>{/if}
-      {#if programs.length >= MAX_PROGRAMS}<p>这局的指令用完了，等计时结束就能结算。</p>{/if}
+      {#if programs.length >= MAX_PROGRAMS}
+        <button type="button" class="cap btn" onclick={() => finish(programs)}>
+          指令用完了，结算
+        </button>
+      {/if}
     </form>
   </div>
   <dl>
     <div>
-      <dt><code>go 3</code></dt>
-      <dd>向前走三格</dd>
+      <dt><code>go</code> / <code>go 3</code></dt>
+      <dd>向前走一格或三格</dd>
     </div>
     <div>
-      <dt><code>turn left</code> / <code>turn right</code></dt>
-      <dd>向左或向右转</dd>
+      <dt><code>turn left</code> / <code>turn right</code> / <code>turn back</code></dt>
+      <dd>向左转、向右转或掉头</dd>
     </div>
     <div>
       <dt><code>jump</code></dt>
       <dd>跳到前面第二格</dd>
     </div>
     <div>
-      <dt><code>repeat 2 {'{ go 1 }'}</code></dt>
-      <dd>把花括号里的指令做两遍</dd>
+      <dt><code>repeat 2 go</code></dt>
+      <dd>重复两次向前走</dd>
     </div>
   </dl>
   <button class="cap btn draw" onclick={() => (app.route = { name: 'activity', id: 'maze-draw' })}>
@@ -315,7 +343,7 @@
     background: #f4ead3;
     border-radius: 9px;
     padding: 5px 8px;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
   dt {
     font-weight: 700;
@@ -327,7 +355,10 @@
   .draw {
     background: #e1ccfb;
   }
-  @media (max-width: 545px) {
+  @media (max-width: 560px) {
+    dl {
+      grid-template-columns: 1fr;
+    }
     .explore {
       grid-template-columns: minmax(0, 1fr);
     }

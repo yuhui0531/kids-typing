@@ -1,6 +1,6 @@
 // 应用路由、同步与全站护眼计时。by AI.Coding
 import type { ActiveInterval } from '../engine/active-intervals';
-import { activityBadges, activityContext } from '../activities/index';
+import { activityBadges, activityContext, suspiciousActivity } from '../activities/index';
 import type {
   Activity,
   ActivityRun,
@@ -112,7 +112,7 @@ export type Route =
     }
   | { name: 'postoffice'; from?: 'harbor' }
   | { name: 'harbor' }
-  | { name: 'activity'; id: string; params?: Json; resume?: boolean }
+  | { name: 'activity'; id: string; params?: Json; resume?: boolean; fresh?: boolean }
   | { name: 'games' }
   | { name: 'badges' }
   | { name: 'wardrobe' }
@@ -171,6 +171,7 @@ export class AppState {
   family = $state<FamilyInfo | null>(null);
   /** 家长 PIN 状态（服务端会话上）到什么时候 */
   pinUntil = $state(0);
+  private pinExpiry?: ReturnType<typeof setTimeout>;
   private abort = new AbortController();
   ready = $state(false);
   error = $state('');
@@ -260,6 +261,7 @@ export class AppState {
   /** 云同步 */
   syncState = $state<'idle' | 'syncing' | 'ok' | 'error'>('idle');
   syncError = $state('');
+  familyItemNotice = $state('');
   authRequired = $state<'login' | 'change' | null>(null);
   /** 上次完整同步（上传 + 下载）成功的时间 */
   lastSyncAt = $state<number>();
@@ -315,6 +317,7 @@ export class AppState {
     this.fullSyncOnReturn = false;
     this.syncState = 'idle';
     this.syncError = '';
+    this.familyItemNotice = '';
     this.syncing = null;
     this.queued = null;
   }
@@ -337,7 +340,7 @@ export class AppState {
     this.profile = null;
     this.profiles = [];
     this.clearProfileData();
-    this.pinUntil = 0;
+    this.setPinExpiry(0);
     this.authRequired = null;
     this.lastSyncAt = undefined;
     this.pending = 0;
@@ -400,7 +403,7 @@ export class AppState {
     if (token) await this.rememberFamily(fam, token);
     else await this.localRepo!.setMeta('currentFamily', fam);
     await this.openFamily(fam);
-    this.pinUntil = pinUntil;
+    this.setPinExpiry(pinUntil);
     await this.checkSession();
   }
 
@@ -460,7 +463,7 @@ export class AppState {
       if (me.family.id !== this.family?.id) return this.enterFamily(me.family, me.pinUntil);
       setFamilyHeader(me.family.id);
       this.family = me.family;
-      this.pinUntil = me.pinUntil;
+      this.setPinExpiry(me.pinUntil);
       this.authRequired = me.mustChangePassword ? 'change' : null;
       await this.localRepo!.setMeta('currentFamily', me.family);
       if (signal.aborted) return;
@@ -475,7 +478,7 @@ export class AppState {
   /** 认证错误只打开一次表单，返回选人后仍可离线练习。 */
   private requireAccount(mode: 'login' | 'change') {
     this.authRequired = mode;
-    this.pinUntil = 0;
+    this.setPinExpiry(0);
     if (this.route.name === 'account' && this.route.mode === mode) return;
     this.route = { name: 'account', mode };
   }
@@ -505,7 +508,7 @@ export class AppState {
       await this.checkSession();
       return true;
     }
-    if (e.status === 403 && e.code === 'pin required') this.pinUntil = 0;
+    if (e.status === 403 && e.code === 'pin required') this.setPinExpiry(0);
     if (e.status === 403 && e.code === 'must change password') {
       this.requireAccount('change');
       return true;
@@ -517,9 +520,19 @@ export class AppState {
   get pinOk() {
     return this.pinUntil > Date.now();
   }
+  /** 所有入口共用有效期，信箱和家长区都能及时显示解锁入口。 */
+  private setPinExpiry(at: number) {
+    clearTimeout(this.pinExpiry);
+    this.pinUntil = at > Date.now() ? at : 0;
+    if (this.pinUntil) {
+      this.pinExpiry = setTimeout(() => {
+        if (this.pinUntil === at) this.setPinExpiry(0);
+      }, at - Date.now());
+    }
+  }
   async verifyPin(pin: string) {
     const r = await api<{ pinUntil: number }>('POST', '/api/pin/verify', { pin });
-    this.pinUntil = r.pinUntil;
+    this.setPinExpiry(r.pinUntil);
     this.requestSync(0);
   }
 
@@ -590,14 +603,23 @@ export class AppState {
     this.syncState = 'syncing';
     this.syncing = (async () => {
       try {
+        let familyItemIssue = '';
         const pushed = await pushOutbox(repo, signal, (reasons) => {
           if (!signal.aborted && repo === this.repo && reasons.includes(CLOCK_TOO_FAR_AHEAD))
             this.clockRejected = true;
+          if (signal.aborted || repo !== this.repo) return;
+          if (reasons.includes('pin required')) {
+            this.setPinExpiry(0);
+            familyItemIssue = '有家庭内容待同步，请家长重新输入 PIN。';
+          }
+          if (reasons.includes('family item limit'))
+            familyItemIssue = '家庭内容已满，作品已保存在本机。请家长清理旧内容，联网后会重试。';
         });
         const pending = await repo.countOutbox();
         if (signal.aborted || repo !== this.repo) return;
         // 上传已确认即可更新结算文案，慢速下载不影响这一状态。
         this.pending = pending;
+        this.familyItemNotice = familyItemIssue;
         const fresh = kind === 'full' ? await pullFamily(repo, signal) : undefined;
         if (signal.aborted || repo !== this.repo) return;
         if (kind === 'full') {
@@ -1122,11 +1144,14 @@ export class AppState {
     item: Omit<FamilyItem, 'ver' | 'createdAt' | 'updatedAt' | 'familyId' | 'memberId'>,
   ) {
     if (!this.repo || !this.family || !this.profile) throw new Error('请先选择档案');
-    const saved = await this.repo.saveFamilyItem({
-      ...item,
-      familyId: this.family.id,
-      memberId: this.profile.id,
-    });
+    const saved = await this.repo.saveFamilyItem(
+      {
+        ...item,
+        familyId: this.family.id,
+        memberId: this.profile.id,
+      },
+      this.pinOk,
+    );
     this.dataRev++;
     this.changes?.postMessage(true);
     this.requestSync(0);
@@ -1142,7 +1167,8 @@ export class AppState {
   ) {
     const { activityVer, params, payload, seed } = run;
     const data = { activityVer, params, payload, seed };
-    const badgeIds = activityBadges(activity, data, result);
+    const suspicious = suspiciousActivity(activity.id, data, result);
+    const badgeIds = suspicious ? [] : activityBadges(activity, data, result);
     const repo = this.repo!;
     const written = await this.commit({
       session: {
@@ -1156,7 +1182,9 @@ export class AppState {
         complete: true,
         activity: data,
         activityPassed: result.passed,
-        score: activity.scoring === 'replay' ? result.score : null,
+        score: activity.scoring === 'replay' && !suspicious ? result.score : null,
+        suspicious,
+        activityRewardVer: 2,
         targetChars: result.chars,
         firstTryCorrect: result.chars,
         extraErrors: 0,

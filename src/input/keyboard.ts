@@ -59,6 +59,17 @@ function capsOn(e: Pick<KeyboardEvent, 'getModifierState'>): boolean {
   return typeof e.getModifierState === 'function' && e.getModifierState('CapsLock');
 }
 
+/** 编辑控件和输入法自己处理这些按键。 */
+export function editableKey(
+  e: Pick<KeyboardEvent, 'isComposing' | 'target'>,
+  focused?: Element | null,
+) {
+  const editable = (node: EventTarget | null | undefined) =>
+    node instanceof Element &&
+    (node.matches('input, textarea') || (node instanceof HTMLElement && node.isContentEditable));
+  return e.isComposing || editable(e.target) || editable(focused);
+}
+
 /** 挂到 window 上；返回卸载函数 */
 export function attachKeyboard(
   onInput: (i: KeyInput) => void,
@@ -70,7 +81,7 @@ export function attachKeyboard(
   } = {},
 ): () => void {
   const onKey = (e: KeyboardEvent) => {
-    if (e.defaultPrevented) return;
+    if (e.defaultPrevented || editableKey(e, document.activeElement)) return;
     if (e.target instanceof HTMLButtonElement && (e.key === ' ' || e.key === 'Enter')) return;
     if (shouldPreventDefault(e)) e.preventDefault();
     const capsMatters =
@@ -80,7 +91,9 @@ export function attachKeyboard(
     if (!e.repeat && i?.type !== 'ime' && i?.type !== 'layout') opts.onPhysicalKey?.(e.code);
     if (i) onInput(i);
   };
-  const onKeyUp = (e: KeyboardEvent) => opts.onPhysicalKeyUp?.(e.code, e.timeStamp);
+  const onKeyUp = (e: KeyboardEvent) => {
+    if (!editableKey(e, document.activeElement)) opts.onPhysicalKeyUp?.(e.code, e.timeStamp);
+  };
   const onBlur = () => onInput({ type: 'pause', reason: 'blur' });
   const onVis = () => {
     if (document.visibilityState === 'hidden') onInput({ type: 'pause', reason: 'hidden' });

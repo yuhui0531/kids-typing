@@ -9,10 +9,10 @@ const BRICKS_PER_DAY = 12;
 const BRICKS_PER_MEMBER = 30;
 type Records = ReturnType<FamilyBadgeContext['records']>;
 type BuildRecord = Records[number] & {
-  complete?: boolean;
   suspicious?: boolean;
   syncRejection?: string;
   rain?: RainEvidence;
+  rainCorrectChars?: number;
 };
 
 /** 取 ISO 周的周一，并排除实际不存在的第 53 周。 */
@@ -25,31 +25,43 @@ export function mondayOf(key: string) {
   return weekKey(ymd(monday)) === key ? monday : null;
 }
 
-/** 按当天正确字数换砖，每人单独封顶；只有本周练过的人抬高目标。 */
+/** 只在收集数据时重放雨局，计时更新可以复用结果。 */
+export function correctChars(row: BuildRecord) {
+  if (row.kind !== 'game') return row.firstTryCorrect;
+  if (row.rainCorrectChars !== undefined) return row.rainCorrectChars;
+  return (
+    (row.rain &&
+      replayRain(row.refId.slice(5), row.rain, row.durationMs, row.rain.keys)?.correctChars) ??
+    0
+  );
+}
+
+export function canLightAt(bricks: number, goal: number, monday: number, now: number) {
+  return bricks >= goal && now >= monday + 5 * DAY && now < monday + 14 * DAY;
+}
+
+/** 按当天正确字数换砖，每人每天单独封顶。 */
 export function buildProgress(records: readonly BuildRecord[], monday: number, now: number) {
   const daily = new Map<string, Map<number, number>>();
+  const prior = new Map<string, Map<number, number>>();
   for (const row of records) {
     if (
-      row.startedAt < monday ||
+      row.startedAt < monday - 7 * DAY ||
       row.startedAt >= monday + 7 * DAY ||
       row.startedAt > now ||
       row.suspicious ||
       row.syncRejection ||
-      (row.complete === false && (row.kind === 'activity' || row.durationMs < 30_000)) ||
+      !row.complete ||
       (row.kind === 'lesson' && row.refId.startsWith('0-'))
     )
       continue;
-    // 雨类统计列是含连击的分数；旧局没有观测，无法折成实际字符。
-    const chars =
-      row.kind === 'game'
-        ? row.rain &&
-          replayRain(row.refId.slice(5), row.rain, row.durationMs, row.rain.keys)?.correctChars
-        : row.firstTryCorrect;
+    const chars = correctChars(row);
     if (!chars || !Number.isSafeInteger(chars) || chars < 0) continue;
-    const days = daily.get(row.memberId) ?? new Map<number, number>();
+    const week = row.startedAt < monday ? prior : daily;
+    const days = week.get(row.memberId) ?? new Map<number, number>();
     const day = dayStart(row.startedAt);
     days.set(day, (days.get(day) ?? 0) + chars);
-    daily.set(row.memberId, days);
+    week.set(row.memberId, days);
   }
   const members = new Map(
     [...daily].map(([id, days]) => [
@@ -61,9 +73,13 @@ export function buildProgress(records: readonly BuildRecord[], monday: number, n
     ]),
   );
   const bricks = [...members.values()].reduce((sum, count) => sum + count, 0);
-  const goal = Math.max(members.size, 1) * BRICKS_PER_MEMBER;
+  // 按上周实际砌过砖的成员固定本周目标，周日加入的家人仍能添砖。
+  const builders = [...prior.values()].filter((days) =>
+    [...days.values()].some((chars) => chars >= CHARS_PER_BRICK),
+  );
+  const goal = Math.max(builders.length, 1) * BRICKS_PER_MEMBER;
   const stage = Math.min(4, Math.floor((bricks / goal) * 4));
-  return { bricks, goal, stage, members, canLight: bricks >= goal && now >= monday + 5 * DAY };
+  return { bricks, goal, stage, members, canLight: canLightAt(bricks, goal, monday, now) };
 }
 
 /** 同一家同一周共用一个纪念编号。 */
@@ -100,6 +116,7 @@ export const activity: Activity = {
   desc: '把全家的练习变成灯塔砖。',
   category: 'family',
   unlock: (ctx) => ctx.cleared('3-6'),
+  harborPriority: (ctx) => (ctx.cleared('3-6') ? 21 : 0),
   unlockHint: '通关 3-6 后开放',
   scoring: 'none',
   durationMs: ACTIVITY_MAX_MS,
@@ -125,7 +142,8 @@ export const activity: Activity = {
           monday !== null &&
           ctx.id === memoryId(ctx.familyId, week) &&
           ctx.now >= monday + 5 * DAY &&
-          buildProgress(ctx.records(monday, monday + 7 * DAY), monday, ctx.now).canLight
+          ctx.now < monday + 14 * DAY &&
+          buildProgress(ctx.records(monday - 7 * DAY, monday + 7 * DAY), monday, ctx.now).canLight
         );
       },
     },

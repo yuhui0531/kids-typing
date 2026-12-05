@@ -110,7 +110,7 @@ describe('海岛电台故事剧本与重放', () => {
     expect(result.score).toBeGreaterThan(150);
     expect(result.chars).toBeGreaterThan(15);
 
-    const evidence = { activityVer: 1, seed: 77, params: 'lighthouse', payload };
+    const evidence = { activityVer: 2, seed: 77, params: 'lighthouse', payload };
     expect(replayActivity(story, evidence, elapsedMs, ctx)).toEqual(result);
     expect(activityBadges(story, evidence, result)).toEqual(['story:lh-starlight']);
     expect(story.collections?.story?.label('lh-starlight')).toContain('星海守灯人');

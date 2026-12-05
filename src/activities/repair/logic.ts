@@ -154,13 +154,15 @@ export function replayRepair(
   task: RepairTask,
   evidence: unknown,
   elapsedMs: number,
+  legacy = false,
 ): RepairReplayState | null {
   if (!Array.isArray(evidence) || evidence.length > MAX_EVENTS || elapsedMs > REPAIR_MS) {
     return null;
   }
   let ticketIndex = 0;
   let charIndex = 0;
-  let last = -MIN_GAP_MS;
+  const gap = legacy ? MIN_GAP_MS : 0;
+  let last = -gap;
   let chars = 0;
   let wrong = 0;
   let goodShifts = 0;
@@ -172,7 +174,7 @@ export function replayRepair(
     const [at, key, shift] = ev;
     if (
       !Number.isInteger(at) ||
-      at < last + MIN_GAP_MS ||
+      at < last + gap ||
       at > elapsedMs ||
       typeof key !== 'string' ||
       key.length !== 1 ||
@@ -224,8 +226,9 @@ export function verifyRepair(
   task: RepairTask,
   evidence: unknown,
   elapsedMs: number,
+  legacy = false,
 ): ActivityResult | null {
-  const state = replayRepair(task, evidence, elapsedMs);
+  const state = replayRepair(task, evidence, elapsedMs, legacy);
   if (!state) return null;
   if (!state.done && elapsedMs < REPAIR_MS) return null;
   const passed = state.repaired >= 3;
@@ -240,8 +243,26 @@ export function verifyRepair(
 
 export const repairActivity: Activity<RepairTask> = {
   id: 'repair',
-  version: 1,
-  evidenceFields: { 1: { params: ['digits', 'seps', 'endings'] } },
+  version: 2,
+  evidenceFields: {
+    1: { params: ['digits', 'seps', 'endings'] },
+    2: { params: ['digits', 'seps', 'endings'] },
+  },
+  versions: {
+    1: {
+      build: buildRepair,
+      verify: (task, evidence, ms) => verifyRepair(task, evidence, ms, true),
+    },
+  },
+  uploadParams: (params, ctx) => {
+    const expected = repairParamsFor(ctx.learnedKeys);
+    return (
+      isObject(params) &&
+      params.digits === expected.digits &&
+      params.seps === expected.seps &&
+      params.endings === expected.endings
+    );
+  },
   title: '港口报修',
   icon: '🔧',
   desc: '看故障牌录入设备编号和状态，一盏盏点亮港口设施！',
