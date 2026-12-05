@@ -77,7 +77,7 @@ total      max(0, 以上之和)
 
 ## 5. 排行榜（只在家庭内）
 
-数据全部来自本地已同步的家庭数据（`/api/pull` 已带下所有成员的 progress 与 records），**不新增接口**。遵守成员的参榜开关 `inBoard`；单人家庭或未登录家庭时自动退化为"个人前三局"。
+数据全部来自本地已同步的家庭数据（`/api/pull` 已带下所有成员的 progress 与 records），**不新增接口**。全家成员都上榜（没有参榜开关）；单人家庭或未登录家庭时自动退化为"个人前三局"。
 
 - **每关榜**（结算页 + 地图课程详情）：本关家庭成员按 `lessonBests` 推导的最高分排序，显示前 3 名和"离上一名还差 X 分"。本局还没同步时标"待同步"。
 - **周榜**（`Board.svelte`，在现有速度/准确率/勤奋之外新增 3 个，由 `metrics.ts` 的 `leaderboard()` 计算，服务端 `/api/leaderboard` 一并返回）：
@@ -124,4 +124,4 @@ total      max(0, 以上之和)
 - 声音：`src/audio/sound.ts`
 - 存储与同步：`src/store/db.ts`（分数、赏金参数和首字订正耗时）、`repo.ts`、`family.ts`、`state.svelte.ts`
 - 服务端：`server/db.mjs`（records 加 `score` 列，迁移）、`server/records.mjs`（重算分数、校验赏金词与挑战）、`server/app.mjs`（leaderboard 新榜）
-- 文档：`docs/design.md` 2.1 "只和自己比" 改为 "默认和自己比，家庭内可比（参榜开关）"，2.3/2.4 补充本规格摘要并链接本文。
+- 文档：`docs/design.md` 2.1 "只和自己比" 改为 "和自己比，也和家人比（家庭内排行，全家都上榜）"，2.3/2.4 补充本规格摘要并链接本文。

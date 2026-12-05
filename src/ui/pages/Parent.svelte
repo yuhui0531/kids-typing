@@ -114,7 +114,7 @@
   }
 
   /** 家庭模式改成员：要 PIN、要联网 */
-  async function patchMember(id: string, body: { nickname?: string; inBoard?: boolean }) {
+  async function patchMember(id: string, body: { nickname?: string }) {
     try {
       const p = await api<import('../../store/db').Profile>('PATCH', `/api/members/${id}`, body);
       await repo.mergeProfile(p);
@@ -282,15 +282,6 @@
               />
               <span class="track"><span class="knob"></span></span>
               总是马上提示
-            </label>
-            <label class="switch" title="关掉后不出现在本周排行里">
-              <input
-                type="checkbox"
-                checked={p.inBoard ?? true}
-                onchange={(e) => patchMember(p.id, { inBoard: e.currentTarget.checked })}
-              />
-              <span class="track"><span class="knob"></span></span>
-              参加排行
             </label>
             <button
               class="cap ibtn"

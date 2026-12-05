@@ -17,7 +17,7 @@ CREATE INDEX IF NOT EXISTS logins_family ON logins(family_id);
 CREATE TABLE IF NOT EXISTS members (
   id TEXT PRIMARY KEY, family_id TEXT NOT NULL, nickname TEXT, avatar TEXT NOT NULL,
   settings_json TEXT NOT NULL, games_json TEXT NOT NULL DEFAULT '{}', badges_json TEXT NOT NULL DEFAULT '{}',
-  in_board INTEGER NOT NULL DEFAULT 1, sound_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, joined_at INTEGER NOT NULL,
+  sound_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, joined_at INTEGER NOT NULL,
   edited_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, wear_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS members_family ON members(family_id, updated_at);

@@ -131,14 +131,13 @@ export const memberOut = (m) => ({
   settings: JSON.parse(m.settings_json),
   games: JSON.parse(m.games_json),
   badges: JSON.parse(m.badges_json),
-  inBoard: !!m.in_board,
   soundAt: m.sound_at,
   wearAt: m.wear_at,
 });
 
 /**
  * @param {{ db: import('node:sqlite').DatabaseSync, now?: () => number, dataDir?: string,
- *   readDashboard?: Function, maxFamilies?: number, regPerDay?: number, log?: Function, origins?: string[] }} opts
+ *   readDashboard?: Function, maxFamilies?: number, log?: Function, origins?: string[] }} opts
  */
 export function createApp({
   db,
@@ -146,7 +145,6 @@ export function createApp({
   readDashboard,
   dataDir,
   maxFamilies = 10000,
-  regPerDay = 5,
   log = console.log,
   /** 允许跨站调用家庭接口的网站（孩子端在 GitHub Pages 上，接口在另一台服务器） */
   origins = [],
@@ -490,7 +488,7 @@ export function createApp({
       fail(400, 'bad input');
     if (q('SELECT COUNT(*) n FROM families').get().n >= maxFamilies) fail(507, 'server full');
     if (q('SELECT 1 FROM families WHERE account = ?').get(account)) fail(409, 'account taken');
-    if (!lim.take('reg', ip, regPerDay, DAY)) fail(429, 'too many registrations');
+    if (!lim.take('reg', ip, 5, DAY)) fail(429, 'too many registrations');
     const recovery = newCode();
     const [pw, rec] = await Promise.all([
       hashSecret(body.password),
@@ -706,15 +704,13 @@ export function createApp({
     const patch = body.settings === undefined ? {} : checkSettings(body.settings);
     if (!patch || (patch.wear && !hasWearItems(patch.wear, JSON.parse(m.badges_json))))
       fail(400, 'bad settings');
-    if (body.inBoard !== undefined && typeof body.inBoard !== 'boolean') fail(400, 'bad input');
     const t = clock();
     q(
-      'UPDATE members SET nickname=?, avatar=?, settings_json=?, in_board=?, edited_at=?, updated_at=?, wear_at=? WHERE id=?',
+      'UPDATE members SET nickname=?, avatar=?, settings_json=?, edited_at=?, updated_at=?, wear_at=? WHERE id=?',
     ).run(
       body.nickname === undefined ? m.nickname : body.nickname?.trim() || null,
       body.avatar ?? m.avatar,
       JSON.stringify({ ...JSON.parse(m.settings_json), ...patch }),
-      body.inBoard === undefined ? m.in_board : body.inBoard ? 1 : 0,
       now(),
       t,
       patch.wear ? now() : m.wear_at,
@@ -902,7 +898,6 @@ export function createApp({
         id: m.id,
         nickname: m.nickname ?? undefined,
         avatar: m.avatar,
-        inBoard: !!m.in_board,
       }));
     const recs = q(
       'SELECT * FROM records WHERE family_id = ? AND started_at >= ? AND started_at < ?',

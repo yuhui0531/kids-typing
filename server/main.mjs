@@ -59,7 +59,6 @@ export async function start(env = process.env) {
     origins,
     readDashboard: dashboard.read,
     maxFamilies: Number(env.MAX_FAMILIES ?? 10000),
-    regPerDay: Number(env.REG_PER_DAY ?? 5),
   });
   // 每小时清理过期会话和限流计数
   const cleanup = setInterval(() => {

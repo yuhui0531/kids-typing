@@ -185,12 +185,10 @@ it('家长保存服务端旧快照时保留本机衣橱、珊瑚、声音和游�
   await second.mergeProfile({
     ...profile,
     name: '新昵称',
-    inBoard: false,
     settings: { ...profile.settings, voice: true },
   });
   expect((await first.listProfiles())[0]).toMatchObject({
     name: '新昵称',
-    inBoard: false,
     badges: { 'own:straw-hat': expect.any(Number), 'coral:1-1': expect.any(Number) },
     games: { letters: { level: 2, score: 15 } },
     wearAt: dressed?.wearAt,
@@ -302,7 +300,7 @@ it('拉取覆盖本人同版本的可疑标记，家庭库保留各成员的历�
     cursor: 1,
   });
   expect(await first.listSessions(profileId, 1)).toMatchObject([{ suspicious: true }]);
-  const members = [profile, sibling].map((p) => ({ ...p, inBoard: true }));
+  const members = [profile, sibling];
   const records = await Promise.all(members.map((p) => first.listScoredLessons(p.id, '1-1')));
   expect(lessonBoard(members, records.flat(), '1-1')).toMatchObject([
     { memberId: sibling.id, value: 1000, rank: 1 },

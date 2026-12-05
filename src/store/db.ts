@@ -34,8 +34,7 @@ export interface Profile {
   games?: Record<string, { level: number; score: number }>;
   /** 得到的勋章：id → 得到的时间 */
   badges?: Record<string, number>;
-  /** 家庭模式：参加家庭排行、加入平台的时间、孩子改音效的时间 */
-  inBoard?: boolean;
+  /** 家庭模式：加入平台的时间、孩子改音效的时间 */
   joinedAt?: number;
   soundAt?: number;
   /** 装扮独立合并，离线换装时保留家长设置。 */

@@ -41,14 +41,11 @@
 
   const me = $derived(app.profile?.id ?? '');
   const participants = $derived(
-    app.profiles
-      .filter((p) => p.inBoard !== false)
-      .map((p) => ({
-        id: p.id,
-        nickname: p.name,
-        avatar: p.avatar,
-        inBoard: true,
-      })),
+    app.profiles.map((p) => ({
+      id: p.id,
+      nickname: p.name,
+      avatar: p.avatar,
+    })),
   );
   const personal = $derived(
     !app.family || participants.length < 2 || !participants.some((p) => p.id === me),

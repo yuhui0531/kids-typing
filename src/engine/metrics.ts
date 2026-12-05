@@ -153,7 +153,6 @@ export interface BoardMember {
   id: string;
   nickname?: string;
   avatar: string;
-  inBoard: boolean;
 }
 export interface BoardRow {
   memberId: string;
@@ -234,7 +233,7 @@ export function leaderboard(
   const score: BoardRow[] = [];
   const combo: BoardRow[] = [];
   const progress: BoardRow[] = [];
-  for (const m of members.filter((x) => x.inBoard)) {
+  for (const m of members) {
     const rs = mine(m.id);
     const eff = rs.filter(isEffective);
     const days = [0, 0, 0, 0, 0, 0, 0];
@@ -334,24 +333,22 @@ export function lessonBestsById(records: readonly LessonRecord[], memberId: stri
   return bests;
 }
 
-/** 每关按记录推导个人最佳分，同分并列，保留所有参榜成员供计算名次差距。 */
+/** 每关按记录推导个人最佳分，同分并列，保留全家成员供计算名次差距。 */
 export function lessonBoard(
   members: readonly BoardMember[],
   records: readonly LessonRecord[],
   lessonId: string,
 ): BoardRow[] {
   const best = lessonBests(records, lessonId);
-  const rows = members
-    .filter((m) => m.inBoard)
-    .map((m) => ({
-      memberId: m.id,
-      nickname: m.nickname,
-      avatar: m.avatar,
-      count: 0,
-      value: best.get(m.id)?.score ?? null,
-      rank: null,
-      need: null,
-    }));
+  const rows = members.map((m) => ({
+    memberId: m.id,
+    nickname: m.nickname,
+    avatar: m.avatar,
+    count: 0,
+    value: best.get(m.id)?.score ?? null,
+    rank: null,
+    need: null,
+  }));
   return rankRows(rows, (v) => v);
 }
 

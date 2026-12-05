@@ -73,8 +73,8 @@ async function finishOrientation(page: Page) {
   await press(page, text('0-3'));
 }
 
-test('完成 1-1 后保存星级、收集珊瑚并购买装扮', async ({ page }) => {
-  test.setTimeout(60000);
+test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', async ({ page }) => {
+  test.setTimeout(90_000);
   await newProfileThrough11(page, HUMAN);
   await expect(page.locator('#result')).toContainText('100%');
   await expect(page.locator('#result')).toContainText('新关卡解锁');
@@ -108,6 +108,25 @@ test('完成 1-1 后保存星级、收集珊瑚并购买装扮', async ({ page }
   await page.reload();
   await page.getByRole('button', { name: '小八衣橱' }).click();
   await expect(page.getByRole('button', { name: '摘下草帽' })).toBeVisible();
+
+  // 字母雨：按错少一颗心，消 10 个升到第 2 关，连击加分
+  await page.getByRole('button', { name: '地图', exact: true }).click();
+  await page.getByRole('button', { name: /游戏/ }).click();
+  await page.getByRole('button', { name: /字母雨/ }).click();
+  await page.keyboard.press('Space');
+  const hud = page.locator('.pbar');
+  await expect(hud).toContainText('❤️❤️❤️❤️❤️');
+  await page.keyboard.press('x'); // 雨里没有 x
+  await expect(hud).toContainText('❤️❤️❤️❤️🤍');
+  for (let hit = 0; hit < 10;) {
+    const d = page.locator('.drop:not(.pop)').first();
+    await d.waitFor();
+    await page.keyboard.press((await d.textContent())!.trim().toLowerCase());
+    hit++;
+    await page.waitForTimeout(50);
+  }
+  await expect(hud).toContainText('第 2 关');
+  await expect(hud).toContainText('得分 15');
 });
 
 function finishLessonOn(page: Page) {
@@ -299,31 +318,11 @@ test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4
   await expect(page.locator('.mail-report summary')).toContainText('已送达 1 封');
 });
 
-test('字母雨：按错少一颗心，消 10 个升到第 2 关', async ({ page }) => {
-  test.setTimeout(60_000);
-  await newProfileThrough11(page);
-  await expect(page.locator('#result')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: /游戏/ }).click();
-  await page.getByRole('button', { name: /字母雨/ }).click();
-  await page.keyboard.press('Space');
-  const hud = page.locator('.pbar');
-  await expect(hud).toContainText('❤️❤️❤️❤️❤️');
-  await page.keyboard.press('x'); // 雨里没有 x
-  await expect(hud).toContainText('❤️❤️❤️❤️🤍');
-  for (let hit = 0; hit < 10;) {
-    const d = page.locator('.drop:not(.pop)').first();
-    await d.waitFor();
-    await page.keyboard.press((await d.textContent())!.trim().toLowerCase());
-    hit++;
-    await page.waitForTimeout(50);
-  }
-  await expect(hud).toContainText('第 2 关');
-  await expect(hud).toContainText('得分 15');
-});
-
-test('两台设备：练完自动上传，另一台登录能看到，再练小八会播报', async ({ page, browser }) => {
-  test.setTimeout(120_000);
+test('两台设备：练完自动上传，另一台登录能看到，再练小八会播报；离线本局进家庭榜', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(180_000);
   const account = await newProfileThrough11(page, HUMAN);
   await expect(page.locator('#result')).toContainText('成绩已存到云端');
   await page.keyboard.press('Escape');
@@ -348,13 +347,9 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   await expect(page.locator('#result')).toContainText('成绩已存到云端');
   await b.locator('.me').click();
   await expect(b.getByRole('status')).toContainText('收到别的设备上的新练习');
-});
 
-test('本关家庭榜保留离线本局，补传后从队列刷新同步状态', async ({ page }) => {
-  test.setTimeout(120_000);
-  await newProfileThrough11(page, HUMAN);
+  // 加第二个孩子后，本关家庭榜保留离线本局，补传后从队列刷新同步状态
   const result = page.locator('#result');
-  await expect(result).toContainText('成绩已存到云端');
   await page.keyboard.press('Escape');
   await page.locator('.me').click();
   await page.getByRole('button', { name: '新的小伙伴' }).click();
@@ -364,10 +359,10 @@ test('本关家庭榜保留离线本局，补传后从队列刷新同步状态',
   await finishOrientation(page);
   await page.locator('.me').click();
   await page.locator('.kid:not(.add)', { hasText: '小伙伴' }).click();
-  await expect(page.locator('.node.cur')).toContainText('1-2');
+  await expect(page.locator('.node.cur')).toContainText('1-3');
   await page.context().setOffline(true);
   await page.getByRole('button', { name: /继续上课/ }).click();
-  await expect(page.locator('.pbar .title')).toContainText('1-2');
+  await expect(page.locator('.pbar .title')).toContainText('1-3');
   await page.keyboard.press('Space');
   await typeExercise(page, HUMAN);
   const board = result.locator('.ranks');

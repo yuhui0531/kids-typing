@@ -168,7 +168,7 @@ erDiagram
 
   families { text id PK; text name; text account UK; text pw_hash; text pin_hash; text recovery_hash; text status "active|disabled"; int must_change_pw; int temp_pw_until; int created_at; int updated_at }
   logins { text token_hash PK; text family_id FK; int created_at; int expires_at; int pin_until }
-  members { text id PK; text family_id FK; text nickname; text avatar; text settings_json; text games_json; text badges_json; int in_board; int created_at "原始"; int joined_at "加入平台"; int edited_at; int updated_at }
+  members { text id PK; text family_id FK; text nickname; text avatar; text settings_json; text games_json; text badges_json; int created_at "原始"; int joined_at "加入平台"; int edited_at; int updated_at }
   records { text member_id PK; text client_id PK; text family_id; int ver; text kind; text ref_id; int started_at; int duration_ms; int complete; int target_chars; int first_try_correct; int extra_errors; real accuracy; real cpm; real wpm; int median_ms; int max_combo; int suspicious; int applied; text legacy_key; int received_at; int updated_at }
   record_keys { text member_id PK; text client_id PK; text per_key_json; text obs_json }
   progress { text member_id PK; text lesson_id PK; int stars; real best_accuracy; real best_wpm; int attempts; int fail_streak; int provisional; int first_passed_at; int updated_at }
@@ -212,7 +212,7 @@ erDiagram
 | 方法 路径 | 请求 | 响应 |
 |---|---|---|
 | POST /api/members | `{id?, nickname?, avatar}`（PIN） | 201 member；超过 8 人 409 |
-| PATCH /api/members/:id | `{nickname?, avatar?, settings?, inBoard?, editedAt}`（PIN） | member |
+| PATCH /api/members/:id | `{nickname?, avatar?, settings?, editedAt}`（PIN） | member |
 | PATCH /api/members/:id/sound | `{sound, editedAt}`（不要 PIN） | 204 |
 | DELETE /api/members/:id | `{}`（PIN） | 204 |
 | GET /api/members/:id/export | （PIN） | 该成员的导出 JSON |
@@ -249,7 +249,7 @@ erDiagram
 | logout / me / password | 401 | ✅ | ✅ | — | — |
 | pin verify / PUT pin（首次） | 401 | ✅ | ✅ | — | — |
 | sync / pull / leaderboard / 成员 sound | 401 | ✅ | ✅ | — | — |
-| 成员增删改、家长设置、inBoard、export、migrate、recovery-code、DELETE family | 401 | 403 | ✅ | — | — |
+| 成员增删改、家长设置、export、migrate、recovery-code、DELETE family | 401 | 403 | ✅ | — | — |
 | /api/admin/login | ✅ | ✅ | ✅ | ✅ | ✅ |
 | /api/admin/password · logout · me | 401 | 401 | 401 | ✅ | ✅ |
 | /api/admin/* 其余 | 401 | 401 | 401 | 403 | ✅ |
@@ -293,7 +293,7 @@ practiceTotals(rs) / gameTotals(rs)   // {count, ms}
 
 ## 6. 排行榜规则
 
-- 范围：仅本家庭、`inBoard=1` 的成员；记录排除 `suspicious`。
+- 范围：本家庭全部成员；记录排除 `suspicious`。
 - 周期：`[weekStart(t), weekStart(t)+7d)`，UTC+8。接口 `week` 参数只接受最近 8 周的周一（含本周），其他 400。
 - 实时计算，不存快照。"上周冠军" = 对上周区间同样计算的结果（迟到上传会按 startedAt 回填，所以上周结果在周一早上仍可能因为离线设备补传而变化；不做冻结。若要冻结，加一张 8 周快照表——需求没要求，不做）。
 - 上榜门槛：本周 `isSample` 次数 ≥ 3 且 ΣtargetChars ≥ 300。速度榜还要求非 U10 样本满足同样门槛（只练中文课的不上速度榜）。

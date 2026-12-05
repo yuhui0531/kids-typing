@@ -62,9 +62,9 @@ const r = (o: Partial<RecLite>): RecLite => ({
 
 it('家庭挑战榜只排 UTC+8 当天每人最高过关分，珊瑚题不进入周榜', () => {
   const members = [
-    { id: 'a', avatar: 'cat', inBoard: true },
-    { id: 'b', avatar: 'bear', inBoard: true },
-    { id: 'c', avatar: 'fox', inBoard: false },
+    { id: 'a', avatar: 'cat' },
+    { id: 'b', avatar: 'bear' },
+    { id: 'c', avatar: 'fox' },
   ];
   const drill = (memberId: string, o: Partial<RecLite>) => ({
     memberId,
@@ -83,8 +83,9 @@ it('家庭挑战榜只排 UTC+8 当天每人最高过关分，珊瑚题不进入
   const today = inRange(rows, dayStart(monEarly), dayStart(monEarly + 86400000));
   const ranks = lessonBoard(members, today, 'challenge');
   expect(ranks.map((row) => [row.memberId, row.value, row.rank])).toEqual([
-    ['a', 1500, 1],
-    ['b', 1400, 2],
+    ['c', 3500, 1],
+    ['a', 1500, 2],
+    ['b', 1400, 3],
   ]);
   expect(
     leaderboard(members, today, monEarly).effort.find((row) => row.memberId === 'b')?.count,
@@ -152,20 +153,18 @@ describe('metrics 口径', () => {
 
 describe('leaderboard', () => {
   const members = [
-    { id: 'a', avatar: 'a', inBoard: true },
-    { id: 'b', avatar: 'b', inBoard: true },
-    { id: 'c', avatar: 'c', inBoard: true },
-    { id: 'd', avatar: 'd', inBoard: false },
+    { id: 'a', avatar: 'a' },
+    { id: 'b', avatar: 'b' },
+    { id: 'c', avatar: 'c' },
   ];
   const rec = (memberId: string, o: Partial<RecLite> = {}) => ({ memberId, ...r(o) });
-  it('门槛、并列、参与开关、可疑、跨周', () => {
+  it('门槛、并列、可疑、跨周', () => {
     const recs = [
       ...[1, 2, 3].map(() => rec('a', { wpm: 20.2 })),
       ...[1, 2, 3].map(() => rec('b', { wpm: 19.6 })),
       rec('b', { suspicious: true, wpm: 300 }),
       rec('c'),
       rec('c', { startedAt: sunLate }), // 上周
-      ...[1, 2, 3].map(() => rec('d')),
     ];
     const b = leaderboard(members, recs, monEarly + 5 * H);
     expect(b.speed.map((x) => [x.memberId, x.rank])).toEqual([
@@ -216,7 +215,6 @@ describe('leaderboard', () => {
         rec('b', { score: 1999, maxCombo: 100 }),
         rec('b', { score: 2000, startedAt: sunLate }),
         rec('c', { score: null, maxCombo: 999 }),
-        rec('d', { score: 9999, maxCombo: 999 }),
       ],
       monEarly,
     );
@@ -237,7 +235,7 @@ describe('leaderboard', () => {
     ]);
   });
 
-  it('每关榜独立排名，支持并列且仅显示参榜成员的有效最佳分', () => {
+  it('每关榜独立排名，支持并列且全家成员都在榜', () => {
     expect(
       lessonBoard(
         members,
@@ -246,7 +244,6 @@ describe('leaderboard', () => {
           rec('b', { score: 300 }),
           rec('c', { score: null }),
           rec('c', { score: 1000, refId: '1-2' }),
-          rec('d', { score: 9999 }),
         ],
         '1-1',
       ).map((x) => [x.memberId, x.value, x.rank]),
