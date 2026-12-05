@@ -176,6 +176,13 @@ function finishLessonOn(page: Page) {
   };
 }
 
+/** 地图停在最近练习的岛；往后翻到当前课所在的岛。 */
+async function showCurrent(page: Page) {
+  const later = page.getByRole('button', { name: /后面的岛/ });
+  while ((await page.locator('.node.cur').count()) === 0 && (await later.count()) > 0)
+    await later.click();
+}
+
 async function reachFourthIsland(page: Page) {
   await newProfileThrough11(page);
   await expect(page.locator('#result')).toBeVisible();
@@ -191,6 +198,8 @@ async function reachFourthIsland(page: Page) {
     if (lesson.id === '1-3') original = prompt;
   }
   await page.keyboard.press('Escape');
+  await expect(page.locator('.node', { hasText: '3-5' })).toBeVisible();
+  await showCurrent(page);
   await expect(page.locator('.node.cur')).toContainText('4-1');
   return original;
 }
@@ -243,6 +252,8 @@ test('进度在 4-1 时复习 1-3，连续进入 1-4、1-5，地图仍指向 4-1
   await expect(title).toContainText('1-5');
   await page.keyboard.press('Space');
   await page.getByRole('button', { name: '← 地图' }).click();
+  await expect(page.locator('.node', { hasText: '1-5' })).toBeVisible();
+  await showCurrent(page);
   await expect(page.locator('.node.cur')).toContainText('4-1');
   await page.getByRole('button', { name: '今日挑战' }).click();
   await page.keyboard.press('Space');
@@ -353,6 +364,7 @@ test('漂流瓶邮局：解锁后离线投递，猜错可重选，主线停在 4
   await page.getByRole('button', { name: '盖章投递 ✉' }).click();
   await expect(page.getByLabel('3 颗星')).toBeVisible();
   await page.getByRole('button', { name: '地图', exact: true }).click();
+  await showCurrent(page);
   await expect(page.locator('.node.cur')).toContainText('4-1');
   await page.getByRole('button', { name: '我的进步' }).click();
   await expect(page.locator('.mail-report summary')).toContainText('已送达 1 封');
