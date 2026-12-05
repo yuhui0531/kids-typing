@@ -112,7 +112,9 @@
   }
 
   async function start() {
-    if (app.rest || phase === 'run' || !loaded) return;
+    // 存档还没读完时先记下，读完再开局，免得刚进页按空格没反应
+    if (!loaded) return void (startPending = true);
+    if (app.rest || phase === 'run') return;
     unlockAudio();
     pauseHint = '';
     phase = 'run';
@@ -123,6 +125,7 @@
   }
 
   let loaded = $state(false);
+  let startPending = false;
   let attemptAt = startedAt;
   let attemptId: string = runId;
   async function end(exit = false) {
@@ -235,7 +238,11 @@
       })
       .catch(() => {})
       .finally(() => {
-        if (live) loaded = true;
+        if (!live) return;
+        loaded = true;
+        // 读到存档时进入暂停页，让孩子看到续玩提示再开始
+        if (startPending && phase !== 'paused') void start();
+        startPending = false;
       });
     const onHide = () => {
       if (phase === 'run') void pause('');

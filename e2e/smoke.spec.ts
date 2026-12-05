@@ -165,7 +165,7 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await page.getByRole('button', { name: '摘下草帽' }).click();
   await expect(stageHat).toHaveCount(0);
 
-  // 字母雨：按错少一颗心，消 10 个升到第 2 关，连击加分
+  // 字母雨：入门关按错不扣心（只有漏掉才扣），消 10 个升到第 2 关，连击加分
   await page.getByRole('button', { name: '地图', exact: true }).click();
   await page.getByRole('button', { name: /游戏/ }).click();
   await page.getByRole('button', { name: /字母雨/ }).click();
@@ -173,11 +173,11 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   const hud = page.locator('.pbar');
   await expect(hud).toContainText('❤️❤️❤️❤️❤️');
   await page.keyboard.press('x'); // 雨里没有 x
-  await expect(hud).toContainText('❤️❤️❤️❤️🤍');
+  await expect(hud).toContainText('❤️❤️❤️❤️❤️');
   for (let hit = 0; hit < 10;) {
     const d = page.locator('.drop:not(.pop)').first();
     await d.waitFor();
-    await page.keyboard.press((await d.textContent())!.trim().toLowerCase());
+    await page.keyboard.press((await d.textContent())!.trim().split(/\s+/)[0]!.toLowerCase());
     hit++;
     await page.waitForTimeout(50);
   }
