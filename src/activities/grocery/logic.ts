@@ -299,6 +299,7 @@ export function verifyGrocery(
 export const groceryActivity: Activity<GroceryTask> = {
   id: 'grocery',
   version: 1,
+  evidenceFields: { 1: { params: ['lang', 'digits'] } },
   title: '潮汐杂货铺',
   icon: '🧺',
   desc: '看顾客订单打品名和数量装袋，连胜涨口碑解锁新货架！',

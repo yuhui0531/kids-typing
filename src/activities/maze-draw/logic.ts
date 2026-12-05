@@ -52,6 +52,7 @@ function validateCreation(payload: unknown): ActivityResult | null {
 export const activity: Activity = {
   id: 'maze-draw',
   version: 1,
+  evidenceFields: { 1: { payload: ['code'] } },
   title: '小八自由画图',
   icon: '🎨',
   desc: '用迷宫指令画一幅图，放进自己的图册。',

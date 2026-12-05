@@ -1,15 +1,16 @@
 // IndexedDB 封装（design.md 3.5）：本机小库 kids-typing 只记当前家庭和令牌；登录的家庭各用一个 kids-typing-f-<familyId>（family-design 1.5）。
 
 import type { ActivityEvidence, ActivityRun, FamilyItem } from '../activities/types';
+import type { ActiveInterval } from '../engine/active-intervals';
 import type { RainEvidence } from '../engine/rain';
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { KeyStat } from '../engine/adaptive';
 import type { LessonProgress } from '../engine/progress';
 import type { Posture, PostureCheck } from '../engine/posture';
-import type { Wear } from '../engine/combo';
+import { isCoinCandidate, type CoinRecord, type Wear } from '../engine/combo';
 
 export const DB_NAME = 'kids-typing';
-export const DB_VERSION = 4;
+export const DB_VERSION = 5;
 export const familyDbName = (familyId: string) => `${DB_NAME}-f-${familyId}`;
 
 export interface Profile {
@@ -58,10 +59,12 @@ export interface ProgressRec extends LessonProgress {
 export interface SessionRec extends Partial<import('../content/challenge').ChallengeSnapshot> {
   activity?: ActivityEvidence;
   activityPassed?: boolean;
+  activeIntervals?: ActiveInterval[];
   rain?: RainEvidence;
   rainLevel?: number;
   coralCorrect?: number;
   postcard?: import('../engine/postcard').Postcard;
+  postcardVerified?: boolean;
   runId?: string;
   id?: number;
   profileId: string;
@@ -100,6 +103,54 @@ export interface SessionRec extends Partial<import('../content/challenge').Chall
   syncRejection?: string;
 }
 
+export type CoinRow = CoinRecord & { id: number; profileId: string };
+
+/** 奖励索引只存结算字段，不复制逐键观测或活动证据。 */
+export function projectCoinRecord(r: SessionRec, id: number): CoinRow | undefined {
+  if (!isCoinCandidate(r)) return;
+  const {
+    profileId,
+    clientId,
+    kind,
+    refId,
+    startedAt,
+    complete,
+    targetChars,
+    firstTryCorrect,
+    wpm,
+    cpm,
+    medianMs,
+    score,
+    activityPassed,
+    postcard,
+    postcardVerified,
+    rainLevel,
+    coral,
+    coralCorrect,
+  } = r;
+  return {
+    id,
+    profileId,
+    clientId,
+    kind,
+    refId,
+    startedAt,
+    complete,
+    targetChars,
+    firstTryCorrect,
+    wpm,
+    cpm,
+    medianMs,
+    score,
+    activityPassed,
+    postcard,
+    postcardVerified,
+    rainLevel,
+    coral,
+    coralCorrect,
+  };
+}
+
 /** 待上传：一条练习记录的最新版本（含逐字符观测，服务端用它算熟练度） */
 export interface OutboxRec {
   clientId: string;
@@ -121,9 +172,17 @@ export interface Snapshot {
 type FullBoard = ReturnType<typeof import('../engine/metrics').leaderboard>;
 export type CachedBoard = Pick<FullBoard, 'weekStart' | 'speed' | 'accuracy'> & Partial<FullBoard>;
 
+export interface RainDraft {
+  evidence: RainEvidence;
+  elapsed: number;
+  startedAt: number;
+  runId: string;
+  activeIntervals?: ActiveInterval[];
+}
+
 export interface Meta {
-  [rain: `rain:${string}`]:
-    { evidence: RainEvidence; elapsed: number; startedAt: number; runId: string } | undefined;
+  [coinRevision: `coin-revision:${string}`]: string | undefined;
+  [rain: `rain:${string}`]: RainDraft | undefined;
   [activity: `activity:${string}`]: ActivityRun | undefined;
   [board: `board:${string}`]: { at: number; data: CachedBoard } | undefined;
   [mail: `postcard:${string}`]: import('../engine/postcard').MailDraft | undefined;
@@ -144,6 +203,9 @@ export interface Meta {
   dirtyMembers?: string[] | Record<string, string>;
 }
 
+/** 待上传版本仍用于本地显示，远端版本随游标一起保存。 */
+export type LocalFamilyItem = FamilyItem & { pending?: boolean; remote?: FamilyItem };
+
 export interface Schema extends DBSchema {
   profiles: { key: string; value: Profile };
   progress: { key: [string, string]; value: ProgressRec };
@@ -156,7 +218,8 @@ export interface Schema extends DBSchema {
       byProfileScore: [string, SessionRec['kind'], string, number];
     };
   };
-  familyItems: { key: string; value: FamilyItem & { pending?: boolean } };
+  coinRecords: { key: number; value: CoinRow; indexes: { byProfile: string } };
+  familyItems: { key: string; value: LocalFamilyItem };
   outbox: { key: string; value: OutboxRec };
   keyStats: { key: [string, string]; value: KeyStatRec };
   meta: { key: string; value: Meta[keyof Meta] };
@@ -189,6 +252,23 @@ export async function openDb(ev: DbEvents = {}, name = DB_NAME): Promise<DB> {
         tx.objectStore('sessions').createIndex('byClient', 'clientId');
       }
       if (oldVersion < 4) db.createObjectStore('familyItems', { keyPath: 'id' });
+      // v3 前端可能已消费包含家庭条目的游标，v4 安装也需要补拉一次。
+      if (oldVersion > 0 && oldVersion < 5) void tx.objectStore('meta').delete('pullCursor');
+      if (oldVersion < 5) {
+        const coins = db.createObjectStore('coinRecords', { keyPath: 'id' });
+        coins.createIndex('byProfile', 'profileId');
+        // 升级只扫描一次历史，之后每笔写入增量维护。
+        void (async () => {
+          for (
+            let cursor = await tx.objectStore('sessions').openCursor();
+            cursor;
+            cursor = await cursor.continue()
+          ) {
+            const row = projectCoinRecord(cursor.value, cursor.primaryKey);
+            if (row) await coins.put(row);
+          }
+        })().catch(() => tx.abort());
+      }
       if (oldVersion < 3) {
         // 复合键含 score，缺分或 null 的旧记录不会出现在索引中。
         tx.objectStore('sessions').createIndex('byProfileScore', [

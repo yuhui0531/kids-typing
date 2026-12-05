@@ -98,10 +98,7 @@ export const activity: Activity = {
           ? [`note-${note}`]
           : [];
       },
-      verify: (id, evidence, result) => {
-        const note = evidence.payload;
-        return result.passed && typeof note === 'string' && id === `note-${note}`;
-      },
+      accepts: (id) => id.startsWith('note-') && ID.test(id.slice(5)),
     },
   },
 };

@@ -2,7 +2,7 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { activityBadges, BADGE_NAMESPACES, COLLECTIONS } from '../src/activities/index';
+import { activityBadges, COLLECTIONS } from '../src/activities/index';
 import { familyItemStore } from './family-items.mjs';
 import { tx } from './db.mjs';
 import {
@@ -17,7 +17,13 @@ import {
   sha256,
   verifySecret,
 } from './security.mjs';
-import { applyRecord, checkRecord, MAX_FUTURE_START_MS, recordOut } from './records.mjs';
+import {
+  applyRecord,
+  checkRecord,
+  MAX_DURATION_MS,
+  MAX_FUTURE_START_MS,
+  recordOut,
+} from './records.mjs';
 import { leaderboard } from '../src/engine/metrics';
 import {
   coinsFor,
@@ -42,6 +48,7 @@ export const SESSION_MS = 30 * DAY;
 export const PIN_MS = 10 * 60000;
 export const MAX_MEMBERS = 8;
 const MAX_CHALLENGE_REPLAYS_PER_SYNC = 20;
+const MAX_COLLECTION_CANDIDATES = 256;
 const MAX_BODY = 6 * 1024 * 1024;
 const OVERLAP_SLACK = 60000;
 const GAME_IDS = new Set(GAMES.map((g) => g.id));
@@ -355,6 +362,25 @@ export function createApp({
   // ---------- 记录写入 ----------
   const getProgress = q('SELECT data_json FROM progress WHERE member_id = ? AND lesson_id = ?');
   const memberProgress = q('SELECT lesson_id, data_json FROM progress WHERE member_id = ?');
+  /** 旧版待回炉进度没有时间，从形成该进度的加练记录恢复。 */
+  function rewardProgress(memberId) {
+    return Object.fromEntries(
+      memberProgress.all(memberId).map(({ lesson_id, data_json }) => {
+        const data = JSON.parse(data_json);
+        if (data.provisional && data.provisionalAt === undefined) {
+          const row = q(`SELECT min(started_at+duration_ms) AS at FROM records
+          WHERE member_id=? AND kind='drill' AND ref_id IN (?,?)
+            AND complete=1 AND suspicious=0 AND coral=0`).get(
+            memberId,
+            lesson_id,
+            `ime:${lesson_id}`,
+          );
+          if (row.at !== null) data.provisionalAt = row.at;
+        }
+        return [lesson_id, data];
+      }),
+    );
+  }
   const putProgress = q(
     'INSERT OR REPLACE INTO progress (member_id, lesson_id, data_json, updated_at) VALUES (?,?,?,?)',
   );
@@ -439,8 +465,13 @@ export function createApp({
         ? JSON.stringify({ activity: r.activity, activityPassed: r.activityPassed })
         : r.rain
           ? JSON.stringify({ rain: r.rain, rainLevel: r.rainLevel })
-          : null,
+          : r.postcardVerified
+            ? JSON.stringify({ postcardVerified: true })
+            : null,
     );
+    q('DELETE FROM record_intervals WHERE member_id=? AND client_id=?').run(memberId, r.clientId);
+    for (const [start, end] of c.intervals ?? [])
+      q('INSERT INTO record_intervals VALUES (?,?,?,?)').run(memberId, r.clientId, start, end);
     // obs 用来算分和 keyStats，不落库。
     q('INSERT OR REPLACE INTO record_keys (member_id, client_id, per_key_json) VALUES (?,?,?)').run(
       memberId,
@@ -468,19 +499,118 @@ export function createApp({
     return 'accepted';
   }
 
-  function overlaps(memberId, r) {
-    // 邮局允许分段续写，不能用开始时间和累计用时推断连续区间。
-    if (r.refId === POSTCARD) return false;
-    return !!q(
-      `SELECT 1 FROM records WHERE member_id = ? AND client_id != ? AND legacy_key IS NULL
-        AND ref_id != ? AND started_at < ? AND started_at + duration_ms > ? LIMIT 1`,
-    ).get(
-      memberId,
-      r.clientId,
-      POSTCARD,
-      r.startedAt + r.durationMs - OVERLAP_SLACK,
-      r.startedAt + OVERLAP_SLACK,
-    );
+  /** 新玩法按实际交集判定，旧课程保留开页时间的容差。 */
+  function overlaps(memberId, { rec: r, intervals }) {
+    const strict = !!intervals || r.kind === 'activity' || r.kind === 'game';
+    // 旧邮局的开始时间为投递时回推，无法恢复其中的分段时间。
+    const spans =
+      intervals ?? (r.refId === POSTCARD ? [] : [[r.startedAt, r.startedAt + r.durationMs]]);
+    return spans.some(([start, end]) => {
+      if (start >= end) return false;
+      const tolerance = Math.min(1000, (end - start) / 10);
+      return (
+        q(
+          `SELECT 1 FROM record_intervals i JOIN records r USING (member_id, client_id)
+         WHERE i.member_id=? AND i.client_id!=? AND r.suspicious=0
+           AND i.start>=? AND i.start<? AND i.end>?
+           AND min(i.end, ?) - max(i.start, ?) > min(?, (i.end-i.start)/10.0)
+         LIMIT 1`,
+        ).get(memberId, r.clientId, start - MAX_DURATION_MS, end, start, end, start, tolerance) ||
+        q(
+          `SELECT 1 FROM records r WHERE member_id=? AND client_id!=? AND suspicious=0
+          AND legacy_key IS NULL AND ref_id!=? AND started_at>=? AND started_at<?
+          AND NOT EXISTS (SELECT 1 FROM record_intervals i
+            WHERE i.member_id=r.member_id AND i.client_id=r.client_id)
+          AND min(started_at+duration_ms, ?) - max(started_at, ?) >
+            CASE WHEN ? OR kind IN ('activity', 'game')
+              THEN min(?, duration_ms/10.0) ELSE ? END
+         LIMIT 1`,
+        ).get(
+          memberId,
+          r.clientId,
+          POSTCARD,
+          start - MAX_DURATION_MS,
+          end,
+          end,
+          start,
+          +strict,
+          tolerance,
+          OVERLAP_SLACK,
+        )
+      );
+    });
+  }
+
+  /** 按玩法一次查历史，同一条记录只重建一次可补传的收藏。 */
+  function verifyCollections(m, entries, badges) {
+    const groups = new Map();
+    let remaining = MAX_COLLECTION_CANDIDATES;
+    for (const [key] of entries) {
+      if (Object.hasOwn(badges, key) || key.length > 100) continue;
+      const [namespace, id, extra] = key.split(':');
+      const collection = COLLECTIONS.get(namespace);
+      if (
+        !collection ||
+        extra !== undefined ||
+        !/^[a-zA-Z0-9_-]{1,80}$/.test(id ?? '') ||
+        collection.rule.accepts?.(id) === false
+      )
+        continue;
+      if (remaining-- <= 0) break;
+      const candidates = groups.get(collection.activity) ?? [];
+      candidates.push({ key, id, rule: collection.rule });
+      groups.set(collection.activity, candidates);
+    }
+    const verified = new Set();
+    for (const [activity, candidates] of groups) {
+      const pending = new Set(candidates.filter(({ rule }) => rule.earn).map(({ key }) => key));
+      if (pending.size) {
+        const rows = q(`SELECT payload_json, score, target_chars FROM records
+          WHERE member_id=? AND kind='activity' AND ref_id=? AND complete=1 AND suspicious=0
+            AND payload_json IS NOT NULL`).iterate(m.id, activity.id);
+        for (const row of rows) {
+          const { activity: evidence, activityPassed } = JSON.parse(row.payload_json);
+          if (!evidence) continue;
+          for (const key of activityBadges(activity, evidence, {
+            score: row.score ?? 0,
+            chars: row.target_chars,
+            passed: activityPassed,
+          })) {
+            if (pending.delete(key)) verified.add(key);
+          }
+          if (!pending.size) break;
+        }
+      }
+      const items = new Map();
+      const records = new Map();
+      for (const { key, id, rule } of candidates) {
+        if (
+          !verified.has(key) &&
+          rule.verifyFamily?.(id, {
+            memberId: m.id,
+            now: now(),
+            records: (from, to) => {
+              const key = `${from}:${to}`;
+              if (!records.has(key))
+                records.set(
+                  key,
+                  q(`SELECT * FROM records
+                WHERE family_id=? AND started_at>=? AND started_at<? AND complete=1 AND suspicious=0`)
+                    .all(m.family_id, from, to)
+                    .map(recordOut),
+                );
+              return records.get(key);
+            },
+            items: (type) => {
+              if (!items.has(type)) items.set(type, familyItems.list(m.family_id, type));
+              return items.get(type);
+            },
+          })
+        )
+          verified.add(key);
+      }
+    }
+    return verified;
   }
 
   /** 成员上的游戏最好成绩、勋章、音效开关 */
@@ -503,49 +633,14 @@ export function createApp({
       const entries = Object.entries(s.badges)
         .filter(([, t]) => Number.isInteger(t) && t >= 0 && t <= now() + 300000)
         .sort(([a, at], [b, bt]) => at - bt || a.localeCompare(b));
+      const verifiedCollections = verifyCollections(m, entries, badges);
       let balance;
       for (const [k, t] of entries) {
         const item = shopBadge.get(k);
         const lessonId = coralBadge.get(k);
-        const [namespace, badgeId, extra] = k.split(':');
-        const collection = COLLECTIONS.get(namespace);
         if (!medalIds.has(k) && !item && !lessonId) {
-          if (
-            extra !== undefined ||
-            !badgeId ||
-            !BADGE_NAMESPACES.has(namespace) ||
-            !/^[a-zA-Z0-9_-]{1,80}$/.test(badgeId)
-          )
-            continue;
-          // 服务端已发放的收藏沿用原时间；未登记凭证的命名空间不能通过上传解锁。
-          if (Object.hasOwn(badges, k)) continue;
-          const rule = collection?.rule;
-          const verifiedRecord =
-            rule?.verify &&
-            q(`SELECT * FROM records WHERE member_id=? AND kind='activity' AND ref_id=?
-                AND complete=1 AND suspicious=0 AND payload_json IS NOT NULL`)
-              .all(m.id, collection.activity.id)
-              .map(recordOut)
-              .some((r) =>
-                rule.verify(badgeId, r.activity, {
-                  score: r.score ?? 0,
-                  chars: r.targetChars,
-                  passed: r.activityPassed,
-                }),
-              );
-          const verifiedFamily =
-            !verifiedRecord &&
-            rule?.verifyFamily?.(badgeId, {
-              memberId: m.id,
-              now: now(),
-              records: (from, to) =>
-                q(`SELECT * FROM records WHERE family_id=? AND started_at>=? AND started_at<?
-              AND complete=1 AND suspicious=0`)
-                  .all(m.family_id, from, to)
-                  .map(recordOut),
-              items: (type) => familyItems.list(m.family_id, type),
-            });
-          if (!verifiedRecord && !verifiedFamily) continue;
+          // 已发放收藏保留原时间；首次补发必须有服务端凭证。
+          if (Object.hasOwn(badges, k) || !verifiedCollections.has(k)) continue;
         }
         if (Object.hasOwn(badges, k)) {
           badges[k] = Math.min(t, badges[k]);
@@ -961,9 +1056,9 @@ export function createApp({
   // ---------- 上传 / 下载 ----------
   route('POST', '/api/sync', ({ req, body }) => {
     const ctx = familyAuth(req);
-    const records = Array.isArray(body.records) ? body.records : [];
-    const states = Array.isArray(body.members) ? body.members : [];
-    const items = Array.isArray(body.familyItems) ? body.familyItems : [];
+    const records = Array.isArray(body?.records) ? body.records : [];
+    const states = Array.isArray(body?.members) ? body.members : [];
+    const items = Array.isArray(body?.familyItems) ? body.familyItems : [];
     if (records.length > 100 || states.length > 20 || items.length > 50)
       fail(413, 'batch too large');
     const fid = ctx.fam.id;
@@ -986,8 +1081,9 @@ export function createApp({
     // 频率：每个成员每小时最多接受 60 条新记录
     const fresh = new Map();
     for (const r of records) {
-      const mid = String(r?.memberId ?? '');
-      if (!members.has(mid) || getRec.get(mid, String(r.clientId ?? ''))) continue;
+      const mid = typeof r?.memberId === 'string' ? r.memberId : '';
+      if (!members.has(mid) || typeof r.clientId !== 'string' || getRec.get(mid, r.clientId))
+        continue;
       // 注定会因时钟超前被拒绝的记录，不占正常记录的上传额度。
       if (Number.isFinite(r.startedAt) && r.startedAt > receivedAt + MAX_FUTURE_START_MS) continue;
       fresh.set(mid, (fresh.get(mid) ?? 0) + 1);
@@ -1013,24 +1109,30 @@ export function createApp({
       for (const item of items)
         itemAcks.push(familyItems.write(fid, members, ctx.login.pin_until > receivedAt, item));
       for (const r of records) {
-        const mid = String(r?.memberId ?? '');
+        const mid = typeof r?.memberId === 'string' ? r.memberId : '';
+        const clientId = typeof r?.clientId === 'string' ? r.clientId : undefined;
         const m = members.get(mid);
         if (!m) {
           if (deleted.has(mid)) gone.add(mid);
-          else dropped.push({ memberId: mid, clientId: r?.clientId, reason: 'unknown member' });
+          else dropped.push({ memberId: mid, clientId, reason: 'unknown member' });
           continue;
         }
-        const existing = typeof r.clientId === 'string' && getRec.get(mid, r.clientId);
-        if (r.kind === 'activity' && existing?.kind === 'activity' && existing.complete) {
+        const existing = clientId && getRec.get(mid, clientId);
+        if (
+          r.kind === 'activity' &&
+          existing?.kind === 'activity' &&
+          existing.complete &&
+          Number.isInteger(r.ver) &&
+          r.ver >= 1 &&
+          r.ver <= 1_000_000
+        ) {
           accepted.push({ memberId: mid, clientId: r.clientId, ver: r.ver });
           continue;
         }
         // 在事务内读取，包含同一批之前提交的解锁记录。
         const progress =
-          r.refId === CHALLENGE_ID || r.kind === 'activity' || r.postcard?.edition >= 4 || r.rain
-            ? Object.fromEntries(
-                memberProgress.all(mid).map((p) => [p.lesson_id, JSON.parse(p.data_json)]),
-              )
+          r.refId === CHALLENGE_ID || r.kind === 'activity' || r.refId === POSTCARD || r.rain
+            ? rewardProgress(mid)
             : undefined;
         const c = checkRecord(r, {
           now: receivedAt,
@@ -1042,14 +1144,14 @@ export function createApp({
         if (c.reason) {
           dropped.push({
             memberId: mid,
-            clientId: r.clientId,
+            clientId,
             reason: c.reason,
             ...(c.retryable && { retryable: true }),
           });
           continue;
         }
-        // startedAt 是进页时刻、durationMs 扣了暂停，区间只是近似：重叠只标可疑，不丢数据
-        if (overlaps(mid, c.rec)) {
+        // 保留重叠记录供同步和诊断，可疑成绩不计奖励与排名。
+        if (overlaps(mid, c)) {
           c.suspicious = true;
           c.rec.score = null;
         }
@@ -1085,7 +1187,7 @@ export function createApp({
         accepted.push({ memberId: mid, clientId: c.rec.clientId, ver: c.rec.ver });
       }
       for (const s of states) {
-        const mid = String(s?.id ?? '');
+        const mid = typeof s?.id === 'string' ? s.id : '';
         const m = members.get(mid);
         if (m) merged.push(mergeMemberState(q('SELECT * FROM members WHERE id = ?').get(mid), s));
         else if (deleted.has(mid)) gone.add(mid);

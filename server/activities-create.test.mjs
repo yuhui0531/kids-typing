@@ -90,7 +90,7 @@ function clearLesson(memberId, lessonId) {
   ).run(
     memberId,
     lessonId,
-    JSON.stringify({ ...emptyProgress(), stars: 1, firstPassedAt: T - 10_000 }),
+    JSON.stringify({ ...emptyProgress(), stars: 1, firstPassedAt: T - 120_000 }),
     T,
   );
 }

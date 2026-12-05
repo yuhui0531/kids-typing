@@ -251,6 +251,7 @@ export function parsePaperCreation(item: FamilyItem): PaperCardItem | null {
 export const paper: Activity<null> = {
   id: 'paper',
   version: 1,
+  evidenceFields: { 1: { payload: ['date', 'title', 'text', 'frame', 'stamp', 'stickers'] } },
   title: '群岛小报',
   icon: '🗞️',
   desc: '用今日三个灵感词，写一张带邮戳的故事卡片。',

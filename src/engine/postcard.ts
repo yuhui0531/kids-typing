@@ -1,4 +1,7 @@
+// 漂流瓶存档与投递共用输入重放。by AI.Coding
 import type { Bottle, BottleEdition } from '../content/bottle';
+import { appendActive, MAX_ACTIVE_INTERVALS, type ActiveInterval } from './active-intervals';
+import { limitedJson } from './bounded-json';
 
 export const MAIL_TIERS = [
   { edition: 4, lesson: '3-6', label: '短瓶' },
@@ -30,7 +33,16 @@ export interface Postcard {
   choice: 0 | 1;
   parts: Record<Part, PostPart>;
 }
+type MailInput = [at: number, ms: number, input: string];
+const MAX_MAIL_INPUTS = 5000;
+const MAX_MAIL_BYTES = 160 * 1024;
+export interface MailEvidence {
+  v: 1;
+  startedAt: number;
+  inputs: Record<Part, MailInput[]>;
+}
 export interface MailDraft extends Postcard {
+  inputs?: MailEvidence['inputs'];
   savedAt?: number;
   gate?: boolean;
   run: { runId: string; startedAt: number; profileId: string };
@@ -40,6 +52,11 @@ export interface MailDraft extends Postcard {
   combo: number;
   best: number;
 }
+/** 没有旧输入的封面可以从首键开始记录证据。 */
+export function blankMailInputs(): MailEvidence['inputs'] {
+  return { english: [], pinyin: [], reply: [] };
+}
+
 export function blankPart(): PostPart {
   return { chars: 0, first: 0, extra: 0, ms: 0, missed: '' };
 }
@@ -54,9 +71,16 @@ export function newMail(b: Bottle, run: MailDraft['run'], recent: string[]): Mai
     wrong: false,
     combo: 0,
     best: 0,
+    inputs: blankMailInputs(),
     parts: { english: blankPart(), pinyin: blankPart(), reply: blankPart() },
   };
 }
+/** 原封面的种子、档位和身份都沿用，从第一段开始采集证据。 */
+export function openMailCover(draft: MailDraft, at: number) {
+  draft.run.startedAt = at;
+  draft.inputs ??= blankMailInputs();
+}
+
 export function totals(card: Postcard) {
   const parts = Object.values(card.parts);
   const sum = (key: 'chars' | 'first' | 'extra' | 'ms') => parts.reduce((n, p) => n + p[key], 0);
@@ -115,18 +139,24 @@ export function typeMail(
   target: string,
   input: string,
   ms: number,
+  at?: number,
 ): boolean {
   const p = d.parts[part];
-  p.ms += Math.max(0, Math.min(15000, Math.round(ms)));
+  const usedMs = Math.max(0, Math.min(15000, Math.round(ms)));
+  p.ms += usedMs;
+  let consumed = 0;
+  let ok = true;
   for (const ch of input) {
     if (p.chars === target.length) break;
     const expected = target[p.chars]!;
+    consumed += ch.length;
     if (ch !== expected) {
       if (d.wrong) p.extra++;
       if (!p.missed.includes(expected)) p.missed += expected;
       d.wrong = true;
       d.combo = 0;
-      return false;
+      ok = false;
+      break;
     }
     if (!d.wrong) {
       p.first++;
@@ -136,7 +166,100 @@ export function typeMail(
     d.wrong = false;
     p.chars++;
   }
-  return true;
+  if (at !== undefined && consumed && d.inputs) {
+    const n = PARTS.reduce((count, key) => count + d.inputs![key].length, 0);
+    if (n >= MAX_MAIL_INPUTS) d.inputs = undefined;
+    else {
+      const previous = Math.max(
+        d.run.startedAt,
+        ...PARTS.map((key) => d.inputs![key].at(-1)?.[0] ?? 0),
+      );
+      d.inputs[part].push([Math.max(at, previous + usedMs), usedMs, input.slice(0, consumed)]);
+    }
+  }
+  return ok;
+}
+
+/** 按真实输入重建三段统计，并用每次提交的活跃时间计算重叠。 */
+export function replayMail(
+  card: Postcard,
+  bottle: Bottle,
+  raw: unknown,
+  earliest: number,
+  latest: number,
+) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { v, startedAt, inputs } = raw as MailEvidence;
+  if (
+    v !== 1 ||
+    !Number.isSafeInteger(startedAt) ||
+    startedAt < earliest ||
+    startedAt > latest ||
+    !inputs ||
+    typeof inputs !== 'object' ||
+    Array.isArray(inputs)
+  )
+    return null;
+  if (
+    !limitedJson(
+      {
+        v,
+        startedAt,
+        inputs: { english: inputs.english, pinyin: inputs.pinyin, reply: inputs.reply },
+      },
+      MAX_MAIL_BYTES,
+    )
+  )
+    return null;
+  const draft = newMail(bottle, { startedAt, runId: '', profileId: '' }, []);
+  let last = startedAt;
+  let count = 0;
+  let intervals: ActiveInterval[] = [];
+  for (const part of PARTS) {
+    const target = part === 'reply' ? bottle.replies[card.choice] : bottle[part];
+    const events = inputs[part];
+    if (!Array.isArray(events) || (count += events.length) > MAX_MAIL_INPUTS) return null;
+    for (const event of events) {
+      if (!Array.isArray(event) || event.length !== 3) return null;
+      const [at, ms, input] = event;
+      if (
+        !Number.isSafeInteger(at) ||
+        at > latest ||
+        !Number.isInteger(ms) ||
+        ms < 0 ||
+        ms > 15000 ||
+        at - ms < last ||
+        typeof input !== 'string' ||
+        !input ||
+        draft.parts[part].chars >= target.length ||
+        input.length > target.length - draft.parts[part].chars + 1 ||
+        (part === 'english' && !/^[\x20-\x7e]+$/.test(input))
+      )
+        return null;
+      const before = draft.parts[part].chars;
+      const correct = typeMail(draft, part, target, input, ms);
+      if (
+        draft.parts[part].chars - before + (correct ? 0 : [...input].at(-1)!.length) !==
+        input.length
+      )
+        return null;
+      intervals = appendActive(intervals, at - ms, at);
+      if (intervals.length > MAX_ACTIVE_INTERVALS) return null;
+      last = at;
+    }
+    const result = draft.parts[part];
+    const expected = card.parts[part];
+    if (
+      result.chars !== target.length ||
+      result.chars !== expected.chars ||
+      result.first !== expected.first ||
+      result.extra !== expected.extra ||
+      result.ms !== expected.ms ||
+      result.missed !== expected.missed
+    )
+      return null;
+  }
+  return { startedAt, intervals, best: draft.best };
 }
 
 // 页边界用原文偏移；末尾的空格也要输入，分页不改变计分或续练位置。

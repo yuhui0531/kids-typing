@@ -282,3 +282,24 @@ it('投递跨天草稿记到当天，立即备份、发加练勋章并累计用�
     repo.db.close();
   }
 });
+
+it('护眼在存档前不会打开，保存失败后可在原安全点重试', async () => {
+  const state = new AppState();
+  state.route = { name: 'lesson', lessonId: '1-1' };
+  state.activeTick(60 * 60_000);
+  const resume = vi.fn();
+  let finishSave: (saved: boolean) => void = () => {};
+  const write = new Promise<boolean>((resolve) => (finishSave = resolve));
+  expect(state.restAt(() => write, resume)).toBe(true);
+  expect(state.rest?.ready).toBe(false);
+  state.finishRest();
+  expect(resume).not.toHaveBeenCalled();
+
+  finishSave(false);
+  await vi.waitFor(() => expect(state.rest).toBeNull());
+  expect(state.restAt(() => true, resume)).toBe(true);
+  await vi.waitFor(() => expect(state.rest?.ready).toBe(true));
+  state.finishRest();
+  expect(resume).toHaveBeenCalledOnce();
+  expect(state.practiceMs).toBe(0);
+});

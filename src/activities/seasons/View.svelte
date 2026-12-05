@@ -4,14 +4,14 @@
   import { SHOP, coinsFor } from '../../engine/combo';
   import { beep } from '../../audio/sound';
   import { app, REST_AFTER_MS } from '../../ui/state.svelte';
-  import type { SessionRec } from '../../store/db';
+  import type { CoinRow } from '../../store/db';
   import type { ActivityViewProps } from '../types';
   import { currentPoster } from './logic';
   import SeasonMark from './SeasonMark.svelte';
 
   let { elapsedMs, paused, checkpoint, update, finish }: ActivityViewProps = $props();
   let now = $state(Date.now());
-  let rows = $state.raw<readonly SessionRec[]>();
+  let rows = $state.raw<readonly CoinRow[]>();
   let failed = $state(false);
   let revision = $state(0);
   let busy = $state(false);

@@ -138,7 +138,7 @@ export const shells: Activity<ShellTask> = {
     shell: {
       label: (id) => `${id.toUpperCase()} 贝壳`,
       earn: shellBadges,
-      verify: (id, record, result) => shellBadges(record, result).includes(id),
+      accepts: (id) => LETTER.test(id),
     },
   },
   suggest(ctx) {

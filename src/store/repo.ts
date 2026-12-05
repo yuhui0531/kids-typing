@@ -12,13 +12,16 @@ import {
   type LessonRef,
 } from '../engine/progress';
 import { uploadShape } from './family';
+import { projectCoinRecord, type CoinRow } from './db';
 import type {
   DB,
   Schema,
   Meta,
+  LocalFamilyItem,
   OutboxRec,
   Profile,
   ProgressRec,
+  RainDraft,
   SessionRec,
   KeyStatRec,
 } from './db';
@@ -36,6 +39,7 @@ export interface PracticeWrite {
   lesson?: { ref: LessonRef; attempt: Attempt } | { rescueFor: string };
   badgeIds?: string[];
   draftKey?: string;
+  mailEvidence?: import('../engine/postcard').MailEvidence;
   game?: { mode: string; level: number; score: number };
 }
 
@@ -70,12 +74,18 @@ export interface ExportData {
   keyStats: KeyStatRec[];
 }
 
-type MetaStore = IDBPObjectStore<
-  Schema,
-  ('meta' | 'profiles' | 'sessions' | 'progress' | 'keyStats' | 'outbox' | 'familyItems')[],
-  'meta',
-  'readwrite'
->;
+type StoreNames = (
+  | 'meta'
+  | 'profiles'
+  | 'sessions'
+  | 'progress'
+  | 'keyStats'
+  | 'outbox'
+  | 'familyItems'
+  | 'coinRecords'
+)[];
+type MetaStore = IDBPObjectStore<Schema, StoreNames, 'meta', 'readwrite'>;
+type CoinStore = IDBPObjectStore<Schema, StoreNames, 'coinRecords', 'readwrite'>;
 
 type DirtyMember = { profile: Profile; revision: string };
 
@@ -95,6 +105,30 @@ async function markMember(meta: MetaStore, id: string) {
 function scoreRange(profileId: string, kind: SessionRec['kind'], refId?: string) {
   const prefix = refId === undefined ? [profileId, kind] : [profileId, kind, refId];
   return IDBKeyRange.bound(prefix, [...prefix, []]);
+}
+
+/** 同一写事务更新轻量记录和缓存版本，跨标签页也能识别余额变化。 */
+async function updateCoinRecord(
+  store: CoinStore,
+  meta: MetaStore,
+  session: SessionRec,
+  id: number,
+) {
+  const next = projectCoinRecord(session, id);
+  const previous = await store.get(id);
+  if (JSON.stringify(previous) === JSON.stringify(next)) return;
+  if (next) await store.put(next);
+  else await store.delete(id);
+  await meta.put(crypto.randomUUID(), `coin-revision:${session.profileId}`);
+  if (previous && previous.profileId !== session.profileId)
+    await meta.put(crypto.randomUUID(), `coin-revision:${previous.profileId}`);
+}
+
+/** 同 ID 的墓碑优先，乱序返回的旧快照不能覆盖已经见过的版本。 */
+function newerFamilyItem(a?: FamilyItem, b?: FamilyItem): FamilyItem | undefined {
+  if (!a || !b) return a ?? b;
+  if (a.deleted !== b.deleted) return a.deleted ? a : b;
+  return a.ver > b.ver || (a.ver === b.ver && a.updatedAt > b.updatedAt) ? a : b;
 }
 
 /** 连击分可以破纪录，同时保留以前到过的最高关数。 */
@@ -276,9 +310,22 @@ export class Repo {
     );
   }
 
-  /** 计分及发币历史包括无课程分数的邮局、雨和创作记录。 */
-  listCoinRecords(profileId: string) {
-    return this.listSessions(profileId);
+  private coinCache = new Map<string, { revision: string | undefined; rows: readonly CoinRow[] }>();
+
+  /** 只读成员的奖励索引；无关同步或装扮变更复用同一快照。 */
+  async listCoinRecords(profileId: string): Promise<readonly CoinRow[]> {
+    const tx = this.db.transaction(['coinRecords', 'meta']);
+    const revision = (await tx.objectStore('meta').get(`coin-revision:${profileId}`)) as
+      string | undefined;
+    const cached = this.coinCache.get(profileId);
+    if (cached && cached.revision === revision) {
+      await tx.done;
+      return cached.rows;
+    }
+    const rows = await tx.objectStore('coinRecords').index('byProfile').getAll(profileId);
+    await tx.done;
+    this.coinCache.set(profileId, { revision, rows });
+    return rows;
   }
 
   /** 同步按成员和活动读取全部已计分记录。 */
@@ -290,17 +337,48 @@ export class Repo {
     );
   }
 
+  /** 升级前遗留的已结算草稿也在同一事务清理。 */
+  async loadRainDraft(key: `rain:${string}`) {
+    const tx = this.db.transaction(['meta', 'sessions'], 'readwrite');
+    const meta = tx.objectStore('meta');
+    const draft = (await meta.get(key)) as RainDraft | undefined;
+    const complete =
+      draft && (await tx.objectStore('sessions').index('byClient').get(draft.runId))?.complete;
+    if (complete) await meta.delete(key);
+    await tx.done;
+    return complete ? undefined : draft;
+  }
+
+  /** 同一局只前进，另一局以开局时间为准；已结算的草稿不复活。 */
+  async saveRainDraft(key: `rain:${string}`, draft: RainDraft) {
+    const tx = this.db.transaction(['meta', 'sessions'], 'readwrite');
+    const meta = tx.objectStore('meta');
+    const previous = (await meta.get(key)) as RainDraft | undefined;
+    const session = await tx.objectStore('sessions').index('byClient').get(draft.runId);
+    const newer =
+      previous?.runId === draft.runId
+        ? draft.elapsed > previous.elapsed ||
+          (draft.elapsed === previous.elapsed &&
+            draft.evidence.events.length > previous.evidence.events.length)
+        : !previous || draft.startedAt > previous.startedAt;
+    if (!session?.complete && newer) await meta.put(draft, key);
+    await tx.done;
+  }
+
   /** 较老的标签页不能覆盖更新或已完成的活动存档。 */
   async saveActivityDraft(key: `activity:${string}`, run: ActivityRun) {
     const tx = this.db.transaction(['meta', 'sessions'], 'readwrite');
     const meta = tx.objectStore('meta');
     const previous = (await meta.get(key)) as ActivityRun | undefined;
     const session = await tx.objectStore('sessions').index('byClient').get(run.runId);
+    const activeMs = (draft: ActivityRun) =>
+      draft.activeIntervals?.reduce((n, [start, end]) => n + end - start, 0) ?? draft.elapsedMs;
     if (
       !session?.complete &&
       (!previous ||
-        previous.startedAt < run.startedAt ||
-        (previous.runId === run.runId && previous.elapsedMs <= run.elapsedMs))
+        (previous.runId !== run.runId
+          ? previous.startedAt < run.startedAt
+          : activeMs(previous) <= activeMs(run)))
     )
       await meta.put(run, key);
     await tx.done;
@@ -338,10 +416,11 @@ export class Repo {
     const at = Date.now();
     const next = {
       ...item,
-      ver: (old?.ver ?? 0) + 1,
+      ver: Math.max(old?.ver ?? 0, old?.remote?.ver ?? 0) + 1,
       createdAt: old?.createdAt ?? at,
       updatedAt: at,
       pending: true,
+      ...(old?.remote && { remote: old.remote }),
     };
     await tx.store.put(next);
     await tx.done;
@@ -358,9 +437,11 @@ export class Repo {
     const tx = this.db.transaction('familyItems', 'readwrite');
     for (const ack of acks) {
       const local = await tx.store.get(ack.id);
-      if (!local?.pending || local.ver !== ack.ver || ack.reason === 'pin required') continue;
-      if (ack.item) await tx.store.put(ack.item);
-      else await tx.store.delete(ack.id);
+      if (!local?.pending || ack.reason === 'pin required') continue;
+      const remote = newerFamilyItem(local.remote, ack.item);
+      if (remote?.deleted || (remote && local.ver === ack.ver)) await tx.store.put(remote);
+      else if (local.ver === ack.ver) await tx.store.delete(ack.id);
+      else if (remote && remote !== local.remote) await tx.store.put({ ...local, remote });
     }
     await tx.done;
   }
@@ -376,11 +457,21 @@ export class Repo {
       outbox?: OutboxRec;
     },
   ): Promise<number | undefined> {
-    const tx = this.db.transaction(['sessions', 'progress', 'keyStats', 'outbox'], 'readwrite');
+    const tx = this.db.transaction(
+      ['sessions', 'progress', 'keyStats', 'outbox', 'coinRecords', 'meta'],
+      'readwrite',
+    );
     const ops: Promise<unknown>[] = [];
     if (r.outbox) ops.push(tx.objectStore('outbox').put(r.outbox));
     const sid = r.session ? tx.objectStore('sessions').put(r.session) : undefined;
-    if (sid) ops.push(sid);
+    if (sid && r.session) {
+      const session = r.session;
+      ops.push(
+        sid.then((id) =>
+          updateCoinRecord(tx.objectStore('coinRecords'), tx.objectStore('meta'), session, id),
+        ),
+      );
+    }
     if (r.lesson)
       ops.push(
         tx.objectStore('progress').put({ ...r.lesson.progress, profileId, lessonId: r.lesson.id }),
@@ -421,7 +512,7 @@ export class Repo {
   async ackOutbox(
     acks: readonly { clientId: string; ver: number; reason?: string }[],
   ): Promise<string[]> {
-    const tx = this.db.transaction(['outbox', 'sessions'], 'readwrite');
+    const tx = this.db.transaction(['outbox', 'sessions', 'coinRecords', 'meta'], 'readwrite');
     const outbox = tx.objectStore('outbox');
     const sessions = tx.objectStore('sessions');
     const rejections: string[] = [];
@@ -430,7 +521,16 @@ export class Repo {
       if (!cur || cur.ver > a.ver) continue;
       if (a.reason) {
         const session = await sessions.index('byClient').get(a.clientId);
-        if (session) await sessions.put({ ...session, syncRejection: a.reason });
+        if (session) {
+          const rejected = { ...session, syncRejection: a.reason };
+          const id = await sessions.put(rejected);
+          await updateCoinRecord(
+            tx.objectStore('coinRecords'),
+            tx.objectStore('meta'),
+            rejected,
+            id,
+          );
+        }
         rejections.push(a.reason);
       }
       await outbox.delete(a.clientId);
@@ -461,6 +561,7 @@ export class Repo {
       'progress',
       'keyStats',
       'sessions',
+      'coinRecords',
       'outbox',
       'meta',
       'familyItems',
@@ -494,25 +595,31 @@ export class Repo {
       const cur = await byClient.get(r.clientId!);
       if (cur && (cur.ver ?? 0) > (r.ver ?? 0)) continue;
       if (r.complete && !cur?.complete) fresh[memberId] = (fresh[memberId] ?? 0) + 1;
-      await tx.objectStore('sessions').put({
+      const session = {
         ...r,
         ...(cur?.id !== undefined && { id: cur.id }),
         profileId: memberId,
         perKey: r.perKey ?? cur?.perKey ?? {},
-      });
+      };
+      const id = await tx.objectStore('sessions').put(session);
+      await updateCoinRecord(tx.objectStore('coinRecords'), tx.objectStore('meta'), session, id);
       changed = true;
     }
     const items = tx.objectStore('familyItems');
     for (const item of p.familyItems ?? []) {
       const local = await items.get(item.id);
-      if (local?.pending && !item.deleted) {
-        skipped = true;
-      } else if (!local || item.ver >= local.ver || item.deleted) {
-        await items.put(item);
+      const next: LocalFamilyItem | undefined =
+        local?.pending && !item.deleted
+          ? { ...local, remote: newerFamilyItem(local.remote, item) }
+          : newerFamilyItem(local, item);
+      if (next && next !== local) {
+        await items.put(next);
         changed = true;
       }
     }
-    if (!skipped) await tx.objectStore('meta').put(p.cursor, 'pullCursor');
+    const meta = tx.objectStore('meta');
+    const previousCursor = (await meta.get('pullCursor')) as number | undefined;
+    if (!skipped && p.cursor > (previousCursor ?? 0)) await meta.put(p.cursor, 'pullCursor');
     await tx.done;
     for (const id of p.deleted) await this.dropProfile(id);
     for (const id of p.deleted) delete fresh[id];
@@ -526,6 +633,7 @@ export class Repo {
       'progress',
       'keyStats',
       'sessions',
+      'coinRecords',
       'outbox',
       'meta',
       'familyItems',
@@ -534,6 +642,10 @@ export class Repo {
     const range = IDBKeyRange.bound([id, ''], [id, '￿']);
     await tx.objectStore('profiles').delete(id);
     const meta = tx.objectStore('meta');
+    const coins = tx.objectStore('coinRecords');
+    for (const key of await coins.index('byProfile').getAllKeys(id)) await coins.delete(key);
+    await meta.put(crypto.randomUUID(), `coin-revision:${id}`);
+    this.coinCache.delete(id);
     await meta.delete(`postcard:${id}`);
     for (const key of await meta.getAllKeys()) {
       if (key.startsWith(`activity:${id}:`) || key.startsWith(`rain:${id}:`))
@@ -564,10 +676,19 @@ export class Repo {
 
   /** Read and update mutable learning state in the same transaction across all tabs. */
   async commitPractice(write: PracticeWrite) {
-    const { session, observations, lesson, game, badgeIds, draftKey, trackKeys = true } = write;
+    const {
+      session,
+      observations,
+      lesson,
+      game,
+      badgeIds,
+      draftKey,
+      mailEvidence,
+      trackKeys = true,
+    } = write;
     const { profileId } = session;
     const tx = this.db.transaction(
-      ['profiles', 'sessions', 'progress', 'keyStats', 'outbox', 'meta'],
+      ['profiles', 'sessions', 'progress', 'keyStats', 'outbox', 'meta', 'coinRecords'],
       'readwrite',
     );
     // A synchronous clone/quota failure must abort writes already queued in this transaction.
@@ -610,16 +731,25 @@ export class Repo {
           session.complete && { coralCorrect: coralCorrect(observations, isIme(session)) }),
       };
       updated.id = await sessions.put(updated);
-      await tx
-        .objectStore('outbox')
-        .put({ clientId, ver, memberId: profileId, rec: uploadShape(updated, observations) });
+      await updateCoinRecord(
+        tx.objectStore('coinRecords'),
+        tx.objectStore('meta'),
+        updated,
+        updated.id,
+      );
+      await tx.objectStore('outbox').put({
+        clientId,
+        ver,
+        memberId: profileId,
+        rec: { ...uploadShape(updated, observations), ...(mailEvidence && { mailEvidence }) },
+      });
       if (lesson && lessonId) {
         let next: LessonProgress;
         if ('ref' in lesson) {
           const result = applyAttempt(lesson.ref, progress, lesson.attempt, Date.now());
           next = result.next;
           needRescue = result.needRescue;
-        } else next = applyRescueDone(progress);
+        } else next = applyRescueDone(progress, Date.now());
         progress = { ...next, profileId, lessonId };
         await progressStore.put(progress);
       }
@@ -720,17 +850,14 @@ export class Repo {
 
   /** 同一事务读取历史和购买标记，防止多个标签页同时用掉同一笔币。 */
   async buyItem(id: string, item: (typeof SHOP)[number]) {
-    const tx = this.db.transaction(['profiles', 'sessions', 'meta', 'progress'], 'readwrite');
+    const tx = this.db.transaction(['profiles', 'coinRecords', 'meta', 'progress'], 'readwrite');
     const profiles = tx.objectStore('profiles');
     const profile = await profiles.get(id);
     if (!profile) throw new MissingProfileError();
     normalizeProfileWear(profile);
     const key = `own:${item.id}`;
     if (profile.badges?.[key] === undefined) {
-      const records = await tx
-        .objectStore('sessions')
-        .index('byProfile')
-        .getAll(IDBKeyRange.bound([id, 0], [id, Infinity]));
+      const records = await tx.objectStore('coinRecords').index('byProfile').getAll(id);
       const at = Date.now();
       const unlocked =
         !('season' in item) ||

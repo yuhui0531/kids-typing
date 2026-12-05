@@ -357,33 +357,46 @@ export type CoinRecord = PassRecord & {
   syncRejection?: string;
   activityPassed?: boolean;
   postcard?: Postcard;
+  postcardVerified?: boolean;
   rainLevel?: number;
   coral?: true;
   coralCorrect?: number;
 } & ({ profileId: string } | { memberId: string });
 
+/** 正课和每日挑战沿用旧版的本地余额规则，包括同步前已达标的记录。 */
+export function isCoinCandidate(r: CoinRecord): boolean {
+  if (!r.complete || r.suspicious) return false;
+  if (r.kind === 'lesson' || (r.kind === 'drill' && r.refId === CHALLENGE_ID))
+    return isGamificationPass(r);
+  if (r.syncRejection) return false;
+  if (r.kind === 'activity') return ACTIVITIES.has(r.refId) && r.activityPassed !== undefined;
+  if (r.kind === 'game')
+    return r.refId.startsWith('rain:') && r.rainLevel !== undefined && r.score != null;
+  return (
+    (r.refId === POSTCARD && !!r.postcard && r.postcardVerified === true) ||
+    (r.coral === true && (r.coralCorrect ?? 0) >= CORAL_PASS)
+  );
+}
+
 /** 按 UTC+8 发放；课程、挑战沿用原有首通与递减规则。 */
 export function* coinAwards(records: readonly CoinRecord[], memberId: string) {
   const mine = records.filter(
-    (r) =>
-      ('profileId' in r ? r.profileId : r.memberId) === memberId &&
-      r.complete &&
-      !r.suspicious &&
-      !r.syncRejection,
+    (r) => ('profileId' in r ? r.profileId : r.memberId) === memberId && isCoinCandidate(r),
   );
-  const validLessons = new Set(
-    mine.filter((r) => r.kind === 'lesson' && isGamificationPass(r)).map((r) => r.refId),
-  );
+  const validLessons = new Set(mine.filter((r) => r.kind === 'lesson').map((r) => r.refId));
   const passed = new Set<string>();
   const repaired = new Set<string>();
   const daily = new Map<string, number>();
   const rain = new Map<string, { score: number; level: number }>();
-  for (const r of mine.sort(
-    (a, b) =>
-      a.startedAt - b.startedAt ||
-      (a.score ?? 0) - (b.score ?? 0) ||
-      (a.clientId ?? '').localeCompare(b.clientId ?? ''),
-  )) {
+  // 无分数的旧课程只给珊瑚解锁，不进入奖励排序。
+  for (const r of mine
+    .filter((r) => r.kind !== 'lesson' || Number.isFinite(r.score))
+    .sort(
+      (a, b) =>
+        a.startedAt - b.startedAt ||
+        (a.score ?? 0) - (b.score ?? 0) ||
+        (a.clientId ?? '').localeCompare(b.clientId ?? ''),
+    )) {
     const day = dayIndex(r.startedAt);
     const spend = (key: string, n = 1) => {
       const id = `${day}:${key}`;
@@ -408,7 +421,7 @@ export function* coinAwards(records: readonly CoinRecord[], memberId: string) {
         ),
       );
       award = count >= activity.coins.dailyFullCap ? Math.floor(coins / 5) : coins;
-    } else if (r.refId === POSTCARD && r.postcard) {
+    } else if (r.refId === POSTCARD && r.postcard && r.postcardVerified) {
       const tier = mailTier(r.postcard.edition);
       if (spend('postcard') < 3) award = 2 * tier + 2 * totals(r.postcard).stars;
     } else if (

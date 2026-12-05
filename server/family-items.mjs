@@ -1,5 +1,6 @@
 // 家庭共享数据校验与增量读写。by AI.Coding
 import { FAMILY_ITEM_RULES } from '../src/activities/index';
+import { limitedJson } from '../src/engine/bounded-json';
 import { recordOut } from './records.mjs';
 
 const ID = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
@@ -52,8 +53,8 @@ export function familyItemStore(db, clock, now) {
     },
     write(familyId, members, pin, raw) {
       const fail = (reason, row) => ({
-        id: raw?.id,
-        ver: raw?.ver,
+        id: typeof raw?.id === 'string' ? raw.id : undefined,
+        ver: Number.isInteger(raw?.ver) ? raw.ver : undefined,
         reason,
         ...(row && { item: familyItemOut(row) }),
       });
@@ -82,20 +83,20 @@ export function familyItemStore(db, clock, now) {
       // 离线寄出的新纸条也用 PIN 拒绝码保留待同步队列。
       const parentNote =
         raw.type === 'note' &&
-        ((!oldItem && !raw.deleted && !raw.json?.replyTo) ||
+        ((!oldItem && (raw.deleted || !raw.json?.replyTo)) ||
           (oldItem && !oldItem.deleted && !oldItem.json?.replyTo));
       if ((raw.type === 'pack' || rule.access === 'parent' || parentNote) && !pin)
         return fail('pin required');
       if (previous?.deleted || (previous && raw.ver <= previous.ver)) {
         return { id: raw.id, ver: raw.ver, item: familyItemOut(previous) };
       }
-      // 尚未同步的本机草稿可以直接取消，无需为不存在的内容建墓碑。
-      if (raw.deleted && !previous) return { id: raw.id, ver: raw.ver };
-      const json = raw.deleted ? 'null' : JSON.stringify(raw.json);
+      // 删除可以先于首次创建到达；墓碑也占用同一个 ID。
+      const json = raw.deleted
+        ? 'null'
+        : limitedJson(raw.json, Math.min(rule.maxBytes ?? MAX_BYTES, MAX_BYTES));
       if (
         !raw.deleted &&
         (!json ||
-          Buffer.byteLength(json) > Math.min(rule.maxBytes ?? MAX_BYTES, MAX_BYTES) ||
           !rule.validate(raw.json, {
             id: raw.id,
             familyId,
@@ -109,7 +110,7 @@ export function familyItemStore(db, clock, now) {
           }))
       )
         return fail('bad family item content', previous);
-      if (!previous && count.get(familyId, raw.type).n >= rule.maxItems)
+      if (!raw.deleted && !previous && count.get(familyId, raw.type).n >= rule.maxItems)
         return fail('family item limit');
       const t = clock();
       put.run(

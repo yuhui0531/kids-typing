@@ -11,7 +11,7 @@
   import { GAMES } from '../../content/games';
   import { BADGES } from '../../content/badges';
   import { coinsFor, SHOP, shopItemAvailable } from '../../engine/combo';
-  import type { SessionRec } from '../../store/db';
+  import type { CoinRow } from '../../store/db';
   import { unlockAudio } from '../../audio/sound';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
@@ -42,7 +42,7 @@
   );
   const weakHand = $derived(detectWeakHand(app.keyStats)?.hand);
   const weak = $derived(drillWeakKeys(app.keyStats, app.learnedKeys, weakHand).slice(0, 2));
-  let coinHistory = $state.raw<SessionRec[]>();
+  let coinHistory = $state.raw<readonly CoinRow[]>();
   const balance = $derived(
     coinHistory && app.profile
       ? coinsFor(coinHistory, app.profile.id, app.profile.badges)

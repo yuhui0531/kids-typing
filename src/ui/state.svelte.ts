@@ -1,4 +1,5 @@
 // 应用路由、同步与全站护眼计时。by AI.Coding
+import type { ActiveInterval } from '../engine/active-intervals';
 import { activityBadges, activityContext } from '../activities/index';
 import type {
   Activity,
@@ -19,7 +20,16 @@ import {
   type PostureTip,
 } from '../content/fingering';
 import type { FingerId } from '../engine/fingers';
-import { POSTCARD, totals, type MailDraft } from '../engine/postcard';
+import { makeBottle } from '../content/bottle';
+import {
+  MAIL_TIERS,
+  mailTier,
+  POSTCARD,
+  replayMail,
+  totals,
+  type MailDraft,
+  type MailEvidence,
+} from '../engine/postcard';
 import { SvelteSet } from 'svelte/reactivity';
 import { imeDrillRef } from '../engine/metrics';
 import { isGamificationPass, SCORE_VERSION, type SHOP } from '../engine/combo';
@@ -1142,6 +1152,7 @@ export class AppState {
         kind: 'activity',
         refId: activity.id,
         durationMs: run.elapsedMs,
+        activeIntervals: run.activeIntervals,
         complete: true,
         activity: data,
         activityPassed: result.passed,
@@ -1191,7 +1202,21 @@ export class AppState {
     const postcard = { edition, seed, choice, parts };
     const t = totals(postcard);
     const deliveredAt = Date.now();
+    const evidence: MailEvidence | undefined = d.inputs && {
+      v: 1,
+      startedAt: d.run.startedAt,
+      inputs: d.inputs,
+    };
+    const replayed =
+      evidence &&
+      replayMail(postcard, makeBottle(seed, edition ?? 1), evidence, 0, deliveredAt + 1000);
+    const eligible =
+      replayed &&
+      activityContext(this.progress, undefined, undefined, replayed.startedAt).cleared(
+        MAIL_TIERS[mailTier(edition) - 1]!.lesson,
+      );
     await this.commit({
+      ...(eligible && { mailEvidence: evidence }),
       session: {
         ...d.run,
         // 续写可间隔几天；整封信记入投递当天的实际练习。
@@ -1200,6 +1225,11 @@ export class AppState {
         refId: POSTCARD,
         complete: true,
         postcard,
+        ...(eligible &&
+          ['english', 'pinyin'].every((part) => {
+            const value = parts[part as 'english' | 'pinyin'];
+            return value.ms >= value.chars * 40;
+          }) && { postcardVerified: true }),
         targetChars: t.chars,
         firstTryCorrect: t.first,
         extraErrors: t.extra,
@@ -1228,6 +1258,8 @@ export class AppState {
     runId?: string,
     maxCombo = 0,
     rain?: RainEvidence,
+    activeIntervals?: ActiveInterval[],
+    draftKey?: string,
   ) {
     const saved = await this.commit({
       session: {
@@ -1235,7 +1267,7 @@ export class AppState {
         profileId: this.profile!.id,
         kind: 'game',
         refId: 'rain:' + mode,
-        ...(rain && { rain, rainLevel: level, score }),
+        ...(rain && { rain, rainLevel: level, score, activeIntervals }),
         startedAt,
         durationMs,
         complete: true,
@@ -1250,6 +1282,7 @@ export class AppState {
       },
       observations: [],
       game: { mode, score, level },
+      draftKey,
     });
     this.requestSync(0);
     const badges = await this.checkBadges().catch(() => []);

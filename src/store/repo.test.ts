@@ -3,6 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DB_VERSION, openDb, type Profile, type SessionRec } from './db';
 import { Repo, SNAPSHOT_KEEP } from './repo';
+import { coinsFor } from '../engine/combo';
 
 const session = (profileId: string, startedAt: number): SessionRec => ({
   profileId,
@@ -227,4 +228,158 @@ it('活动存档保留较新的进度，周榜按家庭和 ISO 周读取', async
   expect(await repo.getMeta('board:family-a:2026-W50')).toEqual(board);
   expect(await repo.getMeta('board:family-b:2026-W50')).toBeUndefined();
   expect(await repo.getMeta('board:family-a:2026-W49')).toBeUndefined();
+});
+
+it.each([3, 4])('从 v%s 升级时重置消费过的游标，并从完整下载恢复家庭条目', async (version) => {
+  const { openDB } = await import('idb');
+  const old = await openDB(`missed-items-v${version}`, version, {
+    upgrade(db) {
+      db.createObjectStore('meta');
+      db.createObjectStore('sessions', { keyPath: 'id', autoIncrement: true }).createIndex(
+        'byClient',
+        'clientId',
+      );
+      db.createObjectStore('profiles', { keyPath: 'id' });
+      db.createObjectStore('progress', { keyPath: ['profileId', 'lessonId'] });
+      db.createObjectStore('keyStats', { keyPath: ['profileId', 'key'] });
+      db.createObjectStore('outbox', { keyPath: 'clientId' });
+      if (version === 4) db.createObjectStore('familyItems', { keyPath: 'id' });
+    },
+  });
+  await old.put('meta', 99, 'pullCursor');
+  old.close();
+  const migrated = new Repo(await openDb({}, `missed-items-v${version}`));
+  expect(await migrated.getMeta('pullCursor')).toBeUndefined();
+  const item = {
+    id: 'paper',
+    familyId: 'family',
+    memberId: 'child',
+    type: 'creation',
+    json: { text: '之前的群岛小报' },
+    createdAt: 10,
+    updatedAt: 20,
+    ver: 1,
+    deleted: false,
+  };
+  await migrated.applyPull({
+    members: [],
+    progress: [],
+    keyStats: [],
+    records: [],
+    deleted: [],
+    cursor: 100,
+    familyItems: [item],
+  });
+  expect(await migrated.listFamilyItems()).toEqual([item]);
+  expect(await migrated.getMeta('pullCursor')).toBe(100);
+  migrated.db.close();
+});
+
+it('待输入 PIN 的卡包存下远端冲突，拉取游标照常前进', async () => {
+  const member = await mk('bear');
+  const local = await repo.saveFamilyItem({
+    id: 'pack-conflict',
+    familyId: 'family',
+    memberId: member.id,
+    type: 'pack',
+    json: { cards: ['本机改动'] },
+    deleted: false,
+  });
+  const { pending: _pending, ...item } = local;
+  const remote = { ...item, ver: 3, json: { cards: ['其他设备的改动'] } };
+  const pull = { members: [], progress: [], keyStats: [], records: [], deleted: [], cursor: 55 };
+  await repo.applyPull({ ...pull, familyItems: [remote] });
+  await repo.ackFamilyItems([{ id: local.id, ver: local.ver, reason: 'pin required' }]);
+  expect(await repo.getMeta('pullCursor')).toBe(55);
+  expect(await repo.listPendingFamilyItems()).toMatchObject([{ ...local, remote }]);
+  expect(await repo.listFamilyItems()).toMatchObject([{ json: local.json }]);
+  await repo.applyPull({ ...pull, cursor: 54, familyItems: [{ ...item, ver: 2 }] });
+  expect(await repo.getMeta('pullCursor')).toBe(55);
+  expect(await repo.listPendingFamilyItems()).toMatchObject([{ remote }]);
+  await repo.ackFamilyItems([{ id: local.id, ver: local.ver, reason: 'bad family item content' }]);
+  expect(await repo.listFamilyItems()).toEqual([remote]);
+});
+
+it('雨类双标签不能回滚草稿，也不能结算后覆盖或清除另一局', async () => {
+  const member = await mk('bear');
+  const other = new Repo(await openDb());
+  const key = `rain:${member.id}:letters` as const;
+  const draft = {
+    runId: crypto.randomUUID(),
+    startedAt: 1000,
+    elapsed: 120,
+    evidence: { v: 1 as const, seed: 1, keys: ['f', 'j'], events: [] },
+  };
+  const ahead = { ...draft, elapsed: 260 };
+  await repo.saveRainDraft(key, ahead);
+  await other.saveRainDraft(key, draft);
+  expect(await other.loadRainDraft(key)).toEqual(ahead);
+
+  const next = { ...draft, runId: crypto.randomUUID(), startedAt: 2000 };
+  await other.saveRainDraft(key, next);
+  await repo.commitPractice({
+    session: {
+      ...session(member.id, draft.startedAt),
+      runId: draft.runId,
+      kind: 'game',
+      refId: 'rain:letters',
+    },
+    observations: [],
+    draftKey: key,
+  });
+  await repo.saveRainDraft(key, { ...ahead, elapsed: 320 });
+  expect(await other.loadRainDraft(key)).toEqual(next);
+  await other.commitPractice({
+    session: {
+      ...session(member.id, next.startedAt),
+      runId: next.runId,
+      kind: 'game',
+      refId: 'rain:letters',
+    },
+    observations: [],
+    draftKey: key,
+  });
+  await repo.saveRainDraft(key, next);
+  expect(await repo.loadRainDraft(key)).toBeUndefined();
+  other.db.close();
+});
+
+it('奖励索引保留未同步的旧挑战余额，同步无关内容时复用快照', async () => {
+  const member = await mk('bear');
+  const other = new Repo(await openDb());
+  const challenge = {
+    ...session(member.id, 1000),
+    kind: 'drill' as const,
+    refId: 'challenge',
+    clientId: 'challenge',
+    ver: 1,
+    score: 500,
+    syncRejection: 'legacy rejection',
+  };
+  await repo.saveResult(member.id, { session: challenge });
+  const before = await other.listCoinRecords(member.id);
+  expect(coinsFor(before, member.id)).toBe(10);
+  await repo.saveResult(member.id, {
+    session: { ...challenge, clientId: 'drill', refId: 'daily', score: 9999 },
+  });
+  expect(await other.listCoinRecords(member.id)).toBe(before);
+  const runId = crypto.randomUUID();
+  await repo.commitPractice({
+    session: {
+      ...session(member.id, 2000),
+      runId,
+      kind: 'activity',
+      refId: 'shells',
+      score: 200,
+      activityPassed: true,
+      activity: { activityVer: 1, seed: 5, params: ['d', 's'], payload: [[200, 'd']] },
+    },
+    observations: [],
+  });
+  const withActivity = await other.listCoinRecords(member.id);
+  expect(coinsFor(withActivity, member.id)).toBe(20);
+  expect(withActivity.find((row) => row.clientId === runId)).not.toHaveProperty('activity');
+  await repo.ackOutbox([{ clientId: runId, ver: 1, reason: 'activity locked' }]);
+  expect(coinsFor(await other.listCoinRecords(member.id), member.id)).toBe(10);
+  other.db.close();
 });

@@ -8,6 +8,7 @@
   import { freshBottle, makeBottle, replySounds, type BottleEdition } from '../../content/bottle';
   import {
     newMail,
+    openMailCover,
     readingPages,
     MAIL_TIERS,
     mailHasReply,
@@ -151,7 +152,7 @@
       } catch {
         /* Storage may be disabled. */
       }
-      if (!draft || ((draft.edition ?? 1) < 4 && draft.step === 'cover')) another();
+      if (!draft) another();
       else {
         if (draft.step === 'delivered') {
           const records = await repo.listCoinRecords(draft.run.profileId);
@@ -194,7 +195,7 @@
   });
   function step(to: MailDraft['step']) {
     if (!draft) return;
-    if (draft.step === 'cover' && to === 'english') draft.run.startedAt = Date.now();
+    if (draft.step === 'cover' && to === 'english') openMailCover(draft, Date.now());
     draft.step = to;
     draft.gate = false;
     showSound = false;
@@ -233,7 +234,7 @@
     }
     const now = performance.now();
     const beforePage = pageIndex;
-    const ok = typeMail(draft, part, target, input, last ? now - last : 0);
+    const ok = typeMail(draft, part, target, input, last ? now - last : 0, Date.now());
     last = now;
     const next = target[draft.parts[part].chars];
     hint = ok
@@ -287,6 +288,7 @@
     error = '';
     try {
       earned = await app.deliverMail($state.snapshot(draft));
+      draft.inputs = undefined;
       step('delivered');
     } catch {
       error = '成绩还没有存好，请再点一次投递。';
@@ -384,7 +386,7 @@
               <button
                 class="cap btn small"
                 disabled={!open}
-                aria-pressed={bottle.edition === tier.edition}
+                aria-pressed={mailTier(bottle.edition) === mailTier(tier.edition)}
                 onclick={() => another(tier.edition)}
               >
                 {tier.label}{open ? '' : ` · ${tier.lesson}`}

@@ -17,6 +17,7 @@ export interface LessonProgress {
   /** 待回炉：连续失败后靠加练解锁了下一课 */
   provisional: boolean;
   firstPassedAt?: number;
+  provisionalAt?: number;
 }
 
 export interface Attempt {
@@ -66,15 +67,27 @@ export function applyAttempt(
 }
 
 /** 加练完成：以"待回炉"状态解锁下一课 */
-export function applyRescueDone(prev: LessonProgress | undefined): LessonProgress {
+export function applyRescueDone(prev: LessonProgress | undefined, at?: number): LessonProgress {
   const p = { ...(prev ?? emptyProgress()), failStreak: 0 };
-  if (p.firstPassedAt === undefined) p.provisional = true;
+  if (p.firstPassedAt === undefined) {
+    p.provisional = true;
+    if (at !== undefined) p.provisionalAt = Math.min(at, p.provisionalAt ?? at);
+  }
   return p;
 }
 
 /** 通过过或待回炉，都算"已打通"，可以往后走 */
 export function isCleared(p: LessonProgress | undefined): boolean {
   return !!p && (p.firstPassedAt !== undefined || p.provisional);
+}
+
+/** 历史奖励以开局前的通关或已完成的加练为准。 */
+export function isClearedAt(p: LessonProgress | undefined, at: number): boolean {
+  return (
+    !!p &&
+    ((p.firstPassedAt !== undefined && p.firstPassedAt <= at) ||
+      (p.provisionalAt !== undefined && p.provisionalAt <= at))
+  );
 }
 
 /**

@@ -117,6 +117,7 @@
     .at(-1);
   let finishing = $state(false);
   let saveError = $state('');
+  let restSaving = $state(false);
   let leaving = $state(false);
   let leaveAfterSave = $state(false);
 
@@ -543,10 +544,7 @@
     }
     if (res.done) return void finish();
     if (text[res.index] === ' ' || text[res.index + 1] === ' ') {
-      app.restAt(() => {
-        pause('rest', false);
-        return flush();
-      }, resume);
+      saveForRest();
     }
   }
 
@@ -610,10 +608,24 @@
     leaving = false;
   }
 
+  /** 在同一个词尾保存，成功后由全站护眼层接管继续操作。 */
+  function saveForRest() {
+    app.restAt(async () => {
+      pause('rest', false);
+      restSaving = true;
+      try {
+        return await flush();
+      } finally {
+        restSaving = false;
+      }
+    }, resume);
+  }
+
   async function retrySave() {
     saveError = '';
     if (session.done) await finish();
     else if (leaveAfterSave) await back();
+    else if (phase === 'rest') saveForRest();
     else await flush();
   }
 
@@ -823,10 +835,10 @@
       </div>
     {/if}
   </div>
-{:else if phase === 'paused' || phase === 'rest'}
+{:else if phase === 'paused'}
   <div class="veil on">
     <button class="cap sheet" onclick={resume} use:focusControl>
-      <div class="h2">{phase === 'rest' ? '休息一下，转转手腕' : '休息一下 ☕'}</div>
+      <div class="h2">休息一下 ☕</div>
       <div class="big">点这里或按空格继续</div>
     </button>
   </div>
@@ -848,7 +860,7 @@
 {/if}
 {#if toast}<div class="cap toast on">{toast}</div>{/if}
 
-{#if finishing || leaving || saveError}
+{#if finishing || leaving || restSaving || saveError}
   <div class="veil on">
     <div class="cap sheet" role="status">
       <div class="big">

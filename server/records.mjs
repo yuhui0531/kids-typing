@@ -1,7 +1,7 @@
 // 练习记录：校验（防刷，family-design 第 7 节）和服务端计算 progress / keyStats（1.8）。
 import { checkActivityRecord } from './activity-records.mjs';
 import { applyObservations } from '../src/engine/adaptive';
-import { applyAttempt, applyRescueDone, isCleared } from '../src/engine/progress';
+import { applyAttempt, applyRescueDone, isClearedAt } from '../src/engine/progress';
 import { imeDrillLessonId, isIme, unitCleared } from '../src/engine/metrics';
 import { cpm, lessonStars, median } from '../src/engine/scoring';
 import { isScoreVersion, MAX_UPLOADED_CONFUSIONS, replayRun } from '../src/engine/combo';
@@ -28,16 +28,17 @@ import {
 } from '../src/content/challenge';
 import { CLOCK_TOO_FAR_AHEAD, ymd } from '../src/engine/time';
 import { activityContext } from '../src/activities/index';
-import { replayRain } from '../src/engine/rain';
+import { verifyRain } from '../src/engine/rain';
+import { MAX_ACTIVE_INTERVALS } from '../src/engine/active-intervals';
 import { GAMES } from '../src/content/games';
 
 import { makeBottle } from '../src/content/bottle';
-import { POSTCARD, PARTS, MAIL_TIERS, totals } from '../src/engine/postcard';
+import { POSTCARD, PARTS, MAIL_TIERS, mailTier, replayMail, totals } from '../src/engine/postcard';
 
 const LESSON = new Map(LESSONS.map((l) => [l.id, l]));
 const GAME_IDS = new Set(GAMES.map((g) => `rain:${g.id}`));
 const H = 3600000;
-const MAX_DURATION_MS = 3 * H;
+export const MAX_DURATION_MS = 3 * H;
 export const MAX_FUTURE_START_MS = H;
 
 const num = (x, lo, hi) => typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi;
@@ -281,6 +282,29 @@ function validChallengeSnapshot({ challengeSeed, challengeWeak, challengeWeakHan
   return challengeWeak.every((key) => unlocked.includes(key));
 }
 
+/** 活跃区间与重放用时核对，避免通过空区间绕过并发检查。 */
+function readActiveIntervals(raw, rec, now, creative = false) {
+  if (!Array.isArray(raw) || raw.length > MAX_ACTIVE_INTERVALS) return null;
+  let last = rec.startedAt;
+  let total = 0;
+  const intervals = [];
+  for (const interval of raw) {
+    if (!Array.isArray(interval) || interval.length !== 2) return null;
+    const [start, end] = interval;
+    if (!int(start, last, now + 5 * 60000) || !int(end, start + 1, now + 5 * 60000)) return null;
+    total += end - start;
+    last = end;
+    intervals.push([start, end]);
+  }
+  if (
+    total > MAX_DURATION_MS ||
+    total < Math.floor(rec.durationMs) ||
+    (!creative && total > Math.ceil(rec.durationMs))
+  )
+    return null;
+  return intervals;
+}
+
 /**
  * 校验一条上传的记录。返回 { reason } 表示丢弃；否则返回规范化的记录和可疑标记。
  * memberCreatedAt：成员的原始创建时间（迁移来的成员用原 createdAt）。
@@ -333,7 +357,15 @@ export function checkRecord(
   if (r.startedAt > now + MAX_FUTURE_START_MS) return { reason: CLOCK_TOO_FAR_AHEAD };
   if (kind === 'activity') {
     if (r.startedAt > now + 5 * 60000) return { reason: 'out of range', retryable: true };
-    return checkActivityRecord(r, { progress, familyItem });
+    const checked = checkActivityRecord(r, { progress, familyItem });
+    if (checked.reason || r.activeIntervals === undefined) return checked;
+    const intervals = readActiveIntervals(
+      r.activeIntervals,
+      checked.rec,
+      now,
+      checked.activity.scoring === 'creative',
+    );
+    return intervals ? { ...checked, intervals } : { reason: 'bad active intervals' };
   }
   if (r.scoreVer !== undefined && !isScoreVersion(r.scoreVer))
     return { reason: 'bad score version' };
@@ -376,21 +408,48 @@ export function checkRecord(
 
   const mail = kind === 'drill' && refId === POSTCARD;
   const postcard = mail ? readPostcard(r) : null;
-  const tier = MAIL_TIERS.find((t) => t.edition === postcard?.edition);
-  if (tier && progress[tier.lesson]?.firstPassedAt === undefined)
+  let mailReplay;
+  if (mail && (!postcard || obs.length || Object.keys(perKey).length))
+    return { reason: 'bad postcard' };
+  if (r.mailEvidence !== undefined) {
+    if (!postcard) return { reason: 'bad postcard evidence' };
+    const bottle = makeBottle(postcard.seed, postcard.edition ?? 1);
+    mailReplay = replayMail(
+      postcard,
+      bottle,
+      r.mailEvidence,
+      Math.max(0, memberCreatedAt - 86400000),
+      now + 5 * 60000,
+    );
+    if (!mailReplay || mailReplay.startedAt > r.startedAt)
+      return { reason: 'bad postcard evidence' };
+  }
+  const tier = postcard && MAIL_TIERS[mailTier(postcard.edition) - 1];
+  if (
+    tier &&
+    (mailReplay || postcard.edition >= 4) &&
+    !activityContext(progress, undefined, undefined, mailReplay?.startedAt ?? r.startedAt).cleared(
+      tier.lesson,
+    )
+  )
     return { reason: 'postcard locked' };
   const mode =
     kind === 'game' && r.rain !== undefined
       ? GAMES.find((g) => `rain:${g.id}` === refId)
       : undefined;
-  const rain =
-    mode && isCleared(progress[mode.unlockAfter])
-      ? replayRain(mode.id, r.rain, r.durationMs, activityContext(progress).learnedKeys)
+  const atStart = mode && activityContext(progress, undefined, undefined, r.startedAt);
+  const verifiedRain =
+    mode && isClearedAt(progress[mode.unlockAfter], r.startedAt)
+      ? verifyRain(mode.id, r.rain, r.durationMs, atStart.learnedKeys)
       : null;
+  const rain = verifiedRain?.run;
   if (r.rain !== undefined && (!rain || !r.complete || obs.length || Object.keys(perKey).length))
     return { reason: 'bad rain evidence' };
-  if (mail && (!postcard || obs.length || Object.keys(perKey).length))
-    return { reason: 'bad postcard' };
+  let intervals = mailReplay?.intervals;
+  if (r.activeIntervals !== undefined) {
+    intervals = rain && readActiveIntervals(r.activeIntervals, r, now);
+    if (!intervals) return { reason: 'bad active intervals' };
+  }
   let suspicious =
     !!postcard &&
     ['english', 'pinyin'].some((k) => postcard.parts[k].ms < postcard.parts[k].chars * 40);
@@ -487,18 +546,20 @@ export function checkRecord(
       accuracy: scored ? r.firstTryCorrect / r.targetChars : r.accuracy,
       cpm: charsPerMinute,
       wpm: r.wpm,
-      maxCombo: rain?.maxCombo ?? scored?.maxCombo ?? r.maxCombo,
+      maxCombo: rain?.maxCombo ?? mailReplay?.best ?? scored?.maxCombo ?? r.maxCombo,
       medianMs,
       score: suspicious ? null : (rain?.score ?? scored?.breakdown.total ?? null),
-      ...(rain && { rain: r.rain, rainLevel: rain.level }),
+      ...(rain && { rain: verifiedRain.evidence, rainLevel: rain.level }),
       ...(r.bounty && { bounty: r.bounty, bountySeed: r.bountySeed, bountyWeak: r.bountyWeak }),
       ...(hasChallengeSnapshot && { challengeSeed, challengeWeak, challengeWeakHand }),
       ...(postcard && { postcard }),
+      ...(mailReplay && { postcardVerified: true }),
       ...(posture && { posture }),
       ...(scored && { scoreVer: r.scoreVer ?? 1 }),
     },
     perKey,
     obs,
+    intervals,
     suspicious,
     coralAnswers,
   };
@@ -528,7 +589,7 @@ export function applyRecord(rec, obs, progressOf, keyStats, now) {
     rec.refId !== CHALLENGE_ID
   ) {
     const lessonId = imeDrillLessonId(rec.refId) ?? rec.refId;
-    out.lesson = [lessonId, applyRescueDone(progressOf(lessonId))];
+    out.lesson = [lessonId, applyRescueDone(progressOf(lessonId), rec.startedAt + rec.durationMs)];
   }
   if (obs.length && !isIme(rec)) {
     const o = readObservations(obs);
@@ -545,8 +606,18 @@ export function applyRecord(rec, obs, progressOf, keyStats, now) {
 /** 下载保留服务端可疑标记，并兼容早期只存位置数组的赏金记录。 */
 export function recordOut(r) {
   const bounty = r.bounty_json && JSON.parse(r.bounty_json);
+  const payload = r.payload_json && JSON.parse(r.payload_json);
+  const rain = payload?.rain;
   return {
-    ...(r.payload_json && JSON.parse(r.payload_json)),
+    ...(payload?.activity && {
+      activity: payload.activity,
+      activityPassed: payload.activityPassed,
+    }),
+    ...(rain && {
+      rain: { v: rain.v, seed: rain.seed, keys: rain.keys, events: rain.events },
+      rainLevel: payload.rainLevel,
+    }),
+    ...(payload?.postcardVerified === true && { postcardVerified: true }),
     ...(r.coral && { coral: true, coralCorrect: r.coral_correct }),
     ...(r.postcard_json && { postcard: JSON.parse(r.postcard_json) }),
     ...(r.posture_json && { posture: JSON.parse(r.posture_json) }),

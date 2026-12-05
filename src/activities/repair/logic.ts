@@ -241,6 +241,7 @@ export function verifyRepair(
 export const repairActivity: Activity<RepairTask> = {
   id: 'repair',
   version: 1,
+  evidenceFields: { 1: { params: ['digits', 'seps', 'endings'] } },
   title: '港口报修',
   icon: '🔧',
   desc: '看故障牌录入设备编号和状态，一盏盏点亮港口设施！',

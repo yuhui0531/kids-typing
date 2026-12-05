@@ -254,6 +254,25 @@ describe('海星币', () => {
     ).toBe(13);
   });
 
+  it('旧课程和挑战的拒绝标记不改变首通和每日折扣顺序', () => {
+    for (const mode of [
+      { kind: 'lesson' as const, refId: '1-1' },
+      { kind: 'drill' as const, refId: 'challenge' },
+    ]) {
+      const rows = ['first', 'second', 'third'].map((clientId, i) =>
+        record(boundary + i, {
+          ...mode,
+          clientId,
+          score: 500,
+          ...(i < 2 && { syncRejection: 'rejected' }),
+        }),
+      );
+      expect(['first', 'second', 'third'].map((id) => coinsForRun(rows, 'a', id))).toEqual([
+        10, 5, 1,
+      ]);
+    }
+  });
+
   it('单局按开始时间、同毫秒的分数和编号发币，跨日恢复全额', () => {
     const rows = [
       record(boundary - 1, { clientId: 'b' }),

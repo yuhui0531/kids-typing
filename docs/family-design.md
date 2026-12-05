@@ -312,11 +312,11 @@ practiceTotals(rs) / gameTotals(rs)   // {count, ms}
 4. `startedAt > now + 5min` 或 `< member.created_at − 1 天`（迁移来的成员用原 createdAt）。
 5. `|accuracy − firstTryCorrect/targetChars| > 0.01`（targetChars>0 时）。
 6. 已完成的固定文本课 `targetChars ≠ 课程长度`；随机课不在区间内（见 1.9）。
-7. 同一成员与另一条已接受记录时间重叠（`[startedAt, startedAt+durationMs)` 相交，同 clientId 除外）。
-8. 版本不比已存的高（幂等：同 ver 视为成功，返回 accepted）。
-9. 每成员每小时 > 60 条：整批 429。
+7. 版本不比已存的高（幂等：同 ver 视为成功，返回 accepted）。
+8. 每成员每小时 > 60 条：整批 429。
 
 保留但标 `suspicious=1`（不进排行、学习效果、Dashboard 学习效果，但计入次数和时长）：
+- 同一成员不同局的活跃区间超出重叠容差。出海活动和雨类的旧记录以开始时间与累计用时估算，缺少输入记录的旧邮局汇总不用于判定重叠。
 - 键盘课已完成：`|wpm − (targetChars/5)/(durationMs/60000)| / 该值 > 10%`。
 - `wpm > 150`，或 `durationMs < targetChars × 40ms`。
 - 中文课 `cpm > 200`（字/分钟，初值，实测后调）。
@@ -324,7 +324,8 @@ practiceTotals(rs) / gameTotals(rs)   // {count, ms}
 - 游戏：`得分/分钟` 超过该游戏理论上限（每个玩法在 `games.ts` 里加 `maxScorePerMin` 常量）。
 
 - 审计：后台家庭列表加"可疑记录数"列和筛选。
-- **已知上限**：家庭成员自己逐条伪造"看起来合理"的记录防不住；排行榜只在家庭内部，接受。不做逐键时间回放。
+- 邮局按开局时的通关档位和分段输入重放确认海星币。旧封面可以从第一键记录输入，已开练且缺少输入证据的旧草稿仍可续写、投递并同步练习统计。
+- **已知上限**：家庭共用会话，重放可校验输入和成绩是否一致，无法证明按键由真人完成。
 
 ## 8. 页面流程
 

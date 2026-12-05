@@ -133,6 +133,7 @@ export const activity: Activity = {
   collections: {
     wonder: {
       label: (id) => weeklyTheme(id),
+      accepts: (id) => mondayOf(id) !== null,
       // 可接受的周奇观由家庭条目规则先核验达标记录。
       verifyFamily: (id, ctx) => ctx.items('memory').some((item) => memoryWeek(item) === id),
     },

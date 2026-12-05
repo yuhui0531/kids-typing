@@ -1,6 +1,11 @@
 <!-- 各种"雨"（玩法见 content/games.ts）：掉下来的东西打对就消掉；多字的先打第一个字就锁定它。
      入门关只有漏掉扣心；每局最长 3 分钟。by AI.Coding -->
 <script lang="ts">
+  import {
+    initialActive,
+    snapshotActive,
+    type ActiveInterval,
+  } from '../../engine/active-intervals';
   import { onMount, tick } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { attachKeyboard, focusControl, type KeyInput } from '../../input/keyboard';
@@ -57,6 +62,9 @@
   let screen: HTMLElement;
   let last: number | undefined;
   let clock = 0;
+  let activeIntervals: ActiveInterval[] = [];
+  let windowAt = 0;
+  let windowElapsed = 0;
   let raf = 0;
   const startedAt = Date.now();
   const runId = crypto.randomUUID();
@@ -83,17 +91,30 @@
 
   /** 暂停立即留下可重放的快照。 */
   async function pause(reason: string) {
+    if (phase === 'run') closeWindow();
     pauseHint = reason;
     phase = 'paused';
     last = undefined;
     cancelAnimationFrame(raf);
     try {
-      await repo.setMeta(saveKey, { evidence, elapsed, startedAt: attemptAt, runId: attemptId });
+      await repo.saveRainDraft(saveKey, {
+        evidence,
+        elapsed,
+        startedAt: attemptAt,
+        runId: attemptId,
+        activeIntervals,
+      });
       return true;
     } catch {
       pauseHint = '暂时没存好，点继续可重试。';
       return false;
     }
+  }
+
+  /** 暂停和结算都冻结当前窗口，续玩另开一段。 */
+  function closeWindow() {
+    activeIntervals = snapshotActive(activeIntervals, windowAt, elapsed - windowElapsed);
+    windowElapsed = elapsed;
   }
 
   function frame(t: number) {
@@ -117,7 +138,10 @@
     if (app.rest || phase === 'run') return;
     unlockAudio();
     pauseHint = '';
+    if (phase === 'ready') attemptAt = Date.now();
     phase = 'run';
+    windowAt = Date.now();
+    windowElapsed = elapsed;
     last = undefined;
     raf = requestAnimationFrame(frame);
     await tick();
@@ -130,6 +154,7 @@
   let attemptId: string = runId;
   async function end(exit = false) {
     if (app.rest || phase === 'saving' || phase === 'over') return;
+    if (phase === 'run') closeWindow();
     exitAfterSave = exit;
     phase = 'saving';
     cancelAnimationFrame(raf);
@@ -147,8 +172,9 @@
         attemptId,
         maxCombo,
         evidence,
+        activeIntervals,
+        saveKey,
       ));
-      await repo.setMeta(saveKey, undefined).catch(() => {});
       app.gamesInRow++;
       phase = 'over';
       if (exit) app.route = { name: 'games' };
@@ -220,7 +246,7 @@
   onMount(() => {
     let live = true;
     void repo
-      .getMeta(saveKey)
+      .loadRainDraft(saveKey)
       .then((draft) => {
         if (!live || !draft) return;
         run = new RainRun(game, draft.evidence.keys, draft.evidence.seed);
@@ -232,6 +258,7 @@
         Object.assign(evidence, draft.evidence);
         attemptAt = draft.startedAt;
         attemptId = draft.runId;
+        activeIntervals = initialActive(draft.activeIntervals, draft.startedAt, draft.elapsed);
         clock = draft.elapsed;
         phase = 'paused';
         render();
@@ -247,7 +274,11 @@
     const onHide = () => {
       if (phase === 'run') void pause('');
     };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') onHide();
+    };
     window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVisibility);
     // 大小写雨要打大写，Caps Lock 开着也照常玩
     const detach = attachKeyboard(onInput, {
       capsMatters: game.id !== 'caps' && game.id !== 'letters',
@@ -255,6 +286,7 @@
     return () => {
       live = false;
       window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
       detach();
       cancelAnimationFrame(raf);
       clearTimeout(comboTimer);

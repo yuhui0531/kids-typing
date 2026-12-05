@@ -1,5 +1,5 @@
 // 活动证据只走登记的纯函数，统计列使用重放结果。by AI.Coding
-import { ACTIVITIES, activityContext, replayActivity } from '../src/activities/index';
+import { ACTIVITIES, activityContext, checkActivityEvidence } from '../src/activities/index';
 import { cpm } from '../src/engine/scoring';
 
 /** 在重放前检查通用字段、序列化大小及版本。 */
@@ -12,10 +12,16 @@ export function checkActivityRecord(r, { progress, familyItem }) {
     params: r.params,
     payload: r.payload,
   };
-  const ctx = activityContext(progress, familyItem, { memberId: r.memberId, runId: r.clientId });
+  const ctx = activityContext(
+    progress,
+    familyItem,
+    { memberId: r.memberId, runId: r.clientId },
+    r.startedAt,
+  );
   if (!activity.unlock(ctx)) return { reason: 'activity locked' };
-  const result = replayActivity(activity, activityData, r.durationMs, ctx);
-  if (!result) return { reason: 'bad activity evidence' };
+  const checked = checkActivityEvidence(activity, activityData, r.durationMs, ctx);
+  if (!checked) return { reason: 'bad activity evidence' };
+  const { result, evidence } = checked;
   return {
     rec: {
       clientId: r.clientId,
@@ -34,7 +40,7 @@ export function checkActivityRecord(r, { progress, familyItem }) {
       maxCombo: 0,
       medianMs: null,
       score: activity.scoring === 'replay' ? result.score : null,
-      activity: activityData,
+      activity: evidence,
       activityPassed: result.passed,
     },
     perKey: {},

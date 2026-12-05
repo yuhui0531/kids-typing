@@ -3,7 +3,7 @@
   import { onMount, tick } from 'svelte';
   import { SHOP, coinsFor, shopItemAvailable, type Wear } from '../../engine/combo';
   import { earningTip } from '../earning-tip';
-  import type { SessionRec } from '../../store/db';
+  import type { CoinRow } from '../../store/db';
   import { STAR_PATH } from '../art';
   import { app } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
@@ -35,7 +35,7 @@
   let primaryAction = $state<HTMLButtonElement>();
   let cancelAction = $state<HTMLButtonElement>();
 
-  let records = $state.raw<SessionRec[]>();
+  let records = $state.raw<readonly CoinRow[]>();
   let busy = $state(false);
   let readFailed = $state(false);
   let refresh = $state(0);

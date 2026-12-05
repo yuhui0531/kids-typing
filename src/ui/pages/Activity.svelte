@@ -17,6 +17,7 @@
     type Json,
   } from '../../activities/types';
   import { coinsForRun } from '../../engine/combo';
+  import { initialActive, snapshotActive } from '../../engine/active-intervals';
   import { ActiveSample } from '../../engine/rest';
   import { unlockAudio } from '../../audio/sound';
   import { app, type Route } from '../state.svelte';
@@ -32,6 +33,8 @@
   const key = `activity:${profile.id}:${entry.id}` as const;
   const tabKey = `kids-typing.${app.family?.id}.${key}`;
   const active = new ActiveSample();
+  let windowAt = 0;
+  let windowElapsed = 0;
   let ctx = $state.raw(activityContext(app.progress));
   let View = $state<Component<ActivityViewProps>>();
   let draft = $state.raw<ActivityRun>();
@@ -99,7 +102,7 @@
   async function checkpoint() {
     if (!run || phase === 'result') return true;
     try {
-      const saved = run;
+      const saved = phase === 'run' ? withTiming(run) : run;
       await repo.saveActivityDraft(key, saved);
       return true;
     } catch {
@@ -112,7 +115,7 @@
   function journal() {
     if (!run || phase === 'result') return;
     try {
-      sessionStorage.setItem(tabKey, JSON.stringify(run));
+      sessionStorage.setItem(tabKey, JSON.stringify(phase === 'run' ? withTiming(run) : run));
     } catch {
       // 存储受限时仍尝试写 IndexedDB。
     }
@@ -148,7 +151,7 @@
     unlockAudio();
     app.activitySettled = activity.scoring === 'none' || activity.category === 'family';
     if (app.activitySettled) app.syncIfStale();
-    run = nextWindow(initial);
+    openWindow(initial);
     result = summary = undefined;
     rank = undefined;
     pending = undefined;
@@ -161,6 +164,7 @@
   /** 停表、存档，再允许外壳弹出护眼层。 */
   function pause() {
     if (phase !== 'run') return true;
+    if (run) run = withTiming(run);
     phase = 'paused';
     active.sample(performance.now(), false);
     journal();
@@ -172,16 +176,34 @@
     if (app.rest || phase !== 'paused' || !run) return;
     unlockAudio();
     error = '';
-    run = nextWindow(run);
+    openWindow(run);
     active.sample(performance.now(), true);
     phase = 'run';
   }
 
-  /** 展览和创作的时间到了就存档，下个计时窗沿用原稿和成果 ID。 */
-  function nextWindow(saved: ActivityRun) {
-    return timedDraft && saved.elapsedMs >= limit
-      ? { ...saved, elapsedMs: 0, startedAt: Date.now() }
-      : saved;
+  /** 下一个计时窗沿用原稿、开局时间与之前的活跃区间。 */
+  function openWindow(saved: ActivityRun) {
+    const reset = timedDraft && saved.elapsedMs >= limit;
+    const activeIntervals = initialActive(saved.activeIntervals, saved.startedAt, saved.elapsedMs);
+    run = {
+      ...saved,
+      elapsedMs: reset ? 0 : saved.elapsedMs,
+      activeIntervals,
+    };
+    windowElapsed = run.elapsedMs;
+    windowAt = Date.now();
+  }
+
+  /** 保存和结算都使用当前活跃窗口的快照。 */
+  function withTiming(current: ActivityRun): ActivityRun {
+    return {
+      ...current,
+      activeIntervals: snapshotActive(
+        current.activeIntervals ?? [],
+        windowAt,
+        current.elapsedMs - windowElapsed,
+      ),
+    };
   }
 
   /** 由玩法提供安全点，护眼无需了解具体游戏过程。 */
@@ -194,8 +216,10 @@
   /** 客户端判定和服务端重放调用相同版本。 */
   async function finish(payload: Json) {
     if (!activity || !run || app.rest || (phase !== 'run' && phase !== 'paused')) return;
-    const submitted = { ...run, payload };
-    if (activity.scoring === 'replay') run = submitted;
+    const submitted = { ...(phase === 'run' ? withTiming(run) : run), payload };
+    run = submitted;
+    windowElapsed = submitted.elapsedMs;
+    windowAt = Date.now();
     retryEvidence = payload;
     phase = 'saving';
     try {
@@ -257,7 +281,7 @@
       if (!run || phase !== 'run' || app.rest) return;
       const ms = active.sample(performance.now(), document.visibilityState === 'visible');
       app.activeTick(ms);
-      run = { ...run, elapsedMs: Math.min(limit, run.elapsedMs + ms) };
+      run = { ...run, elapsedMs: Math.min(limit, run.elapsedMs + Math.round(ms)) };
       // 玩法在时间到时主动交付，外壳的上限始终有效。
       if (run.elapsedMs >= limit) {
         if (timedDraft) {

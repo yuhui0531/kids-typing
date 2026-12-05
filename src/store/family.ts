@@ -129,7 +129,9 @@ export async function pushOutbox(
       'POST',
       '/api/sync',
       {
-        familyItems: items.slice(i, i + BATCH).map(({ pending: _pending, ...item }) => item),
+        familyItems: items
+          .slice(i, i + BATCH)
+          .map(({ pending: _pending, remote: _remote, ...item }) => item),
       },
       signal,
     );
@@ -160,7 +162,10 @@ export async function pushOutbox(
         .map((d) => ({ clientId: d.clientId, ver: verOf.get(d.clientId) ?? 0, reason: d.reason })),
     ]);
     signal?.throwIfAborted();
-    if (rejections.length) onRejected?.(rejections);
+    if (rejections.length) {
+      confirmed = true;
+      onRejected?.(rejections);
+    }
     for (const id of r.gone) gone.add(id);
   }
   signal?.throwIfAborted();
@@ -218,7 +223,15 @@ export function uploadShape(
     wordEnd?: true;
   }[],
 ) {
-  const { id: _id, profileId, activity, suspicious: _s, syncRejection: _rejection, ...rest } = rec;
+  const {
+    id: _id,
+    profileId,
+    activity,
+    postcardVerified: _verified,
+    suspicious: _s,
+    syncRejection: _rejection,
+    ...rest
+  } = rec;
   return {
     ...rest,
     ...activity,

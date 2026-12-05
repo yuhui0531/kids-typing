@@ -115,6 +115,7 @@ function earnedTones(result: ActivityResult): string[] {
 export const activity: Activity<BeatTask> = {
   id: 'beat',
   version: 1,
+  evidenceFields: { 1: { payload: ['tempo', 'start', 'hits'] } },
   title: '潮汐节拍乐队',
   icon: '🥁',
   desc: '跟着灯光打字，敲出你自己的节拍。',
@@ -136,7 +137,7 @@ export const activity: Activity<BeatTask> = {
     'beat-tone': {
       label: (id) => TONES.find((tone) => tone.id === id)?.label ?? id,
       earn: (_, result) => earnedTones(result),
-      verify: (id, _, result) => earnedTones(result).includes(id),
+      accepts: (id) => TONES.some((tone) => tone.id === id),
     },
   },
 };

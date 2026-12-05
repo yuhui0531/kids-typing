@@ -1,4 +1,5 @@
 // 活动与同步的共享类型。by AI.Coding
+import type { ActiveInterval } from '../engine/active-intervals';
 import type { KeyStat } from '../engine/adaptive';
 
 export const ACTIVITY_MAX_MS = 180_000;
@@ -67,6 +68,7 @@ export interface ActivityRun extends ActivityEvidence {
   profileId: string;
   startedAt: number;
   elapsedMs: number;
+  activeIntervals?: ActiveInterval[];
 }
 
 export interface FamilyBadgeContext {
@@ -97,7 +99,8 @@ export interface CollectionRule {
   /** 只接收服务端已校验且未标可疑的活动结果。 */
   earn?(evidence: ActivityEvidence, result: ActivityResult): readonly string[];
   verifyFamily?(id: string, ctx: FamilyBadgeContext): boolean;
-  verify?(id: string, evidence: ActivityEvidence, result: ActivityResult): boolean;
+  /** 只接受这个玩法目录定义的收藏 ID。 */
+  accepts?(id: string): boolean;
 }
 
 export interface ActivitySuggestion {
@@ -125,6 +128,10 @@ export interface Activity<Task = unknown> {
   unlock(ctx: UnlockCtx): boolean;
   unlockHint: string;
   scoring: 'replay' | 'creative' | 'none';
+  /** 对象型证据按玩法版本声明允许持久化的字段。 */
+  evidenceFields?: Readonly<
+    Record<number, { params?: readonly string[]; payload?: readonly string[] }>
+  >;
   replay?: ActivityReplay<Task>;
   versions?: Readonly<Record<number, ActivityReplay<Task>>>;
   validateCreation?(payload: unknown, ctx: ActivityContext): ActivityResult | null;

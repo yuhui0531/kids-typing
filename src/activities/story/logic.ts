@@ -258,6 +258,7 @@ export function restoreStoryPayload(checkpoint: unknown, fallbackScript: ScriptI
 export const story: Activity<StoryTask> = {
   id: 'story',
   version: 1,
+  evidenceFields: { 1: { payload: ['scriptId', 'steps'] } },
   title: '海岛电台故事',
   icon: '📻',
   desc: '收听海岛电台，打出行动指令决定故事结局。',
@@ -280,7 +281,7 @@ export const story: Activity<StoryTask> = {
     story: {
       label: (id) => STORY_ENDINGS.get(id)?.badgeTitle ?? `海岛结局 ${id}`,
       earn: storyEndingBadges,
-      verify: (id, evidence, result) => storyEndingBadges(evidence, result).includes(id),
+      accepts: (id) => STORY_ENDINGS.has(id),
     },
   },
   harborPriority: (ctx) => (ctx.cleared('6-4') ? 25 : 0),

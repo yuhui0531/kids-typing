@@ -2,6 +2,9 @@ import { expect, it } from 'vitest';
 import { freshBottle, makeBottle, replySounds } from '../content/bottle';
 import {
   newMail,
+  openMailCover,
+  replayMail,
+  PARTS,
   typeMail,
   pinyinForSelection,
   totals,
@@ -111,4 +114,28 @@ it('便签上屏忽略空格和标点，但仍判定错字；地址和地图的�
   expect(pinyinForSelection('靠岸 以后，', chars, 0, target, 0)).toBe('kao an yi hou ');
   expect(pinyinForSelection('靠岸，以前。', chars, 0, target, 0)).toBe('kao an yi 前');
   expect(replySounds.地).toBe('di');
+});
+
+it('旧长程瓶封面从首键补录证据，仍保留原来的瓶子和本局 ID', () => {
+  const bottle = makeBottle(123, 3);
+  const draft = newMail(bottle, { runId: 'saved-run', profileId: 'm', startedAt: 1000 }, []);
+  delete draft.inputs;
+  openMailCover(draft, 2000);
+  expect(draft).toMatchObject({
+    edition: 3,
+    seed: 123,
+    run: { runId: 'saved-run', startedAt: 2000 },
+  });
+
+  let at = 2000;
+  for (const part of PARTS) {
+    at += 10_000;
+    const target = part === 'reply' ? bottle.replies[0] : bottle[part];
+    for (const ch of target) typeMail(draft, part, target, ch, 120, (at += 120));
+  }
+  const raw = { v: 1, startedAt: 2000, inputs: draft.inputs };
+  const checked = replayMail(draft, bottle, raw, 0, at);
+  expect(checked?.intervals).toHaveLength(3);
+  expect(checked?.intervals.reduce((sum, [from, to]) => sum + to - from, 0)).toBe(totals(draft).ms);
+  expect(replayMail(draft, bottle, raw, 0, at - 1)).toBeNull();
 });

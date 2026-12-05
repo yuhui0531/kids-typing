@@ -53,7 +53,7 @@ export const activity: Activity<Task> = {
 
 `scoring: 'creative'` 以 `validateCreation(payload, ctx)` 代替 `replay`。校验内容结构、长度和归属，返回 `{ score: 0, chars, passed }`，照常登记固定奖励和 `dailyLimit`。只展示日历或读取家庭聚合的玩法用 `scoring: 'none'`。
 
-玩法改题目生成或判定时递增 `version`，把仍需续玩或离线上传的旧逻辑放进 `versions` 或 `creativeVersions`。有限的活动证据写进通用列，新增玩法无需增加服务端路由或 SQL 列。
+玩法改题目生成或判定时递增 `version`，把仍需续玩或离线上传的旧逻辑放进 `versions` 或 `creativeVersions`。对象型参数或证据通过 `evidenceFields[version]` 登记允许存储的字段。共享校验先限制 JSON 深度，再按规范化证据的 UTF-8 字节数限制为 8 KiB。活动外壳记录各段活跃区间，服务端用于重叠判定，并按开局时的进度检查解锁与已学键。
 
 ## 家庭共享条目
 
@@ -89,7 +89,7 @@ await app.saveFamilyItem({
 
 ## 收藏
 
-通过 `collections` 登记命名空间。显示名由 `label(id)` 提供。`earn(evidence, result)` 可直接从已重放成果生成 ID，`verify(id, evidence, result)` 校验随成员同步上传的收藏凭证。需要查家庭合建或纪念册时使用 `verifyFamily(id, ctx)`，明确约束日期及数据类型。避免重复登记同一个命名空间或共享条目类型。
+通过 `collections` 登记命名空间。显示名由 `label(id)` 提供。`accepts(id)` 声明允许的收藏 ID。`earn(evidence, result)` 从已重放成果生成 ID，自动发放和补传校验共用这套规则。需要查家庭合建或纪念册时使用 `verifyFamily(id, ctx)`，明确约束日期及数据类型。避免重复登记同一个命名空间或共享条目类型。
 
 ## 提交前验证
 

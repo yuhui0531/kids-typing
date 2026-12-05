@@ -1,6 +1,7 @@
 // 共享活动登记表与证据分发。by AI.Coding
 import { LESSONS } from '../content/lessons';
-import { isCleared, type LessonProgress } from '../engine/progress';
+import { isCleared, isClearedAt, type LessonProgress } from '../engine/progress';
+import { boundedJson, limitedJson } from '../engine/bounded-json';
 import { ACTIVITY_MAX_BYTES, ACTIVITY_MAX_MS } from './types';
 import type {
   Activity,
@@ -9,6 +10,7 @@ import type {
   ActivityResult,
   FamilyItem,
   FamilyItemRule,
+  Json,
 } from './types';
 
 // 显式允许列表同时由客户端、Vitest 和服务端 Vite 构建使用。
@@ -36,7 +38,7 @@ const activities = Object.values(registered);
 export const ACTIVITIES = new Map(activities.map((activity) => [activity.id, activity]));
 
 /** 已被服务端归档的结算和玩法证据共用同一个版本入口。 */
-export function replayActivity(
+export function checkActivityEvidence(
   activity: Activity,
   data: ActivityEvidence,
   elapsedMs: number,
@@ -55,12 +57,9 @@ export function replayActivity(
     data.payload === undefined
   )
     return null;
-  const { activityVer, seed, params, payload } = data;
-  if (
-    new TextEncoder().encode(JSON.stringify({ activityVer, seed, params, payload })).byteLength >
-    ACTIVITY_MAX_BYTES
-  )
-    return null;
+  const evidence = normalizeActivityEvidence(activity, data);
+  if (!evidence) return null;
+  const { activityVer, seed, params, payload } = evidence;
   let result: ActivityResult | null | undefined;
   if (activity.scoring === 'creative') {
     const validate =
@@ -81,8 +80,38 @@ export function replayActivity(
     result.score >= 0 &&
     result.score <= 1_000_000 &&
     typeof result.passed === 'boolean'
-    ? result
+    ? { result, evidence }
     : null;
+}
+
+/** 界面只需要重放结果，服务端同时使用规范化后的证据。 */
+export function replayActivity(
+  activity: Activity,
+  data: ActivityEvidence,
+  elapsedMs: number,
+  ctx: ActivityContext,
+): ActivityResult | null {
+  return checkActivityEvidence(activity, data, elapsedMs, ctx)?.result ?? null;
+}
+
+/** 对象证据只保留登记字段，元组和标量继续由各玩法严格重放。 */
+function normalizeActivityEvidence(activity: Activity, data: ActivityEvidence) {
+  const { activityVer, seed, params, payload } = data;
+  if (!boundedJson(params) || !boundedJson(payload)) return null;
+  const fields = activity.evidenceFields?.[activityVer];
+  const pick = (value: Json, keys: readonly string[] | undefined) => {
+    if (value === null || Array.isArray(value) || typeof value !== 'object') return value;
+    if (!keys) return;
+    return Object.fromEntries(
+      keys.filter((key) => Object.hasOwn(value, key)).map((key) => [key, value[key]!]),
+    );
+  };
+  const cleanParams =
+    activity.scoring === 'creative' && !activity.params ? null : pick(params, fields?.params);
+  const cleanPayload = pick(payload, fields?.payload);
+  if (cleanParams === undefined || cleanPayload === undefined) return null;
+  const evidence = { activityVer, seed, params: cleanParams, payload: cleanPayload };
+  return limitedJson(evidence, ACTIVITY_MAX_BYTES) ? evidence : null;
 }
 
 /** v1 活动升级后可在同一目录继续登记旧重放器。 */
@@ -95,10 +124,18 @@ export function activityContext(
   progress: Readonly<Record<string, LessonProgress>>,
   familyItem: (id: string) => FamilyItem | undefined = () => undefined,
   identity?: ActivityContext['identity'],
+  startedAt = Infinity,
 ): ActivityContext {
+  const cleared = (id: string) => {
+    const passedAt = progress[id]?.firstPassedAt;
+    return passedAt !== undefined && passedAt <= startedAt;
+  };
   return {
-    cleared: (id) => progress[id]?.firstPassedAt !== undefined,
-    learnedKeys: LESSONS.findLast((l) => isCleared(progress[l.id]))?.learned ?? [],
+    cleared,
+    learnedKeys:
+      LESSONS.findLast((l) =>
+        startedAt === Infinity ? isCleared(progress[l.id]) : isClearedAt(progress[l.id], startedAt),
+      )?.learned ?? [],
     familyItem,
     identity,
   };
@@ -152,25 +189,11 @@ export const COLLECTIONS = new Map(
     ),
   ),
 );
-export const BADGE_NAMESPACES = new Set([
-  'own',
-  'coral',
-  'stamp',
-  'story',
-  'wonder',
-  'card',
-  'shell',
-  'fish',
-  ...COLLECTIONS.keys(),
-]);
-
 /** 自动收藏由已重放的成绩产生，合并时仍按同一个命名空间校验。 */
 export function activityBadges(activity: Activity, data: ActivityEvidence, result: ActivityResult) {
   return Object.entries(activity.collections ?? {}).flatMap(([namespace, rule]) =>
     (rule.earn?.(data, result) ?? [])
-      .filter(
-        (id) => /^[a-zA-Z0-9_-]{1,80}$/.test(id) && (!rule.verify || rule.verify(id, data, result)),
-      )
+      .filter((id) => /^[a-zA-Z0-9_-]{1,80}$/.test(id) && (rule.accepts?.(id) ?? true))
       .map((id) => `${namespace}:${id}`),
   );
 }

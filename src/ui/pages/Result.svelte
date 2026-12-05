@@ -7,7 +7,7 @@
   import { dayStart, DAY, monthDay } from '../../engine/time';
   import { coinsForRun, type ScoreBreakdown } from '../../engine/combo';
   import { CORAL_PASS, CORAL_QUESTIONS } from '../../engine/coral';
-  import type { SessionRec } from '../../store/db';
+  import type { CoinRow, SessionRec } from '../../store/db';
   import { detectWeakHand } from '../../engine/stats';
   import { buildDrill } from '../../engine/adaptive';
   import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS, materialFor } from '../../content/lessons';
@@ -64,7 +64,8 @@
     !app.family || participants.length < 2 || !participants.some((p) => p.id === me),
   );
   let familyRecords = $state.raw<SessionRec[]>([]);
-  let coinRecords = $state.raw<SessionRec[]>([]);
+  let coinRecords = $state.raw<readonly CoinRow[]>([]);
+  let ownChallenges = $state.raw<SessionRec[]>([]);
   let runSync = $state<'pending' | 'rejected' | 'synced'>();
   let reading = $state(true);
   let readFailed = $state(false);
@@ -75,8 +76,6 @@
     const members = personal || !boardRef ? [] : participants;
     const id = me;
     void app.dataRev;
-    void app.pending;
-    void app.syncState;
     if (!repo) {
       reading = false;
       return;
@@ -89,13 +88,13 @@
         ),
       ),
       (boardRef && s.breakdown) || res.coralCorrect !== undefined ? repo.listCoinRecords(id) : [],
-      repo.runSyncStatus(res.runId),
+      challenge ? repo.listScoredChallenges(id) : [],
     ])
-      .then(([records, coins, pending]) => {
+      .then(([records, coins, challenges]) => {
         if (!live) return;
         familyRecords = records.flat();
         coinRecords = coins;
-        runSync = pending;
+        ownChallenges = challenges;
         readFailed = false;
       })
       .catch(() => {
@@ -107,7 +106,24 @@
     return () => (live = false);
   });
 
-  const own = $derived(challenge ? inRange(coinRecords, from, from + DAY) : app.scoredLessons);
+  // 上传状态单独刷新，练习记录只随本机数据变化重查。
+  $effect(() => {
+    const repo = app.repo;
+    const runId = res.runId;
+    void app.pending;
+    void app.dataRev;
+    if (!repo) return;
+    let live = true;
+    void repo
+      .runSyncStatus(runId)
+      .then((status) => {
+        if (live) runSync = status;
+      })
+      .catch(() => {});
+    return () => (live = false);
+  });
+
+  const own = $derived(challenge ? inRange(ownChallenges, from, from + DAY) : app.scoredLessons);
   const best = $derived.by(() => {
     if (!boardRef || !res.passed || (challenge && (reading || readFailed))) return;
     const current = own.filter((r) => r.clientId === res.runId);

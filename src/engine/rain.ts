@@ -1,6 +1,8 @@
 // 雨类共享模拟，固定步长使键盘观测在客户端和服务端一致。by AI.Coding
 import { GAMES, RAIN_COMBO_BONUS, seeded, type GameMode, type RainItem } from '../content/games';
 
+import { limitedJson } from './bounded-json';
+
 export const RAIN_STEP = 20;
 export const RAIN_LIMIT = 180_000;
 export const RAIN_LIVES = 5;
@@ -109,14 +111,14 @@ export class RainRun {
 }
 
 /** 旧游戏记录沿用原校验；有 v1 证据的新成绩才可发币。 */
-export function replayRain(
+export function verifyRain(
   modeId: string,
   evidence: unknown,
   durationMs: number,
   learned: readonly string[],
 ) {
   const mode = GAMES.find((g) => g.id === modeId);
-  if (!mode || !evidence || typeof evidence !== 'object') return null;
+  if (!mode || !evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return null;
   const { v, seed, keys, events } = evidence as RainEvidence;
   if (
     v !== 1 ||
@@ -139,6 +141,7 @@ export function replayRain(
   if (!keys.some((key) => /^[a-z]$/.test(key))) return null;
   if (modeId === 'words' && !mode.next(1, keys, () => 0).answer) return null;
   const run = new RainRun(mode, keys, seed);
+  const clean: RainEvidence = { v, seed, keys: [...keys], events: [] };
   let last = -RAIN_STEP;
   for (const event of events) {
     if (!Array.isArray(event) || event.length !== 2) return null;
@@ -156,7 +159,20 @@ export function replayRain(
     if (run.ended) return null;
     run.press(key);
     last = at;
+    clean.events.push([at, key]);
   }
   run.advance(durationMs);
-  return run.elapsed === durationMs ? run : null;
+  return run.elapsed === durationMs && limitedJson(clean, 24 * 1024)
+    ? { run, evidence: clean }
+    : null;
+}
+
+/** 草稿和单测可以直接读取重放后的模拟状态。 */
+export function replayRain(
+  modeId: string,
+  evidence: unknown,
+  durationMs: number,
+  learned: readonly string[],
+) {
+  return verifyRain(modeId, evidence, durationMs, learned)?.run ?? null;
 }

@@ -337,6 +337,7 @@ function cardBadges(record: ActivityEvidence, result: ActivityResult): string[] 
 export const cardsActivity: Activity<CardsTask> = {
   id: 'cards',
   version: 1,
+  evidenceFields: { 1: { params: ['kind', 'packId', 'ver'] } },
   title: '知识卡包闯关',
   icon: '🃏',
   desc: '90 秒知识卡包挑战：英语、百科、古诗、成语与家庭自制卡包。',
@@ -372,7 +373,7 @@ export const cardsActivity: Activity<CardsTask> = {
     card: {
       label: (id) => CARD_BADGE_LABELS[id] ?? `知识卡·${id}`,
       earn: cardBadges,
-      verify: (id, record, result) => cardBadges(record, result).includes(id),
+      accepts: (id) => Object.hasOwn(CARD_BADGE_LABELS, id),
     },
   },
 };

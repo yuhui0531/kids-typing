@@ -188,7 +188,7 @@ export const activity: Activity<DiveTask> = {
     fish: {
       label: (id) => FISH.find((fish) => fish.id === id)?.label ?? id,
       earn: earnedFish,
-      verify: (id, record, result) => earnedFish(record, result).includes(id),
+      accepts: (id) => FISH.some((fish) => fish.id === id),
     },
   },
 };

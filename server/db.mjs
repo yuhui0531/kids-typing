@@ -43,6 +43,12 @@ CREATE INDEX IF NOT EXISTS records_family_time ON records(family_id, started_at)
 CREATE INDEX IF NOT EXISTS records_family_updated ON records(family_id, updated_at);
 CREATE INDEX IF NOT EXISTS records_suspicious ON records(family_id) WHERE suspicious = 1;
 CREATE UNIQUE INDEX IF NOT EXISTS records_legacy ON records(member_id, legacy_key) WHERE legacy_key IS NOT NULL;
+CREATE TABLE IF NOT EXISTS record_intervals (
+  member_id TEXT NOT NULL, client_id TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL,
+  PRIMARY KEY (member_id, client_id, start),
+  FOREIGN KEY (member_id, client_id) REFERENCES records(member_id, client_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS record_intervals_member_start ON record_intervals(member_id, start);
 CREATE TABLE IF NOT EXISTS family_items (
   id TEXT PRIMARY KEY, family_id TEXT NOT NULL, member_id TEXT NOT NULL, type TEXT NOT NULL,
   json TEXT NOT NULL, ver INTEGER NOT NULL, created_at INTEGER NOT NULL,

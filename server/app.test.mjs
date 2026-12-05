@@ -1,5 +1,5 @@
 // 家庭平台 API 测试：认证、越权、PIN、上传下载、删除、管理员。需要 Node 24（node:sqlite）。
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { createServer } from 'node:http';
@@ -1442,15 +1442,10 @@ describe('管理员', () => {
 });
 
 // 只为接口用例构造已通关进度，证据重放仍走实际 /api/sync。
-function clearLesson(memberId, lessonId) {
+function clearLesson(memberId, lessonId, firstPassedAt = T - 4 * 3600000) {
   db.prepare(
     'INSERT INTO progress (member_id,lesson_id,data_json,updated_at) VALUES (?,?,?,?)',
-  ).run(
-    memberId,
-    lessonId,
-    JSON.stringify({ ...emptyProgress(), stars: 1, firstPassedAt: T - 1000 }),
-    T,
-  );
+  ).run(memberId, lessonId, JSON.stringify({ ...emptyProgress(), stars: 1, firstPassedAt }), T);
 }
 
 it('活动上传按版本和已学键重放，海星币与贝壳只能由有效记录产生', async () => {
@@ -1669,7 +1664,7 @@ it('短瓶、中瓶、长程瓶按通关解锁；新雨成绩使用实际重放�
         perKey: {},
         obs: [],
         durationMs: 400,
-        rain,
+        rain: { ...rain, ignored: '海'.repeat(30_000) },
       }),
     ],
   });
@@ -1685,7 +1680,11 @@ it('短瓶、中瓶、长程瓶按通关解锁；新雨成绩使用实际重放�
       rain,
     }),
   );
-  expect(coinsFor(data.records, id)).toBe(33);
+  expect(coinsFor(data.records, id)).toBe(3);
+  const stored = db
+    .prepare('SELECT payload_json FROM records WHERE member_id=? AND kind=?')
+    .get(id, 'game');
+  expect(JSON.parse(stored.payload_json)).toEqual({ rain, rainLevel: 1 });
 });
 
 it('从旧 SQLite 库升级保留课程分数和旧记录，重复打开不重复迁移', () => {
@@ -1851,6 +1850,254 @@ it('接力同页并发都能拉到，创作不能冒用别人的篇章且币按�
   expect(pull.familyItems.filter((i) => i.json.page === 2)).toHaveLength(2);
   expect(pull.records.every((r) => r.score === null && r.targetChars === text.length)).toBe(true);
   expect(coinsFor(pull.records, f.member.id)).toBe(3);
+});
+
+it('短局的实际活跃区间防止重叠领币，续玩的空档可以玩别的玩法', async () => {
+  const { c, member } = await family();
+  const start = T - 180_000;
+  clearLesson(member.id, '1-3', start - 2_000);
+  clearLesson(member.id, '4-1', start - 2_000);
+  const params = ['d', 's'];
+  const seed = 85;
+  const shell = rec(member.id, {
+    kind: 'activity',
+    refId: 'shells',
+    startedAt: start,
+    activityVer: 1,
+    seed,
+    params,
+    payload: buildShells(seed, params, params).targets.map((key, i) => [200 * i, key]),
+    durationMs: 30_000,
+    activeIntervals: [
+      [start, start + 15_000],
+      [start + 60_000, start + 75_000],
+    ],
+  });
+  const draw = rec(member.id, {
+    kind: 'activity',
+    refId: 'maze-draw',
+    startedAt: start + 20_000,
+    activityVer: 1,
+    seed,
+    params: null,
+    payload: { code: 'paint go 2' },
+    durationMs: 20_000,
+    activeIntervals: [[start + 20_000, start + 40_000]],
+  });
+  const overlap = {
+    ...shell,
+    clientId: randomUUID(),
+    startedAt: start + 60_000,
+    durationMs: 15_000,
+    activeIntervals: [[start + 60_000, start + 75_000]],
+  };
+  const duplicate = { ...shell, clientId: randomUUID() };
+  const incompleteSpans = {
+    ...shell,
+    clientId: randomUUID(),
+    activeIntervals: [[start, start + 1]],
+  };
+  const preUnlock = { ...shell, startedAt: start - 3000, clientId: randomUUID() };
+  const legacyShort = {
+    ...shell,
+    startedAt: start + 100_000,
+    activeIntervals: undefined,
+    clientId: randomUUID(),
+  };
+  const sync = await c.call('POST', '/api/sync', {
+    records: [
+      shell,
+      draw,
+      overlap,
+      duplicate,
+      preUnlock,
+      incompleteSpans,
+      legacyShort,
+      {
+        ...legacyShort,
+        clientId: randomUUID(),
+      },
+    ],
+  });
+  expect(sync.body.dropped.map((row) => row.reason)).toEqual([
+    'activity locked',
+    'bad active intervals',
+  ]);
+  const { records } = (await c.call('GET', '/api/pull')).body;
+  expect(records.filter((r) => !r.suspicious).map((r) => r.clientId)).toEqual(
+    expect.arrayContaining([shell.clientId, draw.clientId, legacyShort.clientId]),
+  );
+  expect(records.filter((r) => r.suspicious)).toHaveLength(3);
+  expect(coinsFor(records, member.id)).toBe(23);
+});
+
+it('后续课程解锁的键位不能用于更早的贝壳局', async () => {
+  const { c, member } = await family();
+  const start = T - 60_000;
+  clearLesson(member.id, '1-3', start - 1000);
+  clearLesson(member.id, '2-7', start + 4000);
+  const params = ['d', 'p'];
+  const upload = await c.call('POST', '/api/sync', {
+    records: [
+      rec(member.id, {
+        kind: 'activity',
+        refId: 'shells',
+        durationMs: 30_000,
+        startedAt: start,
+        activityVer: 1,
+        params,
+        seed: 85,
+        payload: buildShells(85, params, params).targets.map((key, i) => [200 * i, key]),
+      }),
+    ],
+  });
+  expect(upload.body.dropped[0].reason).toBe('bad activity evidence');
+});
+
+it('先收到删除再收到创建，墓碑挡住高版本迟到创建并随游标送达', async () => {
+  const f = await family();
+  const before = (await f.c.call('GET', '/api/pull')).body.cursor;
+  const creation = {
+    id: randomUUID(),
+    familyId: f.id,
+    memberId: f.member.id,
+    type: 'creation',
+    ver: 1,
+    deleted: false,
+    json: { text: '小报' },
+  };
+  const send = (item) => f.c.call('POST', '/api/sync', { familyItems: [item] });
+  const deleted = { ...creation, json: null, ver: 2, deleted: true };
+  expect((await send(deleted)).body.familyItems[0].item).toMatchObject(deleted);
+  expect((await send({ ...creation, ver: 3 })).body.familyItems[0].item).toMatchObject(deleted);
+  const pull = (await f.c.call('GET', `/api/pull?since=${before}`)).body;
+  expect(pull.familyItems).toMatchObject([deleted]);
+});
+
+it('过深 JSON 按条拒绝，规范化活动证据和同批家庭内容正常提交', async () => {
+  const f = await family();
+  clearLesson(f.member.id, '4-1');
+  let deep = null;
+  for (let i = 0; i < 256; i++) deep = { child: deep };
+  const good = rec(f.member.id, {
+    kind: 'activity',
+    refId: 'maze-draw',
+    activityVer: 1,
+    seed: 9,
+    params: null,
+    payload: { code: 'paint go 2', ignored: '海'.repeat(5000) },
+    durationMs: 10_000,
+  });
+  const item = {
+    id: randomUUID(),
+    familyId: f.id,
+    memberId: f.member.id,
+    type: 'creation',
+    ver: 1,
+    json: { text: '开始画图' },
+    deleted: false,
+  };
+  const result = await f.c.call('POST', '/api/sync', {
+    records: [{ ...good, clientId: randomUUID(), payload: { ...good.payload, deep } }, good],
+    familyItems: [{ ...item, id: randomUUID(), json: { ...item.json, deep } }, item],
+  });
+  expect(result.body.dropped.map((r) => r.reason)).toEqual(['bad activity evidence']);
+  expect(result.body.accepted.map((r) => r.clientId)).toEqual([good.clientId]);
+  expect(result.body.familyItems[0].reason).toBe('bad family item content');
+  const pull = (await f.c.call('GET', '/api/pull')).body;
+  expect(pull.familyItems).toMatchObject([item]);
+  expect(pull.records[0].activity.payload).toEqual({ code: good.payload.code });
+});
+
+it('邮局重放逐段输入并检查旧版长程档位，汇总仍可同步且没有奖励资格', async () => {
+  const f = await family();
+  const start = T - 180_000;
+  const bottle = makeBottle(123, 3);
+  const draft = newMail(
+    bottle,
+    { runId: randomUUID(), profileId: f.member.id, startedAt: start },
+    [],
+  );
+  let at = start;
+  for (const part of PARTS) {
+    at += 10_000;
+    const target = part === 'reply' ? bottle.replies[0] : bottle[part];
+    for (const ch of target) typeMail(draft, part, target, ch, 90, (at += 90));
+  }
+  const t = totals(draft);
+  const summary = rec(f.member.id, {
+    clientId: draft.run.runId,
+    kind: 'drill',
+    refId: POSTCARD,
+    startedAt: start,
+    postcard: { edition: 3, seed: bottle.seed, choice: 0, parts: draft.parts },
+    durationMs: t.ms,
+    targetChars: t.chars,
+    firstTryCorrect: t.first,
+    accuracy: 1,
+    wpm: 0,
+    cpm: 0,
+    extraErrors: 0,
+    perKey: {},
+    obs: [],
+  });
+  const mail = { ...summary, mailEvidence: { v: 1, startedAt: start, inputs: draft.inputs } };
+  const sync = (record) => f.c.call('POST', '/api/sync', { records: [record] });
+  const pull = async () => (await f.c.call('GET', '/api/pull')).body.records;
+  expect((await sync(mail)).body.dropped[0].reason).toBe('postcard locked');
+  expect(
+    (await sync({ ...summary, clientId: randomUUID(), postcardVerified: true })).body.dropped,
+  ).toEqual([]);
+  expect(coinsFor(await pull(), f.member.id)).toBe(0);
+  clearLesson(f.member.id, '10-4', start + 1);
+  expect((await sync(mail)).body.dropped[0].reason).toBe('postcard locked');
+  db.prepare('DELETE FROM progress WHERE member_id=? AND lesson_id=?').run(f.member.id, '10-4');
+  clearLesson(f.member.id, '10-4', start - 1);
+
+  const inputs = structuredClone(draft.inputs);
+  inputs.english[0][2] = '?';
+  expect(
+    (await sync({ ...mail, mailEvidence: { ...mail.mailEvidence, inputs } })).body.dropped[0]
+      .reason,
+  ).toBe('bad postcard evidence');
+  expect((await sync(mail)).body.dropped).toEqual([]);
+  expect(coinsFor(await pull(), f.member.id)).toBe(12);
+  expect((await pull()).find((r) => r.clientId === mail.clientId)).toMatchObject({
+    postcardVerified: true,
+  });
+});
+
+it('补传多个收藏时每条活动历史只重建一次收藏', async () => {
+  const f = await family();
+  clearLesson(f.member.id, '1-3');
+  const params = ['d', 's'];
+  const seed = 85;
+  const data = rec(f.member.id, {
+    kind: 'activity',
+    refId: 'shells',
+    activityVer: 1,
+    seed,
+    params,
+    durationMs: 4000,
+    payload: buildShells(seed, params, params).targets.map((key, i) => [200 * i, key]),
+  });
+  expect((await f.c.call('POST', '/api/sync', { records: [data] })).body.dropped).toEqual([]);
+  db.prepare("UPDATE members SET badges_json='{}' WHERE id=?").run(f.member.id);
+  const earn = vi.spyOn(ACTIVITIES.get('shells').collections.shell, 'earn');
+  try {
+    const { body } = await f.c.call('POST', '/api/sync', {
+      members: [
+        {
+          id: f.member.id,
+          badges: { 'shell:d': T, 'shell:s': T, 'shell:b': T, 'shell:forged': T },
+        },
+      ],
+    });
+    expect(Object.keys(body.members[0].badges).sort()).toEqual(['shell:d', 'shell:s']);
+    expect(earn).toHaveBeenCalledOnce();
+  } finally {
+    earn.mockRestore();
+  }
 });
 
 it('只有周末达标的同步练习能点亮家庭纪念，其他家庭不可领取', async () => {
