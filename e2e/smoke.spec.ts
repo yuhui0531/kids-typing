@@ -96,18 +96,35 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '小八衣橱' }).click();
   const wardrobe = page.locator('#wardrobe');
-  await expect(wardrobe.locator('.item [data-head="straw-hat"]')).toBeVisible();
+  const hat = wardrobe.getByRole('button', { name: '草帽', exact: true });
+  const stageHat = wardrobe.locator('.wardrobe-preview [data-head="straw-hat"]');
+  await expect(hat.locator('[data-head="straw-hat"]')).toBeVisible();
+  await wardrobe.getByRole('tab', { name: '头饰' }).press('ArrowLeft');
+  await expect(wardrobe.getByRole('tab', { name: '键帽' })).toBeFocused();
   await expect(wardrobe.locator('.item [data-keycap="coral-pink"]')).toBeVisible();
+  await wardrobe.getByRole('button', { name: '珊瑚粉' }).click();
+  await expect(wardrobe.locator('.wardrobe-preview [data-keycap="coral-pink"]')).toBeVisible();
+  await wardrobe.getByRole('button', { name: '换回原样' }).click();
+  await expect(wardrobe.locator('.wardrobe-preview [data-keycap="coral-pink"]')).toHaveCount(0);
+  await wardrobe.getByRole('tab', { name: '头饰' }).click();
+  await hat.click();
+  await expect(stageHat).toBeVisible();
+  await wardrobe.getByRole('button', { name: '换回原样' }).click();
+  await expect(stageHat).toHaveCount(0);
+  await hat.click();
   await page.getByRole('button', { name: '购买草帽', exact: true }).click();
   await expect(page.getByRole('button', { name: '穿戴草帽' })).toHaveCount(0);
   await page.getByRole('button', { name: '取消' }).click();
   await page.getByRole('button', { name: '购买草帽' }).click();
   await page.getByRole('button', { name: '确定购买草帽' }).click();
   await page.getByRole('button', { name: '穿戴草帽' }).click();
-  await expect(wardrobe.locator('.wardrobe-preview [data-head="straw-hat"]')).toBeVisible();
+  await expect(page.getByRole('button', { name: '摘下草帽' })).toBeEnabled();
+  await expect(stageHat).toBeVisible();
   await page.reload();
   await page.getByRole('button', { name: '小八衣橱' }).click();
   await expect(page.getByRole('button', { name: '摘下草帽' })).toBeVisible();
+  await page.getByRole('button', { name: '摘下草帽' }).click();
+  await expect(stageHat).toHaveCount(0);
 
   // 字母雨：按错少一颗心，消 10 个升到第 2 关，连击加分
   await page.getByRole('button', { name: '地图', exact: true }).click();

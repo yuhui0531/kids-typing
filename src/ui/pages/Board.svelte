@@ -523,11 +523,11 @@
   }
   .name {
     margin-top: 6px;
-    font-size: 17px;
+    font-size: 16px;
+    line-height: 1.2;
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    text-align: center;
+    overflow-wrap: anywhere;
   }
   .score {
     font-family: var(--f-num);
