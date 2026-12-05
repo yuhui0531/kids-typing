@@ -338,7 +338,7 @@
           </div>
         </div>
 
-        <label class="field">
+        <label class="pfield">
           <span>小报标题（1–{PAPER_MAX_TITLE} 字）</span>
           <input
             type="text"
@@ -351,7 +351,7 @@
           />
         </label>
 
-        <label class="field">
+        <label class="pfield">
           <span>故事正文（{PAPER_MIN_CHARS}–{PAPER_MAX_CHARS} 字，中英文都可以）</span>
           <textarea
             rows="5"
@@ -669,14 +669,14 @@
     font-weight: 800;
     color: var(--good);
   }
-  .field {
+  .pfield {
     display: grid;
     gap: 6px;
     font-size: 14px;
     font-weight: 700;
   }
-  .field input,
-  .field textarea {
+  .pfield input,
+  .pfield textarea {
     font: inherit;
     font-size: 17px;
     font-weight: 400;

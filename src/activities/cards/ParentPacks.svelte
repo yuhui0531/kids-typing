@@ -144,7 +144,7 @@
     </div>
 
     <div class="form-grid">
-      <label class="field">
+      <label class="pfield">
         <span>卡包名称</span>
         <input
           class="cap inp"
@@ -154,7 +154,7 @@
         />
       </label>
 
-      <label class="field">
+      <label class="pfield">
         <span>模式</span>
         <select class="cap inp" bind:value={modeChoice}>
           <option value="auto">
@@ -170,7 +170,7 @@
         </select>
       </label>
 
-      <label class="field full">
+      <label class="pfield full">
         <span>
           粘贴文本（每行一条，如 <code>apple 苹果</code>、<code>上句，下句</code> 或用顿号分隔生词）
         </span>
@@ -274,13 +274,13 @@
     grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
     gap: 10px;
   }
-  .field {
+  .pfield {
     display: grid;
     gap: 4px;
     font-size: 14px;
     font-weight: 700;
   }
-  .field.full {
+  .pfield.full {
     grid-column: 1 / -1;
   }
   .inp {

@@ -164,6 +164,9 @@
 </section>
 
 <style>
+  h2 {
+    margin: 22px 0 10px;
+  }
   .still {
     animation: none;
   }

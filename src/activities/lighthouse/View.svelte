@@ -162,7 +162,7 @@
       </button>
     {/if}
   {:else}
-    <div class="progress">
+    <div class="bricks">
       <strong>{progress.bricks} / {progress.goal} 块砖</strong>
       <progress
         max={progress.goal}
@@ -188,7 +188,11 @@
         点亮灯塔
       </button>
     {:else}
-      <p>砖攒齐了，周末就能点灯。</p>
+      <p>
+        {progress.bricks >= progress.goal
+          ? '砖攒齐了，周末就能点灯。'
+          : `还差 ${progress.goal - progress.bricks} 块砖，全家一起攒！`}
+      </p>
     {/if}
   {/if}
   {#if selected !== week}
@@ -238,7 +242,7 @@
     font: 700 16px var(--f-num);
     color: var(--ink-soft);
   }
-  .progress {
+  .bricks {
     display: grid;
     width: 100%;
     gap: 6px;
