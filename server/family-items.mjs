@@ -1,5 +1,6 @@
 // 家庭共享数据校验与增量读写。by AI.Coding
 import { FAMILY_ITEM_RULES } from '../src/activities/index';
+import { recordOut } from './records.mjs';
 
 const ID = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
 const MAX_BYTES = 8192;
@@ -21,7 +22,7 @@ export function familyItemOut(row) {
 }
 
 /** 并发写入同一版本时先到者胜出；需要保留多份的玩法用不同 ID。 */
-export function familyItemStore(db, clock) {
+export function familyItemStore(db, clock, now) {
   const find = db.prepare('SELECT * FROM family_items WHERE id=?');
   const count = db.prepare(
     'SELECT count(*) n FROM family_items WHERE family_id=? AND type=? AND deleted=0',
@@ -34,6 +35,9 @@ export function familyItemStore(db, clock) {
     'SELECT * FROM family_items WHERE family_id=? AND updated_at>? ORDER BY updated_at',
   );
   const list = db.prepare('SELECT * FROM family_items WHERE family_id=? AND type=? AND deleted=0');
+  const records = db.prepare(
+    'SELECT * FROM records WHERE family_id=? AND started_at>=? AND started_at<? AND suspicious=0',
+  );
   const get = (familyId, id) => {
     const row = find.get(id);
     return row?.family_id === familyId && !row.deleted ? familyItemOut(row) : undefined;
@@ -75,8 +79,11 @@ export function familyItemStore(db, clock) {
       )
         return fail('family item owner mismatch');
       const oldItem = previous && familyItemOut(previous);
+      // 离线寄出的新纸条也用 PIN 拒绝码保留待同步队列。
       const parentNote =
-        raw.type === 'note' && oldItem && !oldItem.deleted && !oldItem.json?.replyTo;
+        raw.type === 'note' &&
+        ((!oldItem && !raw.deleted && !raw.json?.replyTo) ||
+          (oldItem && !oldItem.deleted && !oldItem.json?.replyTo));
       if ((raw.type === 'pack' || rule.access === 'parent' || parentNote) && !pin)
         return fail('pin required');
       if (previous?.deleted || (previous && raw.ver <= previous.ver)) {
@@ -90,10 +97,15 @@ export function familyItemStore(db, clock) {
         (!json ||
           Buffer.byteLength(json) > Math.min(rule.maxBytes ?? MAX_BYTES, MAX_BYTES) ||
           !rule.validate(raw.json, {
+            id: raw.id,
+            familyId,
             pin,
+            now: now(),
             memberId: raw.memberId,
             previous: oldItem,
             familyItem: (id) => get(familyId, id),
+            hasMember: (id) => members.has(id),
+            records: (from, to) => records.all(familyId, from, to).map(recordOut),
           }))
       )
         return fail('bad family item content', previous);

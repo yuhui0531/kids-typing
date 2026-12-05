@@ -44,12 +44,18 @@
   );
   let rank = $state<number>();
   let pending = $state<string>();
+  let retryEvidence = $state.raw<Json>();
   let phase = $state<'loading' | 'ready' | 'run' | 'paused' | 'saving' | 'result'>('loading');
   let error = $state('');
   let loadErr = $state(false);
   let redirect = false;
   const canPlay = $derived(activity?.unlock(app.activityContext));
   const elapsed = $derived(run?.elapsedMs ?? 0);
+  const limit = Math.min(ACTIVITY_MAX_MS, activity?.durationMs ?? ACTIVITY_MAX_MS);
+  const timedDraft =
+    activity?.scoring === 'none' ||
+    (activity?.scoring === 'creative' && activity.durationMs !== undefined);
+  const timeUp = $derived(timedDraft && elapsed >= limit);
 
   /** 用活动版本和本机已同步内容打开玩法。 */
   async function load() {
@@ -140,12 +146,13 @@
       return;
     }
     unlockAudio();
-    app.activitySettled = activity.scoring === 'none';
+    app.activitySettled = activity.scoring === 'none' || activity.category === 'family';
     if (app.activitySettled) app.syncIfStale();
-    run = initial;
+    run = nextWindow(initial);
     result = summary = undefined;
     rank = undefined;
     pending = undefined;
+    retryEvidence = undefined;
     error = '';
     active.sample(performance.now(), true);
     phase = 'run';
@@ -162,11 +169,19 @@
 
   /** 已暂停的界面原位继续，View 保持挂载。 */
   function resume() {
-    if (app.rest || phase !== 'paused') return;
+    if (app.rest || phase !== 'paused' || !run) return;
     unlockAudio();
     error = '';
+    run = nextWindow(run);
     active.sample(performance.now(), true);
     phase = 'run';
+  }
+
+  /** 展览和创作的时间到了就存档，下个计时窗沿用原稿和成果 ID。 */
+  function nextWindow(saved: ActivityRun) {
+    return timedDraft && saved.elapsedMs >= limit
+      ? { ...saved, elapsedMs: 0, startedAt: Date.now() }
+      : saved;
   }
 
   /** 由玩法提供安全点，护眼无需了解具体游戏过程。 */
@@ -179,31 +194,43 @@
   /** 客户端判定和服务端重放调用相同版本。 */
   async function finish(payload: Json) {
     if (!activity || !run || app.rest || (phase !== 'run' && phase !== 'paused')) return;
-    if (activity.scoring === 'none') {
-      redirect = true;
-      await repo.clearActivityDraft(key, run.runId);
-      clearJournal();
-      app.route = { name: 'harbor' };
-      return;
-    }
-    run = { ...run, payload };
-    const checked = replayActivity(activity, run, run.elapsedMs, ctx);
-    if (!checked) {
-      error = '这局还不能结算，请再试一次。';
-      await pause();
-      return;
-    }
+    const submitted = { ...run, payload };
+    if (activity.scoring === 'replay') run = submitted;
+    retryEvidence = payload;
     phase = 'saving';
     try {
-      const saved = await app.finishActivity(activity, run, checked, key);
+      if (activity.scoring === 'creative' && activity.familyItems) {
+        // 创作可能引用本局刚保存的纸条或章节。
+        const items = new Map((await repo.listFamilyItems()).map((item) => [item.id, item]));
+        ctx = activityContext(app.progress, (id) => items.get(id), {
+          memberId: submitted.profileId,
+          runId: submitted.runId,
+        });
+      }
+      if (app.route !== entry) return;
+      const viewing = activity.scoring === 'none';
+      const checked = viewing
+        ? { score: 0, chars: 0, passed: true }
+        : replayActivity(activity, submitted, submitted.elapsedMs, ctx);
+      if (!checked) {
+        phase = 'run';
+        error = '这局还不能结算，请再试一次。';
+        await pause();
+        return;
+      }
+      let saved;
+      if (viewing) await repo.clearActivityDraft(key, submitted.runId);
+      else saved = await app.finishActivity(activity, submitted, checked, key);
       clearJournal();
       if (app.route !== entry) return;
       summary = saved;
       result = checked;
       phase = 'result';
       app.activitySettled = true;
-      app.dataRev++;
-      app.requestSync(0);
+      if (!viewing) {
+        app.dataRev++;
+        app.requestSync(0);
+      }
       app.restAt(
         () => true,
         () => {},
@@ -230,11 +257,13 @@
       if (!run || phase !== 'run' || app.rest) return;
       const ms = active.sample(performance.now(), document.visibilityState === 'visible');
       app.activeTick(ms);
-      const limit = Math.min(ACTIVITY_MAX_MS, activity?.durationMs ?? ACTIVITY_MAX_MS);
       run = { ...run, elapsedMs: Math.min(limit, run.elapsedMs + ms) };
       // 玩法在时间到时主动交付，外壳的上限始终有效。
-      if (run.elapsedMs >= limit && !activity?.durationMs && activity?.scoring !== 'none')
-        void finish(run.payload);
+      if (run.elapsedMs >= limit) {
+        if (timedDraft) {
+          if (!app.restAt(pause, resume)) void pause();
+        } else if (!activity?.durationMs) void finish(run.payload);
+      }
     }, 50);
     const hide = () => {
       if (phase === 'run') void pause();
@@ -300,7 +329,11 @@
   }}
 />
 
-<section class="screen on" aria-label={activity?.title ?? '玩法'}>
+<section
+  class="screen on content-screen"
+  class:still={profile.settings.animations === false}
+  aria-label={activity?.title ?? '玩法'}
+>
   <PageHeader
     title={activity?.title ?? '出海玩法'}
     onBack={leave}
@@ -344,12 +377,15 @@
             本局成绩未获确认
           </p>{/if}
         <button class="cap btn primary" onclick={leave}>回出海码头</button>
-        <button class="cap btn" onclick={() => start()}>再玩一局</button>
+        <button class="cap btn" onclick={() => start()}>
+          {activity.scoring === 'none' ? '再看一眼' : '再玩一局'}
+        </button>
       </div>
     {:else}
-      <div inert={phase !== 'run' || !!app.rest}>
+      <div class="activity-view" inert={phase !== 'run' || !!app.rest}>
         <View
           {task}
+          runId={run?.runId ?? ''}
           elapsedMs={Math.floor(elapsed)}
           paused={phase !== 'run' || !!app.rest}
           checkpoint={run?.payload ?? null}
@@ -359,9 +395,10 @@
       </div>
       {#if phase === 'run'}<button class="cap btn" onclick={pause}>暂停并存档</button>{/if}
       {#if phase === 'paused' && !app.rest}
-        <button class="cap btn primary" onclick={resume}>继续</button>
-        {#if error && run && replayActivity(activity, run, run.elapsedMs, ctx)}
-          <button class="cap btn" onclick={() => finish(run?.payload ?? null)}>重新结算</button>
+        {#if timeUp}<p>这段时间到了，进度已经留好。</p>{/if}
+        <button class="cap btn primary" onclick={resume}>{timeUp ? '接着下一段' : '继续'}</button>
+        {#if error && retryEvidence !== undefined}
+          <button class="cap btn" onclick={() => finish(retryEvidence ?? null)}>重新结算</button>
         {/if}
       {/if}
       {#if phase === 'saving'}<p role="status">正在保存成绩…</p>{/if}
@@ -371,12 +408,25 @@
 </section>
 
 <style>
+  .still {
+    animation: none;
+  }
+  .still :global(.cap) {
+    transition: none;
+  }
   .stage {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: center;
     gap: 20px;
     padding: 28px 16px 48px;
     text-align: center;
+  }
+  .activity-view {
+    display: grid;
+    justify-items: center;
+    min-width: 0;
+    width: 100%;
   }
   .panel {
     background: var(--card);

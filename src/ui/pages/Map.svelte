@@ -10,7 +10,7 @@
   import { CHALLENGE_UNIT, ISLES, LESSONS, materialFor } from '../../content/lessons';
   import { GAMES } from '../../content/games';
   import { BADGES } from '../../content/badges';
-  import { coinsFor, SHOP } from '../../engine/combo';
+  import { coinsFor, SHOP, shopItemAvailable } from '../../engine/combo';
   import type { SessionRec } from '../../store/db';
   import { unlockAudio } from '../../audio/sound';
   import { app } from '../state.svelte';
@@ -49,7 +49,12 @@
       : undefined,
   );
   const wish = $derived(
-    SHOP.find((item) => item.id === app.profile?.wish && !app.profile?.badges?.[`own:${item.id}`]),
+    SHOP.find(
+      (item) =>
+        item.id === app.profile?.wish &&
+        !app.profile?.badges?.[`own:${item.id}`] &&
+        shopItemAvailable(item, now),
+    ),
   );
   const harborOpen = $derived(app.activityContext.cleared('3-6'));
   const badgeCount = $derived(

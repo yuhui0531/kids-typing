@@ -1,12 +1,13 @@
 // 连击、计分和海星币规则，由客户端与服务端共用。
 import { ACTIVITIES } from '../activities/index';
+import { season } from '../activities/calendar';
 import { MEDALS } from '../content/games';
 import { mailTier, POSTCARD, totals, type Postcard } from './postcard';
 import { CORAL_PASS } from './coral';
 import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS } from '../content/lessons';
 import { accuracy, lessonStars, passLine } from './scoring';
 import type { KeyObservation } from './session';
-import { dayIndex } from './time';
+import { dayIndex, ymd } from './time';
 
 export const SCORE_VERSION = 2;
 export type ScoreVersion = 1 | typeof SCORE_VERSION;
@@ -283,9 +284,19 @@ export const SHOP = [
   { id: 'kelp-green', name: '海藻绿', slot: 'keycap', price: 120 },
   { id: 'glow-blue', name: '夜光蓝', slot: 'keycap', price: 120 },
   { id: 'rainbow-candy', name: '彩虹糖', slot: 'keycap', price: 150 },
+  { id: 'spring-flower', name: '春天小花', slot: 'hand', price: 45, season: 'spring' },
+  { id: 'summer-shell', name: '浪花贝壳', slot: 'hand', price: 45, season: 'summer' },
+  { id: 'autumn-lantern', name: '金叶灯笼', slot: 'hand', price: 45, season: 'autumn' },
+  { id: 'winter-star', name: '冬日星灯', slot: 'hand', price: 45, season: 'winter' },
 ] as const;
 
 type ShopItem = (typeof SHOP)[number];
+
+/** 上架看 UTC+8 的购买日；已拥有装扮继续使用商品原价与部位。 */
+export function shopItemAvailable(item: ShopItem, at: number) {
+  return !('season' in item) || item.season === season(ymd(at));
+}
+
 export type Wear = { [Slot in ShopItem['slot']]?: Extract<ShopItem, { slot: Slot }>['id'] };
 const shopById = new Map<string, ShopItem>(SHOP.map((item) => [item.id, item]));
 const legacyWearSlots = new Map<string, string>([

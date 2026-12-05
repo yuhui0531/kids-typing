@@ -1,7 +1,10 @@
 <!-- 出海码头展示玩法分类、解锁条件和可续玩的任务。by AI.Coding -->
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { ACTIVITIES } from '../../activities/index';
-  import { seasonEvent, weekKey, weeklyTheme } from '../../activities/calendar';
+  import { weekKey, weeklyTheme } from '../../activities/calendar';
+  import { currentPoster } from '../../activities/seasons/logic';
+  import SeasonMark from '../../activities/seasons/SeasonMark.svelte';
   import { ymd } from '../../engine/time';
   import type { ActivityCategory, ActivityRun } from '../../activities/types';
   import { app } from '../state.svelte';
@@ -15,7 +18,9 @@
     ['family', '全家一起'],
   ];
   const activities = [...ACTIVITIES.values()];
-  const date = ymd(Date.now());
+  let now = $state(Date.now());
+  const date = $derived(ymd(now));
+  const poster = $derived(currentPoster(now));
   const unlocked = $derived(activities.filter((a) => a.unlock(app.activityContext)));
   let saves = $state.raw<ActivityRun[]>([]);
   let mailSaved = $state(false);
@@ -34,6 +39,11 @@
           unlocked[0]),
   );
   const showMail = $derived(!saves[0] && (mailSaved || !featured?.unlock(app.activityContext)));
+
+  onMount(() => {
+    const refresh = setInterval(() => (now = Date.now()), 30_000);
+    return () => clearInterval(refresh);
+  });
 
   $effect(() => {
     const id = app.profile?.id;
@@ -55,14 +65,18 @@
   });
 </script>
 
-<section class="screen on harbor" aria-label="出海码头">
+<section
+  class="screen on content-screen harbor"
+  class:still={app.profile?.settings.animations === false}
+  aria-label="出海码头"
+>
   <PageHeader title="出海码头" onBack={() => (app.route = { name: 'map' })}>
     <SyncChip />
   </PageHeader>
   <main class="pagecol">
-    <div class="cap hero">
+    <div class="cap hero" style:--season-water={poster.water}>
       <div>
-        <p>{seasonEvent(date).theme} · 本周 {weeklyTheme(weekKey(date))}</p>
+        <p>{poster.theme} · 本周 {weeklyTheme(weekKey(date))}</p>
         <h1>{saves[0] ? '接着上次玩' : mailSaved ? '邮袋还在等你' : '今天先做这一件'}</h1>
         <p>
           {showMail ? '帮小八把漂流瓶送到岛民手里。' : (featured?.desc ?? '上完 3-6 就可以出海。')}
@@ -105,7 +119,8 @@
           stroke-width="5"
           stroke-linejoin="round"
         />
-        <circle cx="199" cy="29" r="17" fill="#ffe087" />
+        <circle cx="199" cy="30" r="23" fill={poster.sky} stroke="#173943" stroke-width="3" />
+        <g transform="translate(181 12) scale(.75)"><SeasonMark season={poster.id} /></g>
       </svg>
     </div>
 
@@ -145,11 +160,17 @@
 </section>
 
 <style>
+  .still {
+    animation: none;
+  }
+  .still :global(.cap) {
+    transition: none;
+  }
   main {
     padding: 20px 16px 48px;
   }
   .hero {
-    background: #bdeee9;
+    background: var(--season-water);
     padding: clamp(20px, 4vw, 40px);
     display: flex;
     gap: 20px;

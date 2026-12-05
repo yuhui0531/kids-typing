@@ -26,11 +26,14 @@ export interface FamilyItemRule {
   validate(
     json: unknown,
     ctx: {
+      id: string;
+      familyId: string;
       pin: boolean;
       memberId: string;
       previous: FamilyItem | undefined;
       familyItem(id: string): FamilyItem | undefined;
-    },
+      hasMember(id: string): boolean;
+    } & Pick<FamilyBadgeContext, 'now' | 'records'>,
   ): boolean;
 }
 
@@ -41,6 +44,8 @@ export interface UnlockCtx {
 
 export interface ActivityContext extends UnlockCtx {
   familyItem(id: string): FamilyItem | undefined;
+  /** 校验创作成果确实属于这一局和当前成员。 */
+  identity?: { memberId: string; runId: string };
 }
 
 export interface ActivityResult {
@@ -139,6 +144,7 @@ export interface Activity<Task = unknown> {
 
 export interface ActivityViewProps<Task = unknown> {
   task: Task | null;
+  runId: string;
   elapsedMs: number;
   paused: boolean;
   checkpoint: Json;

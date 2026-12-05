@@ -23,6 +23,10 @@
     'star-wand': '103 44 31 53',
     balloon: '104 17 34 81',
     'ice-cream': '98 46 36 47',
+    'spring-flower': '99 43 37 53',
+    'summer-shell': '99 43 37 53',
+    'autumn-lantern': '99 43 37 53',
+    'winter-star': '99 43 37 53',
   };
 </script>
 
@@ -127,6 +131,27 @@
         fill="#ffabd0"
       />
       <path d="m113 56 2-2m7 8 2 1" fill="none" stroke="#fff7d6" />
+    {:else if id === 'spring-flower'}
+      <path d="m112 91 6-31m-4 21q9-11 15-6-5 10-16 10" fill="#87dba0" />
+      <path
+        d="M118 51q5-9 9-1l-1 5q9 1 5 8l-7 2q-1 8-8 5l-3-6q-10 1-9-6l7-4q-1-9 7-3Z"
+        fill="#ff9bbb"
+      />
+      <circle cx="118" cy="59" r="4" fill="#ffe078" />
+    {:else if id === 'summer-shell'}
+      <path
+        d="M108 81q-13-12-6-22l4-2q1-7 8-7l4 2q6-5 11 2l1 4q8 2 4 10-3 7-17 17Z"
+        fill="#a9e9ec"
+      />
+      <path d="m113 81-6-19m8 17 2-23m1 24 8-17" fill="none" stroke="#437f9c" />
+    {:else if id === 'autumn-lantern'}
+      <path d="m112 91 2-18m0-22 4-5 4 5m-5 22v7" fill="none" />
+      <rect x="105" y="51" width="25" height="23" rx="8" fill="#ffb960" />
+      <path d="M117 69q-10-4 0-13 9 8 0 13Z" fill="#fff1a2" />
+    {:else if id === 'winter-star'}
+      <path d="m112 91 6-25" stroke="#7266b9" />
+      <path d="m119 46 4 8 9 2-7 6 1 9-8-4-8 4 1-9-6-6 9-2Z" fill="#ffdf78" />
+      <path d="M117 58h.1m5 0h.1" fill="none" />
     {/if}
   </g>
 {/if}

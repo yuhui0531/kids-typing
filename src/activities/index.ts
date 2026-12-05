@@ -15,6 +15,10 @@ import type {
 const registered = import.meta.glob<Activity>(
   [
     './shells/logic.ts',
+    './lighthouse/logic.ts',
+    './seasons/logic.ts',
+    './notes/logic.ts',
+    './relay/logic.ts',
     // 新玩法在这份名单增加自己的逻辑入口。
   ],
   { eager: true, import: 'activity' },
@@ -81,11 +85,13 @@ export function replayVersion(activity: Activity, version: number) {
 export function activityContext(
   progress: Readonly<Record<string, LessonProgress>>,
   familyItem: (id: string) => FamilyItem | undefined = () => undefined,
+  identity?: ActivityContext['identity'],
 ): ActivityContext {
   return {
     cleared: (id) => progress[id]?.firstPassedAt !== undefined,
     learnedKeys: LESSONS.findLast((l) => isCleared(progress[l.id]))?.learned ?? [],
     familyItem,
+    identity,
   };
 }
 

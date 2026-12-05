@@ -6,4 +6,8 @@ export const ACTIVITY_VIEWS: Readonly<
   Record<string, () => Promise<{ default: Component<ActivityViewProps> }>>
 > = {
   shells: () => import('./shells/View.svelte'),
+  lighthouse: () => import('./lighthouse/View.svelte'),
+  seasons: () => import('./seasons/View.svelte'),
+  notes: () => import('./notes/View.svelte'),
+  relay: () => import('./relay/View.svelte'),
 };

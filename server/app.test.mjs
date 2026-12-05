@@ -1715,3 +1715,204 @@ it('从旧 SQLite 库升级保留课程分数和旧记录，重复打开不重�
     upgraded.close();
   }
 });
+
+// 新家庭玩法使用真实同步路由，只有准备历史练习时直接写已校验记录。
+function historicalPractice(f, at, chars, score = 5000) {
+  db.prepare(
+    `INSERT INTO records (
+    member_id, client_id, family_id, ver, kind, ref_id, started_at, duration_ms, complete,
+    target_chars, first_try_correct, extra_errors, accuracy, cpm, wpm, max_combo, score,
+    received_at, updated_at
+  ) VALUES (?,?,?,1,'lesson','1-1',?,60000,1,?,?,0,1,100,20,0,?,?,?)`,
+  ).run(f.member.id, randomUUID(), f.id, at, chars, chars, score, T, T);
+}
+
+it('家庭纸条保留待 PIN 投递，只有本家收件人凭本局回执领邮票', async () => {
+  const f = await family();
+  const other = await family();
+  const child = (await f.c.call('POST', '/api/members', { avatar: 'bear' })).body;
+  const reader = client();
+  await reader.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
+  clearLesson(child.id, '3-6');
+  const root = {
+    id: randomUUID(),
+    memberId: f.member.id,
+    familyId: f.id,
+    type: 'note',
+    ver: 1,
+    deleted: false,
+    json: { to: child.id, text: '小八你好！' },
+  };
+  const write = (device, item) => device.call('POST', '/api/sync', { familyItems: [item] });
+  expect((await write(reader, root)).body.familyItems[0].reason).toBe('pin required');
+  expect(
+    (await write(f.c, { ...root, json: { ...root.json, to: other.member.id } })).body.familyItems[0]
+      .reason,
+  ).toBe('bad family item content');
+  expect((await write(f.c, root)).body.familyItems[0].item.json).toEqual(root.json);
+  const reply = {
+    ...root,
+    id: randomUUID(),
+    memberId: child.id,
+    json: { to: f.member.id, text: '小八你好!', mode: 'copy', replyTo: root.id },
+  };
+  expect(
+    (await write(reader, { ...reply, memberId: f.member.id })).body.familyItems[0].reason,
+  ).toBe('bad family item content');
+  expect(
+    (await write(reader, { ...reply, json: { ...reply.json, text: '错字' } })).body.familyItems[0]
+      .reason,
+  ).toBe('bad family item content');
+  expect(
+    (
+      await write(other.c, {
+        ...reply,
+        familyId: other.id,
+        memberId: other.member.id,
+        json: { ...reply.json, to: other.member.id },
+      })
+    ).body.familyItems[0].reason,
+  ).toBe('bad family item content');
+  const mark = `stamp:note-${root.id}`;
+  const run = rec(child.id, {
+    kind: 'activity',
+    refId: 'notes',
+    clientId: reply.id,
+    payload: root.id,
+    activityVer: 1,
+    seed: 0,
+    params: null,
+    durationMs: 2000,
+  });
+  const forged = await reader.call('POST', '/api/sync', {
+    records: [run],
+    members: [{ id: child.id, badges: { [mark]: T } }],
+  });
+  expect(forged.body.dropped[0].reason).toBe('bad activity evidence');
+  const completed = await reader.call('POST', '/api/sync', {
+    familyItems: [reply],
+    records: [run],
+  });
+  expect(completed.body.accepted).toHaveLength(1);
+  expect((await reader.call('POST', '/api/sync', { records: [run] })).body.accepted).toHaveLength(
+    1,
+  );
+  const pull = (await reader.call('GET', '/api/pull?since=0')).body;
+  expect(pull.records).toMatchObject([{ activityPassed: true, targetChars: 5, score: null }]);
+  expect(pull.members.find((member) => member.id === child.id).badges).toEqual({
+    [mark]: run.startedAt,
+  });
+  expect(coinsFor(pull.records, child.id)).toBe(2);
+});
+
+it('接力同页并发都能拉到，创作不能冒用别人的篇章且币按日结算', async () => {
+  const f = await family();
+  const sibling = (await f.c.call('POST', '/api/members', { avatar: 'bear' })).body;
+  clearLesson(f.member.id, '6-4');
+  clearLesson(sibling.id, '6-4');
+  const thread = randomUUID();
+  const text = '小八和朋友一起走到海岸边，他们捡到了一只紫色贝壳。';
+  const chapter = (memberId, page) => ({
+    id: randomUUID(),
+    memberId,
+    familyId: f.id,
+    type: 'relay',
+    ver: 1,
+    deleted: false,
+    json: { thread, page, text },
+  });
+  const [root, a, b] = [chapter(f.member.id, 1), chapter(f.member.id, 2), chapter(sibling.id, 2)];
+  const run = (item, offset = 0) =>
+    rec(item.memberId, {
+      clientId: item.id,
+      kind: 'activity',
+      refId: 'relay',
+      activityVer: 1,
+      params: null,
+      seed: 0,
+      payload: item.id,
+      durationMs: 5000,
+      startedAt: T - 3600000 + offset,
+    });
+  const uploaded = await f.c.call('POST', '/api/sync', {
+    familyItems: [
+      root,
+      a,
+      b,
+      { ...chapter(f.member.id, 3), json: { thread, page: 3, text: '太短' } },
+    ],
+    records: [run(root), run(a, 10_000), run(b), { ...run(b), memberId: f.member.id }],
+  });
+  expect(uploaded.body.familyItems.at(-1).reason).toBe('bad family item content');
+  expect(uploaded.body.accepted).toHaveLength(3);
+  expect(uploaded.body.dropped[0].reason).toBe('bad activity evidence');
+  const pull = (await f.c.call('GET', '/api/pull?since=0')).body;
+  expect(pull.familyItems).toHaveLength(3);
+  expect(pull.familyItems.filter((i) => i.json.page === 2)).toHaveLength(2);
+  expect(pull.records.every((r) => r.score === null && r.targetChars === text.length)).toBe(true);
+  expect(coinsFor(pull.records, f.member.id)).toBe(3);
+});
+
+it('只有周末达标的同步练习能点亮家庭纪念，其他家庭不可领取', async () => {
+  const initial = T;
+  try {
+    T = Date.UTC(2026, 11, 7, 2);
+    const monday = weekStart(T);
+    const f = await family();
+    const outsider = await family();
+    const memory = {
+      id: `wonder-${f.id}-2026-W50`,
+      familyId: f.id,
+      memberId: f.member.id,
+      type: 'memory',
+      ver: 1,
+      deleted: false,
+      json: { week: '2026-W50', title: '星光海湾' },
+    };
+    const state = (f) => ({ id: f.member.id, badges: { 'wonder:2026-W50': T } });
+    const light = () =>
+      f.c.call('POST', '/api/sync', { familyItems: [memory], members: [state(f)] });
+    expect((await light()).body.familyItems[0].reason).toBe('bad family item content');
+    for (let day = 0; day < 3; day++) historicalPractice(f, monday + day * 86_400_000, 120);
+    T = monday + 5 * 86_400_000;
+    expect((await light()).body.familyItems[0].item.json).toEqual(memory.json);
+    expect((await f.c.call('GET', '/api/pull?since=0')).body.members[0].badges).toEqual(
+      state(f).badges,
+    );
+    await outsider.c.call('POST', '/api/sync', { members: [state(outsider)] });
+    const outside = (await outsider.c.call('GET', '/api/pull?since=0')).body;
+    expect(outside.familyItems).toEqual([]);
+    expect(outside.members[0].badges).toEqual({});
+  } finally {
+    T = initial;
+  }
+});
+
+it('限定品跨季保留所有权和穿戴，首次购买校验季节及通关', async () => {
+  const initial = T;
+  try {
+    T = Date.UTC(2026, 4, 31, 15, 50);
+    const f = await family();
+    historicalPractice(f, T - 60_000, 120);
+    const state = (badges, wear, wearAt) =>
+      f.c.call('POST', '/api/sync', {
+        members: [{ id: f.member.id, badges, wear, wearAt }],
+      });
+    await state({ 'own:spring-flower': T }, { hand: 'spring-flower' }, T);
+    expect((await f.c.call('GET', '/api/pull?since=0')).body.members[0].badges).toEqual({});
+    clearLesson(f.member.id, '3-6');
+    const spring = T;
+    T = Date.UTC(2026, 4, 31, 16, 10);
+    await state({ 'own:spring-flower': T }, { hand: 'spring-flower' }, T);
+    expect((await f.c.call('GET', '/api/pull?since=0')).body.members[0].badges).toEqual({});
+    await state({ 'own:spring-flower': spring }, { hand: 'spring-flower' }, T);
+    const pull = (await f.c.call('GET', '/api/pull?since=0')).body;
+    expect(pull.members[0]).toMatchObject({
+      badges: { 'own:spring-flower': spring },
+      settings: { wear: { hand: 'spring-flower' } },
+    });
+    expect(coinsFor(pull.records, f.member.id, pull.members[0].badges)).toBe(55);
+  } finally {
+    T = initial;
+  }
+});

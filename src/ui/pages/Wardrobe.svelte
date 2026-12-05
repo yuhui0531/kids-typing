@@ -1,7 +1,7 @@
 <!-- 小八衣橱：在海底试衣间试穿，用练习得来的海星币购买装扮。by AI.Coding -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { SHOP, coinsFor, type Wear } from '../../engine/combo';
+  import { SHOP, coinsFor, shopItemAvailable, type Wear } from '../../engine/combo';
   import { earningTip } from '../earning-tip';
   import type { SessionRec } from '../../store/db';
   import { STAR_PATH } from '../art';
@@ -43,25 +43,35 @@
   let confirming = $state<Item['id']>();
   let lastBalance: number | undefined;
   let coinPop = $state(false);
+  let now = $state(Date.now());
 
   const profile = $derived(app.profile);
   const wear = $derived(profile?.settings.wear);
   const hasOutfit = $derived(Object.keys(wear ?? {}).length > 0);
   // 已拥有的装扮选中后等待穿戴，舞台继续显示实际穿戴。
   const previewItem = $derived(
-    selectedItem && !owns(selectedItem) && wear?.[selectedItem.slot] !== selectedItem.id
+    selectedItem &&
+      forSale(selectedItem) &&
+      !owns(selectedItem) &&
+      wear?.[selectedItem.slot] !== selectedItem.id
       ? selectedItem
       : undefined,
   );
   const previewWear = $derived<Wear>(
     previewItem ? { ...wear, [previewItem.slot]: previewItem.id } : (wear ?? {}),
   );
-  const activeItem = $derived(selectedItem ?? itemById.get(wear?.[slot] ?? ''));
+  const activeItem = $derived(
+    selectedItem && (owns(selectedItem) || forSale(selectedItem))
+      ? selectedItem
+      : itemById.get(wear?.[slot] ?? ''),
+  );
   const keycapTitle = $derived(itemById.get(previewWear.keycap ?? '')?.name);
   const balance = $derived(
     records && profile ? coinsFor(records, profile.id, profile.badges) : undefined,
   );
-  const wish = $derived(SHOP.find((item) => item.id === profile?.wish && !owns(item)));
+  const wish = $derived(
+    SHOP.find((item) => item.id === profile?.wish && !owns(item) && forSale(item)),
+  );
   const wishLeft = $derived(
     wish && balance !== undefined ? Math.max(0, wish.price - balance) : undefined,
   );
@@ -72,7 +82,11 @@
   );
   const ownsSomething = $derived(SHOP.some((item) => owns(item)));
 
-  onMount(() => app.syncIfStale());
+  onMount(() => {
+    app.syncIfStale();
+    const refreshWindow = setInterval(() => (now = Date.now()), 30_000);
+    return () => clearInterval(refreshWindow);
+  });
 
   /** 同步或本机更新后重新根据真实练习记录计算余额。 */
   $effect(() => {
@@ -106,6 +120,13 @@
   /** 时间戳为 0 也是有效的拥有标记。 */
   function owns(item: Item) {
     return profile?.badges?.[`own:${item.id}`] !== undefined;
+  }
+
+  /** 限定装扮随季节换货架，练到码头就可购买。 */
+  function forSale(item: Item) {
+    return (
+      shopItemAvailable(item, now) && (!('season' in item) || app.activityContext.cleared('3-6'))
+    );
   }
 
   /** 只保留一件未拥有的心愿装扮。 */
@@ -184,8 +205,9 @@
   /** 先询问确认，再用最新余额购买。穿戴已拥有的物品只需点一次。 */
   async function choose(item: Item) {
     if (busy) return;
+    now = Date.now();
     const owned = owns(item);
-    if (!owned && (balance === undefined || balance < item.price)) return;
+    if (!owned && (!forSale(item) || balance === undefined || balance < item.price)) return;
     if (!owned && confirming !== item.id) {
       confirming = item.id;
       await tick();
@@ -529,7 +551,7 @@
         >
           {#if slot === category}
             <ul class="items">
-              {#each SHOP.filter((item) => item.slot === category) as item (item.id)}
+              {#each SHOP.filter((item) => item.slot === category && (owns(item) || forSale(item))) as item (item.id)}
                 {@const owned = owns(item)}
                 {@const worn = wear?.[item.slot] === item.id}
                 <li class="item">

@@ -12,7 +12,7 @@ export function checkActivityRecord(r, { progress, familyItem }) {
     params: r.params,
     payload: r.payload,
   };
-  const ctx = activityContext(progress, familyItem);
+  const ctx = activityContext(progress, familyItem, { memberId: r.memberId, runId: r.clientId });
   if (!activity.unlock(ctx)) return { reason: 'activity locked' };
   const result = replayActivity(activity, activityData, r.durationMs, ctx);
   if (!result) return { reason: 'bad activity evidence' };

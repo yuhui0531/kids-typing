@@ -115,7 +115,14 @@ export async function pushOutbox(
 ): Promise<{ gone: string[]; confirmed?: boolean }> {
   const gone = new Set<string>();
   let confirmed = false;
-  // 自定义内容先于引用它的活动记录提交。
+  // 离线连练时，先上传解锁课程，再上传用到这些键的挑战。
+  const queue = (await repo.listOutbox()).sort(
+    (a, b) =>
+      Number(a.rec.startedAt) - Number(b.rec.startedAt) ||
+      Number(a.rec.kind !== 'lesson') - Number(b.rec.kind !== 'lesson') ||
+      Number(a.rec.refId === CHALLENGE_ID) - Number(b.rec.refId === CHALLENGE_ID),
+  );
+  // 先截取记录，再读并提交它们引用的家庭条目；同步期间完成的新局留到下一批。
   const items = await repo.listPendingFamilyItems();
   for (let i = 0; i < items.length; i += BATCH) {
     const r = await api<{ familyItems?: FamilyItemAck[] }>(
@@ -132,13 +139,6 @@ export async function pushOutbox(
       confirmed = true;
     }
   }
-  // 离线连练时，先上传解锁课程，再上传用到这些键的挑战。
-  const queue = (await repo.listOutbox()).sort(
-    (a, b) =>
-      Number(a.rec.startedAt) - Number(b.rec.startedAt) ||
-      Number(a.rec.kind !== 'lesson') - Number(b.rec.kind !== 'lesson') ||
-      Number(a.rec.refId === CHALLENGE_ID) - Number(b.rec.refId === CHALLENGE_ID),
-  );
   for (let i = 0; i < queue.length; i += BATCH) {
     const batch = queue.slice(i, i + BATCH);
     const r = await api<{

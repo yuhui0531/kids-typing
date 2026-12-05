@@ -23,7 +23,7 @@ import type {
   KeyStatRec,
 } from './db';
 import { CHALLENGE_ID } from '../content/lessons';
-import { coinsFor, normalizeWear, SHOP } from '../engine/combo';
+import { coinsFor, normalizeWear, SHOP, shopItemAvailable } from '../engine/combo';
 import { coralCorrect, CORAL_PASS } from '../engine/coral';
 import { isIme } from '../engine/metrics';
 
@@ -720,7 +720,7 @@ export class Repo {
 
   /** 同一事务读取历史和购买标记，防止多个标签页同时用掉同一笔币。 */
   async buyItem(id: string, item: (typeof SHOP)[number]) {
-    const tx = this.db.transaction(['profiles', 'sessions', 'meta'], 'readwrite');
+    const tx = this.db.transaction(['profiles', 'sessions', 'meta', 'progress'], 'readwrite');
     const profiles = tx.objectStore('profiles');
     const profile = await profiles.get(id);
     if (!profile) throw new MissingProfileError();
@@ -731,11 +731,19 @@ export class Repo {
         .objectStore('sessions')
         .index('byProfile')
         .getAll(IDBKeyRange.bound([id, 0], [id, Infinity]));
-      if (coinsFor(records, id, profile.badges) < item.price) {
+      const at = Date.now();
+      const unlocked =
+        !('season' in item) ||
+        (await tx.objectStore('progress').get([id, '3-6']))?.firstPassedAt !== undefined;
+      if (
+        !unlocked ||
+        !shopItemAvailable(item, at) ||
+        coinsFor(records, id, profile.badges) < item.price
+      ) {
         await tx.done;
         return undefined;
       }
-      profile.badges = { ...profile.badges, [key]: Date.now() };
+      profile.badges = { ...profile.badges, [key]: at };
       await profiles.put(profile);
       await markMember(tx.objectStore('meta'), id);
     }

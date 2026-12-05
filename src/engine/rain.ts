@@ -26,6 +26,7 @@ export class RainRun {
   lockId?: number;
   elapsed = 0;
   score = 0;
+  correctChars = 0;
   cleared = 0;
   combo = 0;
   maxCombo = 0;
@@ -92,6 +93,8 @@ export class RainRun {
       this.lose(false);
       return 'wrong';
     }
+    // 分数包含连击奖励，灯塔用实际打对的字符。
+    this.correctChars++;
     if (++drop.typed < drop.item.answer.length) {
       this.lockId = drop.id;
       return 'part';

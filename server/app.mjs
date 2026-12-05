@@ -24,6 +24,7 @@ import {
   isGamificationPass,
   normalizeWear,
   SHOP,
+  shopItemAvailable,
   wearSlotFor,
 } from '../src/engine/combo';
 import { CORAL_PASS } from '../src/engine/coral';
@@ -231,7 +232,7 @@ export function createApp({
   /** 单调递增的写入时间，供增量下载游标用 */
   const clock = () => (last = Math.max(now(), last + 1));
 
-  const familyItems = familyItemStore(db, clock);
+  const familyItems = familyItemStore(db, clock, now);
   const q = (sql) => db.prepare(sql);
   // SQL 聚合前沿用纯函数的通关口径（包括英文小考的反应时间门槛）。
   db.function(
@@ -551,6 +552,19 @@ export function createApp({
           continue;
         }
         if (item) {
+          // 已购可以跨季穿戴；首次合并按离线购买时点校验货架和解锁。
+          if (
+            !shopItemAvailable(item, Math.min(t, now())) ||
+            ('season' in item &&
+              !memberProgress
+                .all(m.id)
+                .some(
+                  (row) =>
+                    row.lesson_id === '3-6' &&
+                    JSON.parse(row.data_json).firstPassedAt !== undefined,
+                ))
+          )
+            continue;
           balance ??= coinsFor(
             q('SELECT * FROM records WHERE member_id=? AND complete=1 AND suspicious=0')
               .all(m.id)
