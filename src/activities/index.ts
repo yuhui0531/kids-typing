@@ -15,6 +15,10 @@ import type {
 const registered = import.meta.glob<Activity>(
   [
     './shells/logic.ts',
+    './dive/logic.ts',
+    './beat/logic.ts',
+    './maze/logic.ts',
+    './maze-draw/logic.ts',
     // 新玩法在这份名单增加自己的逻辑入口。
   ],
   { eager: true, import: 'activity' },

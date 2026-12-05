@@ -300,7 +300,11 @@
   }}
 />
 
-<section class="screen on" aria-label={activity?.title ?? '玩法'}>
+<section
+  class="screen on activity-screen"
+  class:still={app.profile?.settings.animations === false}
+  aria-label={activity?.title ?? '玩法'}
+>
   <PageHeader
     title={activity?.title ?? '出海玩法'}
     onBack={leave}
@@ -347,7 +351,7 @@
         <button class="cap btn" onclick={() => start()}>再玩一局</button>
       </div>
     {:else}
-      <div inert={phase !== 'run' || !!app.rest}>
+      <div class="playfield" inert={phase !== 'run' || !!app.rest}>
         <View
           {task}
           elapsedMs={Math.floor(elapsed)}
@@ -371,8 +375,24 @@
 </section>
 
 <style>
+  .activity-screen {
+    overflow-y: auto;
+  }
+  .activity-screen.still {
+    animation: none;
+  }
+  .activity-screen.still :global(.cap) {
+    transition: none;
+  }
+  .playfield {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    width: 100%;
+  }
   .stage {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: center;
     gap: 20px;
     padding: 28px 16px 48px;
@@ -382,6 +402,14 @@
     background: var(--card);
     padding: 24px 32px;
     width: min(100%, 560px);
+  }
+  @media (max-width: 560px) {
+    .activity-screen {
+      padding-inline: 12px;
+    }
+    .stage {
+      padding-inline: 2px;
+    }
   }
   .symbol {
     font-size: 52px;
