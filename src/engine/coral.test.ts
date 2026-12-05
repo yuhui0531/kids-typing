@@ -90,3 +90,13 @@ it('弱手珊瑚加练保持六个完整词题和目标键覆盖', () => {
   expect(right / assigned).toBeGreaterThanOrEqual(0.55);
   expect(right / assigned).toBeLessThanOrEqual(0.65);
 });
+
+it('弱手配平时六个位置仍交替练各自对应的错键', () => {
+  const lesson = LESSONS.find((l) => l.id === '1-2')!;
+  const focus = ['k', 'j'];
+  const errors = focus.map((key) => ({ key, err: true, confusions: [] }));
+  const { text } = buildCoral(lesson, errors, undefined, 'L');
+  expect(text.split(' ')).toHaveLength(CORAL_QUESTIONS);
+  text.split(' ').forEach((word, i) => expect(word).toContain(focus[i % focus.length]));
+  expect(coralCorrect(type(text))).toBe(CORAL_QUESTIONS);
+});

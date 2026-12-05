@@ -36,6 +36,7 @@ const DAY = 86400000;
 export const SESSION_MS = 30 * DAY;
 export const PIN_MS = 10 * 60000;
 export const MAX_MEMBERS = 8;
+const MAX_CHALLENGE_REPLAYS_PER_SYNC = 20;
 const MAX_BODY = 6 * 1024 * 1024;
 const OVERLAP_SLACK = 60000;
 const GAME_IDS = new Set(GAMES.map((g) => g.id));
@@ -852,8 +853,11 @@ export function createApp({
     records.sort(
       (a, b) =>
         timestamp(a) - timestamp(b) ||
-        Number(a?.challengeSeed !== undefined) - Number(b?.challengeSeed !== undefined),
+        Number(a?.refId === CHALLENGE_ID) - Number(b?.refId === CHALLENGE_ID),
     );
+    // 与客户端的常规批量大小一致，超出的挑战保留在队列里供后续重传。
+    let challengeReplays = 0;
+    const allowChallengeReplay = () => challengeReplays++ < MAX_CHALLENGE_REPLAYS_PER_SYNC;
     tx(db, () => {
       for (const r of records) {
         const mid = String(r?.memberId ?? '');
@@ -865,12 +869,17 @@ export function createApp({
         }
         // 在事务内读取，包含同一批之前提交的解锁记录。
         const progress =
-          r.refId === CHALLENGE_ID && r.challengeSeed !== undefined
+          r.refId === CHALLENGE_ID
             ? Object.fromEntries(
                 memberProgress.all(mid).map((p) => [p.lesson_id, JSON.parse(p.data_json)]),
               )
             : undefined;
-        const c = checkRecord(r, { now: now(), memberCreatedAt: m.created_at, progress });
+        const c = checkRecord(r, {
+          now: now(),
+          memberCreatedAt: m.created_at,
+          progress,
+          allowChallengeReplay,
+        });
         if (c.reason) {
           dropped.push({
             memberId: mid,

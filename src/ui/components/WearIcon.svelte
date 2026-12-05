@@ -1,4 +1,4 @@
-<!-- 小八与货架共用装扮形状，描边随显示尺寸保持 3px。by AI.Coding -->
+<!-- 小八与货架共用装扮形状，只有货架大卡片固定描边。by AI.Coding -->
 <script module lang="ts">
   import type { Wear } from '../../engine/combo';
 
@@ -11,7 +11,7 @@
     crown: '32 -2 56 36',
     bow: '54 3 49 33',
     headphones: '9 1 102 65',
-    'pirate-hat': '20 0 80 38',
+    'pirate-hat': '20 -4 80 42',
     'flower-crown': '22 7 76 31',
     goggles: '17 32 86 34',
     'round-glasses': '16 33 88 32',
@@ -27,12 +27,13 @@
 </script>
 
 <script lang="ts">
-  let { id, slot }: { id?: WearId; slot?: ArtSlot } = $props();
+  let { id, slot, shelf = false }: { id?: WearId; slot?: ArtSlot; shelf?: boolean } = $props();
 </script>
 
 {#if id}
   <g
     class="wear-icon"
+    class:shelf
     data-head={slot === 'head' ? id : undefined}
     data-face={slot === 'face' ? id : undefined}
     data-neck={slot === 'neck' ? id : undefined}
@@ -131,10 +132,10 @@
 {/if}
 
 <style>
-  .wear-icon :global(path),
-  .wear-icon :global(rect),
-  .wear-icon :global(circle),
-  .wear-icon :global(ellipse) {
+  .shelf :global(path),
+  .shelf :global(rect),
+  .shelf :global(circle),
+  .shelf :global(ellipse) {
     vector-effect: non-scaling-stroke;
   }
 </style>

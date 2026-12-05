@@ -18,7 +18,9 @@ import {
 import {
   challengeKeys,
   challengeText,
+  CHALLENGE_MAX_CHARS,
   CHALLENGE_MAX_WEAK_KEYS,
+  CHALLENGE_MIN_CHARS,
   CHALLENGE_MIN_WEAK_KEYS,
 } from '../src/content/challenge';
 import { ymd } from '../src/engine/time';
@@ -233,7 +235,6 @@ function validChallengeSnapshot({ challengeSeed, challengeWeak, challengeWeakHan
     (challengeWeakHand !== undefined && challengeWeakHand !== 'L' && challengeWeakHand !== 'R')
   )
     return false;
-  if (!unitCleared(CHALLENGE_UNIT, LESSONS, progress)) return false;
   const unlocked = challengeKeys(progress, true);
   return challengeWeak.every((key) => unlocked.includes(key));
 }
@@ -242,7 +243,7 @@ function validChallengeSnapshot({ challengeSeed, challengeWeak, challengeWeakHan
  * 校验一条上传的记录。返回 { reason } 表示丢弃；否则返回规范化的记录和可疑标记。
  * memberCreatedAt：成员的原始创建时间（迁移来的成员用原 createdAt）。
  */
-export function checkRecord(r, { now, memberCreatedAt, progress = {} }) {
+export function checkRecord(r, { now, memberCreatedAt, progress = {}, allowChallengeReplay }) {
   if (!isObj(r)) return { reason: 'bad' };
   if (typeof r.clientId !== 'string' || !UUID.test(r.clientId)) return { reason: 'bad clientId' };
   if (!int(r.ver, 1, 1e6)) return { reason: 'bad ver' };
@@ -285,6 +286,17 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {} }) {
     return { reason: 'out of range' };
   const perKey = r.perKey ?? {};
   const obs = r.obs ?? [];
+  if (refId === CHALLENGE_ID) {
+    // 所有挑战都必须先解锁。先用常量时间排除无效长度，再逐字验证和重放。
+    if (!unitCleared(CHALLENGE_UNIT, LESSONS, progress)) return { reason: 'challenge locked' };
+    if (!int(r.targetChars, CHALLENGE_MIN_CHARS, CHALLENGE_MAX_CHARS))
+      return { reason: 'length mismatch' };
+    if (
+      Array.isArray(obs) &&
+      (obs.length > r.targetChars || (r.complete && obs.length !== r.targetChars))
+    )
+      return { reason: 'challenge mismatch' };
+  }
   if (!validPerKey(perKey) || !validObs(obs)) return { reason: 'bad keys' };
   const text = obs.map(([key]) => key).join('');
   const l = kind === 'lesson' ? LESSON.get(refId) : undefined;
@@ -299,15 +311,11 @@ export function checkRecord(r, { now, memberCreatedAt, progress = {} }) {
   if (hasChallengeSnapshot && (refId !== CHALLENGE_ID || !validChallengeSnapshot(r, progress)))
     return { reason: 'bad challenge snapshot' };
   if (refId === CHALLENGE_ID) {
-    let target;
-    try {
-      target = hasChallengeSnapshot
-        ? challengeText(challengeSeed, challengeWeak, challengeWeakHand)
-        : legacyChallengeText(ymd(r.startedAt));
-    } catch (error) {
-      if (error instanceof RangeError) return { reason: 'bad challenge snapshot' };
-      throw error;
-    }
+    if (hasChallengeSnapshot && allowChallengeReplay && !allowChallengeReplay())
+      return { reason: 'challenge replay limit', retryable: true };
+    const target = hasChallengeSnapshot
+      ? challengeText(challengeSeed, challengeWeak, challengeWeakHand)
+      : legacyChallengeText(ymd(r.startedAt));
     if (r.complete ? text !== target : !target.startsWith(text))
       return { reason: 'challenge mismatch' };
     if (r.targetChars !== target.length) return { reason: 'length mismatch' };

@@ -1,5 +1,6 @@
 // 家庭平台：/api 接口调用，以及"上传队列 → 下载增量"的同步（family-design 3.2、4.1）。
 
+import { CHALLENGE_ID } from '../content/lessons';
 import { MAX_UPLOADED_CONFUSIONS } from '../engine/combo';
 import type { KeyStatRec, Profile, ProgressRec, SessionRec } from './db';
 import type { MemberStateAck, Repo } from './repo';
@@ -111,7 +112,7 @@ export async function pushOutbox(
   const queue = (await repo.listOutbox()).sort(
     (a, b) =>
       Number(a.rec.startedAt) - Number(b.rec.startedAt) ||
-      Number(a.rec.challengeSeed !== undefined) - Number(b.rec.challengeSeed !== undefined),
+      Number(a.rec.refId === CHALLENGE_ID) - Number(b.rec.refId === CHALLENGE_ID),
   );
   for (let i = 0; i < queue.length; i += BATCH) {
     const batch = queue.slice(i, i + BATCH);
@@ -125,7 +126,7 @@ export async function pushOutbox(
       throw e;
     });
     if (!r) break;
-    // 时钟超前的记录等服务器时间追上，再尝试上传。
+    // 时钟超前或超出挑战重放上限的记录保留到下次同步。
     const verOf = new Map(batch.map((o) => [o.clientId, o.ver]));
     await repo.ackOutbox([
       ...r.accepted,

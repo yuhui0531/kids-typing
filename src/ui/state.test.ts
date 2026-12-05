@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { expect, it, vi } from 'vitest';
 import { makeBottle } from '../content/bottle';
-import { CHALLENGE_UNIT, LESSONS } from '../content/lessons';
+import { LESSONS } from '../content/lessons';
 import { newMail, POSTCARD } from '../engine/postcard';
 import { emptyProgress } from '../engine/progress';
 import { dayStart } from '../engine/time';
@@ -17,7 +17,8 @@ vi.mock('../store/family', async (load) => ({
   pushOutbox: vi.fn(),
 }));
 
-it('回地图沿用刚打开的练习所在岛，跨岛下一课与各类加练更新锚点', () => {
+it('回地图沿用刚打开的课程所在岛，普通加练和挑战保留该岛', () => {
+  const app = new AppState();
   // 先用全通关模拟当前推荐课已走到最后一岛。
   const cleared = {
     stars: 1,
@@ -31,6 +32,9 @@ it('回地图沿用刚打开的练习所在岛，跨岛下一课与各类加练�
   app.progress = Object.fromEntries(LESSONS.map(({ id }) => [id, cleared]));
   expect(app.mapUnit).toBe(app.currentLesson.unit);
   expect(app.mapUnit).toBeGreaterThan(4);
+  app.route = { name: 'drill', challenge: true };
+  app.route = { name: 'map' };
+  expect(app.mapUnit).toBe(app.currentLesson.unit);
   app.route = { name: 'lesson', lessonId: '1-1' };
   app.route = { name: 'map' };
   expect(app.mapUnit).toBe(1);
@@ -43,10 +47,11 @@ it('回地图沿用刚打开的练习所在岛，跨岛下一课与各类加练�
   app.route = { name: 'drill', text: 'fj', weak: [], rescueFor: next.id };
   expect(app.mapUnit).toBe(4);
   app.route = { name: 'drill', text: 'fj', weak: [] };
-  expect(app.mapUnit).toBe(app.currentLesson.unit);
+  app.route = { name: 'map' };
+  expect(app.mapUnit).toBe(4);
   app.route = { name: 'drill', challenge: true };
-  expect(app.mapUnit).toBe(CHALLENGE_UNIT);
-  app.progress = {};
+  app.route = { name: 'map' };
+  expect(app.mapUnit).toBe(4);
 });
 
 it('打字中只上传，离开练习立即排入完整同步，并在下载前刷新待传数', async () => {

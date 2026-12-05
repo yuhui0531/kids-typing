@@ -68,16 +68,7 @@
   });
 </script>
 
-<svg
-  bind:this={svg}
-  class="mascot"
-  class:still={!moving}
-  viewBox={portrait ? '15 12 90 80' : roomy || wear?.hand ? '-12 -8 151 132' : '0 0 120 120'}
-  style:width="{size}px"
-  style:height="{size}px"
-  style:--mascot-body={palette?.body}
-  aria-hidden="true"
->
+{#snippet artwork()}
   {#if !portrait}
     {#each mascotArms as arm, index (arm.rootX)}
       <g class="arm" style:--arm-root-x="{arm.rootX}px">
@@ -109,12 +100,38 @@
     <WearIcon slot="face" id={wear?.face} />
     <WearIcon slot="head" id={wear?.head} />
   {/if}
+{/snippet}
+
+<svg
+  bind:this={svg}
+  class="mascot"
+  class:still={!moving}
+  class:regular={!portrait && !roomy}
+  viewBox={portrait ? '15 12 90 80' : roomy ? '-12 -8 151 132' : '0 0 120 120'}
+  style:width="{size}px"
+  style:height="{size}px"
+  style:--mascot-body={palette?.body}
+  aria-hidden="true"
+>
+  {#if portrait || roomy}
+    {@render artwork()}
+  {:else}
+    <!-- 扩大绘制区域，外层保留 120 单位比例与原来的布局尺寸。 -->
+    <svg x="-12" y="-6" width="160" height="132" viewBox="0 0 160 132">
+      <g transform="translate(12 6)">
+        {@render artwork()}
+      </g>
+    </svg>
+  {/if}
 </svg>
 
 <style>
   .arm > path {
     fill: none;
     stroke-linecap: round;
+  }
+  .mascot.regular {
+    overflow: visible;
   }
   .mascot.still,
   .mascot.still .arm {

@@ -247,7 +247,7 @@
     <Mascot size={mini ? 29 : 76} portrait animated={false} previewWear={{ color: item.id }} />
   {:else}
     <svg class="wear-art" viewBox={wearViewBoxes[item.id]} aria-hidden="true">
-      <WearIcon id={item.id} slot={mini ? undefined : item.slot} />
+      <WearIcon id={item.id} slot={mini ? undefined : item.slot} shelf={!mini} />
     </svg>
   {/if}
 {/snippet}

@@ -414,12 +414,22 @@ describe('上传和下载', () => {
       { unit: 2 },
       fields,
     );
+    const locked = await f.c.call('POST', '/api/sync', { records: [upload] });
+    expect(locked.body.accepted).toEqual([]);
+    expect(locked.body.dropped[0].reason).toBe('challenge locked');
+    const u2 = LESSONS.filter((lesson) => lesson.unit === 2 && lesson.kind === 'lesson');
+    const putProgress = db.prepare('INSERT INTO progress VALUES (?,?,?,?)');
+    const passed = JSON.stringify({ ...emptyProgress(), firstPassedAt: startedAt - 1 });
+    for (const lesson of u2.slice(0, -1)) putProgress.run(f.member.id, lesson.id, passed, T);
+    const last = u2.at(-1);
+    const finish = scoredRec(f.member.id, last.text, { unit: 2 }, { refId: last.id, startedAt });
     const { body } = await f.c.call('POST', '/api/sync', {
       records: [
         { ...upload, targetChars: 81, accuracy: 80 / 81 },
         tomorrow.upload,
         { ...upload, obs: upload.obs.slice(0, -1) },
         upload,
+        finish.upload,
       ],
     });
     expect(body.dropped.map((d) => d.reason)).toEqual([
@@ -427,15 +437,15 @@ describe('上传和下载', () => {
       'challenge mismatch',
       'challenge mismatch',
     ]);
-    expect(body.accepted).toHaveLength(1);
+    expect(body.accepted).toHaveLength(2);
     const pull = (await f.c.call('GET', '/api/pull')).body;
-    expect(pull.records[0]).toMatchObject({
+    expect(pull.records.find((r) => r.clientId === upload.clientId)).toMatchObject({
       kind: 'drill',
       refId: 'challenge',
       score: local.score,
       suspicious: false,
     });
-    expect(pull.progress).toEqual([]);
+    expect(pull.progress).toHaveLength(u2.length);
   });
 
   it('同批完成课程解锁新键后可上传挑战，下载保留开局参数', async () => {
@@ -482,6 +492,38 @@ describe('上传和下载', () => {
       score: local.score,
       suspicious: false,
     });
+  });
+
+  it('单批重放上限保留超出的合法挑战，下次同步可接收', async () => {
+    const f = await family();
+    const putProgress = db.prepare('INSERT INTO progress VALUES (?,?,?,?)');
+    const passed = JSON.stringify({ ...emptyProgress(), firstPassedAt: T - 60000 });
+    for (const lesson of LESSONS.filter((l) => l.unit === 2 && l.kind === 'lesson'))
+      putProgress.run(f.member.id, lesson.id, passed, T);
+    const challengeWeak = [...'qwerty'];
+    const records = Array.from({ length: 21 }, (_, challengeSeed) => {
+      const text = challengeText(challengeSeed, challengeWeak);
+      const { upload } = scoredRec(
+        f.member.id,
+        text,
+        { unit: 2 },
+        { kind: 'drill', refId: 'challenge', challengeSeed, challengeWeak, startedAt: T },
+      );
+      return upload;
+    });
+    const { body } = await f.c.call('POST', '/api/sync', { records });
+    expect(body.accepted).toHaveLength(20);
+    expect(body.dropped).toEqual([
+      {
+        clientId: records[20].clientId,
+        memberId: f.member.id,
+        reason: 'challenge replay limit',
+        retryable: true,
+      },
+    ]);
+    const retry = await f.c.call('POST', '/api/sync', { records: [records[20]] });
+    expect(retry.body.accepted).toHaveLength(1);
+    expect(retry.body.dropped).toEqual([]);
   });
 
   it('中文随词尾重放，保留逐字准确率，不写逐键熟练度', async () => {

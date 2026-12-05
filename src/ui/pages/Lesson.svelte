@@ -188,6 +188,22 @@
     thumb: 'thumb',
   };
   const keyLabel = (c: string) => (c === ' ' ? '空格' : c.toUpperCase());
+  // 易混键和标点显示文字名称，读屏也能直接读出区别。
+  const challengeKeyNames: Readonly<Record<string, string>> = {
+    l: '小写',
+    I: '大写',
+    1: '数字',
+    ',': '逗号',
+    '.': '句号',
+    ';': '分号',
+    ':': '冒号',
+    "'": '单引号',
+    '"': '双引号',
+    '?': '问号',
+    '!': '感叹号',
+    '/': '斜杠',
+    '-': '连字符',
+  };
   const fingerLabel = (f: Finger) =>
     f.kind === 'thumb' ? '大拇指' : `${f.hand === 'L' ? '左手' : '右手'}${FINGER_NAME[f.kind]}`;
 
@@ -482,7 +498,11 @@
         <div class="challenge-keys">
           这次练
           {#each challenge.challengeWeak as key (key)}
-            <span class="kbd">{key}</span>
+            <span class="kbd challenge-key">
+              {#if keyFor(key)?.shift}<small>Shift +</small>{/if}
+              {keyLabel(key)}
+              {#if challengeKeyNames[key]}<small>{challengeKeyNames[key]}</small>{/if}
+            </span>
           {/each}
         </div>
       {/if}
@@ -543,5 +563,11 @@
     align-items: center;
     gap: 0.35rem;
     margin-block: 0.75rem;
+  }
+  .challenge-key {
+    white-space: nowrap;
+  }
+  .challenge-key small {
+    font-size: 0.75em;
   }
 </style>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LESSONS, materialFor, seeded } from '../content/lessons';
 import { applyObservations, buildDrill, updateKeyStat, weakKeys, type KeyStat } from './adaptive';
 import { handCounts } from './hand-balance';
 import { hintLevel, shouldHighlight } from './mastery';
@@ -71,6 +72,21 @@ describe('adaptive', () => {
       expect([...text].every((key) => learned.includes(key))).toBe(true);
       expect(counts[weakHand] / (counts.L + counts.R)).toBeCloseTo(0.6, 1);
     }
+  });
+
+  it.each([
+    { lessonId: '1-7', keys: 'as', weakHand: 'R' as const },
+    { lessonId: '6-3', keys: ':-', weakHand: 'L' as const },
+  ])('$lessonId 弱手加练保留配比，避免连续重复和孤立键', ({ lessonId, keys, weakHand }) => {
+    const { learned } = LESSONS.find((lesson) => lesson.id === lessonId)!;
+    const stats = Object.fromEntries([...keys].map((key) => [key, stat(0.5)]));
+    const { text } = buildDrill(stats, learned, materialFor(learned), 90, seeded(1), { weakHand });
+    const words = text.split(' ');
+    expect(words.every((word) => word.length >= 2)).toBe(true);
+    expect(text).not.toMatch(/(?:^| )(\S+)(?: \1){3}(?: |$)/);
+    for (const key of keys) expect(text).toContain(key);
+    const hand = handCounts(text);
+    expect(Math.abs(hand[weakHand] / (hand.L + hand.R) - 0.6)).toBeLessThanOrEqual(0.05);
   });
 
   it('没有弱键时不出题', () => {

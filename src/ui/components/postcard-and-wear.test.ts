@@ -6,6 +6,7 @@ import type { SessionRec } from '../../store/db';
 import { mascotPalettes } from '../art';
 import Mascot from './Mascot.svelte';
 import ProgressView from './ProgressView.svelte';
+import WearIcon from './WearIcon.svelte';
 
 it('进步明细把漂流瓶送达时间显示成月日', () => {
   const part = { chars: 1, first: 1, extra: 0, ms: 1000, missed: '' };
@@ -42,4 +43,23 @@ it.each(colors.map((color) => ({ color })))('泳圈和 $color 皮肤叠穿时保
   expect(ring).toContain('fill="#be253d"');
   expect(ring).toContain('stroke="#fff"');
   if (color) expect(body).toContain(mascotPalettes[color].arm);
+});
+
+it('普通页面戴帽与手持道具共用等比例扩展的绘制区域', () => {
+  for (const wear of [{}, { head: 'pirate-hat', hand: 'balloon' }] satisfies Wear[]) {
+    const { body } = render(Mascot, {
+      props: { size: 96, previewWear: wear, animated: false },
+    });
+    expect(body).toContain('viewBox="0 0 120 120"');
+    expect(body).toContain('width: 96px');
+    expect(body).toContain('<svg x="-12" y="-6" width="160" height="132" viewBox="0 0 160 132">');
+    expect(body).not.toMatch(/class="[^"]*\bshelf\b/);
+  }
+});
+
+it('只有货架大卡片启用固定描边，迷你格随图形等比缩放', () => {
+  const props = { id: 'pearl-necklace' } as const;
+  const shelfClass = /class="[^"]*\bshelf\b/;
+  expect(render(WearIcon, { props: { ...props, shelf: true } }).body).toMatch(shelfClass);
+  expect(render(WearIcon, { props }).body).not.toMatch(shelfClass);
 });

@@ -63,16 +63,14 @@ export function buildCoral(
     return pool[Math.floor(i / pools.length) % pool.length]!;
   });
   if (!weakHand) return { text: questions.join(' '), weak };
-  // 六道题仍围绕原来的重点键，必要时用往返键组合配平。
-  const required = Object.fromEntries(
-    focus.map((key) => [key, questions.filter((_, i) => focus[i % focus.length] === key).length]),
-  );
+  // 每个位置保留自己对应的错键，必要时用往返键组合配平。
+  const originalLength = questions.join(' ').length;
   const adjusted = balanceParts(questions, [...pools.flat(), ...combos(focus, lesson.learned)], {
     weakHand,
-    minLength: CORAL_QUESTIONS * 3 - 1,
-    maxLength: CORAL_QUESTIONS * 7 - 1,
+    minLength: Math.min(CORAL_QUESTIONS * 3 - 1, originalLength),
+    maxLength: Math.max(CORAL_QUESTIONS * 7 - 1, originalLength),
     fixedCount: true,
-    required,
+    partKeys: questions.map((_, i) => focus[i % focus.length]!),
   });
   return { text: adjusted.join(' '), weak };
 }

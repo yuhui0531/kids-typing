@@ -1,4 +1,4 @@
-// 逐键 EMA 统计与弱项加练选题。
+// 逐键 EMA 统计与弱项加练选题。by AI.Coding
 
 import type { Hand } from './fingers';
 import { balanceParts, handOf } from './hand-balance';
@@ -103,10 +103,13 @@ export function buildDrill(
   if (weak.length === 0) return { text: '', weak };
   const weight = (w: string) =>
     [...w].reduce((s, c) => s + (weak.includes(c) ? stats[c]?.emaErr || 1 : 0), 0);
-  const items = pool
-    .filter((w) => w.length > 0 && [...w].every((c) => learnedSet.has(c)))
-    .map((w) => ({ w, wt: weight(w) }))
-    .filter((x) => x.wt > 0);
+  const material = pool.filter(
+    (w) =>
+      w.length > 0 &&
+      [...w].every((c) => learnedSet.has(c)) &&
+      (!weakHand || (w.length >= 2 && !/\s/.test(w))),
+  );
+  const items = material.map((w) => ({ w, wt: weight(w) })).filter((x) => x.wt > 0);
 
   const words: string[] = [];
   let len = 0;
@@ -134,12 +137,14 @@ export function buildDrill(
     const pairs = weak.flatMap((key) => practiceKeys.map((other) => other + key + other));
     const original = words.join(' ');
     const required = Object.fromEntries(weak.map((key) => [key, Number(original.includes(key))]));
+    // 优先用已学整词配平，词表稀疏时才依靠往返组合补充配比。
     return {
-      text: balanceParts(words, [...items.map(({ w }) => w), ...pairs, ...practiceKeys], {
+      text: balanceParts(words, [...material, ...pairs], {
         weakHand,
         minLength: targetLen - 1,
         maxLength: Math.max(targetLen + 10, original.length),
         required,
+        preferVariety: true,
       }).join(' '),
       weak,
     };

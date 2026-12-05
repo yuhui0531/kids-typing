@@ -11,7 +11,7 @@ import { detectWeakHand } from '../engine/stats';
 import { isCleared, isUnlocked, type LessonProgress } from '../engine/progress';
 import { lessonStars } from '../engine/scoring';
 import type { SessionSummary } from '../engine/session';
-import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS, type Lesson } from '../content/lessons';
+import { CHALLENGE_ID, LESSONS, type Lesson } from '../content/lessons';
 import { challengeKeys, selectChallengeWeak, type ChallengeSnapshot } from '../content/challenge';
 import {
   dropFamilyDb,
@@ -149,14 +149,16 @@ export class AppState {
   /** 所有练习入口经过这里；在进度可能变化前记住本局所在岛。 */
   set route(next: Route) {
     if (next.name === 'account' && this.activeRoute.name !== 'account') this.stopSync();
-    if (next.name === 'lesson') {
-      const lesson = LESSONS.find((l) => l.id === next.lessonId);
+    const lessonId =
+      next.name === 'lesson'
+        ? next.lessonId
+        : next.name === 'drill'
+          ? (next.coralFor ?? next.rescueFor)
+          : undefined;
+    // 仅与课程绑定的练习才改变回岛位置。
+    if (lessonId) {
+      const lesson = LESSONS.find((l) => l.id === lessonId);
       if (lesson) this.lastOpenedUnit = lesson.unit;
-    } else if (next.name === 'drill') {
-      const lessonId = next.coralFor ?? next.rescueFor;
-      this.lastOpenedUnit = next.challenge
-        ? CHALLENGE_UNIT
-        : (LESSONS.find((l) => l.id === lessonId)?.unit ?? this.currentLesson.unit);
     }
     this.activeRoute = next;
   }

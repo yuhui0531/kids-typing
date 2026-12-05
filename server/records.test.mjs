@@ -13,6 +13,19 @@ import { GAMES, RAIN_COMBO_BONUS } from '../src/content/games';
 
 const startedAt = Date.UTC(2026, 10, 30, 2);
 const check = (record) => checkRecord(record, { now: startedAt, memberCreatedAt: startedAt });
+const challengeProgress = Object.fromEntries(
+  LESSONS.filter((lesson) => lesson.unit === 2 && lesson.kind === 'lesson').map(({ id }) => [
+    id,
+    { ...emptyProgress(), firstPassedAt: startedAt - 1 },
+  ]),
+);
+const checkChallenge = (record, allowChallengeReplay) =>
+  checkRecord(record, {
+    now: startedAt,
+    memberCreatedAt: startedAt,
+    progress: challengeProgress,
+    allowChallengeReplay,
+  });
 const suspicious = { suspicious: true, rec: { score: null } };
 
 it('字母雨按消掉数升级，即使叠满连击奖励仍低于每分钟 200 分', () => {
@@ -224,11 +237,12 @@ it('中文课只接受其词表中的完整词，标点算一词，限制字数�
 it('完成的每日挑战拒收空观测或正确前缀，未完成允许正确前缀', () => {
   const text = legacyChallengeText(ymd(startedAt));
   const { upload } = run(text, { unit: 2 }, { kind: 'drill', refId: 'challenge' });
-  expect(check(upload)).toMatchObject({ suspicious: false, rec: { score: upload.score } });
+  expect(check(upload)).toEqual({ reason: 'challenge locked' });
+  expect(checkChallenge(upload)).toMatchObject({ suspicious: false, rec: { score: upload.score } });
   const prefix = upload.obs.slice(0, -1);
-  expect(check({ ...upload, obs: prefix })).toEqual({ reason: 'challenge mismatch' });
-  expect(check({ ...upload, obs: [] })).toEqual({ reason: 'challenge mismatch' });
-  expect(check({ ...upload, obs: prefix, complete: false })).toMatchObject({
+  expect(checkChallenge({ ...upload, obs: prefix })).toEqual({ reason: 'challenge mismatch' });
+  expect(checkChallenge({ ...upload, obs: [] })).toEqual({ reason: 'challenge mismatch' });
+  expect(checkChallenge({ ...upload, obs: prefix, complete: false })).toMatchObject({
     suspicious: false,
     rec: { score: null },
   });
@@ -240,30 +254,23 @@ it('弱键挑战按种子、弱键和弱手快照重放，并校验成员的解�
     challengeWeak: [...'qwerty,'],
     challengeWeakHand: 'R',
   };
-  const passed = { ...emptyProgress(), firstPassedAt: startedAt - 1 };
-  const progress = Object.fromEntries(
-    LESSONS.filter((lesson) => lesson.unit === 2 && lesson.kind === 'lesson').map(({ id }) => [
-      id,
-      passed,
-    ]),
-  );
-  const validate = (record) =>
-    checkRecord(record, { now: startedAt, memberCreatedAt: startedAt, progress });
   const text = challengeText(
     snapshot.challengeSeed,
     snapshot.challengeWeak,
     snapshot.challengeWeakHand,
   );
   const { upload } = run(text, { unit: 2 }, { kind: 'drill', refId: 'challenge', ...snapshot });
-  expect(validate(upload)).toMatchObject({
+  expect(checkChallenge(upload)).toMatchObject({
     suspicious: false,
     rec: { ...snapshot, score: upload.score },
   });
-  expect(validate({ ...upload, challengeSeed: 1 })).toEqual({ reason: 'challenge mismatch' });
-  expect(validate({ ...upload, challengeWeakHand: 'L' })).toEqual({ reason: 'challenge mismatch' });
+  expect(checkChallenge({ ...upload, challengeSeed: 1 })).toEqual({ reason: 'challenge mismatch' });
+  expect(checkChallenge({ ...upload, challengeWeakHand: 'L' })).toEqual({
+    reason: 'challenge mismatch',
+  });
   const prefix = upload.obs.slice(0, -1);
-  expect(validate({ ...upload, obs: prefix })).toEqual({ reason: 'challenge mismatch' });
-  expect(validate({ ...upload, obs: prefix, complete: false })).toMatchObject({
+  expect(checkChallenge({ ...upload, obs: prefix })).toEqual({ reason: 'challenge mismatch' });
+  expect(checkChallenge({ ...upload, obs: prefix, complete: false })).toMatchObject({
     suspicious: false,
     rec: { ...snapshot, score: null },
   });
@@ -279,9 +286,23 @@ it('弱键挑战按种子、弱键和弱手快照重放，并校验成员的解�
     { challengeWeak: [...'qwerty '] },
     { challengeWeak: [...'qwertyuio'] },
   ]) {
-    expect(validate({ ...upload, ...invalid })).toEqual({ reason: 'bad challenge snapshot' });
+    expect(checkChallenge({ ...upload, ...invalid })).toEqual({ reason: 'bad challenge snapshot' });
   }
-  expect(check(upload)).toEqual({ reason: 'bad challenge snapshot' });
+  expect(check(upload)).toEqual({ reason: 'challenge locked' });
+  const pause = () => false;
+  expect(checkChallenge({ ...upload, targetChars: 81 }, pause)).toEqual({
+    reason: 'length mismatch',
+  });
+  expect(checkChallenge({ ...upload, obs: prefix }, pause)).toEqual({
+    reason: 'challenge mismatch',
+  });
+  expect(
+    checkChallenge({ ...upload, obs: [...upload.obs, upload.obs[0]], complete: false }, pause),
+  ).toEqual({ reason: 'challenge mismatch' });
+  expect(checkChallenge(upload, pause)).toEqual({
+    reason: 'challenge replay limit',
+    retryable: true,
+  });
 });
 
 it('赏金词拒绝换成其他合法整词、调换顺序或使用无效开局参数', () => {
