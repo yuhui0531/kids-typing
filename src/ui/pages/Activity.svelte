@@ -693,6 +693,11 @@
     font: 800 13px var(--f-body);
     opacity: 0.85;
   }
+  @media (pointer: coarse) {
+    kbd {
+      display: none;
+    }
+  }
   .big {
     font-size: 19px;
     padding: 13px 30px;

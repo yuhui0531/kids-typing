@@ -508,6 +508,33 @@
       animation: none;
     }
   }
+  @media (max-width: 560px) {
+    .cards {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .art {
+      height: 72px;
+    }
+    .art :global(.emblem) {
+      width: 46px;
+      height: 46px;
+    }
+    .body {
+      padding: 10px 12px 12px;
+    }
+    .body strong {
+      font-size: 16px;
+    }
+    .body small {
+      font-size: 12px;
+    }
+    .chip {
+      top: 6px;
+      right: 6px;
+      font-size: 11px;
+    }
+  }
   @media (max-width: 640px) {
     .hero {
       grid-template-columns: 1fr;
