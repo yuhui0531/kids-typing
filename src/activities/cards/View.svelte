@@ -7,6 +7,7 @@
   import { beep } from '../../audio/sound';
   import { app } from '../../ui/state.svelte';
   import { limitedJson } from '../../engine/bounded-json';
+  import ActivityEmblem from '../ActivityEmblem.svelte';
   import { ACTIVITY_MAX_BYTES } from '../types';
   import type { ActivityViewProps, FamilyItem, Json } from '../types';
   import {
@@ -50,13 +51,19 @@
     app.profile?.settings.animations === false || prefersReducedMotion.current,
   );
   const imeUnlocked = $derived(app.activityContext.cleared('10-1'));
+  const modeLabel = $derived(
+    cardsTask.mode === 'en' ? '英语拼写' : cardsTask.mode === 'tf' ? '科学判断' : '中文输入',
+  );
+  const cardNo = $derived(String(Math.min(currentIdx + 1, total)).padStart(2, '0'));
 
   let draft = $state('');
+  const draftChars = $derived([...draft]);
   let showHint = $state(false);
   let feedback = $state('');
   let feedbackKind = $state<'ok' | 'bad' | 'info'>('info');
   let lastExplain = $state('');
   let shake = $state(false);
+  let flipping = $state(false);
   let pickerOpen = $state(false);
   let customPacks = $state.raw<FamilyItem[]>([]);
   let imeBox = $state<HTMLInputElement>();
@@ -77,14 +84,21 @@
     return () => (live = false);
   });
 
-  // 切到下一张卡时清空输入与提示
+  // 切到下一张卡时清空输入与提示，并触发翻牌动效
   let prevIdx = -1;
   $effect(() => {
     if (currentIdx !== prevIdx) {
+      const hadPrev = prevIdx !== -1;
       prevIdx = currentIdx;
       draft = '';
       showHint = false;
       imeField.clear(imeBox);
+      if (hadPrev && !reducedMotion) {
+        flipping = false;
+        requestAnimationFrame(() => {
+          flipping = true;
+        });
+      }
     }
   });
 
@@ -255,21 +269,167 @@
   });
 </script>
 
-<div class="cards-wrap cap" class:still={reducedMotion}>
-  <header class="top-bar">
-    <div class="pack-pill">
-      <span aria-hidden="true">{cardsTask.icon}</span>
-      <strong>{cardsTask.title}</strong>
+{#snippet packArtwork(kind: string)}
+  <svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" class="c-box-svg">
+    {#if kind.startsWith('en-')}
+      <rect
+        x="6"
+        y="10"
+        width="36"
+        height="28"
+        rx="7"
+        fill="#fff"
+        stroke="#2a2838"
+        stroke-width="3"
+      />
+      <path
+        d="M13 30 18 17l5 13m-8-4h6"
+        fill="none"
+        stroke="var(--act-deep)"
+        stroke-width="3"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M27 18h5a3.5 3.5 0 0 1 0 6h-5v6h6a3.5 3.5 0 0 0 0-6"
+        fill="none"
+        stroke="#2a2838"
+        stroke-width="2.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    {:else if kind === 'science'}
+      <circle cx="24" cy="24" r="12" fill="var(--act-tint)" stroke="#2a2838" stroke-width="3" />
+      <ellipse
+        cx="24"
+        cy="24"
+        rx="20"
+        ry="7"
+        fill="none"
+        stroke="var(--act-deep)"
+        stroke-width="3"
+        transform="rotate(-22 24 24)"
+      />
+      <circle cx="20" cy="20" r="3" fill="#fff" />
+    {:else if kind === 'poetry'}
+      <rect
+        x="10"
+        y="8"
+        width="28"
+        height="32"
+        rx="5"
+        fill="#fffdf8"
+        stroke="#2a2838"
+        stroke-width="3"
+      />
+      <path d="M6 12h36M6 36h36" stroke="var(--act-deep)" stroke-width="4" stroke-linecap="round" />
+      <circle cx="24" cy="21" r="6" fill="var(--ring)" stroke="#2a2838" stroke-width="2.5" />
+      <path
+        d="M16 30q8-5 16 0"
+        fill="none"
+        stroke="#2a2838"
+        stroke-width="2.5"
+        stroke-linecap="round"
+      />
+    {:else if kind === 'idioms'}
+      <rect
+        x="9"
+        y="9"
+        width="30"
+        height="30"
+        rx="7"
+        fill="var(--act-deep)"
+        stroke="#2a2838"
+        stroke-width="3"
+      />
+      <rect
+        x="14"
+        y="14"
+        width="20"
+        height="20"
+        rx="4"
+        fill="#fffdf8"
+        stroke="#2a2838"
+        stroke-width="2.2"
+      />
+      <path
+        d="M19 20h10M24 18v12M19 27h10"
+        stroke="var(--act-deep)"
+        stroke-width="2.6"
+        stroke-linecap="round"
+      />
+    {:else}
+      <path
+        d="M8 18h32v20a5 5 0 0 1-5 5H13a5 5 0 0 1-5-5Z"
+        fill="#fff"
+        stroke="#2a2838"
+        stroke-width="3"
+      />
+      <path
+        d="M8 18 14 10h20l6 8Z"
+        fill="var(--act-tint)"
+        stroke="#2a2838"
+        stroke-width="3"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M24 24l2.2 4.4 4.8.7-3.5 3.4.8 4.8-4.3-2.3-4.3 2.3.8-4.8-3.5-3.4 4.8-.7Z"
+        fill="var(--act-deep)"
+        stroke="#2a2838"
+        stroke-width="2"
+        stroke-linejoin="round"
+      />
+    {/if}
+  </svg>
+{/snippet}
+
+<div class="c-wrap cap" class:still={reducedMotion}>
+  <header class="c-hud">
+    <div class="c-brand">
+      <span class="c-emblem"><ActivityEmblem id="cards" size={34} /></span>
+      <div class="c-title-col">
+        <strong class="c-title">{cardsTask.title}</strong>
+        <span class="c-mode-tag">{modeLabel}</span>
+      </div>
     </div>
-    <div class="stats">
-      <span class="chip">第 {Math.min(currentIdx + 1, total)} / {total} 张</span>
-      <span class="chip score">⭐ {replayed?.score ?? 0}</span>
+
+    <div class="c-chips" aria-label="本局进度与成绩">
+      <span class="c-chip">
+        第 <b class="c-num">{Math.min(currentIdx + 1, total)}/{total}</b> 张
+      </span>
+      <span class="c-chip c-chip-score">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+          <path
+            d="m10 2 2.4 5 5.4.8-4 3.8 1 5.4-4.8-2.6L5.2 17l1-5.4-4-3.8 5.4-.8Z"
+            fill="var(--ring)"
+            stroke="#2a2838"
+            stroke-width="2"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <b class="c-num">{replayed?.score ?? 0}</b> 分
+      </span>
       {#if (replayed?.combo ?? 0) >= 2}
-        <span class="chip combo">🔥 {replayed?.combo} 连对</span>
+        <span class="c-chip c-chip-combo">
+          连对 <b class="c-num">×{replayed?.combo}</b>
+        </span>
       {/if}
+      <span class="c-chip c-chip-time" class:low={seconds <= 15} aria-label={`剩余 ${seconds} 秒`}>
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+          <circle cx="10" cy="11" r="7" fill="var(--act-tint)" stroke="#2a2838" stroke-width="2" />
+          <path
+            d="M10 7v4l2.5 1.8M8 2h4"
+            fill="none"
+            stroke="#2a2838"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+        </svg>
+        <b class="c-num">{seconds}s</b>
+      </span>
       <button
         type="button"
-        class="cap btn small switch-btn"
+        class="cap btn small c-switch-btn"
         onclick={() => (pickerOpen = !pickerOpen)}
       >
         {pickerOpen ? '返回答题' : '换卡包'}
@@ -277,32 +437,89 @@
     </div>
   </header>
 
-  <div class="timer-row" aria-label={`剩余 ${seconds} 秒`}>
-    <div class="timer-track">
-      <div class="timer-fill" class:low={seconds <= 15} style:width="{timePct}%"></div>
-    </div>
-    <span class="timer-num">⏱ {seconds}s</span>
+  <div class="c-timer-bar" aria-hidden="true">
+    <div class="c-timer-fill" class:low={seconds <= 15} style:width="{timePct}%"></div>
   </div>
 
   {#if pickerOpen}
-    <div class="picker" role="region" aria-label="选择知识卡包">
-      <p class="picker-tip">选择一个卡包重新开始一局：</p>
-      <div class="pack-grid">
+    <section class="c-shelf-stage" aria-label="选择知识卡包">
+      <div class="c-shelf-banner">
+        <svg viewBox="0 0 40 36" width="34" height="30" aria-hidden="true">
+          <rect
+            x="4"
+            y="6"
+            width="14"
+            height="24"
+            rx="3"
+            fill="#fff"
+            stroke="#2a2838"
+            stroke-width="2.5"
+            transform="rotate(-8 11 18)"
+          />
+          <rect
+            x="16"
+            y="4"
+            width="16"
+            height="26"
+            rx="3"
+            fill="var(--act-tint)"
+            stroke="#2a2838"
+            stroke-width="2.5"
+            transform="rotate(6 24 17)"
+          />
+          <circle cx="24" cy="17" r="4" fill="var(--act-deep)" />
+        </svg>
+        <div>
+          <h2>海岛卡盒货架</h2>
+          <p>挑一盒喜欢的知识卡包，立刻开启新一局挑战！</p>
+        </div>
+      </div>
+
+      <div class="c-pack-shelf">
         {#each BUILTIN_PACKS as pack (pack.id)}
           {@const locked = pack.requiresIme && !imeUnlocked}
           {@const active = cardsTask.kind === 'builtin' && cardsTask.packId === pack.id}
           <button
             type="button"
-            class="cap pack-tile"
+            class="cap c-pack-box"
             class:active
+            class:locked
             disabled={locked}
             onclick={() => switchPack({ kind: 'builtin', packId: pack.id })}
           >
-            <span class="p-ico" aria-hidden="true">{pack.icon}</span>
-            <b>{pack.title}</b>
-            <small>{locked ? '通关 10-1 中文课后开放' : pack.subtitle}</small>
+            <span class="c-box-flap" aria-hidden="true">
+              <span class="c-box-notch"></span>
+              {#if active}<span class="c-box-ribbon">当前</span>{/if}
+              {#if locked}
+                <svg viewBox="0 0 18 18" width="15" height="15" class="c-lock-ico">
+                  <rect
+                    x="4"
+                    y="8"
+                    width="10"
+                    height="8"
+                    rx="2"
+                    fill="#fff"
+                    stroke="#2a2838"
+                    stroke-width="2"
+                  />
+                  <path
+                    d="M6.5 8V5.8a2.5 2.5 0 0 1 5 0V8"
+                    fill="none"
+                    stroke="#2a2838"
+                    stroke-width="2"
+                  />
+                </svg>
+              {/if}
+            </span>
+            <span class="c-box-body">
+              <span class="c-box-art">{@render packArtwork(pack.id)}</span>
+              <b>{pack.title}</b>
+              <small>{locked ? '通关 10-1 中文课后开放' : pack.subtitle}</small>
+            </span>
+            <span class="c-shelf-ledge" aria-hidden="true"></span>
           </button>
         {/each}
+
         {#each customPacks as item (item.id)}
           {@const json = item.json as { title: string; cards: unknown[]; mode?: string }}
           {@const needIme =
@@ -314,552 +531,1020 @@
           {@const active = cardsTask.kind === 'custom' && cardsTask.packId === item.id}
           <button
             type="button"
-            class="cap pack-tile custom"
+            class="cap c-pack-box c-pack-custom"
             class:active
+            class:locked
             disabled={locked}
             onclick={() => switchPack({ kind: 'custom', packId: item.id, ver: item.ver })}
           >
-            <span class="p-ico" aria-hidden="true">📦</span>
-            <b>{json.title}</b>
-            <small>
-              {locked ? '含汉字，通关 10-1 后开放' : `家长自制 · ${json.cards.length} 张卡`}
-            </small>
+            <span class="c-box-flap" aria-hidden="true">
+              <span class="c-box-notch"></span>
+              {#if active}<span class="c-box-ribbon">当前</span>{/if}
+            </span>
+            <span class="c-box-body">
+              <span class="c-box-art">{@render packArtwork('custom')}</span>
+              <b>{json.title}</b>
+              <small>
+                {locked ? '含汉字，通关 10-1 后开放' : `家长自制 · ${json.cards.length} 张卡`}
+              </small>
+            </span>
+            <span class="c-shelf-ledge" aria-hidden="true"></span>
           </button>
         {/each}
       </div>
-    </div>
+    </section>
   {:else if currentCard}
-    <div class="dots" aria-hidden="true">
-      {#each cardsTask.cards as c, i (c.id)}
-        {@const out = replayed?.outcomes[i]}
-        <span
-          class="dot"
-          class:cur={i === currentIdx}
-          class:ok={out === 'correct'}
-          class:bad={out === 'wrong'}
-          class:skip={out === 'skipped'}
-        ></span>
-      {/each}
-    </div>
+    <section class="c-table-stage" aria-label="知识卡桌面">
+      <div class="c-dots" aria-hidden="true">
+        {#each cardsTask.cards as c, i (c.id)}
+          {@const out = replayed?.outcomes[i]}
+          <span
+            class="c-dot"
+            class:cur={i === currentIdx}
+            class:ok={out === 'correct'}
+            class:bad={out === 'wrong'}
+            class:skip={out === 'skipped'}
+          ></span>
+        {/each}
+      </div>
 
-    <div class="flashcard cap" class:shake onanimationend={() => (shake = false)}>
-      {#if currentCard.sub}
-        <div class="card-sub">{currentCard.sub}</div>
-      {/if}
-      <div class="card-prompt">{currentCard.prompt}</div>
+      <div class="c-deck-arena">
+        <!-- 真实卡叠：两张带几何花纹的卡背在后方探出 -->
+        <div class="c-card-back c-back-far" aria-hidden="true">
+          <svg viewBox="0 0 120 160" preserveAspectRatio="none">
+            <defs>
+              <pattern id="c-back-pat-a" width="20" height="20" patternUnits="userSpaceOnUse">
+                <path
+                  d="M10 2 18 10 10 18 2 10Z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  opacity="0.35"
+                />
+                <circle cx="10" cy="10" r="2" fill="currentColor" opacity="0.45" />
+              </pattern>
+            </defs>
+            <rect width="120" height="160" fill="url(#c-back-pat-a)" />
+          </svg>
+        </div>
+        <div class="c-card-back c-back-near" aria-hidden="true">
+          <svg viewBox="0 0 120 160" preserveAspectRatio="none">
+            <defs>
+              <pattern id="c-back-pat-b" width="20" height="20" patternUnits="userSpaceOnUse">
+                <path
+                  d="M10 2 18 10 10 18 2 10Z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  opacity="0.35"
+                />
+                <circle cx="10" cy="10" r="2" fill="currentColor" opacity="0.45" />
+              </pattern>
+            </defs>
+            <rect width="120" height="160" fill="url(#c-back-pat-b)" />
+          </svg>
+        </div>
 
-      {#if cardsTask.mode === 'tf'}
-        <div class="tf-actions">
-          <button
-            type="button"
-            class="cap btn tf-btn yes"
-            onclick={() => commitAttempt('y')}
-            aria-label="选择对，快捷键 Y"
-          >
-            <svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
-              <circle cx="14" cy="14" r="11" fill="#3fbf84" stroke="#2a2838" stroke-width="2.5" />
-              <path
-                d="M9 14.5l3.5 3.5L19.5 10"
-                fill="none"
-                stroke="#fff"
-                stroke-width="3"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-            对 <kbd>Y</kbd>
-          </button>
-          <button
-            type="button"
-            class="cap btn tf-btn no"
-            onclick={() => commitAttempt('n')}
-            aria-label="选择错，快捷键 N"
-          >
-            <svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
-              <circle cx="14" cy="14" r="11" fill="#ff7b6b" stroke="#2a2838" stroke-width="2.5" />
-              <path
-                d="M10 10l8 8M18 10l-8 8"
-                fill="none"
-                stroke="#fff"
-                stroke-width="3"
-                stroke-linecap="round"
-              />
-            </svg>
-            错 <kbd>N</kbd>
-          </button>
-        </div>
-        <p class="mode-tip">直接按键盘 <kbd>Y</kbd>（对）或 <kbd>N</kbd>（错）最快哦！</p>
-      {:else if cardsTask.mode === 'en'}
-        <div class="en-slots" aria-label="当前输入">
-          {#each [...currentCard.answer] as ch, idx (idx)}
-            <span
-              class="slot"
-              class:filled={idx < draft.length}
-              class:cur={idx === draft.length}
-              class:space={ch === ' '}
-            >
-              {draft[idx] ?? (showHint && idx === 0 ? ch : '')}
-            </span>
-          {/each}
-        </div>
-        <div class="en-bar">
-          <span class="typed-echo" aria-live="polite">{draft || '直接打字母拼出来…'}</span>
-          <div class="action-row">
-            <button
-              type="button"
-              class="cap btn small"
-              onclick={() => {
-                if (draft.trim()) commitAttempt(draft.trim());
-              }}
-            >
-              确认 ⏎
-            </button>
-            {#if currentCard.hint}
-              <button
-                type="button"
-                class="cap btn small sun"
-                onclick={() => (showHint = !showHint)}
-              >
-                {showHint ? '隐藏提示' : '看提示'}
-              </button>
-            {/if}
-            <button type="button" class="cap btn small" onclick={() => commitAttempt('')}>
-              跳过
-            </button>
-          </div>
-        </div>
-      {:else}
-        <div class="zh-area">
-          <div class="zh-preview" aria-live="polite">
-            {#each Array.from( { length: Math.max([...draft].length, [...currentCard.answer].length) } ) as _, i (i)}
-              <span class="zh-cell" class:filled={i < [...draft].length}>
-                {[...draft][i] ?? (showHint && i === 0 ? [...currentCard.answer][0] : '')}
+        <article
+          class="c-card cap"
+          class:shake
+          class:flipping
+          onanimationend={() => {
+            shake = false;
+            flipping = false;
+          }}
+        >
+          <div class="c-card-frame">
+            <div class="c-card-meta" aria-hidden="true">
+              <span class="c-corner">
+                <svg viewBox="0 0 16 16" width="14" height="14">
+                  <path
+                    d="m8 1 2 4.5 5 .7-3.6 3.4.9 5L8 12.2 3.7 14.6l.9-5L1 6.2l5-.7Z"
+                    fill="var(--act-deep)"
+                    stroke="#2a2838"
+                    stroke-width="1.5"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                #{cardNo}
               </span>
-            {/each}
-          </div>
-          <form
-            class="zh-form"
-            onsubmit={(e) => {
-              e.preventDefault();
-              if (draft.trim()) commitAttempt(draft.trim());
-            }}
-          >
-            <input
-              class="cap zh-input"
-              bind:this={imeBox}
-              aria-label="用中文输入法输入答案"
-              placeholder="打开中文输入法，在这里打出答案"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              onpaste={preventTextTransfer}
-              ondrop={preventTextTransfer}
-              oncompositionstart={() => (imeField.composing = true)}
-              oncompositionend={() => {
-                if (imeField.composing) handleImeTake(false);
-              }}
-              oninput={(e) =>
-                handleImeTake('isComposing' in e ? e.isComposing === true : imeField.composing)}
-              onkeydown={(e) => {
-                if (e.key === 'Backspace' && !imeField.composing && !imeBox?.value) {
-                  draft = [...draft].slice(0, -1).join('');
-                }
-              }}
-            />
-            <div class="action-row">
-              <button type="submit" class="cap btn small primary">提交</button>
-              <button
-                type="button"
-                class="cap btn small"
-                onclick={() => {
-                  draft = '';
-                  imeField.clear(imeBox);
-                  imeBox?.focus();
-                }}
-              >
-                重写
-              </button>
-              {#if currentCard.hint}
+              {#if currentCard.sub}
+                <span class="c-card-sub">{currentCard.sub}</span>
+              {:else}
+                <span class="c-card-sub">{modeLabel}</span>
+              {/if}
+              <span class="c-corner c-corner-right">#{cardNo}</span>
+            </div>
+
+            <div class="c-card-prompt">{currentCard.prompt}</div>
+
+            {#if cardsTask.mode === 'tf'}
+              <div class="c-tf-actions">
                 <button
                   type="button"
-                  class="cap btn small sun"
-                  onclick={() => (showHint = !showHint)}
+                  class="cap btn c-tf-btn c-tf-yes"
+                  onclick={() => commitAttempt('y')}
+                  aria-label="选择对，快捷键 Y"
                 >
-                  {showHint ? '隐藏提示' : '看提示'}
+                  <svg viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
+                    <circle
+                      cx="14"
+                      cy="14"
+                      r="11"
+                      fill="var(--good)"
+                      stroke="#2a2838"
+                      stroke-width="2.5"
+                    />
+                    <path
+                      d="M9 14.5l3.5 3.5L19.5 10"
+                      fill="none"
+                      stroke="#fff"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  对 <kbd>Y</kbd>
                 </button>
-              {/if}
-              <button type="button" class="cap btn small" onclick={() => commitAttempt('')}>
-                跳过
-              </button>
-            </div>
-          </form>
-        </div>
-      {/if}
+                <button
+                  type="button"
+                  class="cap btn c-tf-btn c-tf-no"
+                  onclick={() => commitAttempt('n')}
+                  aria-label="选择错，快捷键 N"
+                >
+                  <svg viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
+                    <circle
+                      cx="14"
+                      cy="14"
+                      r="11"
+                      fill="var(--pinky)"
+                      stroke="#2a2838"
+                      stroke-width="2.5"
+                    />
+                    <path
+                      d="M10 10l8 8M18 10l-8 8"
+                      fill="none"
+                      stroke="#fff"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                  错 <kbd>N</kbd>
+                </button>
+              </div>
+              <p class="c-mode-tip">直接按键盘 <kbd>Y</kbd>（对）或 <kbd>N</kbd>（错）最快哦！</p>
+            {:else if cardsTask.mode === 'en'}
+              <div class="c-en-slots" aria-label="当前输入">
+                {#each [...currentCard.answer] as ch, idx (idx)}
+                  <span
+                    class="c-slot"
+                    class:filled={idx < draft.length}
+                    class:cur={idx === draft.length}
+                    class:space={ch === ' '}
+                  >
+                    {draft[idx] ?? (showHint && idx === 0 ? ch : '')}
+                  </span>
+                {/each}
+              </div>
+              <div class="c-en-bar">
+                <span class="c-typed-echo" aria-live="polite">{draft || '直接打字母拼出来…'}</span>
+                <div class="c-action-row">
+                  <button
+                    type="button"
+                    class="cap btn small primary c-primary-btn"
+                    onclick={() => {
+                      if (draft.trim()) commitAttempt(draft.trim());
+                    }}
+                  >
+                    确认 ⏎
+                  </button>
+                  {#if currentCard.hint}
+                    <button
+                      type="button"
+                      class="cap btn small sun"
+                      onclick={() => (showHint = !showHint)}
+                    >
+                      {showHint ? '隐藏提示' : '看提示'}
+                    </button>
+                  {/if}
+                  <button type="button" class="cap btn small" onclick={() => commitAttempt('')}>
+                    跳过
+                  </button>
+                </div>
+              </div>
+            {:else}
+              <div class="c-zh-area">
+                <div class="c-zh-preview" aria-live="polite">
+                  {#each Array.from( { length: Math.max(draftChars.length, [...currentCard.answer].length) } ) as _, i (i)}
+                    <span
+                      class="c-zh-cell"
+                      class:filled={i < draftChars.length}
+                      class:cur={i === draftChars.length}
+                    >
+                      {draftChars[i] ?? (showHint && i === 0 ? [...currentCard.answer][0] : '')}
+                    </span>
+                  {/each}
+                </div>
+                <form
+                  class="c-zh-form"
+                  onsubmit={(e) => {
+                    e.preventDefault();
+                    if (draft.trim()) commitAttempt(draft.trim());
+                  }}
+                >
+                  <input
+                    class="cap c-zh-input"
+                    bind:this={imeBox}
+                    aria-label="用中文输入法输入答案"
+                    placeholder="打开中文输入法，在这里打出答案"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    onpaste={preventTextTransfer}
+                    ondrop={preventTextTransfer}
+                    oncompositionstart={() => (imeField.composing = true)}
+                    oncompositionend={() => {
+                      if (imeField.composing) handleImeTake(false);
+                    }}
+                    oninput={(e) =>
+                      handleImeTake(
+                        'isComposing' in e ? e.isComposing === true : imeField.composing,
+                      )}
+                    onkeydown={(e) => {
+                      if (e.key === 'Backspace' && !imeField.composing && !imeBox?.value) {
+                        draft = [...draft].slice(0, -1).join('');
+                      }
+                    }}
+                  />
+                  <div class="c-action-row">
+                    <button type="submit" class="cap btn small primary c-primary-btn">提交</button>
+                    <button
+                      type="button"
+                      class="cap btn small"
+                      onclick={() => {
+                        draft = '';
+                        imeField.clear(imeBox);
+                        imeBox?.focus();
+                      }}
+                    >
+                      重写
+                    </button>
+                    {#if currentCard.hint}
+                      <button
+                        type="button"
+                        class="cap btn small sun"
+                        onclick={() => (showHint = !showHint)}
+                      >
+                        {showHint ? '隐藏提示' : '看提示'}
+                      </button>
+                    {/if}
+                    <button type="button" class="cap btn small" onclick={() => commitAttempt('')}>
+                      跳过
+                    </button>
+                  </div>
+                </form>
+              </div>
+            {/if}
 
-      {#if showHint && currentCard.hint}
-        <div class="hint-pill">💡 {currentCard.hint}</div>
-      {/if}
-    </div>
+            {#if showHint && currentCard.hint}
+              <div class="c-hint-pill">💡 {currentCard.hint}</div>
+            {/if}
+          </div>
+        </article>
+      </div>
+    </section>
 
-    <div class="feedback-bar" role="status" aria-live="polite">
+    <div class="c-feedback-bar" role="status" aria-live="polite">
       {#if feedback}
-        <div class="fb" class:ok={feedbackKind === 'ok'} class:bad={feedbackKind === 'bad'}>
+        <div class="c-callout" class:ok={feedbackKind === 'ok'} class:bad={feedbackKind === 'bad'}>
           {feedback}
         </div>
       {/if}
       {#if lastExplain}
-        <div class="explain">🔎 科普小记：{lastExplain}</div>
+        <div class="c-explain">🔎 科普小记：{lastExplain}</div>
       {/if}
     </div>
   {:else}
-    <p role="status">全部卡片答完啦，正在结算…</p>
+    <div class="c-empty-done">
+      <svg viewBox="0 0 84 68" width="76" height="62" aria-hidden="true">
+        <rect
+          x="14"
+          y="14"
+          width="32"
+          height="44"
+          rx="7"
+          fill="#fff"
+          stroke="#2a2838"
+          stroke-width="3"
+          transform="rotate(-10 30 36)"
+        />
+        <rect
+          x="34"
+          y="10"
+          width="34"
+          height="46"
+          rx="7"
+          fill="var(--act-tint)"
+          stroke="#2a2838"
+          stroke-width="3"
+          transform="rotate(8 51 33)"
+        />
+        <path
+          d="m51 23 2.5 5.4 6 .8-4.4 4.2 1 6-5.1-2.8-5.1 2.8 1-6-4.4-4.2 6-.8Z"
+          fill="var(--act-deep)"
+          stroke="#2a2838"
+          stroke-width="2"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <p role="status">全部卡片答完啦，正在结算…</p>
+    </div>
   {/if}
 </div>
 
 <style>
-  .cards-wrap {
-    background: linear-gradient(180deg, #fff5dc 0%, #fffdf8 100%);
-    width: min(680px, 100%);
-    padding: 18px 20px 20px;
+  .c-wrap {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--act-tint, #ffe6a8) 55%, #fff) 0%,
+      var(--card) 100%
+    );
+    width: min(860px, 100%);
+    padding: 18px 22px 22px;
+    border-radius: 26px;
     display: grid;
-    gap: 12px;
+    gap: 14px;
     text-align: center;
   }
-  .top-bar {
+  .c-hud {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 10px;
   }
-  .pack-pill {
+  .c-brand {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 10px;
+    text-align: left;
+    min-width: 0;
+  }
+  .c-emblem {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 2.5px solid var(--ink);
+    border-radius: 14px;
+    background: var(--act-tint, #ffe6a8);
+    box-shadow: 0 3px 0 var(--ink);
+    flex: none;
+  }
+  .c-title-col {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    min-width: 0;
+  }
+  .c-title {
     font-family: var(--f-head);
     font-weight: 400;
-    font-size: 22px;
+    font-size: clamp(20px, 2.8vw, 25px);
+    line-height: 1.15;
   }
-  .stats {
+  .c-mode-tag {
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--act-deep, #e79a0c);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+  }
+  .c-chips {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
-  .chip {
+  .c-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     background: var(--card);
-    border: 2px solid var(--ink);
+    border: 2.5px solid var(--ink);
     border-radius: 999px;
-    padding: 3px 10px;
+    box-shadow: 0 3px 0 var(--ink);
+    padding: 4px 12px;
     font-size: 14px;
     font-weight: 700;
+    white-space: nowrap;
   }
-  .chip.score {
-    background: #fff1b8;
+  .c-num {
+    font-family: var(--f-num);
+    font-weight: 800;
+    font-size: 17px;
+    line-height: 1;
   }
-  .chip.combo {
-    background: #ffd6cc;
+  .c-chip-score {
+    background: color-mix(in srgb, var(--ring) 28%, #fff);
   }
-  .switch-btn {
+  .c-chip-combo {
+    background: color-mix(in srgb, var(--act-deep, #e79a0c) 18%, #fff);
+    color: var(--ink);
+  }
+  .c-chip-time.low {
+    background: color-mix(in srgb, var(--bad) 18%, #fff);
+    color: var(--bad);
+  }
+  .c-switch-btn {
     font-size: 14px;
-    padding: 5px 12px;
+    padding: 6px 14px;
+    min-height: 36px;
   }
-  .timer-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .timer-track {
-    flex: 1;
+  .c-timer-bar {
     height: 12px;
     border-radius: 999px;
-    background: #efe4ce;
-    border: 2px solid var(--ink);
+    background: color-mix(in srgb, var(--act-tint, #ffe6a8) 45%, #fff);
+    border: 2.5px solid var(--ink);
     overflow: hidden;
   }
-  .timer-fill {
+  .c-timer-fill {
     height: 100%;
-    background: var(--middle);
+    background: var(--act-deep, #e79a0c);
+    border-radius: 999px;
     transition: width 0.2s linear;
   }
-  .timer-fill.low {
-    background: var(--pinky);
+  .c-timer-fill.low {
+    background: var(--bad);
   }
-  .timer-num {
-    font-family: var(--f-num);
-    font-weight: 700;
-    min-width: 56px;
-    text-align: right;
+
+  /* ---------- 卡桌舞台与真实卡牌 ---------- */
+  .c-table-stage {
+    position: relative;
+    border: var(--bw) solid var(--ink);
+    border-radius: 24px;
+    padding: 18px 20px 28px;
+    display: grid;
+    gap: 16px;
+    justify-items: center;
+    background:
+      radial-gradient(circle at 14% 20%, #fff8 0 18px, transparent 19px),
+      radial-gradient(circle at 86% 78%, #fff7 0 24px, transparent 25px),
+      repeating-linear-gradient(
+        -35deg,
+        transparent 0 24px,
+        color-mix(in srgb, #fff 24%, transparent) 24px 32px
+      ),
+      var(--act-tint, #ffe6a8);
   }
-  .dots {
+  .c-dots {
     display: flex;
     justify-content: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
+    padding: 5px 14px;
+    background: color-mix(in srgb, #fff 78%, transparent);
+    border: 2px solid var(--ink);
+    border-radius: 999px;
   }
-  .dot {
-    width: 12px;
-    height: 12px;
+  .c-dot {
+    width: 13px;
+    height: 13px;
     border-radius: 50%;
     border: 2px solid var(--ink);
-    background: #f2e8d5;
+    background: var(--paper);
+    transition: transform 0.16s ease;
   }
-  .dot.cur {
-    background: var(--ring);
-    transform: scale(1.2);
+  .c-dot.cur {
+    background: var(--act-deep, #e79a0c);
+    transform: scale(1.28);
   }
-  .dot.ok {
-    background: var(--middle);
+  .c-dot.ok {
+    background: var(--good);
   }
-  .dot.bad {
-    background: var(--pinky);
+  .c-dot.bad {
+    background: var(--bad);
   }
-  .dot.skip {
+  .c-dot.skip {
     background: #c8c4d4;
   }
-  .flashcard {
+  .c-deck-arena {
+    position: relative;
+    width: min(680px, 100%);
+    padding-bottom: 10px;
+    perspective: 900px;
+  }
+  .c-card-back {
+    position: absolute;
+    inset: 4px 12px 6px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 26px;
+    background: color-mix(in srgb, var(--act-deep, #e79a0c) 26%, #fff);
+    color: var(--act-deep, #e79a0c);
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .c-card-back svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .c-back-far {
+    transform: translate(12px, 10px) rotate(2.4deg);
+    opacity: 0.72;
+  }
+  .c-back-near {
+    transform: translate(-10px, 6px) rotate(-1.8deg);
+    background: color-mix(in srgb, var(--act-tint, #ffe6a8) 80%, #fff);
+  }
+  .c-card {
+    position: relative;
+    z-index: 1;
     background: var(--card);
-    padding: 20px 18px;
-    display: grid;
-    gap: 14px;
-    justify-items: center;
+    border-radius: 26px;
+    padding: 12px;
+    box-shadow: 0 8px 0 var(--ink);
+    transform-origin: center;
   }
-  .flashcard.shake {
-    animation: card-shake 0.28s ease;
+  .c-card.flipping {
+    animation: c-flip-in 0.34s cubic-bezier(0.2, 1.25, 0.4, 1);
   }
-  @keyframes card-shake {
+  .c-card.shake {
+    animation: c-shake 0.28s ease;
+  }
+  @keyframes c-flip-in {
+    0% {
+      opacity: 0.4;
+      transform: rotateY(-22deg) translateY(8px) scale(0.96);
+    }
+    100% {
+      opacity: 1;
+      transform: rotateY(0deg) translateY(0) scale(1);
+    }
+  }
+  @keyframes c-shake {
     25% {
-      transform: translateX(-6px);
+      transform: translateX(-7px);
     }
     75% {
-      transform: translateX(6px);
+      transform: translateX(7px);
     }
   }
-  .card-sub {
-    font-size: 15px;
+  .c-card-frame {
+    border: 2.5px dashed color-mix(in srgb, var(--act-deep, #e79a0c) 45%, transparent);
+    border-radius: 18px;
+    padding: 16px 20px 22px;
+    display: grid;
+    gap: 16px;
+    justify-items: center;
+    background: radial-gradient(
+      circle at 50% 0%,
+      color-mix(in srgb, var(--act-tint, #ffe6a8) 28%, transparent) 0%,
+      transparent 65%
+    );
+  }
+  .c-card-meta {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .c-corner {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--f-num);
+    font-weight: 800;
+    font-size: 14px;
     color: var(--ink-soft);
-    background: #f5efe0;
-    padding: 3px 12px;
+  }
+  .c-corner-right {
+    opacity: 0.7;
+  }
+  .c-card-sub {
+    font-size: 14px;
+    color: var(--ink);
+    background: var(--act-tint, #ffe6a8);
+    border: 2px solid var(--ink);
+    padding: 2px 12px;
     border-radius: 999px;
     font-weight: 700;
   }
-  .card-prompt {
+  .c-card-prompt {
     font-family: var(--f-head);
     font-weight: 400;
-    font-size: clamp(22px, 4.5vw, 32px);
-    line-height: 1.35;
+    font-size: clamp(26px, 4.8vw, 38px);
+    line-height: 1.3;
     color: var(--ink);
     text-wrap: balance;
+    padding-block: 4px;
   }
-  .tf-actions {
+  .c-tf-actions {
     display: flex;
-    gap: 14px;
+    gap: 16px;
     flex-wrap: wrap;
     justify-content: center;
   }
-  .tf-btn {
-    min-width: 140px;
+  .c-tf-btn {
+    min-width: 156px;
+    min-height: 56px;
     justify-content: center;
-    font-size: 20px;
+    font-size: 22px;
   }
-  .tf-btn.yes {
-    background: #d8f5e3;
+  .c-tf-yes {
+    background: color-mix(in srgb, var(--good) 24%, #fff);
   }
-  .tf-btn.no {
-    background: #ffe1dc;
+  .c-tf-no {
+    background: color-mix(in srgb, var(--pinky) 24%, #fff);
   }
-  .tf-btn kbd,
-  .mode-tip kbd {
+  .c-tf-btn kbd,
+  .c-mode-tip kbd {
     background: var(--card);
     border: 2px solid var(--ink);
-    border-radius: 6px;
-    padding: 1px 6px;
+    border-radius: 7px;
+    padding: 1px 7px;
     font-family: var(--f-num);
     font-size: 14px;
   }
-  .mode-tip {
+  .c-mode-tip {
     font-size: 14px;
     color: var(--ink-soft);
+    font-weight: 700;
   }
-  .en-slots {
+
+  /* ---------- 加大打字字格 ---------- */
+  .c-en-slots {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 6px;
+    gap: 8px;
     max-width: 100%;
+    padding-block: 4px;
   }
-  .slot {
-    min-width: 34px;
-    height: 44px;
-    padding: 0 6px;
-    border: 3px solid var(--ink);
-    border-radius: 10px;
-    background: #f8f2e4;
-    font: 700 26px/38px var(--f-type);
+  .c-slot {
+    position: relative;
+    min-width: 52px;
+    height: 66px;
+    padding: 0 8px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 14px;
+    box-shadow: 0 4px 0 var(--ink);
+    background: var(--paper);
+    font: 700 38px/1 var(--f-type);
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    transition: transform 0.12s ease;
   }
-  .slot.cur {
-    background: #fff3bf;
-    border-color: var(--index);
+  .c-slot.cur {
+    background: color-mix(in srgb, var(--act-tint, #ffe6a8) 85%, #fff);
+    border-color: var(--act-deep, #e79a0c);
+    box-shadow:
+      0 5px 0 var(--act-deep, #e79a0c),
+      0 0 0 4px color-mix(in srgb, var(--act-deep, #e79a0c) 24%, transparent);
+    transform: translateY(-3px);
   }
-  .slot.filled {
-    background: #d8f5e3;
+  .c-slot.cur::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 6px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--act-deep, #e79a0c);
+    animation: c-blink 0.95s steps(2) infinite;
   }
-  .slot.space {
+  .c-slot.filled {
+    background: color-mix(in srgb, var(--good) 26%, #fff);
+    box-shadow: 0 2px 0 var(--ink);
+    transform: translateY(2px);
+  }
+  .c-slot.space {
     border-style: dashed;
-    min-width: 24px;
+    min-width: 34px;
   }
-  .en-bar {
+  @keyframes c-blink {
+    50% {
+      opacity: 0.2;
+    }
+  }
+  .c-en-bar {
     display: grid;
-    gap: 10px;
+    gap: 12px;
     width: 100%;
     justify-items: center;
   }
-  .typed-echo {
+  .c-typed-echo {
     font-family: var(--f-type);
     font-size: 18px;
+    font-weight: 700;
     color: var(--ink-soft);
     min-height: 1.4em;
   }
-  .zh-area {
+  .c-zh-area {
+    width: 100%;
+    display: grid;
+    gap: 14px;
+    justify-items: center;
+  }
+  .c-zh-preview {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  .c-zh-cell {
+    position: relative;
+    width: 58px;
+    height: 58px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 14px;
+    box-shadow: 0 4px 0 var(--ink);
+    background: var(--paper);
+    font-size: 30px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .c-zh-cell.cur {
+    background: color-mix(in srgb, var(--act-tint, #ffe6a8) 80%, #fff);
+    border-color: var(--act-deep, #e79a0c);
+    box-shadow: 0 4px 0 var(--act-deep, #e79a0c);
+  }
+  .c-zh-cell.filled {
+    background: color-mix(in srgb, var(--good) 26%, #fff);
+    box-shadow: 0 2px 0 var(--ink);
+    transform: translateY(2px);
+  }
+  .c-zh-form {
     width: 100%;
     display: grid;
     gap: 12px;
     justify-items: center;
   }
-  .zh-preview {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px;
-  }
-  .zh-cell {
-    width: 44px;
-    height: 44px;
-    border: 3px solid var(--ink);
-    border-radius: 10px;
-    background: #f8f2e4;
-    font-size: 24px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .zh-cell.filled {
-    background: #d8f5e3;
-  }
-  .zh-form {
-    width: 100%;
-    display: grid;
-    gap: 10px;
-    justify-items: center;
-  }
-  .zh-input {
-    width: min(360px, 100%);
-    padding: 10px 14px;
-    font-size: 20px;
+  .c-zh-input {
+    width: min(400px, 100%);
+    padding: 12px 16px;
+    font-size: 22px;
     text-align: center;
     background: #fff;
+    user-select: text;
   }
-  .action-row {
+  .c-zh-input:focus-visible {
+    outline: 3px solid var(--act-deep, #e79a0c);
+    outline-offset: 2px;
+  }
+  .c-action-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px;
     justify-content: center;
   }
-  .hint-pill {
-    background: #fff3bf;
-    border: 2px solid var(--ink);
-    border-radius: 12px;
-    padding: 4px 12px;
+  .c-primary-btn {
+    background: var(--act-deep, #e79a0c);
+    color: #fff;
+  }
+  .c-hint-pill {
+    background: color-mix(in srgb, var(--ring) 32%, #fff);
+    border: 2.5px solid var(--ink);
+    border-radius: 14px;
+    padding: 6px 14px;
     font-size: 15px;
     font-weight: 700;
   }
-  .feedback-bar {
-    min-height: 44px;
+
+  /* ---------- 气泡反馈 ---------- */
+  .c-feedback-bar {
+    min-height: 46px;
     display: grid;
-    gap: 4px;
+    gap: 8px;
     justify-items: center;
   }
-  .fb {
+  .c-callout {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 18px;
+    border: 2.5px solid var(--ink);
+    border-radius: 16px;
+    background: var(--paper);
+    box-shadow: 0 3px 0 var(--ink);
     font-weight: 700;
-    font-size: 16px;
-    color: var(--ink-soft);
-  }
-  .fb.ok {
-    color: var(--good);
-  }
-  .fb.bad {
-    color: var(--bad);
-  }
-  .explain {
-    font-size: 14px;
+    font-size: 15px;
     color: var(--ink);
-    background: #e7f5ff;
-    border: 2px solid var(--ink);
-    border-radius: 12px;
-    padding: 4px 12px;
   }
-  .picker {
-    display: grid;
-    gap: 10px;
-    text-align: left;
+  .c-callout.ok {
+    background: color-mix(in srgb, var(--good) 20%, #fff);
+    color: #16653b;
   }
-  .picker-tip {
+  .c-callout.bad {
+    background: color-mix(in srgb, var(--bad) 15%, #fff);
+    border-color: var(--bad);
+    color: #a91e27;
+  }
+  .c-explain {
+    font-size: 14px;
     font-weight: 700;
-    color: var(--ink-soft);
+    color: var(--ink);
+    background: color-mix(in srgb, var(--sea) 50%, #fff);
+    border: 2px solid var(--ink);
+    border-radius: 14px;
+    padding: 6px 14px;
   }
-  .pack-grid {
+
+  /* ---------- 卡盒货架 ---------- */
+  .c-shelf-stage {
+    border: var(--bw) solid var(--ink);
+    border-radius: 24px;
+    padding: 18px;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-    gap: 10px;
-  }
-  .pack-tile {
-    display: grid;
-    gap: 4px;
+    gap: 16px;
     text-align: left;
-    padding: 12px;
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--act-tint, #ffe6a8) 85%, #fff) 0%,
+      var(--paper) 100%
+    );
+  }
+  .c-shelf-banner {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
     background: var(--card);
+    border: 2.5px solid var(--ink);
+    border-radius: 16px;
+    box-shadow: 0 4px 0 var(--ink);
   }
-  .pack-tile.active {
-    background: #d8f5e3;
+  .c-shelf-banner h2 {
+    font-family: var(--f-head);
+    font-weight: 400;
+    font-size: 22px;
+    line-height: 1.2;
   }
-  .pack-tile.custom {
-    background: #f3ecff;
+  .c-shelf-banner p {
+    font-size: 14px;
+    color: var(--ink-soft);
+    font-weight: 700;
   }
-  .pack-tile:disabled {
-    opacity: 0.6;
+  .c-pack-shelf {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+    gap: 14px;
   }
-  .p-ico {
-    font-size: 24px;
+  .c-pack-box {
+    position: relative;
+    display: grid;
+    grid-template-rows: 22px 1fr 10px;
+    padding: 0;
+    overflow: hidden;
+    text-align: left;
+    background: var(--card);
+    border-radius: 18px;
+    box-shadow: 0 6px 0 var(--ink);
+    min-height: 138px;
   }
+  .c-box-flap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 8px;
+    background: var(--act-deep, #e79a0c);
+    border-bottom: 2.5px solid var(--ink);
+  }
+  .c-pack-custom .c-box-flap {
+    background: var(--thumb);
+  }
+  .c-box-notch {
+    position: absolute;
+    left: 50%;
+    bottom: -2px;
+    width: 26px;
+    height: 10px;
+    transform: translateX(-50%);
+    background: var(--card);
+    border: 2.5px solid var(--ink);
+    border-bottom: 0;
+    border-radius: 10px 10px 0 0;
+  }
+  .c-box-ribbon {
+    padding: 0 7px;
+    border-radius: 99px;
+    background: var(--card);
+    border: 2px solid var(--ink);
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--ink);
+    line-height: 1.3;
+  }
+  .c-lock-ico {
+    flex: none;
+  }
+  .c-box-body {
+    display: grid;
+    align-content: start;
+    gap: 5px;
+    padding: 12px 14px 10px;
+  }
+  .c-box-art {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+    border: 2px solid var(--ink);
+    background: color-mix(in srgb, var(--act-tint, #ffe6a8) 70%, #fff);
+  }
+  .c-box-svg {
+    display: block;
+  }
+  .c-box-body b {
+    font-family: var(--f-head);
+    font-weight: 400;
+    font-size: 18px;
+    line-height: 1.25;
+  }
+  .c-box-body small {
+    font-size: 13px;
+    color: var(--ink-soft);
+    line-height: 1.4;
+  }
+  .c-shelf-ledge {
+    display: block;
+    background: #e5c28d;
+    border-top: 2px solid var(--ink);
+  }
+  .c-pack-box.active {
+    background: color-mix(in srgb, var(--act-tint, #ffe6a8) 55%, #fff);
+  }
+  .c-pack-box.locked {
+    opacity: 0.65;
+    cursor: not-allowed;
+    border-style: dashed;
+    box-shadow: 0 3px 0 color-mix(in srgb, var(--ink) 45%, transparent);
+  }
+  .c-pack-box.locked .c-box-flap {
+    background: #b9b5c4;
+  }
+  .c-empty-done {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    padding: 28px 16px;
+    font-family: var(--f-head);
+    font-size: 22px;
+  }
+
   .still,
   .still * {
     animation: none !important;
     transition: none !important;
   }
   @media (prefers-reduced-motion: reduce) {
-    .flashcard.shake,
-    .timer-fill {
+    .c-card.shake,
+    .c-card.flipping,
+    .c-slot.cur::after,
+    .c-timer-fill {
       animation: none;
       transition: none;
     }
   }
-  @media (max-width: 520px) {
-    .cards-wrap {
-      padding: 14px 12px;
+  @media (max-width: 600px) {
+    .c-wrap {
+      padding: 14px 12px 16px;
     }
-    .slot {
-      min-width: 28px;
-      height: 38px;
-      font-size: 20px;
+    .c-table-stage {
+      padding: 14px 10px 20px;
     }
-    .zh-cell {
-      width: 36px;
-      height: 36px;
-      font-size: 20px;
+    .c-card-frame {
+      padding: 14px 12px 18px;
+    }
+    .c-back-far,
+    .c-back-near {
+      display: none;
+    }
+    .c-slot {
+      min-width: 36px;
+      height: 48px;
+      padding: 0 5px;
+      font-size: 26px;
+    }
+    .c-zh-cell {
+      width: 44px;
+      height: 44px;
+      font-size: 24px;
+    }
+    .c-tf-btn {
+      min-width: 128px;
+      font-size: 19px;
     }
   }
 </style>

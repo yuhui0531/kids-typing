@@ -118,7 +118,28 @@
 
 <section class="cap pcard2 packs-card" aria-labelledby="custom-packs-title">
   <header>
-    <span class="pbadge c-violet" aria-hidden="true">🃏</span>
+    <span class="pbadge c-violet" aria-hidden="true">
+      <svg
+        viewBox="0 0 28 28"
+        width="24"
+        height="24"
+        fill="none"
+        stroke="#2a2838"
+        stroke-width="2.2"
+      >
+        <rect x="4" y="6" width="13" height="17" rx="3" fill="#fff" transform="rotate(-10 10 14)" />
+        <rect
+          x="11"
+          y="4"
+          width="13"
+          height="17"
+          rx="3"
+          fill="#ffe6a8"
+          transform="rotate(8 17 12)"
+        />
+        <circle cx="17.5" cy="12.5" r="2.6" fill="#e79a0c" stroke="none" />
+      </svg>
+    </span>
     <div class="ttl" id="custom-packs-title">自制知识卡包</div>
     <span class="pill">{packs.length} / 24</span>
   </header>

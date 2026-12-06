@@ -4,6 +4,7 @@
   import { fingerFor, keyFor } from '../../engine/fingers';
   import { attachKeyboard, type KeyInput } from '../../input/keyboard';
   import { app } from '../../ui/state.svelte';
+  import ActivityEmblem from '../ActivityEmblem.svelte';
   import type { ActivityViewProps } from '../types';
   import { TEMPOS, TONES, type Tempo, type Tone } from './content';
   import {
@@ -58,6 +59,11 @@
         entry.id === 'bell' || Object.hasOwn(app.profile?.badges ?? {}, `beat-tone:${entry.id}`),
     ),
   );
+  const tempoSub: Record<Tempo, string> = {
+    slow: '轻松跟拍',
+    medium: '活力节拍',
+    fast: '演出狂欢',
+  };
 
   /** 速度一旦确定就存进本局，暂停时不累加任何拍子。 */
   function chooseTempo(id: Tempo) {
@@ -133,249 +139,755 @@
   });
 </script>
 
-<div class="cap band" class:still={app.profile?.settings.animations === false}>
-  <div class="hud">
-    <span>剩余 {seconds} 秒</span>
-    <span>音符 <strong>{run?.chars ?? 0}</strong> · <strong>{run?.score ?? 0}</strong> 分</span>
-  </div>
-  <div class="stage">
-    <svg viewBox="0 0 540 166" aria-hidden="true">
-      <path
-        d="M-8 122q82-38 154-12t125 0t125 0t152-4M-8 148q80-30 155-10t126-1t120-1t154-9"
-        stroke="#32848e"
-        stroke-width="6"
-        fill="none"
+<div class="cap bt-wrap" class:still={app.profile?.settings.animations === false}>
+  <header class="bt-hud">
+    <div class="bt-brand">
+      <span class="bt-emblem"><ActivityEmblem id="beat" size={34} /></span>
+      <strong class="bt-title">潮汐节拍乐队</strong>
+    </div>
+    <div class="bt-chips" aria-label="演出状态与得分">
+      <span class="bt-chip" class:low={seconds <= 15}>
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+          <circle cx="10" cy="11" r="7" fill="var(--act-tint)" stroke="#2a2838" stroke-width="2" />
+          <path
+            d="M10 7v4l2.5 1.8M8 2h4"
+            fill="none"
+            stroke="#2a2838"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+        </svg>
+        剩余 <b class="bt-num">{seconds}</b> 秒
+      </span>
+      <span class="bt-chip bt-chip-note">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+          <path
+            d="M8 14V5l8-2v9"
+            fill="none"
+            stroke="#2a2838"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <circle
+            cx="6"
+            cy="14.5"
+            r="2.8"
+            fill="var(--act-deep)"
+            stroke="#2a2838"
+            stroke-width="1.8"
+          />
+          <circle
+            cx="14"
+            cy="12.5"
+            r="2.8"
+            fill="var(--ring)"
+            stroke="#2a2838"
+            stroke-width="1.8"
+          />
+        </svg>
+        音符 <b class="bt-num">{run?.chars ?? 0}</b>
+      </span>
+      <span class="bt-chip bt-chip-score">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+          <path
+            d="m10 2 2.4 5 5.4.8-4 3.8 1 5.4-4.8-2.6L5.2 17l1-5.4-4-3.8 5.4-.8Z"
+            fill="var(--ring)"
+            stroke="#2a2838"
+            stroke-width="2"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <b class="bt-num">{run?.score ?? 0}</b> 分
+      </span>
+      {#if tempo}
+        <span class="bt-chip bt-chip-tempo">{tempo.label}</span>
+      {/if}
+    </div>
+  </header>
+
+  <!-- 海上音乐节演出舞台：聚光灯束、飘动音符、节奏主灯与海浪舞台 -->
+  <div class="bt-stage" class:lit>
+    <svg viewBox="0 0 760 220" aria-hidden="true" class="bt-stage-svg">
+      <defs>
+        <linearGradient id="bt-sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#2c224d" />
+          <stop offset="68%" stop-color="#4e3d85" />
+          <stop offset="100%" stop-color="#2e7e8f" />
+        </linearGradient>
+        <linearGradient id="bt-spot-l" x1="0.3" y1="0" x2="0.5" y2="1">
+          <stop offset="0%" stop-color="#ffd966" stop-opacity="0.48" />
+          <stop offset="100%" stop-color="#ffd966" stop-opacity="0" />
+        </linearGradient>
+        <linearGradient id="bt-spot-c" x1="0.5" y1="0" x2="0.5" y2="1">
+          <stop offset="0%" stop-color="#fff099" stop-opacity="0.62" />
+          <stop offset="100%" stop-color="#fff099" stop-opacity="0" />
+        </linearGradient>
+        <linearGradient id="bt-spot-r" x1="0.7" y1="0" x2="0.5" y2="1">
+          <stop offset="0%" stop-color="#ff99c2" stop-opacity="0.45" />
+          <stop offset="100%" stop-color="#ff99c2" stop-opacity="0" />
+        </linearGradient>
+      </defs>
+
+      <rect width="760" height="220" fill="url(#bt-sky)" />
+
+      <!-- 舞台灯架与三道演出光柱 -->
+      <polygon class="bt-spot-beam" points="168,28 56,184 268,184" fill="url(#bt-spot-l)" />
+      <polygon
+        class="bt-spot-beam bt-spot-center"
+        class:lit
+        points="380,26 276,184 484,184"
+        fill="url(#bt-spot-c)"
       />
-      <g stroke="#29304a" stroke-width="4" stroke-linejoin="round">
-        <path d="M109 103l38-15 48 12-39 17z" fill="#ffdb79" />
-        <path d="M109 103v23l47 17 39-17v-26l-39 17z" fill="#f7aa83" />
-        <path d="M155 117v26m-32-35v22m57-24v26" fill="none" />
-        <path d="M332 106l8-26 85 13-2 17-8 24-93-17z" fill="#8ddab4" />
-        <path
-          d="M344 85l-7 33m25-30-7 34m23-30-7 34m24-31-9 34m25-32-9 35"
-          fill="none"
-          stroke-width="3"
-        />
-        <path d="M229 126a52 52 0 1 1 82 0l-12 14h-59z" fill="#a890e8" />
-        <circle class="lamp" class:lit cx="270" cy="90" r="33" />
-        <path d="M254 92h9l7-13 7 13h9" fill="none" stroke-linecap="round" />
-        <path d="M181 43V24l23-4v16m153 9V23l25 6m-253 2v20" fill="none" stroke-linecap="round" />
-        <ellipse cx="174" cy="43" rx="7" ry="4" fill="#ff8c74" /><ellipse
-          cx="197"
-          cy="37"
-          rx="7"
-          ry="4"
-          fill="#ff8c74"
-        />
-        <ellipse cx="350" cy="45" rx="7" ry="4" fill="#a890e8" /><ellipse
-          cx="122"
-          cy="51"
-          rx="7"
-          ry="4"
-          fill="#ffdb79"
-        />
+      <polygon class="bt-spot-beam" points="592,28 492,184 704,184" fill="url(#bt-spot-r)" />
+
+      <!-- 顶棚灯架 -->
+      <rect x="0" y="0" width="760" height="14" fill="#231c3c" />
+      <line x1="0" y1="14" x2="760" y2="14" stroke="#2a2838" stroke-width="3" />
+      {#each [168, 380, 592] as lx (lx)}
+        <g transform={`translate(${lx} 14)`} stroke="#2a2838" stroke-width="3">
+          <line x1="0" y1="0" x2="0" y2="8" />
+          <path d="M-16 8h32l-6 14h-20Z" fill="#3a3357" stroke-linejoin="round" />
+          <ellipse
+            cx="0"
+            cy="22"
+            rx="10"
+            ry="3.5"
+            fill={lx === 380 && lit ? '#fff4a3' : '#ffd56d'}
+          />
+        </g>
+      {/each}
+
+      <!-- 舞台背景星点 -->
+      <g fill="#fff5cc" opacity="0.7">
+        <circle cx="72" cy="48" r="2.2" />
+        <circle cx="268" cy="42" r="2.6" />
+        <circle cx="496" cy="38" r="2.4" />
+        <circle cx="686" cy="54" r="2.2" />
       </g>
+
+      <!-- 演出海浪与木质舞台甲板 -->
+      <path d="M0 164 H760 V220 H0 Z" fill="#2b7a8a" />
+      <path
+        d="M110 156 h540 l28 24 H82 Z"
+        fill="#d79b61"
+        stroke="#2a2838"
+        stroke-width="3.5"
+        stroke-linejoin="round"
+      />
+      <path d="M98 168 h564" stroke="#b97b42" stroke-width="3" />
+      <path
+        d="M-8 188q76-22 152-6t152 0t152 0t152 0t160-4M-8 208q76-18 152-4t152 0t152 0t152 0t160-4"
+        stroke="#88dce6"
+        stroke-width="5"
+        fill="none"
+        stroke-linecap="round"
+        opacity="0.7"
+      />
+
+      <!-- 乐队乐器组 -->
+      <g stroke="#2a2838" stroke-width="4" stroke-linejoin="round">
+        <!-- 左侧潮汐箱鼓 -->
+        <g transform="translate(86 16)">
+          <path d="M84 110l42-16 54 13-44 19z" fill="#ffdb79" />
+          <path d="M84 110v26l52 19 44-19v-29l-44 19z" fill="#f79a73" />
+          <path d="M136 126v29m-35-39v24m62-26v28" fill="none" />
+        </g>
+
+        <!-- 右侧珊瑚木琴 -->
+        <g transform="translate(152 16)">
+          <path d="M332 114l9-28 96 14-3 19-9 26-104-18z" fill="#8ddab4" />
+          <path
+            d="M346 92l-8 36m28-33-8 37m26-33-8 37m27-34-10 37m28-35-10 38"
+            fill="none"
+            stroke-width="3"
+          />
+        </g>
+
+        <!-- 中央海螺节奏主灯 -->
+        <path d="M328 160a62 62 0 1 1 104 0l-14 16h-76z" fill="var(--act-deep, #8466e4)" />
+        <circle class="bt-lamp" class:lit cx="380" cy="116" r="40" />
+        <path d="M360 118h11l9-16 9 16h11" fill="none" stroke-linecap="round" />
+      </g>
+
+      <!-- 飘动的彩色音符 -->
+      <g
+        class="bt-notes"
+        stroke="#2a2838"
+        stroke-width="3.2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <g class="bt-note bt-n1">
+          <path d="M214 82V54l28-6v24" fill="none" />
+          <ellipse cx="206" cy="83" rx="8.5" ry="5.5" fill="#ff8c74" />
+          <ellipse cx="234" cy="73" rx="8.5" ry="5.5" fill="#ff8c74" />
+        </g>
+        <g class="bt-note bt-n2">
+          <path d="M532 76V46l28 8" fill="none" />
+          <ellipse cx="524" cy="78" rx="8.5" ry="5.5" fill="#ffdb79" />
+        </g>
+        <g class="bt-note bt-n3">
+          <path d="M132 74v26" fill="none" />
+          <path d="M132 74q14 3 16 14" fill="none" />
+          <ellipse cx="124" cy="100" rx="8" ry="5" fill="#8ddab4" />
+        </g>
+        <g class="bt-note bt-n4">
+          <path d="M626 68V42l22-5v22" fill="none" />
+          <ellipse cx="619" cy="69" rx="7.5" ry="4.8" fill="#c7b2ff" />
+          <ellipse cx="641" cy="60" rx="7.5" ry="4.8" fill="#c7b2ff" />
+        </g>
+      </g>
+
+      {#if lit}
+        <g
+          class="bt-sparks"
+          fill="#ffe66d"
+          stroke="#2a2838"
+          stroke-width="2"
+          stroke-linejoin="round"
+        >
+          <path d="m306 72 3 7 7 2-7 3-3 7-3-7-7-3 7-2Z" />
+          <path d="m454 68 3 7 7 2-7 3-3 7-3-7-7-3 7-2Z" />
+        </g>
+      {/if}
     </svg>
   </div>
 
-  {#if !take}
-    <h2>给乐队挑个速度</h2>
-    <div class="choices">
-      {#each TEMPOS as speed (speed.id)}
-        <button class="cap btn" onclick={() => chooseTempo(speed.id)}>{speed.label}</button>
-      {/each}
-    </div>
-    <p class="instruction">跟灯光打字，没赶上也能继续弹。</p>
-  {:else}
-    <p class="instruction">{tempo?.label} · 跟着灯光，打亮起来的字母。</p>
-    <div class="word" aria-hidden="true">
-      {#each [...word] as letter, i (i)}
-        <span
-          class:typed={i < (run?.offset ?? 0)}
-          class:next={i === run?.offset}
-          style:--key-color={`var(--${finger})`}
-        >
-          {letter}
-        </span>
-      {/each}
-    </div>
-    <p class="sr-only" aria-live="polite">{word}，当前字母 {target}</p>
-    <p class="feedback" role="status">{feedback || '慢慢来，每个按对的字母都会响。'}</p>
-    <details class="touch">
-      <summary>屏幕键盘</summary>
-      <div>
-        {#each [...'asdfghjkl'] as key (key)}
-          <button class="cap touch-key" onclick={() => press(key)}>{key}</button>
+  <div class="bt-console cap">
+    {#if !take}
+      <div class="bt-choose-head">
+        <h2>给乐队挑个速度</h2>
+        <p class="bt-instruction">敲一颗鼓面键帽开演！跟灯光打字，没赶上也能继续弹。</p>
+      </div>
+      <div class="bt-drums">
+        {#each TEMPOS as speed, idx (speed.id)}
+          <button
+            type="button"
+            class="cap bt-drum bt-drum-{speed.id}"
+            onclick={() => chooseTempo(speed.id)}
+          >
+            <span class="bt-drum-rim" aria-hidden="true">
+              <span class="bt-drum-dots">
+                {#each Array.from({ length: idx + 1 }) as _, d (d)}
+                  <i></i>
+                {/each}
+              </span>
+              <strong class="bt-drum-label">{speed.label}</strong>
+              <small class="bt-drum-sub">{tempoSub[speed.id]}</small>
+            </span>
+          </button>
         {/each}
       </div>
-    </details>
-  {/if}
+    {:else}
+      <p class="bt-instruction">
+        <span class="bt-tempo-pill">{tempo?.label}</span> 跟着灯光，打亮起来的字母！
+      </p>
+      <div class="bt-word" aria-hidden="true">
+        {#each [...word] as letter, i (i)}
+          <span
+            class="bt-letter"
+            class:typed={i < (run?.offset ?? 0)}
+            class:next={i === run?.offset}
+            class:beat-hit={lit && i === run?.offset}
+            style:--key-color={`var(--${finger})`}
+          >
+            {letter}
+          </span>
+        {/each}
+      </div>
+      <p class="bt-sr-only" aria-live="polite">{word}，当前字母 {target}</p>
+      <div class="bt-callout-wrap" role="status" aria-live="polite">
+        <p class="bt-callout">{feedback || '慢慢来，每个按对的字母都会响。'}</p>
+      </div>
+      <details class="bt-touch">
+        <summary class="cap bt-touch-sum">屏幕键盘</summary>
+        <div>
+          {#each [...'asdfghjkl'] as key (key)}
+            <button class="cap bt-touch-key" onclick={() => press(key)}>{key}</button>
+          {/each}
+        </div>
+      </details>
+    {/if}
+  </div>
 
-  <fieldset>
-    <legend>乐器</legend>
+  <fieldset class="bt-rack">
+    <legend>乐器音色</legend>
     {#each TONES as instrument (instrument.id)}
       {@const open = available.includes(instrument)}
       <button
-        class="cap instrument"
+        type="button"
+        class="cap bt-instrument"
         aria-pressed={tone === instrument.id}
         disabled={!open}
         title={open ? instrument.label : instrument.hint}
         onclick={() => chooseTone(instrument.id)}
       >
-        {instrument.label}{#if !open}<span> {instrument.hint}</span>{/if}
+        {#if !open}
+          <svg viewBox="0 0 18 18" width="14" height="14" aria-hidden="true">
+            <rect
+              x="4"
+              y="8"
+              width="10"
+              height="8"
+              rx="2"
+              fill="#e6e1f2"
+              stroke="#2a2838"
+              stroke-width="1.8"
+            />
+            <path
+              d="M6.5 8V5.8a2.5 2.5 0 0 1 5 0V8"
+              fill="none"
+              stroke="#2a2838"
+              stroke-width="1.8"
+            />
+          </svg>
+        {/if}
+        <b>{instrument.label}</b>
+        {#if !open}<span class="bt-lock-hint">{instrument.hint}</span>{/if}
       </button>
     {/each}
   </fieldset>
 </div>
 
 <style>
-  .band {
-    width: min(100%, 560px);
-    background: #fff1ca;
+  .bt-wrap {
+    width: min(860px, 100%);
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--act-tint, #e6dcff) 72%, #fff) 0%,
+      var(--card) 100%
+    );
+    border-radius: 26px;
+    padding: 18px 22px 22px;
+    display: grid;
+    gap: 14px;
     overflow: hidden;
   }
-  .hud {
+  .bt-hud {
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
+    align-items: center;
     justify-content: space-between;
-    padding: 10px 14px;
+  }
+  .bt-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .bt-emblem {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 2.5px solid var(--ink);
+    border-radius: 14px;
+    background: var(--act-tint, #e6dcff);
+    box-shadow: 0 3px 0 var(--ink);
+    flex: none;
+  }
+  .bt-title {
     font-family: var(--f-head);
+    font-weight: 400;
+    font-size: clamp(20px, 2.8vw, 25px);
   }
-  .hud strong {
+  .bt-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .bt-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: var(--card);
+    border: 2.5px solid var(--ink);
+    border-radius: 999px;
+    box-shadow: 0 3px 0 var(--ink);
+    padding: 4px 12px;
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .bt-num {
     font-family: var(--f-num);
+    font-weight: 800;
+    font-size: 17px;
+    line-height: 1;
   }
-  .stage {
-    background: linear-gradient(#c9edf4, #88d3c7);
-    border-block: 3px solid var(--ink);
+  .bt-chip.low {
+    background: color-mix(in srgb, var(--bad) 18%, #fff);
+    color: var(--bad);
   }
-  .stage svg {
+  .bt-chip-note {
+    background: color-mix(in srgb, var(--act-tint, #e6dcff) 75%, #fff);
+  }
+  .bt-chip-score {
+    background: color-mix(in srgb, var(--ring) 28%, #fff);
+  }
+  .bt-chip-tempo {
+    background: var(--act-deep, #8466e4);
+    color: #fff;
+  }
+
+  /* ---------- 乐队演出舞台 ---------- */
+  .bt-stage {
+    border: var(--bw) solid var(--ink);
+    border-radius: 22px;
+    overflow: hidden;
+    background: #2c224d;
+    box-shadow: 0 5px 0 var(--ink);
+  }
+  .bt-stage-svg {
     width: 100%;
+    height: auto;
     display: block;
   }
-  .lamp {
-    fill: #e1d9fc;
+  .bt-spot-beam {
+    opacity: 0.72;
+    transition: opacity 0.12s ease;
+  }
+  .bt-spot-center.lit {
+    opacity: 1;
+  }
+  .bt-lamp {
+    fill: var(--act-tint, #e6dcff);
     transform-origin: center;
     transform-box: fill-box;
-    transition: transform 90ms;
+    transition: transform 90ms ease;
   }
-  .lamp.lit {
+  .bt-lamp.lit {
     fill: #ffdc68;
-    transform: scale(1.15);
+    transform: scale(1.12);
   }
-  .still .lamp {
-    transition: none;
-    transform: none;
+  .bt-note {
+    animation: bt-float 3s ease-in-out infinite alternate;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .lamp {
-      transition: none;
-      transform: none !important;
+  .bt-n2 {
+    animation-delay: -0.9s;
+  }
+  .bt-n3 {
+    animation-delay: -1.7s;
+  }
+  .bt-n4 {
+    animation-delay: -2.3s;
+  }
+  @keyframes bt-float {
+    from {
+      transform: translateY(3px) rotate(-4deg);
+    }
+    to {
+      transform: translateY(-9px) rotate(5deg);
     }
   }
-  h2 {
-    font: 400 clamp(22px, 4vw, 32px)/1.2 var(--f-head);
-    margin: 12px 0 0;
+
+  /* ---------- 控制台与鼓面键帽 ---------- */
+  .bt-console {
+    background: var(--card);
+    border-radius: 22px;
+    padding: 20px 18px 22px;
+    display: grid;
+    gap: 14px;
+    justify-items: center;
+    border-top: 8px solid var(--act-deep, #8466e4);
   }
-  .choices {
-    padding: 10px 8px;
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-  .choices button {
-    background: #c8efdc;
-  }
-  .choices button:nth-child(2) {
-    background: #ffe39a;
-  }
-  .choices button:nth-child(3) {
-    background: #ffb8a4;
-  }
-  .instruction,
-  .feedback {
-    padding: 8px 10px;
-  }
-  .word {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
+  .bt-choose-head {
+    display: grid;
     gap: 6px;
-    font: 700 clamp(28px, 9vw, 51px)/1.1 var(--f-type);
   }
-  .word span {
-    min-width: 0.85em;
-    padding: 2px 4px;
-    border: 2px solid transparent;
-    border-radius: 8px;
+  .bt-choose-head h2 {
+    font: 400 clamp(24px, 4vw, 32px) / 1.2 var(--f-head);
   }
-  .word .typed {
-    color: #265e4a;
+  .bt-instruction {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ink-soft);
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
   }
-  .word .next {
-    background: var(--key-color);
-    border-color: var(--ink);
+  .bt-tempo-pill {
+    padding: 2px 11px;
+    border-radius: 999px;
+    border: 2px solid var(--ink);
+    background: var(--act-tint, #e6dcff);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 800;
   }
-  fieldset {
+  .bt-drums {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 16px;
     justify-content: center;
-    padding: 6px 12px 13px;
-    margin: 4px 12px 12px;
-    min-width: 0;
+    padding: 6px 4px 4px;
+  }
+  .bt-drum {
+    position: relative;
+    width: 148px;
+    min-height: 118px;
+    padding: 8px;
+    border-radius: 28px;
+    border: var(--bw) solid var(--ink);
+    box-shadow:
+      0 8px 0 var(--ink),
+      inset 0 -7px 0 color-mix(in srgb, var(--ink) 12%, transparent);
+    display: grid;
+    place-items: stretch;
+  }
+  .bt-drum-slow {
+    background: color-mix(in srgb, var(--good) 28%, #fff);
+  }
+  .bt-drum-medium {
+    background: color-mix(in srgb, var(--act-tint, #e6dcff) 92%, #fff);
+  }
+  .bt-drum-fast {
+    background: color-mix(in srgb, var(--pinky) 28%, #fff);
+  }
+  .bt-drum-rim {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 5px;
+    padding: 10px 8px;
+    border-radius: 20px;
+    border: 2.5px dashed color-mix(in srgb, var(--ink) 45%, transparent);
+    background: color-mix(in srgb, #fff 78%, transparent);
+  }
+  .bt-drum-dots {
+    display: inline-flex;
+    gap: 5px;
+  }
+  .bt-drum-dots i {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
     border: 2px solid var(--ink);
-    border-radius: 12px;
+    background: var(--act-deep, #8466e4);
   }
-  legend {
-    padding-inline: 6px;
+  .bt-drum-slow .bt-drum-dots i {
+    background: var(--good);
+  }
+  .bt-drum-fast .bt-drum-dots i {
+    background: var(--pinky);
+  }
+  .bt-drum-label {
     font-family: var(--f-head);
+    font-weight: 400;
+    font-size: 26px;
+    line-height: 1.1;
   }
-  .instrument {
-    padding: 4px 8px;
-    font-size: 0.85rem;
-    border-width: 2px;
-    border-radius: 12px;
+  .bt-drum-sub {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink-soft);
+  }
+
+  /* ---------- 演奏打字字格 ---------- */
+  .bt-word {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    padding-block: 6px;
+  }
+  .bt-letter {
+    position: relative;
+    min-width: 56px;
+    height: 68px;
+    padding: 0 10px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 15px;
+    box-shadow: 0 5px 0 var(--ink);
+    background: var(--paper);
+    font: 700 clamp(34px, 6vw, 44px) / 1 var(--f-type);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.1s ease;
+  }
+  .bt-letter.typed {
+    background: color-mix(in srgb, var(--good) 26%, #fff);
+    color: #16653b;
+    box-shadow: 0 2px 0 var(--ink);
+    transform: translateY(2px);
+  }
+  .bt-letter.next {
+    background: color-mix(in srgb, var(--key-color, var(--act-deep)) 32%, #fff);
+    border-color: var(--act-deep, #8466e4);
+    box-shadow:
+      0 6px 0 var(--act-deep, #8466e4),
+      0 0 0 4px color-mix(in srgb, var(--act-deep, #8466e4) 24%, transparent);
+    transform: translateY(-4px);
+  }
+  .bt-letter.next.beat-hit {
+    transform: translateY(-6px) scale(1.06);
+  }
+  .bt-letter.next::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 6px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--act-deep, #8466e4);
+  }
+  .bt-callout-wrap {
+    min-height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .bt-callout {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 16px;
+    border: 2px solid var(--ink);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--act-tint, #e6dcff) 52%, #fff);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  /* ---------- 乐器音色架 ---------- */
+  .bt-rack {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+    padding: 10px 14px 14px;
+    min-width: 0;
+    border: 2.5px solid var(--ink);
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--act-tint, #e6dcff) 48%, #fff);
+  }
+  .bt-rack legend {
+    padding: 2px 12px;
+    border: 2px solid var(--ink);
+    border-radius: 999px;
+    background: var(--card);
+    font-family: var(--f-head);
+    font-size: 16px;
+  }
+  .bt-instrument {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 7px 14px;
+    min-height: 40px;
+    font-size: 14px;
+    border-width: 2.5px;
+    border-radius: 14px;
     box-shadow: 0 3px 0 var(--ink);
+    background: var(--card);
   }
-  .instrument[aria-pressed='true'] {
-    background: #decdfd;
+  .bt-instrument[aria-pressed='true'] {
+    background: var(--act-deep, #8466e4);
+    color: #fff;
   }
-  .instrument:disabled {
-    opacity: 0.75;
+  .bt-instrument:disabled {
+    opacity: 0.72;
     cursor: default;
     box-shadow: none;
+    border-style: dashed;
+    background: color-mix(in srgb, var(--paper) 75%, #fff);
   }
-  .instrument span {
-    font-size: 0.75rem;
+  .bt-lock-hint {
+    font-size: 12px;
+    color: var(--ink-soft);
+    font-weight: 600;
   }
-  .touch {
-    padding: 2px 10px 8px;
+
+  /* ---------- 屏幕键盘 ---------- */
+  .bt-touch {
+    padding: 0;
   }
-  .touch summary {
+  .bt-touch-sum {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    list-style: none;
     cursor: pointer;
-    padding: 5px;
+    padding: 6px 16px;
+    font-size: 14px;
+    font-weight: 700;
+    border-radius: 999px;
+    box-shadow: 0 3px 0 var(--ink);
   }
-  .touch > div {
+  .bt-touch > div {
     display: flex;
     gap: 5px;
     flex-wrap: wrap;
     justify-content: center;
+    margin-top: 8px;
   }
-  .touch-key {
-    width: 37px;
+  .bt-touch-key {
+    width: 40px;
     min-height: 41px;
     border-width: 2px;
-    border-radius: 8px;
+    border-radius: 10px;
     box-shadow: 0 3px 0 var(--ink);
     font-family: var(--f-type);
+    font-size: 18px;
+    font-weight: 700;
   }
-  .sr-only {
+  .bt-sr-only {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+
+  .still,
+  .still * {
+    animation: none !important;
+    transition: none !important;
+  }
+  .still .bt-lamp {
+    transform: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bt-lamp,
+    .bt-note,
+    .bt-spot-beam,
+    .bt-letter {
+      animation: none;
+      transition: none;
+    }
+    .bt-lamp.lit {
+      transform: none;
+    }
+  }
+  @media (max-width: 560px) {
+    .bt-wrap {
+      padding: 14px 12px 16px;
+    }
+    .bt-console {
+      padding: 16px 12px 18px;
+    }
+    .bt-drum {
+      width: min(100%, 106px);
+      min-height: 98px;
+      padding: 6px;
+      border-radius: 22px;
+    }
+    .bt-drum-label {
+      font-size: 21px;
+    }
+    .bt-letter {
+      min-width: 40px;
+      height: 52px;
+      padding: 0 6px;
+      font-size: 28px;
+    }
   }
 </style>

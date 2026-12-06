@@ -1,4 +1,4 @@
-<!-- 群岛小报故事卡片：用于实时预览、个人故事书、家庭墙和打印输出。 -->
+<!-- 群岛小报的报头、正文和邮印用于预览、剪贴墙和打印。by AI.Coding -->
 <script lang="ts">
   import {
     PAPER_FRAMES,
@@ -56,7 +56,7 @@
   <div class="paper-inner">
     <header class="masthead">
       <div class="mast-left">
-        <span class="edition">群岛小报 · ARCHIPELAGO DAILY</span>
+        <span class="edition">群岛小报</span>
         <span class="date">{date}</span>
       </div>
       <div class="postmark" style:color={stampInfo.color} aria-label={`邮戳：${stampInfo.name}`}>
@@ -324,8 +324,8 @@
 <style>
   .paper-card {
     background: var(--card-bg, #e8f8fd);
-    border: 3px solid var(--ink);
-    border-radius: 22px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 19px;
     padding: 12px;
     box-shadow: 0 7px 0 var(--ink);
     text-align: left;
@@ -341,11 +341,19 @@
     );
   }
   .paper-inner {
-    background: var(--card);
-    border: 2.5px dashed var(--card-border, var(--ink));
-    border-radius: 14px;
-    padding: 16px 18px;
+    min-width: 0;
+    background:
+      repeating-linear-gradient(
+        0deg,
+        transparent 0 5px,
+        color-mix(in srgb, var(--ink) 2%, transparent) 5px 6px
+      ),
+      var(--card);
+    border: 2px solid var(--card-border, var(--ink));
+    border-radius: 9px;
+    padding: 13px clamp(10px, 2vw, 17px);
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     position: relative;
   }
@@ -360,15 +368,16 @@
     gap: 10px;
   }
   .mast-left {
+    min-width: 0;
     display: grid;
-    gap: 2px;
+    gap: 4px;
   }
   .edition {
-    font-family: var(--f-num);
-    font-size: 12px;
-    font-weight: 800;
-    letter-spacing: 0.8px;
-    color: var(--card-border, var(--ink-soft));
+    font: 400 clamp(31px, 5vw, 47px)/1.04 var(--f-head);
+    color: var(--ink);
+  }
+  .compact .edition {
+    font-size: clamp(25px, 4vw, 35px);
   }
   .date {
     font-family: var(--f-num);
@@ -398,13 +407,9 @@
     letter-spacing: 0.5px;
   }
   .rule-line {
-    height: 3px;
-    background: repeating-linear-gradient(
-      90deg,
-      var(--card-accent, var(--ink)) 0 12px,
-      transparent 12px 18px
-    );
-    border-radius: 2px;
+    height: 8px;
+    border-top: 3px solid var(--ink);
+    border-bottom: 1px solid var(--ink);
   }
   .headline {
     font-family: var(--f-head);
@@ -426,8 +431,14 @@
     min-height: 4.5em;
   }
   .compact .story-body {
-    font-size: 15px;
+    font-size: 16px;
     min-height: 3em;
+  }
+  .story-body:not(.placeholder) {
+    column-width: 8.2em;
+    column-count: 2;
+    column-gap: 16px;
+    column-rule: 1px solid color-mix(in srgb, var(--ink) 49%, transparent);
   }
   .story-body.placeholder {
     color: var(--ink-soft);
@@ -476,7 +487,7 @@
     border: 2px solid color-mix(in srgb, var(--ink) 35%, transparent);
   }
   .word-pill.lit {
-    background: color-mix(in srgb, var(--ring) 45%, #fff);
+    background: color-mix(in srgb, var(--good) 35%, #fff);
     border-color: var(--ink);
   }
   .byline {

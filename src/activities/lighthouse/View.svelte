@@ -4,6 +4,7 @@
   import { beep } from '../../audio/sound';
   import { DAY, weekStart, ymd } from '../../engine/time';
   import { app, REST_AFTER_MS } from '../../ui/state.svelte';
+  import Avatar from '../../ui/components/Avatar.svelte';
   import { AVATARS } from '../../ui/art';
   import { weekKey, weeklyTheme } from '../calendar';
   import { buildProgress, canLightAt, memoryId, memoryWeek } from './logic';
@@ -141,84 +142,124 @@
   }
 </script>
 
-<section class="cap lighthouse" aria-label="家庭灯塔">
-  <header>
-    <p>{selected}</p>
-    <h1>{weeklyTheme(selected)}</h1>
-  </header>
-  <LighthouseArt week={selected} stage={progress.stage} lit={!!archived} />
-  {#if failed}
-    <p role="alert">暂时读不到建材。</p>
-    <button class="cap btn small" disabled={busy || paused} onclick={() => retry++}>
-      再读一次
-    </button>
-  {:else if !cache}
-    <p role="status">正在数灯塔砖…</p>
-  {:else if archived}
-    <p>{archived.pending ? '已经点亮，等联网收进全家的册子。' : '这周的奇观已经点亮。'}</p>
-    {#if !app.profile?.badges?.[`wonder:${selected}`]}
-      <button class="cap btn small sun" disabled={busy || paused} onclick={collect}>
-        收下奇观
-      </button>
-    {/if}
-  {:else}
-    <div class="bricks">
-      <strong>{progress.bricks} / {progress.goal} 块砖</strong>
-      <progress
-        max={progress.goal}
-        value={Math.min(progress.bricks, progress.goal)}
-        aria-label="灯塔建造进度"
-      ></progress>
-      <p>练习同步后，每打对 10 个字换 1 块砖。</p>
-      <p>每人每天最多添 12 块砖。</p>
-      {#if progress.members.size}
-        <ul aria-label="家人的建材">
-          {#each app.profiles.filter( (profile) => progress.members.has(profile.id) ) as profile (profile.id)}
-            <li>
-              {profile.name || AVATARS[profile.avatar]?.label || '家人'} · {progress.members.get(
-                profile.id,
-              )} 块
-            </li>
+<section class="light-yard" aria-label="家庭灯塔">
+  {#if cache && !failed && !archived}
+    <p class="light-hud">已运来 <b>{progress.bricks} / {progress.goal}</b> 块砖</p>
+  {/if}
+  <div class="light-builder">
+    <div class="light-stage">
+      <header>
+        <h1>{weeklyTheme(selected)}</h1>
+        <time>{selected}</time>
+      </header>
+      <LighthouseArt week={selected} stage={progress.stage} lit={!!archived} />
+    </div>
+    <div class="light-work">
+      {#if failed}
+        <p role="alert">暂时读不到建材。</p>
+        <button class="cap btn small" disabled={busy || paused} onclick={() => retry++}>
+          再读一次
+        </button>
+      {:else if !cache}
+        <p role="status">正在数灯塔砖…</p>
+      {:else if archived}
+        <p>{archived.pending ? '已经点亮，等联网收进全家的册子。' : '这周的奇观已经点亮。'}</p>
+        {#if !app.profile?.badges?.[`wonder:${selected}`]}
+          <button class="cap btn small primary" disabled={busy || paused} onclick={collect}>
+            收下奇观
+          </button>
+        {/if}
+      {:else}
+        <h2>灯塔建材</h2>
+        <div
+          class="light-bricks"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={progress.goal}
+          aria-valuenow={Math.min(progress.bricks, progress.goal)}
+          aria-label="灯塔建造进度"
+        >
+          {#each Array.from({ length: progress.goal }, (_, index) => index) as index (index)}
+            <span class:light-laid={index < progress.bricks} aria-hidden="true"></span>
           {/each}
-        </ul>
+        </div>
+        <p class="light-rules">练习同步后，每打对 10 个字换 1 块砖。每人每天最多添 12 块砖。</p>
+        {#if progress.members.size}
+          <ul class="light-contributions" aria-label="家人的建材">
+            {#each app.profiles.filter( (profile) => progress.members.has(profile.id) ) as profile (profile.id)}
+              <li>
+                <Avatar name={profile.avatar} size={28} />
+                <span>{profile.name || AVATARS[profile.avatar]?.label || '家人'}</span>
+                <span><b>{progress.members.get(profile.id)}</b> 块</span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if progress.canLight}
+          <button class="cap btn small primary" disabled={busy || paused} onclick={collect}>
+            点亮灯塔
+          </button>
+        {:else}
+          <p>
+            {progress.bricks >= progress.goal
+              ? '砖攒齐了，周末就能点灯。'
+              : `还差 ${progress.goal - progress.bricks} 块砖，全家一起攒！`}
+          </p>
+        {/if}
+      {/if}
+      {#if selected !== week}
+        <button class="cap btn small" disabled={busy || paused} onclick={() => select(null)}>
+          看本周
+        </button>
       {/if}
     </div>
-    {#if progress.canLight}
-      <button class="cap btn small sun" disabled={busy || paused} onclick={collect}>
-        点亮灯塔
-      </button>
-    {:else}
-      <p>
-        {progress.bricks >= progress.goal
-          ? '砖攒齐了，周末就能点灯。'
-          : `还差 ${progress.goal - progress.bricks} 块砖，全家一起攒！`}
-      </p>
-    {/if}
-  {/if}
-  {#if selected !== week}
-    <button class="cap btn small" disabled={busy || paused} onclick={() => select(null)}>
-      看本周
-    </button>
-  {/if}
-  <details>
-    <summary>家庭纪念册</summary>
-    <div class="memories">
+  </div>
+  <details class="light-album">
+    <summary class="cap btn small">家庭纪念册</summary>
+    <div class="light-photos">
       {#if pastReady}
-        <button class="cap btn small" disabled={busy || paused} onclick={() => select(last)}>
-          点亮上周灯塔
+        <button
+          class="cap btn small light-photo"
+          disabled={busy || paused}
+          onclick={() => select(last)}
+        >
+          <LighthouseArt week={last} stage={previous.stage} lit={false} />
+          <span>点亮上周灯塔</span>
+          <small>{last}</small>
         </button>
       {/if}
       {#each cache?.archive ?? [] as memory (memory.key)}
         <button
-          class="cap btn small"
+          class="cap btn small light-photo"
           disabled={busy || paused}
           aria-pressed={selected === memory.key}
           onclick={() => select(memory.key)}
         >
-          {weeklyTheme(memory.key)} · {memory.key}
+          <LighthouseArt week={memory.key} stage={4} lit />
+          <span>{weeklyTheme(memory.key)}</span>
+          <small>{memory.key}</small>
         </button>
       {:else}
-        {#if !pastReady}<p>点亮的灯塔会留在这里。</p>{/if}
+        {#if !pastReady}
+          <div class="light-empty">
+            <svg
+              viewBox="0 0 130 94"
+              aria-hidden="true"
+              fill="none"
+              stroke="var(--ink)"
+              stroke-width="3"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="m15 16 83-8 7 66-83 8Z" fill="var(--act-tint)" />
+              <rect x="33" y="20" width="79" height="65" rx="6" fill="var(--card)" />
+              <path d="M42 29h61v43H42Z" fill="var(--sea)" />
+              <path d="m47 64 15-12 12 8 11-16 14 18v7H47Z" fill="var(--act-tint)" />
+              <circle cx="63" cy="42" r="5" fill="var(--ring)" />
+            </svg>
+            <p>点亮的灯塔会留在这里。</p>
+          </div>
+        {/if}
       {/each}
     </div>
   </details>
@@ -227,49 +268,186 @@
 </section>
 
 <style>
-  .lighthouse {
+  .light-yard {
     display: grid;
-    justify-items: start;
-    gap: 13px;
-    width: min(560px, 100%);
-    padding: clamp(12px, 4vw, 23px);
+    width: min(100%, 860px);
+    gap: 15px;
     text-align: left;
+    justify-items: start;
+    overflow-wrap: anywhere;
   }
-  h1 {
-    font: 400 clamp(29px, 6vw, 45px)/1.15 var(--f-head);
+  .light-hud {
+    padding: 3px 12px;
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+    background: #fff;
+    font-size: 14px;
   }
-  header p {
-    font: 700 16px var(--f-num);
+  .light-hud b,
+  .light-contributions b,
+  time {
+    font: 800 19px/1.15 var(--f-num);
+  }
+  .light-builder {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+    gap: 14px;
+    align-items: start;
+  }
+  .light-stage,
+  .light-work,
+  .light-album {
+    min-width: 0;
+    border: var(--bw) solid var(--ink);
+    border-radius: 24px;
+    box-shadow: 0 6px 0 var(--ink);
+    background: var(--card);
+  }
+  .light-stage {
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--act-tint);
+  }
+  .light-stage header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    align-items: center;
+    padding: 15px 16px 8px;
+  }
+  .light-stage h1 {
+    font: 400 clamp(29px, 5vw, 44px)/1.1 var(--f-head);
+  }
+  .light-stage time,
+  .light-photo small {
     color: var(--ink-soft);
   }
-  .bricks {
+  .light-work {
+    height: 100%;
     display: grid;
-    width: 100%;
-    gap: 6px;
+    align-content: center;
+    justify-items: start;
+    gap: 13px;
+    padding: clamp(13px, 3vw, 21px);
   }
-  progress {
-    width: 100%;
-    accent-color: #268060;
+  .light-work h2 {
+    font: 400 26px/1.2 var(--f-head);
   }
-  ul {
+  .light-bricks {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(15, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .light-bricks span {
+    aspect-ratio: 1.45;
+    border: 1px dashed var(--ink-soft);
+    border-radius: 3px;
+    background: var(--paper);
+  }
+  .light-bricks .light-laid {
+    background: var(--act-deep);
+    box-shadow: inset 0 -2px color-mix(in srgb, var(--ink) 23%, transparent);
+    border: 1px solid var(--ink);
+  }
+  .light-rules {
+    color: var(--ink-soft);
+    font-size: 14px;
+  }
+  .light-contributions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 18px;
-    padding-left: 20px;
+    gap: 6px;
+    list-style: none;
+    padding: 0;
   }
-  details {
-    width: 100%;
-    border-top: 2px dashed #b4adbf;
-    padding-top: 10px;
-  }
-  summary {
-    cursor: pointer;
-    font-weight: bold;
-  }
-  .memories {
+  .light-contributions li {
     display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 4px 9px 4px 4px;
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+    background: var(--act-tint);
+    font-size: 14px;
+  }
+  .light-contributions li > span:last-child {
+    flex: none;
+  }
+  .light-album {
+    width: 100%;
+    padding: 13px clamp(13px, 3vw, 20px) 15px;
+    background: linear-gradient(90deg, var(--act-tint) 0 9px, transparent 9px), var(--card);
+  }
+  .light-album summary {
+    width: fit-content;
+    max-width: 100%;
+  }
+  .light-photos {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 152px), 1fr));
+    gap: 13px;
+    margin-top: 14px;
+    align-items: start;
+  }
+  .light-photo {
+    display: grid;
+    justify-items: start;
+    width: 100%;
+    gap: 4px;
+    padding: 7px 7px 10px;
+    background: var(--paper);
+    border-radius: 13px;
+    text-align: left;
+  }
+  .light-photo span {
+    font: 400 20px/1.15 var(--f-head);
+    padding-inline: 3px;
+  }
+  .light-photo small {
+    padding-inline: 3px;
+    font: 800 14px var(--f-num);
+  }
+  .light-photo[aria-pressed='true'] {
+    background: var(--act-tint);
+  }
+  .light-empty {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
     flex-wrap: wrap;
     gap: 10px;
-    margin-top: 10px;
+  }
+  .light-empty svg {
+    width: 116px;
+  }
+  summary:active {
+    transform: translateY(3px);
+    box-shadow: 0 1px 0 var(--ink);
+  }
+  .light-yard :is(button, summary) {
+    min-height: 40px;
+  }
+  .light-yard .primary {
+    background: var(--act-deep);
+    color: var(--ink);
+  }
+  button:disabled {
+    opacity: 0.65;
+  }
+  p[role='status']:empty {
+    display: none;
+  }
+  @media (max-width: 720px) {
+    .light-builder {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .light-photos {
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 127px), 1fr));
+    }
   }
 </style>

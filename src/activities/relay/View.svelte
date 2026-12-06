@@ -3,6 +3,7 @@
   import { tick } from 'svelte';
   import { beep } from '../../audio/sound';
   import { app, REST_AFTER_MS } from '../../ui/state.svelte';
+  import Avatar from '../../ui/components/Avatar.svelte';
   import { AVATARS } from '../../ui/art';
   import type { ActivityViewProps, FamilyItem } from '../types';
   import { books, chapterLength, CHAPTER_MAX, CHAPTER_MIN, readChapter, STARTERS } from './logic';
@@ -138,125 +139,190 @@
   }
 </script>
 
-<section class="cap story" aria-label="家庭接力故事册">
-  <header>
-    <svg viewBox="0 0 72 56" aria-hidden="true">
+{#snippet writeBook()}
+  <button class="cap btn small primary" disabled={paused || !items} onclick={write}>
+    写一本新的
+  </button>
+{/snippet}
+
+{#snippet shelfArt(empty = false)}
+  <svg
+    class="relay-shelf-art"
+    viewBox="0 0 324 162"
+    aria-hidden="true"
+    fill="none"
+    stroke="var(--ink)"
+    stroke-width="3.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path d="M29 145V58q0-43 42-43h183q42 0 42 43v87" fill="var(--act-tint)" />
+    <path d="M41 143V62q0-33 33-33h179q31 0 31 33v81" stroke="var(--card)" stroke-width="4" />
+    {#if empty}
+      <path d="M53 120h82m46 0h90" stroke="var(--act-deep)" opacity=".5" />
+      <path d="M151 77h22m-11-11v22M210 61h12m-6-6v12M101 92h12m-6-6v12" stroke="var(--act-deep)" />
+      <path d="M144 115q10-4 18 2 8-6 18-2v24q-10-3-18 2-9-5-18-2Z" fill="var(--card)" />
+      <path d="M162 118v22" />
+    {:else}
+      <rect x="52" y="75" width="28" height="69" rx="5" fill="var(--sea)" />
+      <rect x="80" y="62" width="28" height="82" rx="5" fill="var(--act-deep)" />
+      <rect x="108" y="97" width="23" height="47" rx="4" fill="var(--ring)" />
+      <path d="M58 86h16m-16 46h16m13-57h14m-14 11h14m14 42h9" stroke="var(--card)" />
+      <path d="M137 145v-17h83v17Zm7-17v-12h73v12Z" fill="var(--paper)" />
+      <path d="M179 93q-24-16-41-9v31q23-5 41 8 16-13 41-8V84q-17-7-41 9Z" fill="var(--card)" />
       <path
-        d="M36 15C23 6 14 7 6 12v32c12-6 22-3 30 5 9-8 19-11 30-5V12c-8-5-18-6-30 3Z"
-        fill="#fff7df"
-        stroke="var(--ink)"
-        stroke-width="3"
-        stroke-linejoin="round"
+        d="M179 93v30m-34-29q13-2 24 4m-24 4q13-2 24 4m20-8q12-7 23-4"
+        stroke="var(--act-deep)"
       />
-      <path
-        d="M36 15v34M13 20q10-2 16 3m-16 5q9-2 16 3m-16 5q9-2 16 3"
-        fill="none"
-        stroke="var(--ink)"
-        stroke-width="2.5"
-        stroke-linecap="round"
-      />
-      <path
-        d="m50 17 2 5 6 1-4 4 1 6-5-3-5 3 1-6-4-4 6-1Z"
-        fill="#ffbe2e"
-        stroke="var(--ink)"
-        stroke-width="2"
-        stroke-linejoin="round"
-      />
-    </svg>
-    <h1>接力故事册</h1>
+      <path d="M242 119h34l-6 25h-22Z" fill="var(--paper-2)" />
+      <path d="M258 119q-24-6-19-28 15 2 19 20 2-24 17-28 5 20-17 36Z" fill="var(--good)" />
+      <path d="m152 52 5 9 10 1-7 7 1 10-9-5-9 5 2-10-8-7 10-1Z" fill="var(--ring)" />
+    {/if}
+    <path d="M18 143h289v12H18Z" fill="var(--paper-2)" />
+    <path d="M36 155v6m252-6v6" />
+  </svg>
+{/snippet}
+
+<section class="relay-library" aria-label="家庭接力故事册">
+  <header class="relay-stage">
+    <div class="relay-heading">
+      <h1>接力故事册</h1>
+      {#if !draft.writing && !openPage && items}
+        <p class="relay-chip">书架上有 <b>{library.size}</b> 本书</p>
+      {/if}
+    </div>
+    {@render shelfArt()}
   </header>
   {#if draft.writing}
-    <div class="sheet">
-      <h2>{draft.order === 1 ? '写个开头' : '接着写一页'}</h2>
-      {#if draft.order === 1}
-        <p>写你自己的故事，或者从这句找灵感。</p>
-        <p class="prompt">
-          {STARTERS[
-            [...draft.thread].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % STARTERS.length
-          ]}
+    <div class="relay-spread">
+      <div class="relay-page">
+        <h2>{draft.order === 1 ? '写个开头' : '接着写一页'}</h2>
+        {#if draft.order === 1}
+          <p>写你自己的故事，或者从这句找灵感。</p>
+          <p class="relay-prompt">
+            {STARTERS[
+              [...draft.thread].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % STARTERS.length
+            ]}
+          </p>
+        {:else if openPage}
+          <div class="relay-byline">
+            <Avatar
+              name={app.profiles.find(({ id }) => id === openPage.memberId)?.avatar ?? ''}
+              size={34}
+            />
+            {author(openPage.memberId)} 写
+          </div>
+          <blockquote class="relay-chapter">{openPage.text}</blockquote>
+        {/if}
+      </div>
+      <div class="relay-page">
+        <span class="relay-bookmark">轮到你接笔 · 第 {draft.order} 页</span>
+        <label for="relay-text">我的这一段</label>
+        <textarea
+          id="relay-text"
+          rows="5"
+          bind:this={editor}
+          value={draft.text}
+          maxlength={2 * CHAPTER_MAX}
+          readonly={busy || published}
+          disabled={paused}
+          oncompositionstart={() => compose(true)}
+          oncompositionend={() => compose(false)}
+          oninput={capture}
+          aria-describedby="relay-count"></textarea>
+        <p class="relay-chip" id="relay-count">
+          <b>{length}</b> 字 · 写 {CHAPTER_MIN} 到 {CHAPTER_MAX} 字
         </p>
-      {:else if openPage}
-        <blockquote>{openPage.text}</blockquote>
-      {/if}
-      <label for="relay-text">我的这一段</label>
-      <textarea
-        id="relay-text"
-        rows="5"
-        bind:this={editor}
-        value={draft.text}
-        maxlength={2 * CHAPTER_MAX}
-        readonly={busy || published}
-        disabled={paused}
-        oncompositionstart={() => compose(true)}
-        oncompositionend={() => compose(false)}
-        oninput={capture}
-        aria-describedby="relay-count"></textarea>
-      <p id="relay-count">{length} 字 · 写 {CHAPTER_MIN} 到 {CHAPTER_MAX} 字</p>
-      <div class="actions">
-        <button
-          class="cap btn small sun"
-          disabled={paused || busy || !nextChapter}
-          onclick={publish}
-        >
-          {published ? '完成结算' : '装订这一页'}
-        </button>
-        <button
-          class="cap btn small"
-          disabled={paused || busy}
-          onclick={() => read(pages.length ? draft.thread : '', draft.pageId)}
-        >
-          返回书架
-        </button>
+        <div class="relay-actions">
+          <button
+            class="cap btn small primary"
+            disabled={paused || busy || !nextChapter}
+            onclick={publish}
+          >
+            {published ? '完成结算' : '装订这一页'}
+          </button>
+          <button
+            class="cap btn small"
+            disabled={paused || busy}
+            onclick={() => read(pages.length ? draft.thread : '', draft.pageId)}
+          >
+            返回书架
+          </button>
+        </div>
       </div>
     </div>
   {:else if openPage}
-    <article class="sheet">
-      <h2 tabindex="-1" bind:this={pageTitle}>第 {pageIndex + 1} / {pages.length} 页</h2>
-      <p class="byline">{author(openPage.memberId)} 写</p>
-      <p class="chapter">{openPage.text}</p>
-      <div class="actions">
-        <button
-          class="cap btn small"
-          disabled={paused || pageIndex === 0}
-          onclick={() => read(draft.thread, pages[pageIndex - 1]?.id)}
-        >
-          上一页
-        </button>
-        <button
-          class="cap btn small"
-          disabled={paused || pageIndex === pages.length - 1}
-          onclick={() => read(draft.thread, pages[pageIndex + 1]?.id)}
-        >
-          下一页
-        </button>
-        <button
-          class="cap btn small sun"
-          disabled={paused || (pages.at(-1)?.page ?? 0) >= 160}
-          onclick={write}
-        >
-          接着写
-        </button>
+    <article class="relay-spread">
+      <div class="relay-page">
+        <h2 tabindex="-1" bind:this={pageTitle}>{title(pages[0]!.text)}</h2>
+        <p class="relay-chip">第 <b>{pageIndex + 1} / {pages.length}</b> 页</p>
+        <div class="relay-byline">
+          <Avatar
+            name={app.profiles.find(({ id }) => id === openPage.memberId)?.avatar ?? ''}
+            size={34}
+          />
+          {author(openPage.memberId)} 写
+        </div>
+        {#if (pages.at(-1)?.page ?? 0) < 160}<span class="relay-bookmark">
+            下一页，轮到你接笔
+          </span>{/if}
+      </div>
+      <div class="relay-page">
+        <p class="relay-chapter">{openPage.text}</p>
+        <div class="relay-actions">
+          <button
+            class="cap btn small"
+            disabled={paused || pageIndex === 0}
+            onclick={() => read(draft.thread, pages[pageIndex - 1]?.id)}
+          >
+            上一页
+          </button>
+          <button
+            class="cap btn small"
+            disabled={paused || pageIndex === pages.length - 1}
+            onclick={() => read(draft.thread, pages[pageIndex + 1]?.id)}
+          >
+            下一页
+          </button>
+          <button
+            class="cap btn small primary"
+            disabled={paused || (pages.at(-1)?.page ?? 0) >= 160}
+            onclick={write}
+          >
+            接着写
+          </button>
+        </div>
       </div>
     </article>
     <button class="cap btn small" disabled={paused} onclick={() => read('')}>返回书架</button>
   {:else}
-    {#if items}
-      <p>{library.size ? '挑一本故事翻开看看。' : '书架是空的，来写个开头吧。'}</p>
-      <ul class="books" aria-label="书架">
-        {#each [...library] as [thread, chapters] (thread)}
-          <li>
-            <button class="cap btn small book" disabled={paused} onclick={() => read(thread)}>
-              <span>{title(chapters[0]!.text)}</span><small>{chapters.length} 页</small>
-            </button>
-          </li>
-        {/each}
-      </ul>
+    {#if items && library.size}
+      <div class="relay-shelves">
+        <ul class="relay-books" aria-label="书架">
+          {#each [...library] as [thread, chapters] (thread)}
+            <li>
+              <button
+                class="cap btn small relay-spine"
+                disabled={paused}
+                onclick={() => read(thread)}
+              >
+                <span>{title(chapters[0]!.text)}</span><small>{chapters.length} 页</small>
+              </button>
+            </li>
+          {/each}
+        </ul>
+        {@render writeBook()}
+      </div>
+    {:else if items}
+      <div class="relay-empty">
+        {@render shelfArt(true)}
+        <p>书架是空的，来写个开头吧。</p>
+        {@render writeBook()}
+      </div>
     {:else if !error}
       <p role="status">正在打开书架…</p>
+      {@render writeBook()}
     {/if}
-    <button class="cap btn small sun" disabled={paused || !items} onclick={write}>
-      写一本新的
-    </button>
   {/if}
   {#if error}
     <div role="alert">{error}</div>
@@ -273,98 +339,252 @@
 </section>
 
 <style>
-  .story {
-    background: #e8e2fc;
-    width: min(590px, 100%);
-    text-align: left;
-    padding: clamp(12px, 4vw, 22px);
+  .relay-library {
+    width: min(100%, 860px);
     display: grid;
+    gap: 17px;
     justify-items: start;
-    gap: 12px;
+    text-align: left;
+    overflow-wrap: anywhere;
   }
-  header {
-    display: flex;
+  .relay-stage,
+  .relay-spread,
+  .relay-empty,
+  .relay-shelves {
+    width: 100%;
+    min-width: 0;
+    border: var(--bw) solid var(--ink);
+    border-radius: 24px;
+    box-shadow: 0 6px 0 var(--ink);
+  }
+  .relay-stage {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(150px, 42%);
     align-items: center;
-    gap: 10px;
+    padding: 14px clamp(12px, 4vw, 32px) 0;
+    background:
+      repeating-linear-gradient(-35deg, transparent 0 22px, #fff4 22px 28px), var(--act-tint);
+    overflow: hidden;
   }
-  header svg {
-    width: 62px;
-    flex: none;
+  .relay-heading {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+    padding-block: 12px;
   }
   h1,
   h2 {
-    font: 400 clamp(23px, 5vw, 36px)/1.15 var(--f-head);
+    font: 400 clamp(28px, 5vw, 42px)/1.1 var(--f-head);
   }
   h2 {
-    font-size: 25px;
+    font-size: 27px;
   }
-  .sheet {
-    width: 100%;
-    min-width: 0;
-    display: grid;
-    gap: 9px;
-    padding: 15px;
+  .relay-chip {
+    width: fit-content;
+    padding: 2px 10px;
     border: 2px solid var(--ink);
-    border-left: 7px solid #7765aa;
-    border-radius: 12px;
-    background: #fff9e9;
+    border-radius: 99px;
+    background: #fff;
+    font-size: 14px;
   }
-  .chapter,
-  blockquote,
-  .prompt,
-  .book {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+  .relay-chip b {
+    font: 800 18px/1.2 var(--f-num);
   }
-  .chapter {
-    font-size: 20px;
-    line-height: 1.6;
-  }
-  blockquote,
-  .prompt {
-    border-left: 3px solid #7765aa;
-    padding-left: 10px;
-    color: #51446c;
-  }
-  .byline,
-  small {
-    color: #51446c;
-  }
-  textarea {
+  .relay-shelf-art {
+    display: block;
     width: 100%;
-    padding: 9px;
-    border: 2px solid var(--ink);
-    border-radius: 8px;
-    font: 400 18px/1.5 var(--f-body);
-    color: var(--ink);
-    background: white;
-    resize: vertical;
   }
-  textarea:focus-visible,
-  h2:focus-visible {
-    outline: 3px solid #7765aa;
-    outline-offset: 2px;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .books {
+  .relay-empty {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
-    gap: 11px;
+    justify-items: center;
+    gap: 12px;
+    padding: 20px 14px;
+    background: var(--card);
+    text-align: center;
+  }
+  .relay-empty .relay-shelf-art {
+    width: min(100%, 237px);
+  }
+  .relay-shelves {
+    display: grid;
+    gap: 16px;
+    justify-items: start;
+    padding: 20px;
+    background: var(--paper);
+  }
+  .relay-books {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 109px), 1fr));
+    gap: 13px 9px;
     width: 100%;
     list-style: none;
-    padding: 0;
+    padding: 0 6px;
+    border-inline: 3px solid var(--ink);
+    border-radius: 12px 12px 6px 6px;
+    background:
+      repeating-linear-gradient(
+        to bottom,
+        transparent 0 162px,
+        var(--ink) 162px 165px,
+        color-mix(in srgb, var(--ring) 31%, var(--ink)) 165px 170px,
+        transparent 170px 183px
+      ),
+      color-mix(in srgb, var(--act-deep) 14%, var(--paper));
   }
-  .book {
+  .relay-books li {
     display: grid;
-    gap: 4px;
-    width: 100%;
+    justify-items: center;
+    min-width: 0;
+    padding: 8px 4px 0;
+    padding-bottom: 8px;
+  }
+  .relay-spine {
+    --spine: var(--act-tint);
+    width: min(100%, 128px);
+    height: 154px;
+    gap: 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
     text-align: left;
+    padding: 14px 8px 12px 16px;
+    border-radius: 11px 6px 6px 11px;
+    overflow-wrap: anywhere;
+    background:
+      linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--ink) 22%, transparent) 0 6px,
+        #fff8 6px 9px,
+        transparent 9px
+      ),
+      var(--spine);
+  }
+  .relay-books li:nth-child(4n + 2) .relay-spine {
+    --spine: var(--sea);
+  }
+  .relay-books li:nth-child(4n + 3) .relay-spine {
+    --spine: color-mix(in srgb, var(--ring) 54%, var(--paper));
+  }
+  .relay-books li:nth-child(4n + 4) .relay-spine {
+    --spine: color-mix(in srgb, var(--good) 30%, var(--paper));
+  }
+  .relay-spine small {
+    width: 100%;
+    padding-top: 5px;
+    border-top: 2px solid var(--ink);
+    font: 800 14px var(--f-num);
+  }
+  .relay-spread {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    background: var(--act-deep);
+    padding: 0 5px 7px;
+  }
+  .relay-page {
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    gap: 12px;
+    padding: clamp(13px, 3vw, 25px);
+    background: var(--paper);
+    border-bottom: var(--bw) solid var(--ink);
+  }
+  .relay-page:first-child {
+    border-right: 2px solid var(--ink);
+    border-radius: 19px 0 12px 15px;
+    background: linear-gradient(90deg, transparent 93%, #0001), var(--paper);
+  }
+  .relay-page:last-child {
+    border-radius: 0 19px 15px 12px;
+    background: linear-gradient(90deg, #0001, transparent 7%), var(--card);
+  }
+  .relay-bookmark {
+    background: var(--act-tint);
+    color: var(--ink);
+    padding: 7px 22px 7px 10px;
+    clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 50%, 100% 100%, 0 100%);
+    box-shadow: inset 3px 0 var(--act-deep);
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .relay-byline,
+  .relay-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+    align-items: center;
+  }
+  .relay-byline,
+  label {
+    font-size: 14px;
+    color: var(--ink-soft);
+    font-weight: 700;
+  }
+  .relay-chapter,
+  .relay-prompt,
+  textarea {
+    width: 100%;
+    line-height: 30px;
+    background-image: repeating-linear-gradient(
+      transparent 0 29px,
+      color-mix(in srgb, var(--act-deep) 31%, transparent) 29px 30px
+    );
+    background-origin: content-box;
+    white-space: pre-wrap;
+  }
+  .relay-chapter {
+    min-height: 90px;
+    font-size: 17px;
+  }
+  .relay-prompt {
+    font-size: 17px;
+  }
+  textarea {
+    min-width: 0;
+    padding: 8px;
+    border: 2px solid var(--ink);
+    border-radius: 12px;
+    background-color: var(--card);
+    color: var(--ink);
+    font-family: var(--f-type);
+    font-size: 17px;
+    caret-color: var(--act-deep);
+    resize: vertical;
+    user-select: text;
+  }
+  textarea:focus-visible {
+    outline: 3px solid var(--act-deep);
+    outline-offset: 2px;
+  }
+  .relay-library .primary {
+    background: var(--act-deep);
+    color: #fff;
+  }
+  .relay-library button {
+    min-height: 40px;
   }
   button:disabled {
-    opacity: 0.65;
+    opacity: 0.64;
+  }
+  @media (max-width: 720px) {
+    .relay-spread {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .relay-page:first-child {
+      border-right: 0;
+      border-radius: 19px 19px 0 0;
+    }
+    .relay-page:last-child {
+      border-radius: 0 0 15px 15px;
+    }
+  }
+  @media (max-width: 390px) {
+    .relay-stage {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 43%);
+    }
+    .relay-shelves {
+      padding: 12px;
+    }
   }
 </style>

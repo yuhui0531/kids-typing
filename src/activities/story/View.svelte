@@ -2,6 +2,7 @@
 <script lang="ts">
   import { beep } from '../../audio/sound';
   import { app } from '../../ui/state.svelte';
+  import ActivityEmblem from '../ActivityEmblem.svelte';
   import type { ActivityViewProps, Json } from '../types';
   import RadioScene from './RadioScene.svelte';
   import {
@@ -106,7 +107,7 @@
     }
     inputText = '';
     feedback = nextState.ended
-      ? `🎉 到达结局「${nextState.currentNode.ending?.title}」！`
+      ? `到达结局「${nextState.currentNode.ending?.title}」！`
       : `已执行「${choice.label}」，进入新场景！`;
     beep(nextState.ended ? 'pop' : 'ok');
     update(nextPayload as unknown as Json, true);
@@ -123,34 +124,67 @@
   });
 </script>
 
-<div class="story-shell" class:still>
-  <header class="cap status-strip">
-    <span class="stat-pill">⏱️ 剩余 {clockText}</span>
-    <span class="stat-pill">🧭 第 {stepsCount + 1} 幕</span>
-    <span class="stat-pill">⭐ {replay.score} 分</span>
+<div class="cap st-shell" class:still>
+  <header class="st-hud">
+    <div class="st-brand">
+      <span class="st-emblem"><ActivityEmblem id="story" size={34} /></span>
+      <strong class="st-title">海岛电台故事</strong>
+    </div>
+    <div class="st-chips" aria-label="电台节目进度与得分">
+      <span class="st-chip" class:low={secondsLeft <= 20}>
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+          <circle cx="10" cy="11" r="7" fill="var(--act-tint)" stroke="#2a2838" stroke-width="2" />
+          <path
+            d="M10 7v4l2.5 1.8M8 2h4"
+            fill="none"
+            stroke="#2a2838"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+        </svg>
+        剩余 <b class="st-num">{clockText}</b>
+      </span>
+      <span class="st-chip st-chip-act">
+        第 <b class="st-num">{stepsCount + 1}</b> 幕
+      </span>
+      <span class="st-chip st-chip-score">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+          <path
+            d="m10 2 2.4 5 5.4.8-4 3.8 1 5.4-4.8-2.6L5.2 17l1-5.4-4-3.8 5.4-.8Z"
+            fill="var(--ring)"
+            stroke="#2a2838"
+            stroke-width="2"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <b class="st-num">{replay.score}</b> 分
+      </span>
+    </div>
   </header>
 
-  <nav class="channel-bar" aria-label="海岛电台频道">
+  <nav class="st-channel-bar" aria-label="海岛电台频道">
     {#each STORY_SCRIPTS as item (item.id)}
       {@const prog = endingsEarned(item.id)}
       {@const active = payload.scriptId === item.id}
       <button
         type="button"
-        class="cap channel-btn"
+        class="cap st-channel-btn"
         class:active
         disabled={lockedChannel && !active}
         aria-pressed={active}
-        style:--ch={item.color}
         onclick={() => switchChannel(item.id)}
       >
-        <span class="freq">{item.freq}</span>
+        <span class="st-ch-top">
+          <span class="st-freq">{item.freq}</span>
+          <span class="st-ch-led" aria-hidden="true"></span>
+        </span>
         <strong>{item.title}</strong>
-        <small>结局 {prog.got} / {prog.total}</small>
+        <small>结局 <b class="st-num-sm">{prog.got}/{prog.total}</b></small>
       </button>
     {/each}
   </nav>
 
-  <section class="cap stage-card" aria-label={`当前场景：${node.title}`}>
+  <section class="cap st-stage-card" aria-label={`当前场景：${node.title}`}>
     <RadioScene
       mood={node.mood}
       scriptId={script.id}
@@ -161,67 +195,97 @@
       {still}
     />
 
-    <div class="broadcast-note">
-      <span>📡 今日播报：</span>{script.event.broadcast}
+    <div class="st-broadcast-note">
+      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" class="st-wave-ico">
+        <circle cx="10" cy="11" r="2.2" fill="var(--act-deep)" />
+        <path
+          d="M6.5 14.5a5 5 0 0 1 0-7M13.5 7.5a5 5 0 0 1 0 7M4 17a8.5 8.5 0 0 1 0-12M16 5a8.5 8.5 0 0 1 0 12"
+          fill="none"
+          stroke="var(--act-deep)"
+          stroke-width="2"
+          stroke-linecap="round"
+        />
+      </svg>
+      <span><b>今日播报：</b>{script.event.broadcast}</span>
     </div>
 
-    <div class="scene-copy">
-      <h2 class="scene-title">{node.title}</h2>
-      <p class="scene-text">{node.text}</p>
+    <div class="st-scene-copy">
+      <h2 class="st-scene-title">{node.title}</h2>
+      <p class="st-scene-text">{node.text}</p>
     </div>
 
     {#if node.ending}
-      <div class="cap ending-box">
-        <span class="ending-tag">🏆 解锁电台结局收藏</span>
+      <div class="cap st-ending-box">
+        <span class="st-ending-tag">解锁电台结局收藏</span>
         <h3>{node.ending.badgeTitle}</h3>
         <p>{node.ending.epilogue}</p>
-        <button type="button" class="cap btn primary" onclick={finishStory}>
-          🎙️ 结束广播并结算成绩
+        <button type="button" class="cap btn primary st-primary-btn" onclick={finishStory}>
+          结束广播并结算成绩
         </button>
       </div>
     {:else if elapsedMs >= STORY_MS}
-      <div class="cap ending-box">
+      <div class="cap st-ending-box">
         <h3>广播时间到啦！</h3>
         <p>这一局走了 {stepsCount} 步，下次打得再快一点就能解锁结局啦。</p>
       </div>
     {:else}
-      <div class="choices-wrap" aria-label="候选行动提示">
-        <div class="choices-head">选一个行动，照着打出英文或中文指令：</div>
-        <div class="choices-grid">
-          {#each node.choices as choice (choice.to + choice.en)}
+      <div class="st-choices-wrap" aria-label="候选行动提示">
+        <div class="st-choices-head">选一张节目指令卡，照着打出英文或中文指令：</div>
+        <div class="st-choices-grid">
+          {#each node.choices as choice, ci (choice.to + choice.en)}
             {@const enHit = prefixLength(choice.en)}
             {@const zhHit = prefixLength(choice.zh)}
+            {@const matching = enHit > 0 || zhHit > 0}
             <button
               type="button"
-              class="cap choice-card"
-              class:matching={enHit > 0 || zhHit > 0}
+              class="cap st-program-card"
+              class:matching
               onclick={() => pickHint(choice)}
             >
-              <strong class="choice-label">{choice.label}</strong>
-              <div class="cmd-pair">
-                <code class="cmd-en">
-                  {#if enHit > 0}
-                    <mark>{choice.en.slice(0, enHit)}</mark>{choice.en.slice(enHit)}
-                  {:else}
-                    {choice.en}
-                  {/if}
-                </code>
-                <span class="cmd-sep">或</span>
-                <span class="cmd-zh">
-                  {#if zhHit > 0}
-                    <mark>{choice.zh.slice(0, zhHit)}</mark>{choice.zh.slice(zhHit)}
-                  {:else}
-                    {choice.zh}
-                  {/if}
+              <span class="st-prog-head" aria-hidden="true">
+                <span class="st-prog-slot">节目 {String.fromCharCode(65 + ci)}</span>
+                {#if matching}
+                  <span class="st-prog-match">信号匹配中</span>
+                {:else}
+                  <svg viewBox="0 0 24 14" width="22" height="13">
+                    <path
+                      d="M2 10V6m4 6V3m4 9V5m4 5V2m4 8V6m4 4V4"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.2"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                {/if}
+              </span>
+
+              <span class="st-prog-body">
+                <strong class="st-choice-label">{choice.label}</strong>
+                <span class="st-cmd-pair">
+                  <code class="st-cmd-en">
+                    {#if enHit > 0}
+                      <mark>{choice.en.slice(0, enHit)}</mark>{choice.en.slice(enHit)}
+                    {:else}
+                      {choice.en}
+                    {/if}
+                  </code>
+                  <span class="st-cmd-sep">或</span>
+                  <span class="st-cmd-zh">
+                    {#if zhHit > 0}
+                      <mark>{choice.zh.slice(0, zhHit)}</mark>{choice.zh.slice(zhHit)}
+                    {:else}
+                      {choice.zh}
+                    {/if}
+                  </span>
                 </span>
-              </div>
+              </span>
             </button>
           {/each}
         </div>
       </div>
 
-      <form class="cmd-form" onsubmit={submitCommand}>
-        <label for="story-cmd-input" class="sr-only">输入你的行动指令</label>
+      <form class="st-cmd-form" onsubmit={submitCommand}>
+        <label for="story-cmd-input" class="st-sr-only">输入你的行动指令</label>
         <input
           id="story-cmd-input"
           bind:this={inputEl}
@@ -232,219 +296,393 @@
           placeholder={`输入指令，如 ${node.choices[0]?.en ?? ''} 或 ${node.choices[0]?.zh ?? ''}`}
           bind:value={inputText}
         />
-        <button type="submit" class="cap btn primary">发送指令</button>
+        <button type="submit" class="cap btn primary st-primary-btn">发送指令</button>
       </form>
     {/if}
 
-    <p class="feedback" role="status" aria-live="polite">{feedback}</p>
+    {#if feedback}
+      <p class="st-feedback" role="status" aria-live="polite">{feedback}</p>
+    {:else}
+      <p class="st-feedback st-feedback-empty" role="status" aria-live="polite"></p>
+    {/if}
   </section>
 </div>
 
 <style>
-  .story-shell {
-    width: min(760px, 100%);
+  .st-shell {
+    width: min(860px, 100%);
+    padding: 18px 22px 22px;
+    border-radius: 26px;
     display: grid;
     gap: 14px;
     text-align: left;
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--act-tint, #ffd8e5) 68%, #fff) 0%,
+      var(--card) 100%
+    );
   }
-  .status-strip {
-    background: var(--card);
-    padding: 10px 14px;
+  .st-hud {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
+    gap: 10px;
+  }
+  .st-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .st-emblem {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 2.5px solid var(--ink);
+    border-radius: 14px;
+    background: var(--act-tint, #ffd8e5);
+    box-shadow: 0 3px 0 var(--ink);
+    flex: none;
+  }
+  .st-title {
+    font-family: var(--f-head);
+    font-weight: 400;
+    font-size: clamp(20px, 2.8vw, 25px);
+  }
+  .st-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
   }
-  .stat-pill {
+  .st-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: var(--card);
+    border: 2.5px solid var(--ink);
+    border-radius: 999px;
+    box-shadow: 0 3px 0 var(--ink);
+    padding: 4px 12px;
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .st-num {
     font-family: var(--f-num);
     font-weight: 800;
-    font-size: 16px;
+    font-size: 17px;
+    line-height: 1;
   }
-  .channel-bar {
+  .st-num-sm {
+    font-family: var(--f-num);
+    font-weight: 800;
+  }
+  .st-chip.low {
+    background: color-mix(in srgb, var(--bad) 18%, #fff);
+    color: var(--bad);
+  }
+  .st-chip-act {
+    background: color-mix(in srgb, var(--act-tint, #ffd8e5) 78%, #fff);
+  }
+  .st-chip-score {
+    background: color-mix(in srgb, var(--ring) 28%, #fff);
+  }
+
+  /* ---------- 电台频道调频条 ---------- */
+  .st-channel-bar {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
   }
-  .channel-btn {
-    padding: 10px 12px;
+  .st-channel-btn {
+    padding: 10px 13px;
     display: grid;
-    gap: 3px;
+    gap: 4px;
     text-align: left;
     background: var(--card);
+    border-radius: 16px;
     box-shadow: 0 4px 0 var(--ink);
   }
-  .channel-btn.active {
-    background: color-mix(in srgb, var(--ch, var(--index)) 26%, #fff);
+  .st-channel-btn.active {
+    background: color-mix(in srgb, var(--act-tint, #ffd8e5) 80%, #fff);
+    border-color: var(--ink);
+    box-shadow:
+      0 4px 0 var(--ink),
+      inset 0 4px 0 var(--act-deep, #de5689);
   }
-  .channel-btn:disabled {
-    opacity: 0.55;
+  .st-channel-btn:disabled {
+    opacity: 0.56;
     cursor: not-allowed;
   }
-  .channel-btn .freq {
+  .st-ch-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .st-freq {
     font-family: var(--f-num);
     font-size: 12px;
     font-weight: 800;
-    color: var(--ink-soft);
+    padding: 1px 8px;
+    border-radius: 99px;
+    background: var(--paper);
+    border: 1.5px solid var(--ink);
+    color: var(--ink);
   }
-  .channel-btn strong {
+  .st-channel-btn.active .st-freq {
+    background: var(--act-deep, #de5689);
+    color: #fff;
+  }
+  .st-ch-led {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 1.8px solid var(--ink);
+    background: #d8d4e0;
+  }
+  .st-channel-btn.active .st-ch-led {
+    background: var(--good);
+  }
+  .st-channel-btn strong {
     font-family: var(--f-head);
     font-weight: 400;
     font-size: 17px;
     line-height: 1.25;
   }
-  .channel-btn small {
+  .st-channel-btn small {
     font-size: 12px;
     color: var(--ink-soft);
     font-weight: 700;
   }
-  .stage-card {
+
+  /* ---------- 电台主舞台 ---------- */
+  .st-stage-card {
     background: var(--card);
-    padding: 16px;
+    border-radius: 22px;
+    padding: 18px;
     display: grid;
     gap: 14px;
   }
-  .broadcast-note {
-    background: var(--paper);
-    border: 2px dashed color-mix(in srgb, var(--ink) 35%, transparent);
-    border-radius: 12px;
-    padding: 8px 12px;
+  .st-broadcast-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    background: color-mix(in srgb, var(--act-tint, #ffd8e5) 38%, #fff);
+    border: 2px dashed color-mix(in srgb, var(--act-deep, #de5689) 55%, var(--ink));
+    border-radius: 14px;
+    padding: 9px 13px;
     font-size: 14px;
     line-height: 1.5;
   }
-  .broadcast-note span {
-    font-weight: 700;
+  .st-wave-ico {
+    flex: none;
+    margin-top: 2px;
   }
-  .scene-copy {
+  .st-scene-copy {
     display: grid;
     gap: 6px;
   }
-  .scene-title {
+  .st-scene-title {
     font-family: var(--f-head);
     font-weight: 400;
-    font-size: 26px;
-    margin: 0;
+    font-size: clamp(24px, 3.6vw, 30px);
+    padding-left: 12px;
+    border-left: 6px solid var(--act-deep, #de5689);
+    line-height: 1.2;
   }
-  .scene-text {
-    font-size: 18px;
+  .st-scene-text {
+    font-size: 17px;
     line-height: 1.65;
-    margin: 0;
   }
-  .choices-wrap {
+
+  /* ---------- 电台节目选项卡 ---------- */
+  .st-choices-wrap {
     display: grid;
-    gap: 8px;
+    gap: 10px;
   }
-  .choices-head {
+  .st-choices-head {
     font-size: 14px;
     font-weight: 700;
     color: var(--ink-soft);
   }
-  .choices-grid {
+  .st-choices-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 12px;
   }
-  .choice-card {
-    padding: 11px 13px;
+  .st-program-card {
+    padding: 0;
+    overflow: hidden;
     text-align: left;
     display: grid;
-    gap: 6px;
-    background: var(--paper);
-    box-shadow: 0 4px 0 var(--ink);
+    grid-template-rows: auto 1fr;
+    background: var(--card);
+    border-radius: 18px;
+    box-shadow: 0 5px 0 var(--ink);
   }
-  .choice-card.matching {
-    background: color-mix(in srgb, var(--middle) 24%, #fff);
+  .st-prog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    background: var(--act-tint, #ffd8e5);
+    border-bottom: 2.5px solid var(--ink);
+    color: var(--act-deep, #de5689);
   }
-  .choice-label {
-    font-size: 16px;
+  .st-program-card.matching .st-prog-head {
+    background: color-mix(in srgb, var(--good) 28%, #fff);
+    color: #16653b;
   }
-  .cmd-pair {
+  .st-prog-slot {
+    font-family: var(--f-num);
+    font-size: 12px;
+    font-weight: 800;
+    padding: 1px 9px;
+    border-radius: 99px;
+    background: var(--card);
+    border: 2px solid var(--ink);
+    color: var(--ink);
+  }
+  .st-prog-match {
+    font-size: 12px;
+    font-weight: 800;
+    padding: 1px 8px;
+    border-radius: 99px;
+    background: var(--good);
+    color: #fff;
+  }
+  .st-prog-body {
+    padding: 12px 14px 14px;
+    display: grid;
+    gap: 9px;
+    align-content: start;
+  }
+  .st-program-card.matching .st-prog-body {
+    background: color-mix(in srgb, var(--good) 12%, #fff);
+  }
+  .st-choice-label {
+    font-family: var(--f-head);
+    font-weight: 400;
+    font-size: 20px;
+    line-height: 1.25;
+  }
+  .st-cmd-pair {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    font-size: 15px;
+    gap: 7px;
+    font-size: 16px;
   }
-  .cmd-en {
+  .st-cmd-en {
     font-family: var(--f-type);
     font-weight: 700;
-    background: var(--card);
+    background: var(--paper);
     border: 2px solid var(--ink);
-    border-radius: 8px;
-    padding: 2px 8px;
+    box-shadow: 0 2px 0 var(--ink);
+    border-radius: 10px;
+    padding: 3px 10px;
   }
-  .cmd-sep {
+  .st-cmd-sep {
     font-size: 12px;
+    font-weight: 700;
     color: var(--ink-soft);
   }
-  .cmd-zh {
+  .st-cmd-zh {
     font-weight: 700;
-    background: var(--card);
-    border: 2px solid color-mix(in srgb, var(--ink) 40%, transparent);
-    border-radius: 8px;
-    padding: 2px 8px;
+    background: var(--paper);
+    border: 2px solid color-mix(in srgb, var(--ink) 55%, transparent);
+    box-shadow: 0 2px 0 color-mix(in srgb, var(--ink) 45%, transparent);
+    border-radius: 10px;
+    padding: 3px 10px;
   }
-  .cmd-pair mark {
-    background: var(--ring);
-    color: var(--ink);
+  .st-cmd-pair mark {
+    background: var(--act-deep, #de5689);
+    color: #fff;
     border-radius: 4px;
-    padding: 0 1px;
+    padding: 0 2px;
   }
-  .cmd-form {
+
+  /* ---------- 指令输入区 ---------- */
+  .st-cmd-form {
     display: flex;
     gap: 10px;
   }
-  .cmd-form input {
+  .st-cmd-form input {
     flex: 1;
     min-width: 0;
     font-family: var(--f-type);
-    font-size: 20px;
+    font-size: 22px;
     font-weight: 700;
-    padding: 10px 14px;
-    border: 3px solid var(--ink);
-    border-radius: 14px;
-    background: #fff;
+    padding: 11px 16px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 16px;
+    background: var(--paper);
     color: var(--ink);
     user-select: text;
   }
-  .cmd-form .btn {
-    flex: none;
-    font-size: 17px;
-    padding: 10px 18px;
+  .st-cmd-form input:focus-visible {
+    outline: 3px solid var(--act-deep, #de5689);
+    outline-offset: 2px;
   }
-  .ending-box {
-    background: color-mix(in srgb, var(--ring) 26%, #fff);
-    padding: 18px;
+  .st-primary-btn {
+    flex: none;
+    background: var(--act-deep, #de5689);
+    color: #fff;
+    font-size: 18px;
+    padding: 11px 22px;
+    min-height: 50px;
+    justify-content: center;
+  }
+  .st-ending-box {
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--act-tint, #ffd8e5) 75%, #fff) 0%,
+      color-mix(in srgb, var(--ring) 26%, #fff) 100%
+    );
+    border-radius: 20px;
+    padding: 20px;
     display: grid;
-    gap: 8px;
+    gap: 10px;
     justify-items: start;
   }
-  .ending-tag {
+  .st-ending-tag {
     font-size: 13px;
     font-weight: 800;
-    background: var(--ink);
+    background: var(--act-deep, #de5689);
     color: #fff;
-    padding: 2px 10px;
+    border: 2px solid var(--ink);
+    padding: 2px 12px;
     border-radius: 99px;
   }
-  .ending-box h3 {
+  .st-ending-box h3 {
     font-family: var(--f-head);
     font-weight: 400;
-    font-size: 26px;
-    margin: 0;
+    font-size: 28px;
   }
-  .ending-box p {
-    margin: 0;
+  .st-ending-box p {
     font-size: 16px;
-    line-height: 1.55;
+    line-height: 1.6;
   }
-  .feedback {
-    margin: 0;
-    min-height: 1.4em;
-    font-size: 15px;
+  .st-feedback {
+    padding: 8px 14px;
+    border: 2px solid var(--ink);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--act-tint, #ffd8e5) 45%, #fff);
+    font-size: 14px;
     font-weight: 700;
-    color: var(--ink-soft);
+    color: var(--ink);
   }
-  .sr-only {
+  .st-feedback-empty {
+    border-color: transparent;
+    background: transparent;
+    min-height: 1.4em;
+    padding: 0;
+  }
+  .st-sr-only {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -452,14 +690,24 @@
     clip-path: inset(50%);
   }
 
-  @media (max-width: 640px) {
-    .channel-bar {
+  .still,
+  .still * {
+    animation: none !important;
+    transition: none !important;
+  }
+  @media (max-width: 720px) {
+    .st-channel-bar {
       grid-template-columns: 1fr;
     }
-    .cmd-form {
+    .st-cmd-form {
       flex-direction: column;
     }
-    .stage-card {
+  }
+  @media (max-width: 560px) {
+    .st-shell {
+      padding: 14px 12px 16px;
+    }
+    .st-stage-card {
       padding: 12px;
     }
   }

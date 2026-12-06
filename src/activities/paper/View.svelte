@@ -282,41 +282,92 @@
   }}
 />
 
+{#snippet pressArt(empty = false, wall = false)}
+  <svg
+    class="paper-scene"
+    viewBox="0 0 304 150"
+    aria-hidden="true"
+    fill="none"
+    stroke="var(--ink)"
+    stroke-width="3.5"
+    stroke-linejoin="round"
+    stroke-linecap="round"
+  >
+    {#if empty}
+      <path d="M47 136h211" stroke="var(--act-deep)" />
+      {#if wall}
+        <path d="M63 21h177v106H63Z" fill="var(--act-tint)" />
+        <path d="M74 31h155v85H74Z" fill="var(--paper-2)" />
+        <path d="m117 48 66-8 9 61-66 9Z" fill="var(--card)" stroke-dasharray="4 6" />
+        <path d="m150 43 9-1" stroke="var(--act-deep)" stroke-width="7" />
+        <path d="M145 72h22m-11-11v22" stroke="var(--act-deep)" />
+      {:else}
+        <path d="M68 114q48-17 84 4 36-21 84-4V54q-48-17-84 3-36-20-84-3Z" fill="var(--act-deep)" />
+        <path d="M77 104q48-12 75 10 27-22 75-10V47q-45-13-75 8-30-21-75-8Z" fill="var(--card)" />
+        <path
+          d="M152 55v59m-60-52q23-5 44 8m-44 6q21-4 42 8m36-20q17-8 39-5m-39 18q17-8 39-5"
+          stroke="var(--act-deep)"
+        />
+        <path d="M187 43v22l6-4 6 4V41" fill="var(--ring)" />
+      {/if}
+    {:else}
+      <path d="M19 135h268" stroke="var(--act-deep)" />
+      <path d="M41 124h190v13H41Z" fill="var(--paper-2)" />
+      <path d="M224 124 250 76h11l-16 49" fill="var(--act-deep)" />
+      <path d="M55 118V74q0-18 18-18h124q19 0 19 18v44Z" fill="var(--act-tint)" />
+      <path d="M61 99h149v24H61Z" fill="var(--act-deep)" />
+      <path d="M77 114h121" stroke="var(--card)" />
+      <path d="m87 22 97-6 5 69-96 5Z" fill="var(--card)" />
+      <path
+        d="m99 33 72-4m-71 10 72-4M107 49l25-2 1 24-25 2Zm33 2 29-2m-28 11 29-2m-28 10 29-2"
+        stroke="var(--act-deep)"
+      />
+      <path d="m113 66 5-9 8 8" stroke="var(--ink)" />
+      <path d="M243 43h23m-12-12v24M53 37h14m-7-7v14" stroke="var(--act-deep)" />
+      <circle cx="260" cy="76" r="8" fill="var(--ring)" />
+    {/if}
+  </svg>
+{/snippet}
+
 <div class="paper-shell" class:still>
+  <header class="paper-press no-print">
+    <h1>群岛小报</h1>
+    {@render pressArt()}
+  </header>
   {#if !printDefault}<p class="print-empty">这一页还没有可打印的小报。</p>{/if}
   <nav class="paper-tabs no-print" aria-label="群岛小报视图切换">
     <button
       type="button"
-      class="cap tab-btn"
+      class="cap btn small tab-btn"
       class:active={tab === 'write'}
       aria-pressed={tab === 'write'}
       onclick={() => openTab('write')}
     >
-      ✍️ 写小报
+      写小报
     </button>
     <button
       type="button"
-      class="cap tab-btn"
+      class="cap btn small tab-btn"
       class:active={tab === 'book'}
       aria-pressed={tab === 'book'}
       onclick={() => openTab('book')}
     >
-      📚 我的故事书 ({myBooks.length})
+      我的故事书 <b>{myBooks.length}</b>
     </button>
     <button
       type="button"
-      class="cap tab-btn"
+      class="cap btn small tab-btn"
       class:active={tab === 'wall'}
       aria-pressed={tab === 'wall'}
       onclick={() => openTab('wall')}
     >
-      🏡 家庭墙 ({wallBooks.length})
+      家庭墙 <b>{wallBooks.length}</b>
     </button>
   </nav>
 
   {#if tab === 'write'}
-    <div class="workspace">
-      <section class="cap editor no-print" aria-label="小报编辑区">
+    <div class="paper-workspace">
+      <section class="cap paper-editor no-print" aria-label="小报编辑区">
         <div class="prompt-box">
           <div class="prompt-head">
             <span class="label">今日三词命题（点一下可加入正文）</span>
@@ -326,7 +377,7 @@
             {#each prompts as word, i (`${i}:${word.zh}`)}
               <button
                 type="button"
-                class="cap prompt-chip"
+                class="cap btn small prompt-chip"
                 class:lit={matched[i]}
                 onclick={() => insertPrompt(word.zh)}
               >
@@ -368,7 +419,7 @@
             <i
               class:ready={charCount >= PAPER_MIN_CHARS && charCount <= PAPER_MAX_CHARS}
               class:over={charCount > PAPER_MAX_CHARS}
-              style:width={`${Math.min(100, (charCount / PAPER_MAX_CHARS) * 100)}%`}
+              style:transform={`scaleX(${Math.min(1, charCount / PAPER_MAX_CHARS)})`}
             ></i>
           </div>
           <strong class="count" class:over={charCount > PAPER_MAX_CHARS}>
@@ -383,7 +434,7 @@
             {#each PAPER_FRAMES as frame (frame.id)}
               <button
                 type="button"
-                class="cap pick-chip"
+                class="cap btn small pick-chip"
                 class:selected={draft.frame === frame.id}
                 aria-pressed={draft.frame === frame.id}
                 style:--dot={frame.accent}
@@ -401,7 +452,7 @@
             {#each PAPER_STAMPS as stamp (stamp.id)}
               <button
                 type="button"
-                class="cap pick-chip"
+                class="cap btn small pick-chip"
                 class:selected={draft.stamp === stamp.id}
                 aria-pressed={draft.stamp === stamp.id}
                 style:--dot={stamp.color}
@@ -420,7 +471,7 @@
               {@const on = draft.stickers.includes(sticker.id)}
               <button
                 type="button"
-                class="cap pick-chip"
+                class="cap btn small pick-chip"
                 class:selected={on}
                 aria-pressed={on}
                 onclick={() => toggleSticker(sticker.id)}
@@ -450,7 +501,7 @@
             class="cap btn"
             onclick={() => printCard(publishedItem?.id ?? '__preview__')}
           >
-            🖨️ 打印卡片
+            打印卡片
           </button>
           {#if savedWithoutReward}
             <button type="button" class="cap btn" onclick={leave}>回出海码头</button>
@@ -483,19 +534,20 @@
       </section>
     </div>
   {:else if tab === 'book'}
-    <section class="gallery" aria-label="我的故事书">
+    <section class="paper-gallery" aria-label="我的故事书">
       {#if statusMsg}<p class="hint no-print" role="status">{statusMsg}</p>{/if}
       {#if myBooks.length === 0}
-        <div class="cap empty-box no-print">
+        <div class="paper-empty no-print">
+          {@render pressArt(true)}
           <p>你的故事书还是空的，快写第一张群岛小报吧！</p>
           <button type="button" class="cap btn primary" onclick={() => openTab('write')}>
             去写第一篇
           </button>
         </div>
       {:else}
-        <div class="card-grid">
+        <div class="paper-clippings">
           {#each myBooks.slice(0, visibleCount) as card (card.id)}
-            <div class="gallery-item">
+            <div class="paper-clipping">
               <PaperCard
                 title={card.data.title}
                 text={card.data.text}
@@ -511,10 +563,10 @@
               />
               <div class="item-actions no-print">
                 <button type="button" class="cap btn small" onclick={() => toggleShare(card)}>
-                  {card.data.shared ? '🏡 已在家庭墙' : '🔒 仅自己看 · 点此分享'}
+                  {card.data.shared ? '已在家庭墙' : '仅自己看 · 点此分享'}
                 </button>
                 <button type="button" class="cap btn small" onclick={() => printCard(card.id)}>
-                  🖨️ 打印
+                  打印
                 </button>
                 <button type="button" class="cap btn small danger" onclick={() => removeCard(card)}>
                   {confirmDeleteId === card.id ? '再点确认删除' : '删除'}
@@ -529,18 +581,19 @@
       {/if}
     </section>
   {:else}
-    <section class="gallery" aria-label="家庭墙">
+    <section class="paper-gallery" aria-label="家庭墙">
       {#if wallBooks.length === 0}
-        <div class="cap empty-box no-print">
+        <div class="paper-empty no-print">
+          {@render pressArt(true, true)}
           <p>家庭墙还没有贴出小报，把你的故事分享上来做第一位小记者吧！</p>
           <button type="button" class="cap btn primary" onclick={() => openTab('write')}>
             去投稿
           </button>
         </div>
       {:else}
-        <div class="card-grid">
+        <div class="paper-clippings">
           {#each wallBooks.slice(0, visibleCount) as card (card.id)}
-            <div class="gallery-item">
+            <div class="paper-clipping">
               <PaperCard
                 title={card.data.title}
                 text={card.data.text}
@@ -556,7 +609,7 @@
               />
               <div class="item-actions no-print">
                 <button type="button" class="cap btn small" onclick={() => printCard(card.id)}>
-                  🖨️ 打印这张小报
+                  打印这张小报
                 </button>
               </div>
             </div>
@@ -572,42 +625,77 @@
 
 <style>
   .paper-shell {
-    width: min(1040px, 100%);
+    width: min(860px, 100%);
     display: grid;
-    gap: 16px;
+    gap: 15px;
     text-align: left;
   }
+  .paper-shell :is(button, .share-toggle) {
+    min-height: 40px;
+  }
+  .paper-press {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 41%);
+    align-items: center;
+    padding: 5px clamp(12px, 4vw, 30px) 0;
+    overflow: hidden;
+    border: var(--bw) solid var(--ink);
+    border-radius: 24px;
+    background:
+      repeating-linear-gradient(-35deg, transparent 0 24px, #fff5 24px 29px), var(--act-tint);
+    box-shadow: 0 6px 0 var(--ink);
+  }
+  .paper-press h1 {
+    font: 400 clamp(29px, 6vw, 47px)/1.1 var(--f-head);
+  }
+  .paper-scene {
+    display: block;
+    width: 100%;
+  }
   .paper-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    justify-content: center;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding: 6px 6px 9px;
+    border: 2px solid var(--ink);
+    border-radius: 17px;
+    background: var(--act-tint);
   }
   .tab-btn {
-    padding: 8px 16px;
-    font-size: 16px;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    text-align: center;
+    line-height: 1.2;
     font-weight: 700;
-    background: var(--card);
-    box-shadow: 0 4px 0 var(--ink);
+    border-radius: 12px;
+    padding: 6px 4px;
+  }
+  .tab-btn b,
+  .count {
+    font: 800 16px/1.15 var(--f-num);
   }
   .tab-btn.active {
-    background: var(--ring);
+    background: color-mix(in srgb, var(--act-deep) 77%, var(--card));
+    color: var(--ink);
   }
-  .workspace {
+  .paper-workspace {
     display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
-    gap: 18px;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+    gap: 16px;
     align-items: start;
   }
-  .editor {
+  .paper-editor {
+    min-width: 0;
     background: var(--card);
-    padding: 18px;
+    padding: 17px;
+    border-radius: 24px;
     display: grid;
     gap: 12px;
   }
   .prompt-box {
-    background: var(--paper);
-    border: 2.5px solid var(--ink);
+    background: var(--act-tint);
+    border: 2px solid var(--ink);
     border-radius: 14px;
     padding: 12px;
     display: grid;
@@ -659,7 +747,7 @@
     color: var(--ink-soft);
   }
   .prompt-chip.lit {
-    background: color-mix(in srgb, var(--middle) 28%, #fff);
+    background: color-mix(in srgb, var(--good) 36%, #fff);
   }
   .prompt-chip .check {
     position: absolute;
@@ -667,7 +755,14 @@
     right: 6px;
     font-size: 13px;
     font-weight: 800;
-    color: var(--good);
+    color: var(--ink);
+    animation: paper-check 0.23s ease-out both;
+  }
+  @keyframes paper-check {
+    from {
+      transform: scale(0.6);
+      opacity: 0;
+    }
   }
   .pfield {
     display: grid;
@@ -677,6 +772,9 @@
   }
   .pfield input,
   .pfield textarea {
+    min-width: 0;
+    width: 100%;
+    min-height: 40px;
     font: inherit;
     font-size: 17px;
     font-weight: 400;
@@ -688,6 +786,23 @@
     color: var(--ink);
     resize: vertical;
     user-select: text;
+  }
+  .pfield input {
+    font: 400 22px/1.25 var(--f-head);
+    border-bottom: 4px double var(--ink);
+  }
+  .pfield textarea {
+    line-height: 29px;
+    caret-color: var(--act-deep);
+    background-image: repeating-linear-gradient(
+      transparent 0 28px,
+      color-mix(in srgb, var(--act-deep) 32%, transparent) 28px 29px
+    );
+    background-origin: content-box;
+  }
+  .pfield :is(input, textarea):focus-visible {
+    outline: 3px solid var(--act-deep);
+    outline-offset: 2px;
   }
   .meter-row {
     display: flex;
@@ -705,14 +820,12 @@
   .meter-bar i {
     display: block;
     height: 100%;
-    background: var(--index);
-    transition: width 0.15s;
-  }
-  .still .meter-bar i {
-    transition: none;
+    background: var(--act-deep);
+    transform-origin: left;
+    transition: transform 0.18s ease;
   }
   .meter-bar i.ready {
-    background: var(--middle);
+    background: var(--good);
   }
   .meter-bar i.over {
     background: var(--bad);
@@ -773,7 +886,8 @@
   .share-toggle input {
     width: 18px;
     height: 18px;
-    accent-color: var(--index);
+    accent-color: var(--act-deep);
+    flex: none;
   }
   .action-bar {
     display: flex;
@@ -783,6 +897,10 @@
   .action-bar .btn {
     font-size: 16px;
     padding: 10px 16px;
+  }
+  .paper-shell .primary {
+    background: color-mix(in srgb, var(--act-deep) 77%, var(--card));
+    color: var(--ink);
   }
   .action-bar .btn:disabled {
     opacity: 0.5;
@@ -806,27 +924,55 @@
     color: var(--ink-soft);
     text-align: center;
   }
-  .gallery {
+  .paper-gallery {
     display: grid;
     gap: 14px;
   }
-  .empty-box {
-    background: var(--card);
+  .paper-empty {
+    background: var(--act-tint);
+    border: var(--bw) solid var(--ink);
+    border-radius: 24px;
+    box-shadow: 0 6px 0 var(--ink);
     padding: 28px 20px;
     text-align: center;
     display: grid;
     gap: 14px;
     justify-items: center;
   }
-  .card-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
-    gap: 16px;
+  .paper-empty .paper-scene {
+    width: min(100%, 255px);
   }
-  .gallery-item {
+  .paper-clippings {
     display: grid;
-    gap: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 302px), 1fr));
+    gap: 21px 15px;
+    padding: clamp(10px, 3vw, 19px);
+    border: var(--bw) solid var(--ink);
+    border-radius: 24px;
+    background:
+      radial-gradient(color-mix(in srgb, var(--ink) 15%, transparent) 1px, transparent 1.5px) 0 0 /
+        12px 12px,
+      var(--paper-2);
+  }
+  .paper-clipping {
+    position: relative;
+    min-width: 0;
+    display: grid;
+    gap: 14px;
     align-content: start;
+  }
+  .paper-clipping::before {
+    content: '';
+    position: absolute;
+    inset: -8px auto auto 43%;
+    z-index: 1;
+    width: 46px;
+    height: 16px;
+    background: var(--act-tint);
+    border: 2px solid var(--ink);
+    border-radius: 4px;
+    transform: rotate(-8deg);
+    pointer-events: none;
   }
   .item-actions {
     display: flex;
@@ -837,19 +983,37 @@
     background: color-mix(in srgb, var(--pinky) 24%, var(--card));
   }
 
-  @media (max-width: 820px) {
-    .workspace {
-      grid-template-columns: 1fr;
+  .still .meter-bar i {
+    transition: none;
+  }
+  .still .prompt-chip .check {
+    animation: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .meter-bar i {
+      transition: none;
+    }
+    .prompt-chip .check {
+      animation: none;
+    }
+  }
+  @media (max-width: 720px) {
+    .paper-workspace {
+      grid-template-columns: minmax(0, 1fr);
     }
     .preview-col {
       position: static;
     }
   }
   @media (max-width: 520px) {
-    .prompt-chips {
-      grid-template-columns: 1fr;
+    .prompt-chip strong {
+      font-size: 17px;
+      overflow-wrap: anywhere;
     }
-    .editor {
+    .prompt-chip small {
+      overflow-wrap: anywhere;
+    }
+    .paper-editor {
       padding: 12px;
     }
   }
@@ -877,17 +1041,23 @@
     :global(.stage > p),
     :global(header.ptop),
     :global(.stage > button),
-    .no-print {
+    .no-print,
+    .paper-clipping::before {
       display: none !important;
     }
     .paper-shell,
-    .workspace,
+    .paper-workspace,
     .preview-col,
-    .gallery,
-    .card-grid {
+    .paper-gallery,
+    .paper-clippings {
       display: block !important;
       width: 100% !important;
       margin: 0 !important;
+    }
+    .paper-clippings {
+      border: 0;
+      background: none;
+      padding: 0;
     }
     :global(.paper-card:not(.print-target)) {
       display: none !important;

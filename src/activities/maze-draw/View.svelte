@@ -29,6 +29,12 @@
     discard,
     leave,
   }: ActivityViewProps = $props();
+  // 快捷键只分组展示，仍沿用同一个指令输入入口。
+  const commandGroups = [
+    { label: '画笔', keys: ['paint'] },
+    { label: '移动', keys: ['go', 'jump', 'repeat 2 go'] },
+    { label: '转向', keys: ['turn left', 'turn right', 'turn back'] },
+  ];
   const draft = $derived(checkpoint as { code: string; day: number } | null);
   const code = $derived(draft?.code ?? '');
   const pattern = $derived(code.trim() ? drawPattern(code) : null);
@@ -37,6 +43,7 @@
   const seconds = $derived(Math.ceil((DRAW_MS - elapsedMs) / 1000));
   let saved = $state<{ id: string; code: string; points: number[] }[]>([]);
   let feedback = $state('');
+  let codeInput = $state<HTMLTextAreaElement>();
   let saving = $state(false);
   let canLeave = $state(false);
   let award = $state<{ code: string }>();
@@ -148,69 +155,114 @@
   });
 </script>
 
-<div class="cap studio">
-  <header>
+<div class="draw-studio">
+  <header class="draw-header">
     <h2>小八的方格画纸</h2>
-    <span>{seconds ? `剩余 ${seconds} 秒` : '时间到，可以保存啦。'}</span>
+    <div class="draw-hud">
+      <span>
+        {#if seconds}剩余 <b>{seconds}</b> 秒{:else}时间到，可以保存啦。{/if}
+      </span>
+      <span>已上色 <b>{points.size}</b> 格</span>
+    </div>
   </header>
-  <div class="workbench">
-    <svg
-      class="paper"
-      viewBox={`0 0 ${DRAW_SIZE * 20} ${DRAW_SIZE * 20}`}
-      role="img"
-      aria-label={`图案预览，画了 ${points.size} 格。`}
-    >
-      {#each Array.from({ length: DRAW_SIZE * DRAW_SIZE }, (_, i) => i) as i (i)}
-        <rect
-          x={(i % DRAW_SIZE) * 20 + 1}
-          y={Math.floor(i / DRAW_SIZE) * 20 + 1}
-          width="18"
-          height="18"
-          rx="3"
-          fill={points.has(i) ? '#a68de4' : i === 40 ? '#f4c974' : '#f7eddc'}
-          stroke="#514357"
-          stroke-width="0.6"
-        />
-      {/each}
-      <text
-        x={pose.x * 20 + 10}
-        y={pose.y * 20 + 11}
-        text-anchor="middle"
-        dominant-baseline="middle"
-        font-size="15"
+  <div class="draw-bench">
+    <div class="draw-easel">
+      <div class="draw-pad">
+        <svg
+          class="draw-grid"
+          viewBox={`0 0 ${DRAW_SIZE * 20} ${DRAW_SIZE * 20}`}
+          role="img"
+          aria-label={`图案预览，画了 ${points.size} 格。`}
+        >
+          {#each Array.from({ length: DRAW_SIZE * DRAW_SIZE }, (_, i) => i) as i (i)}
+            <rect
+              x={(i % DRAW_SIZE) * 20 + 1.2}
+              y={Math.floor(i / DRAW_SIZE) * 20 + 1.2}
+              width="17.6"
+              height="17.6"
+              rx="2"
+              fill={points.has(i)
+                ? 'var(--act-deep)'
+                : i === 40
+                  ? 'var(--ring)'
+                  : 'var(--act-tint)'}
+              stroke="var(--ink)"
+              stroke-opacity={points.has(i) || i === 40 ? 1 : 0.46}
+              stroke-width="0.85"
+            />
+          {/each}
+          {#if points.has(40)}
+            <path
+              d="M82 87v-5h5"
+              fill="none"
+              stroke="var(--ring)"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          {/if}
+          <g
+            transform={`translate(${pose.x * 20 + 10} ${pose.y * 20 + 10}) rotate(${pose.facing * 90})`}
+          >
+            <path
+              d="M0-6.2 5.5 3.4 0 1.8-5.5 3.4Z"
+              fill="var(--card)"
+              stroke="var(--ink)"
+              stroke-width="1.4"
+              stroke-linejoin="round"
+            />
+          </g>
+        </svg>
+      </div>
+      <svg
+        class="draw-pencil"
+        viewBox="0 0 46 152"
+        aria-hidden="true"
+        fill="none"
+        stroke="var(--ink)"
+        stroke-width="3.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
       >
-        {['↑', '→', '↓', '←'][pose.facing]}
-      </text>
-    </svg>
-    <div class="editor">
-      <label for="drawing-code">小八从黄色格子朝右出发。</label>
+        <path d="M9 20a14 14 0 0 1 28 0v108l-14 21-14-21Z" fill="var(--ring)" />
+        <path d="M9 20a14 14 0 0 1 28 0v15H9Z" fill="var(--act-deep)" />
+        <path d="M9 35h28v12H9Zm0 93h28l-14 21Z" fill="var(--paper-2)" />
+        <path d="M18 141h10l-5 8Z" fill="var(--ink)" />
+        <path d="M18 56v62" stroke="var(--card)" />
+      </svg>
+    </div>
+    <div class="draw-editor">
+      <label for="drawing-code">小八从有黄色标记的格子朝右出发。</label>
       <textarea
         id="drawing-code"
+        bind:this={codeInput}
         value={code}
         readonly={!seconds || saving || canLeave}
         oninput={(event) => edit(event.currentTarget.value)}
         maxlength={MAX_CODE}
-        rows="4"
+        rows="3"
         lang="en"
         autocapitalize="off"
         autocomplete="off"
         spellcheck="false"
         aria-describedby="draw-feedback"
         placeholder="paint go 3 turn right go 3"></textarea>
-      <p>
-        用 <code>paint</code> 开关画笔，再用 <code>go</code>、<code>turn</code>、<code>jump</code>
-        或 <code>repeat</code>。
-      </p>
-      <div class="draw-commands" aria-label="快捷输入指令">
-        {#each ['paint', 'go', 'turn left', 'turn right', 'turn back', 'jump', 'repeat 2 go'] as command (command)}
-          <button
-            type="button"
-            class="cap btn"
-            disabled={!seconds || saving || canLeave}
-            onclick={() => edit(`${code} ${command}`.trim().slice(0, MAX_CODE))}
-          >
-            {command}
-          </button>
+      <p class="draw-help">用 <code>paint</code> 开关画笔，或点下面的键帽输入指令。</p>
+      <div class="draw-command-layout" aria-label="快捷输入指令">
+        {#each commandGroups as group (group.label)}
+          <div class="draw-group">
+            <span>{group.label}</span>
+            {#each group.keys as command (command)}
+              <button
+                type="button"
+                class="cap btn small draw-key"
+                disabled={!seconds || saving || canLeave}
+                onclick={() => edit(`${code} ${command}`.trim().slice(0, MAX_CODE))}
+              >
+                {command}
+              </button>
+            {/each}
+          </div>
         {/each}
       </div>
       <p id="draw-feedback" role="status">
@@ -223,133 +275,279 @@
         </button>{/if}
     </div>
   </div>
-  {#if saved.length}
-    <details>
-      <summary>我的图册 · {saved.length} 幅</summary>
-      <div class="gallery">
-        {#each saved as entry, i (entry.id)}
-          <button
-            class="cap preview"
-            disabled={!seconds || saving || canLeave}
-            onclick={() => edit(entry.code)}
-            aria-label={`打开图案 ${i + 1}`}
+  <details class="draw-album">
+    <summary class="cap btn small">我的图册 · {saved.length} 幅</summary>
+    <div class="draw-gallery">
+      {#each saved as entry, i (entry.id)}
+        <button
+          class="cap draw-thumbnail"
+          disabled={!seconds || saving || canLeave}
+          onclick={() => edit(entry.code)}
+          aria-label={`打开图案 ${i + 1}`}
+        >
+          <svg viewBox="0 0 9 9" aria-hidden="true">
+            {#each entry.points as point (point)}
+              <rect
+                x={point % DRAW_SIZE}
+                y={Math.floor(point / DRAW_SIZE)}
+                width="1"
+                height="1"
+                rx="0.15"
+                fill="var(--act-deep)"
+              />
+            {/each}
+          </svg>
+        </button>
+      {:else}
+        <div class="draw-empty">
+          <svg
+            viewBox="0 0 102 76"
+            aria-hidden="true"
+            fill="none"
+            stroke="var(--ink)"
+            stroke-width="3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
           >
-            <svg viewBox="0 0 9 9" aria-hidden="true">
-              {#each entry.points as point (point)}
-                <rect
-                  x={point % DRAW_SIZE}
-                  y={Math.floor(point / DRAW_SIZE)}
-                  width="1"
-                  height="1"
-                  rx="0.15"
-                  fill="#7155ae"
-                />
-              {/each}
-            </svg>
+            <rect x="9" y="10" width="67" height="54" rx="7" fill="var(--card)" />
+            <path d="M18 19h49v35H18Zm0 12h49m-49 12h49M34 19v35m17-35v35" />
+            <path d="M34 31h17v12H34Z" fill="var(--act-deep)" />
+            <path d="M63 62 87 29l8 6-24 33-11 3Zm20-28 8 6" fill="var(--ring)" />
+          </svg>
+          <p>画好第一幅图，存进图册吧。</p>
+          <button class="cap btn small" type="button" onclick={() => codeInput?.focus()}>
+            回画纸
           </button>
-        {/each}
-      </div>
-    </details>
-  {/if}
-  <button class="cap btn back" onclick={() => (app.route = { name: 'activity', id: 'maze' })}>
+        </div>
+      {/each}
+    </div>
+  </details>
+  <button class="cap btn small" onclick={() => (app.route = { name: 'activity', id: 'maze' })}>
     去走迷宫
   </button>
 </div>
 
 <style>
-  .draw-commands {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .studio {
-    width: min(100%, 640px);
-    padding: 14px;
-    background: #eee4fc;
-  }
-  header {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-    align-items: baseline;
-    justify-content: space-between;
-    padding-bottom: 12px;
-  }
-  h2 {
-    font: 400 clamp(23px, 4vw, 32px)/1.2 var(--f-head);
-  }
-  .workbench {
+  .draw-studio {
+    width: min(100%, 860px);
     display: grid;
-    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
-    gap: 14px;
+    justify-items: start;
+    gap: 15px;
+    text-align: left;
+  }
+  .draw-header,
+  .draw-hud {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .draw-header {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .draw-header h2 {
+    font: 400 clamp(26px, 4.6vw, 37px)/1.15 var(--f-head);
+  }
+  .draw-hud span {
+    display: block;
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+    background: #fff;
+    padding: 2px 10px;
+    font-size: 14px;
+  }
+  .draw-hud b {
+    font: 800 20px/1.15 var(--f-num);
+  }
+  .draw-bench {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+    gap: 16px;
     align-items: start;
   }
-  .paper {
+  .draw-easel,
+  .draw-editor,
+  .draw-album {
+    min-width: 0;
+    border: var(--bw) solid var(--ink);
+    border-radius: 25px;
+    box-shadow: 0 6px 0 var(--ink);
+    background: var(--card);
+  }
+  .draw-easel {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    justify-items: center;
+    padding: clamp(23px, 4vw, 37px) clamp(25px, 5vw, 57px);
+    background:
+      repeating-linear-gradient(-33deg, transparent 0 25px, #fff5 25px 31px), var(--act-tint);
+  }
+  .draw-pad {
+    width: min(100%, 350px);
+    position: relative;
+    border: var(--bw) solid var(--ink);
+    border-radius: 15px;
+    background: var(--card);
+    padding: 8px;
+    box-shadow:
+      0 5px 0 var(--ink),
+      0 9px 0 var(--act-deep);
+  }
+  .draw-pad::before,
+  .draw-pad::after {
+    content: '';
+    z-index: 1;
+    position: absolute;
+    top: -9px;
+    width: 37px;
+    height: 15px;
+    border: 2px solid var(--ink);
+    border-radius: 4px;
+    background: var(--act-tint);
+    inset-inline-start: 12%;
+    transform: rotate(-12deg);
+  }
+  .draw-pad::after {
+    inset-inline: auto 12%;
+    transform: rotate(12deg);
+  }
+  .draw-grid {
     display: block;
     width: 100%;
-    margin-inline: auto;
-    border: 3px solid var(--ink);
-    border-radius: 12px;
-    background: #fffdf7;
   }
-  .editor {
+  .draw-pencil {
+    width: clamp(27px, 5vw, 45px);
+    position: absolute;
+    z-index: 2;
+    inset: auto 3% 5% auto;
+    transform: rotate(15deg);
+    pointer-events: none;
+  }
+  .draw-editor {
     display: grid;
-    gap: 7px;
-    font-size: 0.9rem;
+    align-content: start;
+    justify-items: start;
+    gap: 11px;
+    padding: clamp(12px, 3vw, 19px);
   }
-  .editor button {
-    justify-self: center;
+  .draw-editor label {
+    font-size: 15px;
+    font-weight: 700;
   }
   textarea {
     width: 100%;
-    user-select: text;
+    min-width: 0;
+    padding: 9px 10px;
     resize: vertical;
-    padding: 8px;
-    border: 2px solid var(--ink);
-    border-radius: 10px;
     color: var(--ink);
-    background: var(--card);
-    font: 700 1.05rem var(--f-type);
+    caret-color: var(--act-deep);
+    background: color-mix(in srgb, var(--act-tint) 36%, var(--card));
+    border: 2px solid var(--ink);
+    border-radius: 12px;
+    font: 700 clamp(18px, 3vw, 23px)/1.4 var(--f-type);
+    user-select: text;
   }
   textarea:focus-visible {
-    outline: 3px solid var(--index);
+    outline: 3px solid var(--act-deep);
     outline-offset: 2px;
   }
-  details {
-    margin-top: 12px;
-    padding: 5px;
+  .draw-help,
+  #draw-feedback {
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--ink-soft);
+    overflow-wrap: anywhere;
   }
-  summary {
-    cursor: pointer;
-    font-family: var(--f-head);
+  .draw-help code {
+    font: 800 15px var(--f-type);
+    color: var(--ink);
   }
-  .gallery {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 7px;
-    padding: 8px 0;
-  }
-  .preview {
-    width: 55px;
-    padding: 5px;
-    border-width: 2px;
-    border-radius: 7px;
-    box-shadow: 0 3px 0 var(--ink);
-  }
-  .preview svg {
-    display: block;
+  .draw-command-layout {
+    display: grid;
+    gap: 11px;
     width: 100%;
   }
-  .back {
+  .draw-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .draw-group span {
+    flex: 0 0 2.4em;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .draw-key {
+    background: var(--act-tint);
+    padding: 4px 9px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-family: var(--f-type);
+    font-size: 16px;
+  }
+  .draw-group:first-child .draw-key {
+    background: color-mix(in srgb, var(--act-deep) 43%, var(--card));
+  }
+  .draw-group:last-child .draw-key {
+    background: var(--card);
+  }
+  .draw-studio .primary {
+    background: color-mix(in srgb, var(--act-deep) 78%, var(--card));
+    color: var(--ink);
+  }
+  .draw-album {
+    width: 100%;
+    padding: 12px 16px;
+    background: var(--act-tint);
+  }
+  .draw-gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 82px), 1fr));
+    gap: 12px;
     margin-top: 12px;
   }
-  @media (max-width: 510px) {
-    .workbench {
+  .draw-thumbnail {
+    width: 100%;
+    aspect-ratio: 1;
+    padding: 7px;
+  }
+  .draw-thumbnail svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .draw-empty {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  .draw-empty svg {
+    width: 98px;
+    flex: none;
+  }
+  summary:active {
+    transform: translateY(3px);
+    box-shadow: 0 1px 0 var(--ink);
+  }
+  .draw-studio :is(button, summary) {
+    min-height: 40px;
+  }
+  button:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+  }
+  @media (max-width: 720px) {
+    .draw-bench {
       grid-template-columns: minmax(0, 1fr);
-    }
-    .paper {
-      max-width: 210px;
     }
   }
 </style>

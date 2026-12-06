@@ -6,6 +6,7 @@
   import { fingerFor, fingerIdFor, fingerName, keyFor } from '../../engine/fingers';
   import { beep } from '../../audio/sound';
   import { app } from '../../ui/state.svelte';
+  import ActivityEmblem from '../ActivityEmblem.svelte';
   import type { ActivityViewProps, Json } from '../types';
   import {
     REPAIR_MS,
@@ -164,50 +165,99 @@
   });
 </script>
 
-<div class="repair-wrap cap" class:still={reducedMotion}>
-  <header class="top-bar">
-    <div class="title-pill">🔧 港口抢修指挥台</div>
-    <div class="stats">
-      <span class="chip">已修 {replayed?.repaired ?? 0} / {repairTask.tickets.length}</span>
-      <span class="chip score">⭐ {replayed?.score ?? 0}</span>
-      <span class="chip shift">✋ 对侧 Shift ×{replayed?.goodShifts ?? 0}</span>
+<div class="rp-wrap cap" class:still={reducedMotion}>
+  <header class="rp-hud">
+    <div class="rp-brand">
+      <span class="rp-emblem"><ActivityEmblem id="repair" size={34} /></span>
+      <strong class="rp-title">港口抢修指挥台</strong>
+    </div>
+    <div class="rp-chips" aria-label="抢修进度与得分">
+      <span class="rp-chip">
+        已修 <b class="rp-num">{replayed?.repaired ?? 0}/{repairTask.tickets.length}</b>
+      </span>
+      <span class="rp-chip rp-chip-score">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+          <path
+            d="m10 2 2.4 5 5.4.8-4 3.8 1 5.4-4.8-2.6L5.2 17l1-5.4-4-3.8 5.4-.8Z"
+            fill="var(--ring)"
+            stroke="#2a2838"
+            stroke-width="2"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <b class="rp-num">{replayed?.score ?? 0}</b> 分
+      </span>
+      <span class="rp-chip rp-chip-shift">
+        对侧 Shift <b class="rp-num">×{replayed?.goodShifts ?? 0}</b>
+      </span>
+      <span
+        class="rp-chip rp-chip-time"
+        class:low={seconds <= 20}
+        aria-label={`剩余 ${seconds} 秒`}
+      >
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+          <circle cx="10" cy="11" r="7" fill="var(--act-tint)" stroke="#2a2838" stroke-width="2" />
+          <path
+            d="M10 7v4l2.5 1.8M8 2h4"
+            fill="none"
+            stroke="#2a2838"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+        </svg>
+        <b class="rp-num">{seconds}s</b>
+      </span>
     </div>
   </header>
 
-  <div class="timer-row" aria-label={`剩余 ${seconds} 秒`}>
-    <div class="timer-track">
-      <div class="timer-fill" class:low={seconds <= 20} style:width="{timePct}%"></div>
-    </div>
-    <span class="timer-num">⏱ {seconds}s</span>
+  <div class="rp-timer-bar" aria-hidden="true">
+    <div class="rp-timer-fill" class:low={seconds <= 20} style:width="{timePct}%"></div>
   </div>
 
   <!-- 港口夜景点灯全景 SVG：修好哪台设施，对应建筑立即亮灯 -->
-  <div class="harbor-scene cap" aria-label={`港口已亮灯 ${replayed?.repaired ?? 0} 处`}>
-    <svg viewBox="0 0 600 150" role="img" aria-hidden="true">
+  <div class="rp-harbor-stage cap" aria-label={`港口已亮灯 ${replayed?.repaired ?? 0} 处`}>
+    <svg viewBox="0 0 600 162" role="img" aria-hidden="true" class="rp-harbor-svg">
       <defs>
-        <linearGradient id="repair-sky" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#1d2f4a" />
-          <stop offset="100%" stop-color="#2c4e73" />
+        <linearGradient id="rp-sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#192a46" />
+          <stop offset="100%" stop-color="#2a4e76" />
         </linearGradient>
       </defs>
-      <rect width="600" height="114" fill="url(#repair-sky)" />
-      <rect y="114" width="600" height="36" fill="#215e78" />
+      <rect width="600" height="122" fill="url(#rp-sky)" />
+      <!-- 夜空弯月与星星 -->
+      <path d="M558 18a12 12 0 1 0 10 18 10 10 0 1 1-10-18Z" fill="#ffe89e" />
+      <g class="rp-stars" fill="#fff4c4">
+        <circle cx="110" cy="20" r="2" />
+        <circle cx="215" cy="15" r="2.2" />
+        <circle cx="310" cy="24" r="1.8" />
+        <circle cx="430" cy="16" r="2.4" />
+        <circle cx="496" cy="26" r="1.8" />
+      </g>
+      <rect y="122" width="600" height="40" fill="#1e5772" />
       <path
-        d="M0 128q25-6 50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0"
+        d="M0 136q25-6 50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0"
         fill="none"
-        stroke="#62b6cb"
+        stroke="#70c6dc"
         stroke-width="3"
         opacity="0.55"
       />
+      <path
+        d="M15 150q25-5 50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0"
+        fill="none"
+        stroke="#9fe0ef"
+        stroke-width="2"
+        opacity="0.35"
+      />
       <!-- 1. 灯塔探照灯 -->
-      <g class="fac" class:lit={repairedSet.has('lighthouse')}>
+      <g class="rp-fac" class:lit={repairedSet.has('lighthouse')}>
         {#if repairedSet.has('lighthouse')}
-          <polygon points="62,38 150,16 150,60" fill="#ffe066" opacity="0.35" />
+          <polygon class="rp-beam" points="62,46 158,20 158,68" fill="#ffe066" opacity="0.38" />
         {/if}
-        <path d="M46 114L53 48h18l7 66z" fill="#e6edf5" stroke="#182334" stroke-width="3" />
+        <path d="M46 122L53 56h18l7 66z" fill="#e6edf5" stroke="#182334" stroke-width="3" />
+        <path d="M49.5 92h25M51 74h22" stroke="#ee5a4f" stroke-width="5" />
         <rect
           x="49"
-          y="34"
+          y="42"
           width="26"
           height="14"
           rx="3"
@@ -215,31 +265,32 @@
           stroke="#182334"
           stroke-width="3"
         />
-        <path d="M47 34l15-12 15 12z" fill="#ff7b6b" stroke="#182334" stroke-width="3" />
+        <path d="M47 42l15-12 15 12z" fill="#ff7b6b" stroke="#182334" stroke-width="3" />
       </g>
       <!-- 2. 码头大吊车 -->
-      <g class="fac" class:lit={repairedSet.has('crane')}>
+      <g class="rp-fac" class:lit={repairedSet.has('crane')}>
         <rect
           x="135"
-          y="72"
+          y="80"
           width="32"
           height="42"
+          rx="3"
           fill="#4f6d8c"
           stroke="#182334"
           stroke-width="3"
         />
         <path
-          d="M150 72L188 32L218 44"
+          d="M150 80L188 40L218 52"
           fill="none"
           stroke="#ffbe2e"
           stroke-width="5"
           stroke-linecap="round"
           stroke-linejoin="round"
         />
-        <line x1="210" y1="42" x2="210" y2="76" stroke="#e6edf5" stroke-width="2.5" />
+        <line x1="210" y1="50" x2="210" y2="84" stroke="#e6edf5" stroke-width="2.5" />
         <circle
           cx="151"
-          cy="88"
+          cy="96"
           r="6"
           fill={repairedSet.has('crane') ? '#ffd43b' : '#2d3f54'}
           stroke="#182334"
@@ -247,10 +298,10 @@
         />
       </g>
       <!-- 3. 潮汐水尺表 -->
-      <g class="fac" class:lit={repairedSet.has('gauge')}>
+      <g class="rp-fac" class:lit={repairedSet.has('gauge')}>
         <rect
           x="255"
-          y="58"
+          y="66"
           width="28"
           height="56"
           rx="5"
@@ -258,12 +309,12 @@
           stroke="#182334"
           stroke-width="3"
         />
-        <line x1="263" y1="70" x2="276" y2="70" stroke="#182334" stroke-width="2.5" />
-        <line x1="263" y1="84" x2="273" y2="84" stroke="#182334" stroke-width="2.5" />
-        <line x1="263" y1="98" x2="276" y2="98" stroke="#182334" stroke-width="2.5" />
+        <line x1="263" y1="78" x2="276" y2="78" stroke="#182334" stroke-width="2.5" />
+        <line x1="263" y1="92" x2="273" y2="92" stroke="#182334" stroke-width="2.5" />
+        <line x1="263" y1="106" x2="276" y2="106" stroke="#182334" stroke-width="2.5" />
         <circle
           cx="269"
-          cy="48"
+          cy="56"
           r="8"
           fill={repairedSet.has('gauge') ? '#3fbf84' : '#4a5c73'}
           stroke="#182334"
@@ -271,9 +322,9 @@
         />
       </g>
       <!-- 4. 海风无线电塔 -->
-      <g class="fac" class:lit={repairedSet.has('radio')}>
+      <g class="rp-fac" class:lit={repairedSet.has('radio')}>
         <path
-          d="M352 114L365 44L378 114M357 86h16M360 66h10"
+          d="M352 122L365 52L378 122M357 94h16M360 74h10"
           fill="none"
           stroke="#c9d8e8"
           stroke-width="3"
@@ -281,7 +332,7 @@
         />
         <circle
           cx="365"
-          cy="38"
+          cy="46"
           r="7"
           fill={repairedSet.has('radio') ? '#ff7b6b' : '#4a5c73'}
           stroke="#182334"
@@ -289,7 +340,8 @@
         />
         {#if repairedSet.has('radio')}
           <path
-            d="M350 32a18 18 0 0 0 0 12M380 32a18 18 0 0 1 0 12"
+            class="rp-radio-wave"
+            d="M350 40a18 18 0 0 0 0 12M380 40a18 18 0 0 1 0 12"
             fill="none"
             stroke="#ffd43b"
             stroke-width="3"
@@ -298,10 +350,10 @@
         {/if}
       </g>
       <!-- 5. 防波堤水闸 -->
-      <g class="fac" class:lit={repairedSet.has('gate')}>
+      <g class="rp-fac" class:lit={repairedSet.has('gate')}>
         <rect
           x="424"
-          y="64"
+          y="72"
           width="54"
           height="50"
           rx="4"
@@ -311,7 +363,7 @@
         />
         <rect
           x="434"
-          y="76"
+          y="84"
           width="34"
           height="38"
           fill="#2c445c"
@@ -320,7 +372,7 @@
         />
         <circle
           cx="451"
-          cy="54"
+          cy="62"
           r="7"
           fill={repairedSet.has('gate') ? '#ffd43b' : '#4a5c73'}
           stroke="#182334"
@@ -328,10 +380,10 @@
         />
       </g>
       <!-- 6. 码头补给水泵 -->
-      <g class="fac" class:lit={repairedSet.has('pump')}>
+      <g class="rp-fac" class:lit={repairedSet.has('pump')}>
         <rect
           x="518"
-          y="70"
+          y="78"
           width="44"
           height="44"
           rx="8"
@@ -340,7 +392,7 @@
           stroke-width="3"
         />
         <path
-          d="M562 84h14v30"
+          d="M562 92h14v30"
           fill="none"
           stroke="#c9d8e8"
           stroke-width="5"
@@ -348,7 +400,7 @@
         />
         <circle
           cx="540"
-          cy="92"
+          cy="100"
           r="10"
           fill={repairedSet.has('pump') ? '#ffd43b' : '#35506b'}
           stroke="#182334"
@@ -356,14 +408,12 @@
         />
       </g>
     </svg>
-    <div class="fac-pills">
+    <div class="rp-fac-pills">
       {#each repairTask.tickets as t, i (t.facilityId)}
-        <span
-          class="fac-tag"
-          class:done={i < (replayed?.repaired ?? 0)}
-          class:cur={i === (replayed?.ticketIndex ?? 0)}
-        >
-          {i < (replayed?.repaired ?? 0) ? '💡' : i === (replayed?.ticketIndex ?? 0) ? '🔧' : '⚪'}
+        {@const done = i < (replayed?.repaired ?? 0)}
+        {@const cur = i === (replayed?.ticketIndex ?? 0)}
+        <span class="rp-fac-tag" class:done class:cur>
+          <span class="rp-led" aria-hidden="true"></span>
           {t.name}
         </span>
       {/each}
@@ -371,17 +421,17 @@
   </div>
 
   {#if currentTicket}
-    <div class="ticket cap" class:shake onanimationend={() => (shake = false)}>
-      <div class="ticket-head">
-        <span class="badge-num">工单 #{(replayed?.ticketIndex ?? 0) + 1}</span>
+    <div class="rp-ticket cap" class:shake onanimationend={() => (shake = false)}>
+      <div class="rp-ticket-head">
+        <span class="rp-badge-num">工单 #{(replayed?.ticketIndex ?? 0) + 1}</span>
         <h2>{currentTicket.name}</h2>
       </div>
-      <p class="symptom">{currentTicket.symptom}</p>
+      <p class="rp-symptom">{currentTicket.symptom}</p>
 
-      <div class="code-line" aria-label={`目标代码 ${currentTicket.code}`}>
+      <div class="rp-code-line" aria-label={`目标代码 ${currentTicket.code}`}>
         {#each [...currentTicket.code] as ch, idx (idx)}
           <span
-            class="char-cap"
+            class="rp-char-cap"
             class:done={idx < charIdx}
             class:cur={idx === charIdx}
             class:space={ch === ' '}
@@ -392,277 +442,517 @@
       </div>
 
       {#if expected}
-        <div class="finger-guide">
+        <div class="rp-finger-guide">
           {#if expectedFingerId}
-            <span class="f-pill {expectedFingerKind ?? ''}">
+            <span class="rp-f-pill {expectedFingerKind ?? ''}">
               用 <b>{fingerName(expectedFingerId)}</b> 按
               <code>{expected === ' ' ? '空格' : expected}</code>
             </span>
           {/if}
           {#if expectedTarget?.shift}
-            <span class="f-pill shift-tip">
+            <span class="rp-f-pill rp-shift-tip">
               {expectedTarget.shift === 'ShiftLeft'
-                ? '✋ 左手小指按住 左 Shift'
-                : '✋ 右手小指按住 右 Shift'}
+                ? '左手小指按住 左 Shift'
+                : '右手小指按住 右 Shift'}
             </span>
           {/if}
         </div>
       {/if}
     </div>
   {:else}
-    <div class="ticket cap"><p role="status">港口设施全部修好亮灯啦，正在结算…</p></div>
+    <div class="rp-ticket cap rp-done-box">
+      <ActivityEmblem id="repair" size={48} />
+      <p role="status">港口设施全部修好亮灯啦，正在结算…</p>
+    </div>
   {/if}
 
-  <p
-    class="msg"
-    class:ok={msgKind === 'ok'}
-    class:bad={msgKind === 'bad'}
-    class:shift={msgKind === 'shift'}
-    role="status"
-    aria-live="polite"
-  >
-    {message}
-  </p>
+  <div class="rp-callout-wrap" role="status" aria-live="polite">
+    <div
+      class="rp-callout"
+      class:ok={msgKind === 'ok'}
+      class:bad={msgKind === 'bad'}
+      class:shift={msgKind === 'shift'}
+    >
+      <span class="rp-callout-ico" aria-hidden="true">
+        {#if msgKind === 'ok'}
+          <svg viewBox="0 0 20 20" width="18" height="18">
+            <circle cx="10" cy="10" r="8" fill="var(--good)" stroke="#2a2838" stroke-width="2" />
+            <path
+              d="M6.5 10.5l2.3 2.3 4.8-5"
+              fill="none"
+              stroke="#fff"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        {:else if msgKind === 'bad'}
+          <svg viewBox="0 0 20 20" width="18" height="18">
+            <circle cx="10" cy="10" r="8" fill="var(--bad)" stroke="#2a2838" stroke-width="2" />
+            <path
+              d="M10 6v4.5M10 13.5h.01"
+              fill="none"
+              stroke="#fff"
+              stroke-width="2.4"
+              stroke-linecap="round"
+            />
+          </svg>
+        {:else if msgKind === 'shift'}
+          <svg viewBox="0 0 20 20" width="18" height="18">
+            <path
+              d="M10 3l7 7h-4v7H7v-7H3Z"
+              fill="var(--ring)"
+              stroke="#2a2838"
+              stroke-width="2"
+              stroke-linejoin="round"
+            />
+          </svg>
+        {:else}
+          <svg viewBox="0 0 20 20" width="18" height="18">
+            <circle
+              cx="10"
+              cy="10"
+              r="8"
+              fill="var(--act-deep)"
+              stroke="#2a2838"
+              stroke-width="2"
+            />
+            <path
+              d="M10 9v4.5M10 6.2h.01"
+              fill="none"
+              stroke="#fff"
+              stroke-width="2.2"
+              stroke-linecap="round"
+            />
+          </svg>
+        {/if}
+      </span>
+      <span>{message}</span>
+    </div>
+  </div>
 </div>
 
 <style>
-  .repair-wrap {
-    background: linear-gradient(180deg, #e2f2fc 0%, #fffdf8 100%);
-    width: min(680px, 100%);
-    padding: 18px 20px;
+  .rp-wrap {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--act-tint, #d3e5ff) 62%, #fff) 0%,
+      var(--card) 100%
+    );
+    width: min(860px, 100%);
+    padding: 18px 22px 22px;
+    border-radius: 26px;
     display: grid;
-    gap: 12px;
+    gap: 14px;
     text-align: center;
   }
-  .top-bar {
+  .rp-hud {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
   }
-  .title-pill {
-    font-family: var(--f-head);
-    font-weight: 400;
-    font-size: 22px;
-  }
-  .stats {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .chip {
-    background: var(--card);
-    border: 2px solid var(--ink);
-    border-radius: 999px;
-    padding: 3px 10px;
-    font-size: 14px;
-    font-weight: 700;
-  }
-  .chip.score {
-    background: #fff1b8;
-  }
-  .chip.shift {
-    background: #dff5e8;
-  }
-  .timer-row {
-    display: flex;
+  .rp-brand {
+    display: inline-flex;
     align-items: center;
     gap: 10px;
   }
-  .timer-track {
-    flex: 1;
+  .rp-emblem {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 2.5px solid var(--ink);
+    border-radius: 14px;
+    background: var(--act-tint, #d3e5ff);
+    box-shadow: 0 3px 0 var(--ink);
+    flex: none;
+  }
+  .rp-title {
+    font-family: var(--f-head);
+    font-weight: 400;
+    font-size: clamp(20px, 2.8vw, 25px);
+  }
+  .rp-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .rp-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: var(--card);
+    border: 2.5px solid var(--ink);
+    border-radius: 999px;
+    box-shadow: 0 3px 0 var(--ink);
+    padding: 4px 12px;
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .rp-num {
+    font-family: var(--f-num);
+    font-weight: 800;
+    font-size: 17px;
+    line-height: 1;
+  }
+  .rp-chip-score {
+    background: color-mix(in srgb, var(--ring) 28%, #fff);
+  }
+  .rp-chip-shift {
+    background: color-mix(in srgb, var(--good) 20%, #fff);
+  }
+  .rp-chip-time.low {
+    background: color-mix(in srgb, var(--bad) 18%, #fff);
+    color: var(--bad);
+  }
+  .rp-timer-bar {
     height: 12px;
     border-radius: 999px;
-    background: #dbe8f2;
-    border: 2px solid var(--ink);
+    background: color-mix(in srgb, var(--act-tint, #d3e5ff) 55%, #fff);
+    border: 2.5px solid var(--ink);
     overflow: hidden;
   }
-  .timer-fill {
+  .rp-timer-fill {
     height: 100%;
-    background: var(--index);
+    background: var(--act-deep, #3a7bd5);
+    border-radius: 999px;
     transition: width 0.2s linear;
   }
-  .timer-fill.low {
-    background: var(--pinky);
+  .rp-timer-fill.low {
+    background: var(--bad);
   }
-  .timer-num {
-    font-family: var(--f-num);
-    font-weight: 700;
-    min-width: 56px;
-    text-align: right;
-  }
-  .harbor-scene {
-    background: #1d2f4a;
-    padding: 8px 8px 10px;
+
+  /* ---------- 夜港亮灯舞台 ---------- */
+  .rp-harbor-stage {
+    background: #192a46;
+    border-radius: 22px;
+    padding: 10px 10px 12px;
     overflow: hidden;
   }
-  .harbor-scene svg {
+  .rp-harbor-svg {
     width: 100%;
     height: auto;
     display: block;
-    border-radius: 10px;
+    border-radius: 14px;
   }
-  .fac-pills {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 6px;
-    margin-top: 8px;
+  .rp-stars {
+    animation: rp-twinkle 3.2s ease-in-out infinite alternate;
   }
-  .fac-tag {
-    font-size: 12px;
-    font-weight: 700;
-    color: #d6e4f2;
-    background: rgba(255, 255, 255, 0.12);
-    padding: 2px 8px;
-    border-radius: 999px;
+  .rp-radio-wave {
+    animation: rp-pulse 1.5s ease-in-out infinite alternate;
   }
-  .fac-tag.cur {
-    background: #ffbe2e;
-    color: var(--ink);
-  }
-  .fac-tag.done {
-    background: #3fbf84;
-    color: #fff;
-  }
-  .ticket {
-    background: var(--card);
-    padding: 18px 16px;
-    display: grid;
-    gap: 10px;
-    justify-items: center;
-  }
-  .ticket.shake {
-    animation: r-shake 0.28s ease;
-  }
-  @keyframes r-shake {
-    25% {
-      transform: translateX(-6px);
-    }
-    75% {
-      transform: translateX(6px);
+  @keyframes rp-twinkle {
+    to {
+      opacity: 0.45;
     }
   }
-  .ticket-head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+  @keyframes rp-pulse {
+    to {
+      opacity: 0.3;
+    }
   }
-  .ticket-head h2 {
-    font-family: var(--f-head);
-    font-weight: 400;
-    font-size: 26px;
-  }
-  .badge-num {
-    background: var(--ring);
-    border: 2px solid var(--ink);
-    border-radius: 999px;
-    padding: 2px 10px;
-    font-weight: 700;
-    font-size: 14px;
-  }
-  .symptom {
-    color: var(--ink-soft);
-    font-weight: 700;
-  }
-  .code-line {
+  .rp-fac-pills {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 7px;
-    margin: 6px 0;
+    margin-top: 10px;
   }
-  .char-cap {
-    min-width: 44px;
-    height: 54px;
-    padding: 0 8px;
-    border: 3px solid var(--ink);
-    border-radius: 12px;
-    box-shadow: 0 4px 0 var(--ink);
-    background: #f8f2e4;
-    font: 700 28px/48px var(--f-type);
+  .rp-fac-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #dbe8f8;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1.5px solid rgba(255, 255, 255, 0.22);
+    padding: 3px 10px;
+    border-radius: 999px;
+  }
+  .rp-led {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #6c84a1;
+    border: 1.5px solid #182334;
+    flex: none;
+  }
+  .rp-fac-tag.cur {
+    background: var(--ring);
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+  .rp-fac-tag.cur .rp-led {
+    background: var(--act-deep, #3a7bd5);
+  }
+  .rp-fac-tag.done {
+    background: var(--good);
+    border-color: var(--ink);
+    color: #fff;
+  }
+  .rp-fac-tag.done .rp-led {
+    background: #fff4b0;
+  }
+
+  /* ---------- 故障工单卡 ---------- */
+  .rp-ticket {
+    background: var(--card);
+    border-radius: 22px;
+    padding: 20px 20px 22px;
+    display: grid;
+    gap: 12px;
+    justify-items: center;
+    border-top: 8px solid var(--act-deep, #3a7bd5);
+  }
+  .rp-ticket.shake {
+    animation: rp-shake 0.28s ease;
+  }
+  @keyframes rp-shake {
+    25% {
+      transform: translateX(-7px);
+    }
+    75% {
+      transform: translateX(7px);
+    }
+  }
+  .rp-ticket-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  .rp-ticket-head h2 {
+    font-family: var(--f-head);
+    font-weight: 400;
+    font-size: clamp(24px, 3.6vw, 30px);
+  }
+  .rp-badge-num {
+    background: var(--act-deep, #3a7bd5);
+    color: #fff;
+    border: 2px solid var(--ink);
+    border-radius: 999px;
+    padding: 3px 12px;
+    font-family: var(--f-num);
+    font-weight: 800;
+    font-size: 14px;
+  }
+  .rp-symptom {
+    color: var(--ink-soft);
+    font-size: 16px;
+    font-weight: 700;
+  }
+
+  /* ---------- 加大打字字格 + 主题色高亮 ---------- */
+  .rp-code-line {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin: 6px 0 8px;
+  }
+  .rp-char-cap {
+    position: relative;
+    min-width: 56px;
+    height: 68px;
+    padding: 0 10px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 15px;
+    box-shadow: 0 5px 0 var(--ink);
+    background: var(--paper);
+    font: 700 38px/1 var(--f-type);
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    transition: transform 0.12s ease;
   }
-  .char-cap.cur {
-    background: #fff0a6;
-    border-color: var(--index);
-    transform: translateY(-2px);
+  .rp-char-cap.cur {
+    background: color-mix(in srgb, var(--act-tint, #d3e5ff) 88%, #fff);
+    border-color: var(--act-deep, #3a7bd5);
+    box-shadow:
+      0 6px 0 var(--act-deep, #3a7bd5),
+      0 0 0 4px color-mix(in srgb, var(--act-deep, #3a7bd5) 26%, transparent);
+    transform: translateY(-4px);
+    color: var(--ink);
   }
-  .char-cap.done {
-    background: #c7f2d8;
+  .rp-char-cap.cur::after {
+    content: '';
+    position: absolute;
+    left: 11px;
+    right: 11px;
+    bottom: 6px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--act-deep, #3a7bd5);
+    animation: rp-blink 0.95s steps(2) infinite;
+  }
+  .rp-char-cap.done {
+    background: color-mix(in srgb, var(--good) 26%, #fff);
     box-shadow: 0 2px 0 var(--ink);
     transform: translateY(2px);
   }
-  .finger-guide {
+  .rp-char-cap.space {
+    border-style: dashed;
+  }
+  @keyframes rp-blink {
+    50% {
+      opacity: 0.2;
+    }
+  }
+  .rp-finger-guide {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 8px;
   }
-  .f-pill {
+  .rp-f-pill {
     border: 2px solid var(--ink);
     border-radius: 999px;
-    padding: 4px 12px;
+    padding: 5px 14px;
     font-size: 14px;
     font-weight: 700;
-    background: #f5efe0;
+    background: var(--paper);
   }
-  .f-pill.pinky {
-    background: color-mix(in srgb, var(--pinky) 28%, #fff);
+  .rp-f-pill code {
+    font-family: var(--f-type);
+    font-size: 16px;
+    font-weight: 700;
+    margin-left: 2px;
   }
-  .f-pill.ring {
+  .rp-f-pill.pinky {
+    background: color-mix(in srgb, var(--pinky) 26%, #fff);
+  }
+  .rp-f-pill.ring {
     background: color-mix(in srgb, var(--ring) 32%, #fff);
   }
-  .f-pill.middle {
-    background: color-mix(in srgb, var(--middle) 28%, #fff);
+  .rp-f-pill.middle {
+    background: color-mix(in srgb, var(--middle) 26%, #fff);
   }
-  .f-pill.index {
-    background: color-mix(in srgb, var(--index) 25%, #fff);
+  .rp-f-pill.index {
+    background: color-mix(in srgb, var(--index) 24%, #fff);
   }
-  .f-pill.thumb {
-    background: color-mix(in srgb, var(--thumb) 28%, #fff);
+  .rp-f-pill.thumb {
+    background: color-mix(in srgb, var(--thumb) 26%, #fff);
   }
-  .f-pill.shift-tip {
-    background: #ffe3b8;
+  .rp-f-pill.rp-shift-tip {
+    background: color-mix(in srgb, var(--act-tint, #d3e5ff) 85%, #fff);
+    border-color: var(--act-deep, #3a7bd5);
   }
-  .msg {
+  .rp-done-box {
+    padding: 28px 16px;
+    font-family: var(--f-head);
+    font-size: 22px;
+  }
+
+  /* ---------- 气泡提示 ---------- */
+  .rp-callout-wrap {
+    display: flex;
+    justify-content: center;
+    padding-top: 4px;
+  }
+  .rp-callout {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    padding: 9px 18px;
+    border: 2.5px solid var(--ink);
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--act-tint, #d3e5ff) 45%, #fff);
+    box-shadow: 0 3px 0 var(--ink);
+    font-size: 15px;
     font-weight: 700;
-    min-height: 1.5em;
-    color: var(--ink-soft);
+    color: var(--ink);
+    text-align: left;
   }
-  .msg.ok {
-    color: var(--good);
+  .rp-callout::before {
+    content: '';
+    position: absolute;
+    top: -10px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 0;
+    height: 0;
+    border-left: 9px solid transparent;
+    border-right: 9px solid transparent;
+    border-bottom: 9px solid var(--ink);
   }
-  .msg.bad {
-    color: var(--bad);
+  .rp-callout::after {
+    content: '';
+    position: absolute;
+    top: -6px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 0;
+    height: 0;
+    border-left: 7px solid transparent;
+    border-right: 7px solid transparent;
+    border-bottom: 7px solid color-mix(in srgb, var(--act-tint, #d3e5ff) 45%, #fff);
   }
-  .msg.shift {
-    color: #c26a00;
+  .rp-callout-ico {
+    display: inline-flex;
+    flex: none;
   }
+  .rp-callout.ok {
+    background: color-mix(in srgb, var(--good) 20%, #fff);
+    color: #16653b;
+  }
+  .rp-callout.ok::after {
+    border-bottom-color: color-mix(in srgb, var(--good) 20%, #fff);
+  }
+  .rp-callout.bad {
+    background: color-mix(in srgb, var(--bad) 15%, #fff);
+    border-color: var(--bad);
+    box-shadow: 0 3px 0 var(--bad);
+    color: #a91e27;
+  }
+  .rp-callout.bad::before {
+    border-bottom-color: var(--bad);
+  }
+  .rp-callout.bad::after {
+    border-bottom-color: color-mix(in srgb, var(--bad) 15%, #fff);
+  }
+  .rp-callout.shift {
+    background: color-mix(in srgb, var(--ring) 30%, #fff);
+    color: #7c4700;
+  }
+  .rp-callout.shift::after {
+    border-bottom-color: color-mix(in srgb, var(--ring) 30%, #fff);
+  }
+
   .still,
   .still * {
     animation: none !important;
     transition: none !important;
   }
   @media (prefers-reduced-motion: reduce) {
-    .ticket.shake,
-    .timer-fill {
+    .rp-ticket.shake,
+    .rp-char-cap.cur::after,
+    .rp-stars,
+    .rp-radio-wave,
+    .rp-timer-fill {
       animation: none;
       transition: none;
     }
   }
-  @media (max-width: 520px) {
-    .repair-wrap {
-      padding: 14px 12px;
+  @media (max-width: 560px) {
+    .rp-wrap {
+      padding: 14px 12px 16px;
     }
-    .char-cap {
-      min-width: 34px;
-      height: 44px;
-      font-size: 22px;
-      line-height: 38px;
+    .rp-ticket {
+      padding: 16px 12px 18px;
+    }
+    .rp-char-cap {
+      min-width: 38px;
+      height: 50px;
+      padding: 0 6px;
+      font-size: 26px;
     }
   }
 </style>
