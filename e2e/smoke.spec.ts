@@ -169,6 +169,7 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await page.getByRole('button', { name: '地图', exact: true }).click();
   await page.getByRole('button', { name: /游戏/ }).click();
   await page.getByRole('button', { name: /字母雨/ }).click();
+  await expect(page.getByText('准备好了按')).toBeVisible();
   await page.keyboard.press('Space');
   const hud = page.locator('.pbar');
   await expect(hud).toContainText('❤️❤️❤️❤️❤️');

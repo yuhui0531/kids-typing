@@ -472,6 +472,7 @@
 >
   <PageHeader
     title={activity?.title ?? '出海玩法'}
+    backLabel="码头"
     onBack={leave}
     busy={phase === 'saving' || !!app.rest}
   >

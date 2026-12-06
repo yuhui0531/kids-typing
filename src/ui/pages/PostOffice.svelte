@@ -343,7 +343,14 @@
 />
 
 <section class="screen on office" aria-label="漂流瓶邮局">
-  <PageHeader title="漂流瓶邮局" onBack={leave} {busy}><SyncChip /></PageHeader>
+  <PageHeader
+    title="漂流瓶邮局"
+    backLabel={backTo === 'harbor' ? '码头' : '地图'}
+    onBack={leave}
+    {busy}
+  >
+    <SyncChip />
+  </PageHeader>
   <main class="letter pagecol" class:cover={draft?.step === 'cover'}>
     {#if draft && bottle}
       {#if draft.step === 'cover'}

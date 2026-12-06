@@ -7,19 +7,20 @@
   import ImeLesson from './ui/pages/ImeLesson.svelte';
   import { LESSONS } from './content/lessons';
   import Result from './ui/pages/Result.svelte';
-  import Progress from './ui/pages/Progress.svelte';
-  import Parent from './ui/pages/Parent.svelte';
-  import PostOffice from './ui/pages/PostOffice.svelte';
-  import Harbor from './ui/pages/Harbor.svelte';
-  import Activity from './ui/pages/Activity.svelte';
   import { focusControl } from './input/keyboard';
-  import Rain from './ui/pages/Rain.svelte';
-  import Games from './ui/pages/Games.svelte';
-  import Badges from './ui/pages/Badges.svelte';
-  import Wardrobe from './ui/pages/Wardrobe.svelte';
-  import Account from './ui/pages/Account.svelte';
-  import Board from './ui/pages/Board.svelte';
   import Mascot from './ui/components/Mascot.svelte';
+  // 次要页面按需加载（PWA 已预缓存全部分片，离线可用）。
+  const loadProgress = () => import('./ui/pages/Progress.svelte');
+  const loadParent = () => import('./ui/pages/Parent.svelte');
+  const loadPostOffice = () => import('./ui/pages/PostOffice.svelte');
+  const loadHarbor = () => import('./ui/pages/Harbor.svelte');
+  const loadActivity = () => import('./ui/pages/Activity.svelte');
+  const loadGames = () => import('./ui/pages/Games.svelte');
+  const loadBadges = () => import('./ui/pages/Badges.svelte');
+  const loadWardrobe = () => import('./ui/pages/Wardrobe.svelte');
+  const loadAccount = () => import('./ui/pages/Account.svelte');
+  const loadBoard = () => import('./ui/pages/Board.svelte');
+  const loadRain = () => import('./ui/pages/Rain.svelte');
 
   $effect(() => {
     const route = app.route.name;
@@ -33,6 +34,13 @@
     return () => clearTimeout(timer);
   });
 </script>
+
+{#snippet loadFailed()}
+  <div class="screen on" role="alert">
+    <p>这一页没加载出来。</p>
+    <button class="cap btn" onclick={() => location.reload()}>刷新试试</button>
+  </div>
+{/snippet}
 
 {#if app.error}
   <div class="veil on">
@@ -64,17 +72,31 @@
         <ImeLesson lesson={LESSONS.find((l) => l.id === (r.coralFor ?? r.rescueFor))!} drill={r} />
       {:else if r.name === 'lesson' || r.name === 'drill'}<Lesson route={r} />
       {:else if r.name === 'result'}<Result result={r.result} />
-      {:else if r.name === 'progress'}<Progress />
-      {:else if r.name === 'parent'}<Parent />
-      {:else if r.name === 'postoffice'}<PostOffice from={r.from} />
-      {:else if r.name === 'harbor'}<Harbor />
-      {:else if r.name === 'activity'}<Activity route={r} />
-      {:else if r.name === 'games'}<Games />
-      {:else if r.name === 'badges'}<Badges />
-      {:else if r.name === 'wardrobe'}<Wardrobe />
-      {:else if r.name === 'account'}<Account />
-      {:else if r.name === 'board'}<Board />
-      {:else if r.name === 'rain'}<Rain mode={r.mode} />
+      {:else if r.name === 'progress'}{#await loadProgress() then m}<m.default
+          />{:catch}{@render loadFailed()}{/await}
+      {:else if r.name === 'parent'}{#await loadParent() then m}<m.default
+          />{:catch}{@render loadFailed()}{/await}
+      {:else if r.name === 'postoffice'}{#await loadPostOffice() then m}<m.default
+            from={r.from}
+          />{:catch}{@render loadFailed()}{/await}
+      {:else if r.name === 'harbor'}{#await loadHarbor() then m}<m.default
+          />{:catch}{@render loadFailed()}{/await}
+      {:else if r.name === 'activity'}{#await loadActivity() then m}<m.default
+            route={r}
+          />{:catch}{@render loadFailed()}{/await}
+      {:else if r.name === 'games'}{#await loadGames() then m}<m.default
+          />{:catch}{@render loadFailed()}{/await}
+      {:else if r.name === 'badges'}{#await loadBadges() then m}<m.default
+          />{:catch}{@render loadFailed()}{/await}
+      {:else if r.name === 'wardrobe'}{#await loadWardrobe() then m}<m.default
+          />{:catch}{@render loadFailed()}{/await}
+      {:else if r.name === 'account'}{#await loadAccount() then m}<m.default
+          />{:catch}{@render loadFailed()}{/await}
+      {:else if r.name === 'board'}{#await loadBoard() then m}<m.default
+          />{:catch}{@render loadFailed()}{/await}
+      {:else if r.name === 'rain'}{#await loadRain() then m}<m.default
+            mode={r.mode}
+          />{:catch}{@render loadFailed()}{/await}
       {/if}
     {/key}
   </div>
