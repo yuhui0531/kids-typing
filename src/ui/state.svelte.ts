@@ -383,6 +383,8 @@ export class AppState {
     }
     await this.recoverResults();
     if (repo !== this.repo) return;
+    await repo.requeueUnconfirmedLessons();
+    if (repo !== this.repo) return;
     const [profiles, lastSyncAt, pending, last] = await Promise.all([
       repo.listProfiles(),
       repo.getMeta('lastSyncAt'),

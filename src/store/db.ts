@@ -203,6 +203,8 @@ export interface Meta {
   familyToken?: string;
   /** 家庭库：增量下载游标、上次选的成员、要上传状态（勋章、游戏、音效）的成员 */
   pullCursor?: number;
+  /** 已把服务端没确认过的旧格式课程记录重新排队（见 Repo.requeueUnconfirmedLessons） */
+  lessonRequeue?: boolean;
   lastMemberId?: string;
   dirtyMembers?: string[] | Record<string, string>;
 }

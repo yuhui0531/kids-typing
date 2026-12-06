@@ -473,3 +473,28 @@ it('PIN 过期时卡包成绩留待下次同步，离线删包先上传历史快
     vi.unstubAllGlobals();
   }
 });
+
+it('一次性重排服务端没确认过的旧格式完成课程', async () => {
+  const p = await mk('octopus');
+  const base = { ...session(p.id, 1000), ver: 1 };
+  const db = await openDb();
+  for (const s of [
+    { ...base, clientId: 'lost', refId: '1-6' },
+    { ...base, clientId: 'pulled', suspicious: false },
+    { ...base, clientId: 'rejected', syncRejection: 'bad' },
+    { ...base, clientId: 'scored', scoreVer: 2 },
+    { ...base, clientId: 'draft', complete: false },
+  ])
+    await db.add('sessions', s);
+  expect(await repo.requeueUnconfirmedLessons()).toBe(1);
+  const [o] = await repo.listOutbox();
+  expect(o).toMatchObject({
+    clientId: 'lost',
+    ver: 1,
+    memberId: p.id,
+    rec: { refId: '1-6', obs: [] },
+  });
+  await repo.ackOutbox([{ clientId: 'lost', ver: 1 }]);
+  expect(await repo.requeueUnconfirmedLessons()).toBe(0);
+  expect(await repo.listOutbox()).toEqual([]);
+});

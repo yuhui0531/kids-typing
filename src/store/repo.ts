@@ -522,6 +522,43 @@ export class Repo {
     return this.db.getAll('outbox');
   }
 
+  /**
+   * 12-03～12-04 服务端拒收过完成的课程记录，当时客户端清队列不留原因：本机有星、服务端没有，
+   * 一次全量下载就把星盖回去了。一次性把从没被服务端确认过的旧格式完成课程重新排队
+   * （下载来的记录都带 suspicious）；服务端已有的同 clientId 只回确认，不重复计。
+   * 新格式（带 scoreVer）的记录本机不留逐字观测，重传会被判可疑，不碰。
+   */
+  async requeueUnconfirmedLessons(): Promise<number> {
+    if (await this.getMeta('lessonRequeue')) return 0;
+    const tx = this.db.transaction(['sessions', 'outbox', 'meta'], 'readwrite');
+    const outbox = tx.objectStore('outbox');
+    let n = 0;
+    for (const s of await tx.objectStore('sessions').getAll()) {
+      const { clientId } = s;
+      if (
+        s.kind !== 'lesson' ||
+        !s.complete ||
+        s.suspicious !== undefined ||
+        s.syncRejection ||
+        s.scoreVer !== undefined ||
+        !clientId ||
+        (await outbox.getKey(clientId)) !== undefined
+      )
+        continue;
+      const ver = s.ver ?? 1;
+      await outbox.put({
+        clientId,
+        ver,
+        memberId: s.profileId,
+        rec: uploadShape({ ...s, clientId, ver }, []),
+      });
+      n++;
+    }
+    await tx.objectStore('meta').put(true, 'lessonRequeue');
+    await tx.done;
+    return n;
+  }
+
   /** 检查本局是否仍待上传。 */
   async hasOutbox(clientId: string): Promise<boolean> {
     return (await this.db.getKey('outbox', clientId)) !== undefined;
