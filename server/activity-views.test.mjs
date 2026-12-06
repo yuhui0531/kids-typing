@@ -29,7 +29,7 @@ describe('活动视图的结构回归', () => {
       expect(read(`./${id}/View.svelte`)).toMatch(/width: min\(\d+px, 100%\)/);
     }
     expect(read('../ui/pages/Harbor.svelte')).toMatch(
-      /max-width: 560px[\s\S]*?flex-direction: column/,
+      /max-width: 640px[\s\S]*?grid-template-columns: 1fr/,
     );
     expect(read('./dive/View.svelte')).toContain('min-height: 40px');
     expect(read('./maze-draw/View.svelte')).toContain('pose.facing');

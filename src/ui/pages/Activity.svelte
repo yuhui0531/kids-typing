@@ -26,6 +26,8 @@
   import { app, type Route } from '../state.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import SyncChip from '../components/SyncChip.svelte';
+  import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
+  import { lookStyle } from '../../activities/look';
 
   let { route }: { route: Extract<Route, { name: 'activity' }> } = $props();
   // svelte-ignore state_referenced_locally
@@ -45,6 +47,14 @@
   let ctx = $state.raw(activityContext(app.progress));
   let View = $state<Component<ActivityViewProps>>();
   let draft = $state.raw<ActivityRun>();
+  const CATEGORY_LABEL = {
+    learn: '练本领',
+    play: '去探险',
+    create: '做作品',
+    family: '全家一起',
+  } as const;
+  const durationText = (ms: number) =>
+    ms % 60_000 ? `${Math.round(ms / 1000)} 秒` : `${ms / 60_000} 分钟`;
   let task = $state.raw<unknown>();
   let run = $state.raw<ActivityRun>();
   let result = $state<ActivityResult>();
@@ -459,7 +469,15 @@
 
 <svelte:window
   onkeydown={(event) => {
-    if (event.key !== 'Escape' || event.isComposing || event.repeat || app.rest) return;
+    if (event.isComposing || event.repeat || app.rest) return;
+    if (phase === 'ready' && canPlay && View && (event.key === ' ' || event.key === 'Enter')) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('button, input, textarea, select, [contenteditable]')) return;
+      event.preventDefault();
+      start(draft);
+      return;
+    }
+    if (event.key !== 'Escape') return;
     if (phase === 'run') void pause();
     else void leave();
   }}
@@ -468,6 +486,7 @@
 <section
   class="screen on content-screen activity-screen"
   class:still={profile.settings.animations === false}
+  style={lookStyle(activity?.id)}
   aria-label={activity?.title ?? '玩法'}
 >
   <PageHeader
@@ -476,6 +495,12 @@
     onBack={leave}
     busy={phase === 'saving' || !!app.rest}
   >
+    {#if phase === 'run'}
+      <button class="cap btn small pause" onclick={pause}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M11 3v10" /></svg>
+        暂停并存档
+      </button>
+    {/if}
     <SyncChip />
   </PageHeader>
   <main class="pagecol stage">
@@ -487,36 +512,76 @@
     {:else if !canPlay || !activity || !View}
       <p>{activity?.unlockHint ?? '这个玩法暂时打不开。'}</p>
     {:else if phase === 'ready'}
-      <div class="cap panel">
-        <span class="symbol" aria-hidden="true">{activity.icon}</span>
-        <h1>{activity.title}</h1>
-        <p>{activity.desc}</p>
-        {#if draft}<button class="cap btn primary" onclick={() => start(draft)}>接着玩</button>{/if}
-        <button class="cap btn" class:primary={!draft} onclick={() => start()}>
-          {draft ? '新开一局' : '开始'}
-        </button>
+      <div class="launch">
+        <div class="launch-art" aria-hidden="true">
+          <span class="fizz b1"></span><span class="fizz b2"></span><span class="fizz b3"></span>
+          <span class="halo"><ActivityEmblem id={activity.id} size={112} /></span>
+          <svg class="launch-wave" viewBox="0 0 400 40" preserveAspectRatio="none">
+            <path d="M0 20q25-14 50 0t50 0t50 0t50 0t50 0t50 0t50 0t50 0V40H0Z" />
+          </svg>
+        </div>
+        <div class="launch-copy">
+          <p class="kind">{CATEGORY_LABEL[activity.category]}</p>
+          <h1>{activity.title}</h1>
+          <p class="desc">{activity.desc}</p>
+          <ul class="facts">
+            {#if activity.durationMs}<li>⏱ 一局 {durationText(activity.durationMs)}</li>{/if}
+            {#if activity.ranked}<li>🏆 进家庭榜</li>{/if}
+            {#if activity.scoring === 'creative'}<li>📚 作品会留下来</li>{/if}
+            <li>⭐ 能赚海星币</li>
+          </ul>
+          <div class="launch-actions">
+            {#if draft}
+              <button class="cap btn primary big" onclick={() => start(draft)}>
+                接着玩 <kbd>空格</kbd>
+              </button>
+              <button class="cap btn" onclick={() => start()}>新开一局</button>
+            {:else}
+              <button class="cap btn primary big" onclick={() => start()}>
+                开始 <kbd>空格</kbd>
+              </button>
+            {/if}
+          </div>
+        </div>
       </div>
     {:else if phase === 'result' && result}
-      <div class="cap panel">
-        <h1>{result.passed ? '这一局完成啦！' : '做得好，再试一局吧！'}</h1>
-        {#if activity.scoring === 'replay'}<p>{result.score} 分 · {result.chars} 个字符</p>{/if}
-        {#if summary?.coins}<p>海星币 +{summary.coins}</p>{/if}
+      <div class="finish" class:won={result.passed}>
+        <div class="finish-head">
+          {#if result.passed}
+            <svg class="burst" viewBox="0 0 200 60" aria-hidden="true">
+              <path
+                d="M20 40l6-12 6 12M60 18l4 8 8 2-8 3-4 8-3-8-8-3 8-2ZM150 14l4 8 8 2-8 3-4 8-3-8-8-3 8-2ZM176 44l5-10 5 10"
+              />
+            </svg>
+          {/if}
+          <ActivityEmblem id={activity.id} size={72} />
+          <h1>{result.passed ? '这一局完成啦！' : '做得好，再试一局吧！'}</h1>
+        </div>
+        <div class="stats">
+          {#if activity.scoring === 'replay'}
+            <div class="stat"><b>{result.score}</b><span>分</span></div>
+            <div class="stat"><b>{result.chars}</b><span>个字符</span></div>
+          {/if}
+          {#if summary?.coins}<div class="stat coin">
+              <b>+{summary.coins}</b><span>海星币</span>
+            </div>{/if}
+        </div>
         {#each wonBadges as badge (badge)}
           {@const [namespace, id] = badge.split(':')}
-          <p>收藏 · {COLLECTIONS.get(namespace!)?.rule.label(id!) ?? badge}</p>
+          <p class="prize">🎁 新收藏 · {COLLECTIONS.get(namespace!)?.rule.label(id!) ?? badge}</p>
         {/each}
         {#if run && activity.ranked && activity.scoring === 'replay' && (activity.rankEvidence?.(run) ?? true)}
-          <p>
-            {rank ? `本玩法家庭榜第 ${rank} 名` : '这局暂未上榜'}
-          </p>
+          <p class="rank">{rank ? `🏆 本玩法家庭榜第 ${rank} 名` : '这局暂未上榜'}</p>
         {/if}
-        {#if pending === 'pending'}<p>本局待同步</p>{:else if pending === 'rejected'}<p>
-            本局成绩未获确认
-          </p>{/if}
-        <button class="cap btn primary" onclick={leave}>回出海码头</button>
-        <button class="cap btn" onclick={() => start()}>
-          {activity.scoring === 'none' ? '再看一眼' : '再玩一局'}
-        </button>
+        {#if pending === 'pending'}<p class="muted">
+            本局待同步
+          </p>{:else if pending === 'rejected'}<p class="muted">本局成绩未获确认</p>{/if}
+        <div class="launch-actions">
+          <button class="cap btn primary big" onclick={() => start()}>
+            {activity.scoring === 'none' ? '再看一眼' : '再玩一局'}
+          </button>
+          <button class="cap btn" onclick={leave}>回出海码头</button>
+        </div>
       </div>
     {:else}
       {#key run?.runId}
@@ -541,13 +606,23 @@
           />
         </div>
       {/key}
-      {#if phase === 'run'}<button class="cap btn" onclick={pause}>暂停并存档</button>{/if}
       {#if phase === 'paused' && !app.rest}
-        {#if timeUp}<p>这段时间到了，进度已经留好。</p>{/if}
-        <button class="cap btn primary" onclick={resume}>{timeUp ? '接着下一段' : '继续'}</button>
-        {#if error && retryEvidence !== undefined}
-          <button class="cap btn" onclick={() => finish(retryEvidence ?? null)}>重新结算</button>
-        {/if}
+        <div class="paused" role="dialog" aria-label="已暂停">
+          <div class="paused-card">
+            <ActivityEmblem id={activity.id} size={56} />
+            <h2>{timeUp ? '这段时间到了' : '先歇一会儿'}</h2>
+            <p>进度已经留好，随时可以回来。</p>
+            <button class="cap btn primary big" onclick={resume}>
+              {timeUp ? '接着下一段' : '继续'}
+            </button>
+            {#if error && retryEvidence !== undefined}
+              <button class="cap btn" onclick={() => finish(retryEvidence ?? null)}>
+                重新结算
+              </button>
+            {/if}
+            <button class="cap btn" onclick={leave}>回出海码头</button>
+          </div>
+        </div>
       {/if}
       {#if phase === 'saving'}<p role="status">正在保存成绩…</p>{/if}
     {/if}
@@ -562,12 +637,33 @@
 <style>
   .activity-screen {
     overflow-y: auto;
+    background:
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--act-tint) 75%, transparent) 0,
+        transparent 320px
+      ),
+      transparent;
   }
-  .still {
-    animation: none;
+  .still,
+  .still :global(*) {
+    animation: none !important;
   }
   .still :global(.cap) {
     transition: none;
+  }
+  .pause {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: 8px;
+  }
+  .pause svg {
+    width: 14px;
+    height: 14px;
+    stroke: currentColor;
+    stroke-width: 3;
+    stroke-linecap: round;
   }
   .playfield {
     display: grid;
@@ -580,7 +676,7 @@
     grid-template-columns: minmax(0, 1fr);
     justify-items: center;
     gap: 20px;
-    padding: 28px 16px 48px;
+    padding: 24px 16px 48px;
     text-align: center;
   }
   .activity-view {
@@ -589,10 +685,301 @@
     min-width: 0;
     width: 100%;
   }
-  .panel {
+  kbd {
+    margin-left: 6px;
+    padding: 1px 8px;
+    border: 2px solid currentColor;
+    border-radius: 8px;
+    font: 800 13px var(--f-body);
+    opacity: 0.85;
+  }
+  .big {
+    font-size: 19px;
+    padding: 13px 30px;
+  }
+  /* ---------- 开场 ---------- */
+  .launch {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    width: min(100%, 880px);
+    overflow: hidden;
+    border: var(--bw) solid var(--ink);
+    border-radius: 30px;
     background: var(--card);
-    padding: 24px 32px;
+    box-shadow: 0 10px 0 var(--ink);
+    margin-top: clamp(0px, 5vh, 48px);
+    text-align: left;
+    animation: pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  }
+  .launch-art {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-height: 300px;
+    border-right: var(--bw) solid var(--ink);
+    background:
+      repeating-linear-gradient(
+        -35deg,
+        transparent 0 22px,
+        color-mix(in srgb, #fff 22%, transparent) 22px 30px
+      ),
+      var(--act-tint);
+  }
+  .halo {
+    display: grid;
+    place-items: center;
+    width: 176px;
+    height: 176px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 50%;
+    background: #fff;
+    box-shadow:
+      0 0 0 12px color-mix(in srgb, #fff 55%, transparent),
+      0 8px 0 12px color-mix(in srgb, var(--act-deep) 25%, transparent);
+    animation: float 3.6s ease-in-out infinite;
+  }
+  .fizz {
+    position: absolute;
+    border: 2.5px solid var(--ink);
+    border-radius: 50%;
+    background: #fff9;
+    animation: float 4s ease-in-out infinite;
+  }
+  .b1 {
+    width: 26px;
+    height: 26px;
+    left: 14%;
+    top: 16%;
+  }
+  .b2 {
+    width: 14px;
+    height: 14px;
+    right: 16%;
+    top: 24%;
+    animation-delay: -1.3s;
+  }
+  .b3 {
+    width: 18px;
+    height: 18px;
+    right: 22%;
+    bottom: 24%;
+    animation-delay: -2.4s;
+  }
+  .launch-wave {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 34px;
+  }
+  .launch-wave path {
+    fill: var(--act-deep);
+    opacity: 0.35;
+  }
+  .launch-copy {
+    display: grid;
+    align-content: center;
+    justify-items: start;
+    gap: 12px;
+    padding: clamp(22px, 4vw, 40px);
+  }
+  .kind {
+    padding: 3px 12px;
+    border-radius: 99px;
+    background: var(--act-deep);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+  }
+  .launch-copy h1 {
+    font-family: var(--f-head);
+    font-size: clamp(32px, 4.6vw, 46px);
+    font-weight: 400;
+    line-height: 1.1;
+  }
+  .desc {
+    color: var(--ink-soft);
+    font-size: 17px;
+    line-height: 1.6;
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0;
+    list-style: none;
+  }
+  .facts li {
+    padding: 4px 12px;
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--act-tint) 55%, #fff);
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+  .launch-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-top: 6px;
+  }
+  /* ---------- 结算 ---------- */
+  .finish {
+    display: grid;
+    justify-items: center;
+    gap: 14px;
     width: min(100%, 560px);
+    padding: 0 0 28px;
+    overflow: hidden;
+    border: var(--bw) solid var(--ink);
+    border-radius: 30px;
+    background: var(--card);
+    box-shadow: 0 10px 0 var(--ink);
+    animation: pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  }
+  .finish-head {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 26px 20px 20px;
+    border-bottom: var(--bw) solid var(--ink);
+    background: var(--act-tint);
+  }
+  .finish-head h1 {
+    font-family: var(--f-head);
+    font-size: clamp(26px, 4vw, 34px);
+    font-weight: 400;
+  }
+  .burst {
+    position: absolute;
+    inset: 10px 10px auto;
+    width: calc(100% - 20px);
+    fill: #ffbe2e;
+    stroke: var(--ink);
+    stroke-width: 2.5;
+    stroke-linejoin: round;
+    animation: twinkle 1.6s ease-in-out infinite;
+  }
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+    padding: 0 20px;
+  }
+  .stat {
+    display: grid;
+    min-width: 108px;
+    padding: 10px 16px;
+    border: 2.5px solid var(--ink);
+    border-radius: 18px;
+    background: #fff;
+  }
+  .stat b {
+    font-family: var(--f-num);
+    font-size: 32px;
+    line-height: 1;
+  }
+  .stat span {
+    color: var(--ink-soft);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .coin {
+    background: #fff1c2;
+  }
+  .prize,
+  .rank {
+    padding: 6px 14px;
+    border: 2px dashed var(--act-deep);
+    border-radius: 12px;
+    font-weight: 700;
+  }
+  .muted {
+    color: var(--ink-soft);
+  }
+  .finish .launch-actions {
+    justify-content: center;
+  }
+  /* ---------- 暂停 ---------- */
+  .paused {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: color-mix(in srgb, var(--paper) 72%, transparent);
+    backdrop-filter: blur(3px);
+  }
+  .paused-card {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    width: min(100%, 360px);
+    padding: 26px 24px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 26px;
+    background: var(--card);
+    box-shadow: 0 10px 0 var(--ink);
+    animation: pop 0.3s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  }
+  .paused-card h2 {
+    font-family: var(--f-head);
+    font-size: 26px;
+    font-weight: 400;
+  }
+  .paused-card p {
+    color: var(--ink-soft);
+  }
+  .paused-card .btn {
+    width: 100%;
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: scale(0.94) translateY(10px);
+    }
+  }
+  @keyframes float {
+    50% {
+      transform: translateY(-8px);
+    }
+  }
+  @keyframes twinkle {
+    50% {
+      opacity: 0.4;
+      transform: scale(0.96);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .launch,
+    .finish,
+    .halo,
+    .fizz,
+    .burst,
+    .paused-card {
+      animation: none;
+    }
+  }
+  @media (max-width: 720px) {
+    .launch {
+      grid-template-columns: 1fr;
+    }
+    .launch-art {
+      min-height: 200px;
+      border-right: 0;
+      border-bottom: var(--bw) solid var(--ink);
+    }
+    .halo {
+      width: 136px;
+      height: 136px;
+    }
   }
   @media (max-width: 560px) {
     .activity-screen {
@@ -601,11 +988,5 @@
     .stage {
       padding-inline: 2px;
     }
-  }
-  .symbol {
-    font-size: 52px;
-  }
-  .panel button {
-    margin: 8px 4px;
   }
 </style>

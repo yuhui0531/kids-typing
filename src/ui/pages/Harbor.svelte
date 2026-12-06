@@ -11,12 +11,14 @@
   import { app } from '../state.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import SyncChip from '../components/SyncChip.svelte';
+  import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
+  import { lookStyle } from '../../activities/look';
 
-  const groups: [ActivityCategory, string][] = [
-    ['learn', '练本领'],
-    ['play', '去探险'],
-    ['create', '做作品'],
-    ['family', '全家一起'],
+  const groups: [ActivityCategory, string, string][] = [
+    ['learn', '练本领', '把手指练得又快又准'],
+    ['play', '去探险', '出海闯关，捡星星'],
+    ['create', '做作品', '写一写、画一画，存进故事书'],
+    ['family', '全家一起', '和家人一起搭、一起写'],
   ];
   const activities = [...ACTIVITIES.values()];
   let now = $state(Date.now());
@@ -77,84 +79,161 @@
     <SyncChip />
   </PageHeader>
   <main class="pagecol">
-    {#if app.familyItemNotice}<p role="status">{app.familyItemNotice}</p>{/if}
-    <div class="cap hero" style:--season-water={poster.water}>
-      <div>
-        <p>{poster.theme} · 本周 {weeklyTheme(weekKey(date))}</p>
+    {#if app.familyItemNotice}<p class="notice" role="status">{app.familyItemNotice}</p>{/if}
+    <div class="hero" style:--sky={poster.sky} style:--water={poster.water}>
+      <div class="hero-copy">
+        <p class="kicker">{poster.theme} · 本周 {weeklyTheme(weekKey(date))}</p>
         <h1>{saves[0] ? '接着上次玩' : mailSaved ? '邮袋还在等你' : '今天先做这一件'}</h1>
-        <p>
-          {showMail ? '帮小八把漂流瓶送到岛民手里。' : (featured?.desc ?? '上完 3-6 就可以出海。')}
-        </p>
+        {#if showMail || featured}
+          <div class="ticket" style={lookStyle(showMail ? 'postoffice' : featured?.id)}>
+            <ActivityEmblem id={showMail ? 'postoffice' : (featured?.id ?? '')} size={46} />
+            <div>
+              <strong>{showMail ? '漂流瓶邮局' : featured?.title}</strong>
+              <small>
+                {showMail
+                  ? '帮小八把漂流瓶送到岛民手里。'
+                  : (featured?.desc ?? '上完 3-6 就可以出海。')}
+              </small>
+            </div>
+          </div>
+        {/if}
         {#if showMail && app.activityContext.cleared('3-6')}
           <button
-            class="cap btn primary"
+            class="cap btn primary go"
             onclick={() => (app.route = { name: 'postoffice', from: 'harbor' })}
           >
-            {mailSaved ? '接着送信' : '去漂流瓶邮局'}
+            {mailSaved ? '接着送信' : '出发送信'} →
           </button>
         {:else if featured?.unlock(app.activityContext)}
           <button
-            class="cap btn primary"
+            class="cap btn primary go"
             onclick={() => (app.route = { name: 'activity', id: featured!.id, resume: !!saves[0] })}
           >
-            {saves[0] ? '继续 ' : ''}{featured.title}
+            {saves[0] ? '继续这一局' : '出发'} →
           </button>
         {/if}
       </div>
-      <svg viewBox="0 0 240 150" aria-hidden="true">
+      <svg class="scene" viewBox="0 0 320 200" aria-hidden="true">
+        <circle cx="262" cy="46" r="26" fill="#fff6d6" stroke="#2a2838" stroke-width="3" />
+        <g transform="translate(244 28) scale(.8)"><SeasonMark season={poster.id} /></g>
         <path
-          d="M5 123q24-17 50 0t50 0t50 0t50 0t30 1M9 140q24-17 50 0t50 0t50 0t50 0t21 0"
+          d="M30 40q12-10 24 0q10-8 20 0"
           fill="none"
-          stroke="#277d8a"
+          stroke="#fff"
           stroke-width="5"
           stroke-linecap="round"
         />
         <path
-          d="M40 90h155l-25 26H66Z"
-          fill="#ffb273"
-          stroke="#173943"
-          stroke-width="5"
-          stroke-linejoin="round"
+          d="M120 22q10-8 20 0q8-6 16 0"
+          fill="none"
+          stroke="#fff"
+          stroke-width="4"
+          stroke-linecap="round"
+        />
+        <g class="boat">
+          <path
+            d="M70 118h150l-26 30H96Z"
+            fill="#ffb273"
+            stroke="#2a2838"
+            stroke-width="4"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M106 132h86"
+            stroke="#2a2838"
+            stroke-width="3"
+            stroke-linecap="round"
+            opacity=".35"
+          />
+          <path d="M146 30v88" stroke="#2a2838" stroke-width="4" stroke-linecap="round" />
+          <path
+            d="M140 40 92 108h48Z"
+            fill="#fff7e8"
+            stroke="#2a2838"
+            stroke-width="4"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M152 44l50 64h-50Z"
+            fill="#ff7b6b"
+            stroke="#2a2838"
+            stroke-width="4"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M146 30l22 8-22 8"
+            fill="#ffbe2e"
+            stroke="#2a2838"
+            stroke-width="3"
+            stroke-linejoin="round"
+          />
+        </g>
+        <path
+          class="wave w1"
+          d="M-20 150q20-12 40 0t40 0t40 0t40 0t40 0t40 0t40 0t40 0t40 0v60h-360Z"
+          fill="var(--water)"
+          stroke="#2a2838"
+          stroke-width="3"
         />
         <path
-          d="M111 15v76m-8-64L58 80h45m18-56 54 56h-54"
-          fill="#fff2d3"
-          stroke="#173943"
-          stroke-width="5"
-          stroke-linejoin="round"
+          class="wave w2"
+          d="M-40 170q20-12 40 0t40 0t40 0t40 0t40 0t40 0t40 0t40 0t40 0t40 0v40h-400Z"
+          fill="#fff"
+          opacity=".45"
         />
-        <circle cx="199" cy="30" r="23" fill={poster.sky} stroke="#173943" stroke-width="3" />
-        <g transform="translate(181 12) scale(.75)"><SeasonMark season={poster.id} /></g>
+        <g class="dock">
+          <path d="M0 176h96v12H0Z" fill="#c98b55" stroke="#2a2838" stroke-width="3" />
+          <path d="M20 188v14M70 188v14" stroke="#2a2838" stroke-width="5" />
+          <path d="M24 176v-10m24 10v-10m24 10v-10" stroke="#2a2838" stroke-width="3" />
+        </g>
       </svg>
     </div>
 
-    {#each groups as [category, label] (category)}
+    {#each groups as [category, label, hint] (category)}
       {@const list = activities.filter((a) => a.category === category)}
       {#if list.length || category === 'play'}
-        <h2>{label}</h2>
+        <header class="sign">
+          <h2>{label}</h2>
+          <span>{hint}</span>
+        </header>
         <div class="tiles cards">
-          {#each list as a (a.id)}
+          {#each list as a, i (a.id)}
             {@const open = a.unlock(app.activityContext)}
+            {@const saved = saves.some((d) => d.id === a.id)}
             <button
-              class="cap card"
+              class="card"
+              class:locked={!open}
+              style={lookStyle(a.id)}
+              style:--i={i}
               disabled={!open}
-              onclick={() => (app.route = { name: 'activity', id: a.id })}
+              onclick={() => (app.route = { name: 'activity', id: a.id, resume: saved })}
             >
-              <span aria-hidden="true">{a.icon}</span>
-              <strong>{a.title}</strong>
-              <small>{open ? a.desc : a.unlockHint}</small>
+              <span class="art"><ActivityEmblem id={a.id} size={58} /></span>
+              <span class="body">
+                <strong>{a.title}</strong>
+                <small>{open ? a.desc : a.unlockHint}</small>
+              </span>
+              {#if !open}<span class="chip lock">🔒 未开放</span>
+              {:else if saved}<span class="chip">有存档</span>{/if}
             </button>
           {/each}
           {#if category === 'play'}
+            {@const open = app.activityContext.cleared('3-6')}
             <button
-              class="cap card"
-              disabled={!app.activityContext.cleared('3-6')}
+              class="card"
+              class:locked={!open}
+              style={lookStyle('postoffice')}
+              style:--i={list.length}
+              disabled={!open}
               onclick={() => (app.route = { name: 'postoffice', from: 'harbor' })}
             >
-              <span aria-hidden="true">💌</span><strong>漂流瓶邮局</strong>
-              <small>
-                {app.activityContext.cleared('3-6') ? '帮小八送一封信。' : '通关 3-6 后开放'}
-              </small>
+              <span class="art"><ActivityEmblem id="postoffice" size={58} /></span>
+              <span class="body">
+                <strong>漂流瓶邮局</strong>
+                <small>{open ? '帮小八送一封信。' : '通关 3-6 后开放'}</small>
+              </span>
+              {#if !open}<span class="chip lock">🔒 未开放</span>
+              {:else if mailSaved}<span class="chip">有存档</span>{/if}
             </button>
           {/if}
         </div>
@@ -164,58 +243,278 @@
 </section>
 
 <style>
-  h2 {
-    margin: 22px 0 10px;
-  }
-  .still {
-    animation: none;
-  }
-  .still :global(.cap) {
-    transition: none;
-  }
   main {
-    padding: 20px 16px 48px;
+    padding: 18px 16px 56px;
   }
+  .notice {
+    margin-bottom: 12px;
+    font-weight: 700;
+  }
+  /* ---------- 头图：海天 + 帆船 + 码头 ---------- */
   .hero {
-    background: var(--season-water);
-    padding: clamp(20px, 4vw, 40px);
-    display: flex;
-    gap: 20px;
-    align-items: center;
-    justify-content: space-between;
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    align-items: end;
+    gap: 12px;
+    overflow: hidden;
+    border: var(--bw) solid var(--ink);
+    border-radius: 28px;
+    box-shadow: 0 8px 0 var(--ink);
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--sky) 70%, #fff) 0%,
+      var(--sky) 62%,
+      var(--water) 100%
+    );
+  }
+  .hero-copy {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+    padding: clamp(20px, 3.6vw, 36px);
+  }
+  .kicker {
+    padding: 4px 12px;
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+    background: #fff;
+    font-size: 13px;
+    font-weight: 800;
   }
   .hero h1 {
-    margin: 4px 0;
+    font-family: var(--f-head);
+    font-size: clamp(30px, 4.4vw, 46px);
+    line-height: 1.1;
+    font-weight: 400;
   }
-  svg {
-    width: min(36%, 260px);
+  .ticket {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 420px;
+    padding: 10px 16px 10px 10px;
+    border: 2.5px solid var(--ink);
+    border-radius: 16px;
+    background: #fff;
+    text-align: left;
+    -webkit-mask:
+      radial-gradient(circle 9px at 100% 50%, #0000 98%, #000) right / 51% 100% no-repeat,
+      linear-gradient(#000 0 0) left / 50% 100% no-repeat;
+    mask:
+      radial-gradient(circle 9px at 100% 50%, #0000 98%, #000) right / 51% 100% no-repeat,
+      linear-gradient(#000 0 0) left / 50% 100% no-repeat;
   }
-  @media (max-width: 560px) {
-    .hero {
-      flex-direction: column;
-      align-items: stretch;
+  .ticket :global(.emblem) {
+    padding: 4px;
+    border-radius: 14px;
+    background: var(--act-tint);
+  }
+  .ticket strong {
+    display: block;
+    font-family: var(--f-head);
+    font-size: 20px;
+    font-weight: 400;
+  }
+  .ticket small {
+    color: var(--ink-soft);
+    font-size: 14px;
+  }
+  .go {
+    font-size: 18px;
+    padding: 12px 26px;
+  }
+  .scene {
+    width: 100%;
+    max-height: 260px;
+    align-self: end;
+  }
+  .boat {
+    transform-origin: 145px 140px;
+    animation: bob 4s ease-in-out infinite;
+  }
+  .w1 {
+    animation: drift 7s linear infinite;
+  }
+  .w2 {
+    animation: drift 5s linear infinite reverse;
+  }
+  @keyframes bob {
+    50% {
+      transform: translateY(5px) rotate(-2deg);
     }
-    .hero svg {
-      align-self: center;
-      width: min(100%, 240px);
+  }
+  @keyframes drift {
+    to {
+      transform: translateX(40px);
     }
   }
+  /* ---------- 分区招牌 ---------- */
+  .sign {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin: 34px 0 14px;
+  }
+  .sign h2 {
+    position: relative;
+    padding: 6px 18px 4px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 12px;
+    background: #f6c88f;
+    box-shadow: 0 4px 0 var(--ink);
+    font-family: var(--f-head);
+    font-size: 22px;
+    font-weight: 400;
+    transform: rotate(-1.5deg);
+  }
+  .sign h2::before,
+  .sign h2::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ink);
+    translate: 0 -50%;
+  }
+  .sign h2::before {
+    left: 6px;
+  }
+  .sign h2::after {
+    right: 6px;
+  }
+  .sign span {
+    color: var(--ink-soft);
+    font-size: 14px;
+    font-weight: 700;
+  }
+  /* ---------- 船票卡片 ---------- */
   .cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+    gap: 18px;
   }
   .card {
+    position: relative;
     display: grid;
-    text-align: left;
-    gap: 5px;
+    grid-template-rows: auto 1fr;
+    padding: 0;
+    overflow: hidden;
+    border: var(--bw) solid var(--ink);
+    border-radius: 22px;
     background: var(--card);
-    padding: 14px;
+    box-shadow: 0 6px 0 var(--ink);
+    text-align: left;
+    transition:
+      transform 0.12s,
+      box-shadow 0.12s;
+    animation: rise 0.4s calc(var(--i) * 60ms) both;
   }
-  .card span {
-    font-size: 28px;
+  .card:not(:disabled):hover {
+    transform: translateY(-3px) rotate(-0.6deg);
+    box-shadow: 0 9px 0 var(--ink);
   }
-  .card:disabled {
-    opacity: 0.65;
+  .card:not(:disabled):active {
+    transform: translateY(4px);
+    box-shadow: 0 2px 0 var(--ink);
+  }
+  .art {
+    display: grid;
+    place-items: center;
+    height: 96px;
+    border-bottom: var(--bw) solid var(--ink);
+    background:
+      radial-gradient(circle at 20% 30%, #fff8 0 5px, transparent 6px),
+      radial-gradient(circle at 82% 70%, #fff8 0 8px, transparent 9px),
+      radial-gradient(circle at 70% 22%, #fff6 0 3px, transparent 4px), var(--act-tint);
+  }
+  .art :global(.emblem) {
+    transition: transform 0.2s;
+  }
+  .card:not(:disabled):hover .art :global(.emblem) {
+    transform: scale(1.08) rotate(-4deg);
+  }
+  .body {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+    padding: 12px 16px 16px;
+    border-top: 6px solid var(--act-deep);
+    margin-top: -3px;
+  }
+  .body strong {
+    font-family: var(--f-head);
+    font-size: 19px;
+    font-weight: 400;
+  }
+  .body small {
+    color: var(--ink-soft);
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .chip {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    padding: 2px 10px;
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+    background: #fff;
+    font-size: 12px;
+    font-weight: 800;
+  }
+  .locked {
+    cursor: not-allowed;
+    box-shadow: 0 4px 0 color-mix(in srgb, var(--ink) 40%, transparent);
+    border-style: dashed;
+  }
+  .locked .art {
+    background: #ece8e0;
+  }
+  .locked .art :global(.emblem) {
+    filter: grayscale(1);
+    opacity: 0.45;
+  }
+  .locked .body {
+    border-top-color: #cfc8bb;
+  }
+  .lock {
+    background: #f4efe6;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+  .still,
+  .still .boat,
+  .still .wave,
+  .still .card {
+    animation: none;
+  }
+  .still .card {
+    transition: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .boat,
+    .wave,
+    .card {
+      animation: none;
+    }
+  }
+  @media (max-width: 640px) {
+    .hero {
+      grid-template-columns: 1fr;
+    }
+    .scene {
+      max-height: 170px;
+      margin-top: -16px;
+    }
   }
 </style>
