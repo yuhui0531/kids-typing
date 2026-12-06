@@ -428,7 +428,11 @@
       </div>
       <p class="rp-symptom">{currentTicket.symptom}</p>
 
-      <div class="rp-code-line" aria-label={`目标代码 ${currentTicket.code}`}>
+      <div
+        class="rp-code-line"
+        style:--n={Math.max(1, [...currentTicket.code].length)}
+        aria-label={`目标代码 ${currentTicket.code}`}
+      >
         {#each [...currentTicket.code] as ch, idx (idx)}
           <span
             class="rp-char-cap"
@@ -701,6 +705,9 @@
 
   /* ---------- 故障工单卡 ---------- */
   .rp-ticket {
+    width: 100%;
+    min-width: 0;
+    container-type: inline-size;
     background: var(--card);
     border-radius: 22px;
     padding: 20px 20px 22px;
@@ -748,45 +755,57 @@
     font-weight: 700;
   }
 
-  /* ---------- 加大打字字格 + 主题色高亮 ---------- */
+  /* ---------- 加大打字字格 + 按字符数容器自适应 ---------- */
   .rp-code-line {
+    width: 100%;
+    --cap-gap: clamp(3px, calc((100cqi - 4px - var(--n, 8) * 36px) / max(1, var(--n, 8) - 1)), 8px);
+    --cap-w: clamp(
+      26px,
+      calc((100cqi - 4px - (var(--n, 8) - 1) * var(--cap-gap)) / var(--n, 8)),
+      56px
+    );
+    --cap-h: clamp(42px, calc(var(--cap-w) * 1.26), 68px);
+    --cap-fs: clamp(20px, calc(var(--cap-w) * 0.76), 38px);
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 8px;
+    gap: var(--cap-gap);
     margin: 6px 0 8px;
   }
   .rp-char-cap {
     position: relative;
-    min-width: 56px;
-    height: 68px;
-    padding: 0 10px;
-    border: var(--bw) solid var(--ink);
-    border-radius: 15px;
-    box-shadow: 0 5px 0 var(--ink);
+    flex: 0 0 var(--cap-w);
+    width: var(--cap-w);
+    height: var(--cap-h);
+    padding: 0;
+    border: clamp(2px, calc(var(--cap-w) * 0.08), var(--bw)) solid var(--ink);
+    border-radius: clamp(8px, calc(var(--cap-w) * 0.27), 15px);
+    box-shadow: 0 clamp(3px, calc(var(--cap-w) * 0.09), 5px) 0 var(--ink);
     background: var(--paper);
-    font: 700 38px/1 var(--f-type);
+    font: 700 var(--cap-fs) / 1 var(--f-type);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     transition: transform 0.12s ease;
   }
   .rp-char-cap.cur {
+    z-index: 1;
     background: color-mix(in srgb, var(--act-tint, #d3e5ff) 88%, #fff);
     border-color: var(--act-deep, #3a7bd5);
     box-shadow:
-      0 6px 0 var(--act-deep, #3a7bd5),
-      0 0 0 4px color-mix(in srgb, var(--act-deep, #3a7bd5) 26%, transparent);
+      0 clamp(4px, calc(var(--cap-w) * 0.11), 6px) 0 var(--act-deep, #3a7bd5),
+      0 0 0 clamp(2px, calc(var(--cap-w) * 0.075), 4px)
+        color-mix(in srgb, var(--act-deep, #3a7bd5) 26%, transparent);
     transform: translateY(-4px);
     color: var(--ink);
   }
   .rp-char-cap.cur::after {
     content: '';
     position: absolute;
-    left: 11px;
-    right: 11px;
-    bottom: 6px;
-    height: 4px;
+    left: clamp(4px, 18%, 11px);
+    right: clamp(4px, 18%, 11px);
+    bottom: clamp(3px, 9%, 6px);
+    height: clamp(3px, 7%, 4px);
     border-radius: 99px;
     background: var(--act-deep, #3a7bd5);
     animation: rp-blink 0.95s steps(2) infinite;
@@ -943,16 +962,10 @@
   }
   @media (max-width: 560px) {
     .rp-wrap {
-      padding: 14px 12px 16px;
+      padding: 14px 10px 16px;
     }
     .rp-ticket {
-      padding: 16px 12px 18px;
-    }
-    .rp-char-cap {
-      min-width: 38px;
-      height: 50px;
-      padding: 0 6px;
-      font-size: 26px;
+      padding: 16px 8px 18px;
     }
   }
 </style>

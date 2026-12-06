@@ -394,7 +394,11 @@
           {/each}
         </div>
 
-        <div class="gr-typing-target" aria-label={`请输入 ${currentLine.target}`}>
+        <div
+          class="gr-typing-target"
+          style:--n={Math.max(1, [...currentLine.target].length)}
+          aria-label={`请输入 ${currentLine.target}`}
+        >
           {#each [...currentLine.target] as ch, i (i)}
             <span
               class="gr-t-cap"
@@ -715,6 +719,9 @@
     }
   }
   .gr-order-card {
+    width: 100%;
+    min-width: 0;
+    container-type: inline-size;
     background: var(--card);
     border-radius: 22px;
     padding: 20px 18px 22px;
@@ -783,45 +790,57 @@
     font-weight: 800;
   }
 
-  /* ---------- 加大打字字格 + 主题色高亮 ---------- */
+  /* ---------- 加大打字字格 + 按字符数容器自适应 ---------- */
   .gr-typing-target {
+    width: 100%;
+    --cap-gap: clamp(2px, calc((100cqi - 4px - var(--n, 8) * 35px) / max(1, var(--n, 8) - 1)), 8px);
+    --cap-w: clamp(
+      22px,
+      calc((100cqi - 4px - (var(--n, 8) - 1) * var(--cap-gap)) / var(--n, 8)),
+      52px
+    );
+    --cap-h: clamp(38px, calc(var(--cap-w) * 1.27), 66px);
+    --cap-fs: clamp(18px, calc(var(--cap-w) * 0.76), 38px);
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 8px;
+    gap: var(--cap-gap);
     padding-block: 4px;
   }
   .gr-t-cap {
     position: relative;
-    min-width: 52px;
-    height: 66px;
-    padding: 0 8px;
-    border: var(--bw) solid var(--ink);
-    border-radius: 15px;
-    box-shadow: 0 5px 0 var(--ink);
+    flex: 0 0 var(--cap-w);
+    width: var(--cap-w);
+    height: var(--cap-h);
+    padding: 0;
+    border: clamp(2px, calc(var(--cap-w) * 0.08), var(--bw)) solid var(--ink);
+    border-radius: clamp(7px, calc(var(--cap-w) * 0.28), 15px);
+    box-shadow: 0 clamp(3px, calc(var(--cap-w) * 0.095), 5px) 0 var(--ink);
     background: var(--paper);
-    font: 700 38px/1 var(--f-type);
+    font: 700 var(--cap-fs) / 1 var(--f-type);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     transition: transform 0.12s ease;
   }
   .gr-t-cap.cur {
+    z-index: 1;
     background: color-mix(in srgb, var(--act-tint, #ffe7c4) 88%, #fff);
     border-color: var(--act-deep, #ee8526);
     box-shadow:
-      0 6px 0 var(--act-deep, #ee8526),
-      0 0 0 4px color-mix(in srgb, var(--act-deep, #ee8526) 26%, transparent);
+      0 clamp(4px, calc(var(--cap-w) * 0.11), 6px) 0 var(--act-deep, #ee8526),
+      0 0 0 clamp(2px, calc(var(--cap-w) * 0.075), 4px)
+        color-mix(in srgb, var(--act-deep, #ee8526) 26%, transparent);
     transform: translateY(-4px);
     color: var(--ink);
   }
   .gr-t-cap.cur::after {
     content: '';
     position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 6px;
-    height: 4px;
+    left: clamp(3px, 18%, 10px);
+    right: clamp(3px, 18%, 10px);
+    bottom: clamp(3px, 9%, 6px);
+    height: clamp(3px, 7%, 4px);
     border-radius: 99px;
     background: var(--act-deep, #ee8526);
     animation: gr-blink 0.95s steps(2) infinite;
@@ -982,7 +1001,7 @@
   }
   @media (max-width: 580px) {
     .gr-wrap {
-      padding: 14px 12px 16px;
+      padding: 14px 10px 16px;
     }
     .gr-shelves {
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -996,13 +1015,7 @@
       height: 52px;
     }
     .gr-order-card {
-      padding: 16px 12px 18px;
-    }
-    .gr-t-cap {
-      min-width: 34px;
-      height: 46px;
-      padding: 0 5px;
-      font-size: 24px;
+      padding: 16px 8px 18px;
     }
   }
 </style>

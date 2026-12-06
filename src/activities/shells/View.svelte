@@ -54,7 +54,7 @@
 {#snippet shellArt()}
   <path
     d="M61 110C34 107 14 95 11 70 8 49 20 43 27 37c1-15 14-24 29-24 10-11 28-11 38 0 15 0 28 9 29 24 7 6 19 12 16 33-3 25-23 37-50 40Z"
-    fill="var(--card)"
+    fill="var(--shell-fill, var(--card))"
   />
   <path
     d="M24 49c4-13 13-19 24-19 8-10 18-13 27-13 10 0 20 3 28 13 10 0 19 6 23 19"
@@ -143,13 +143,15 @@
         {/if}
       {/key}
     </div>
-    <p class="shell-hint" role="status">{message}</p>
+    <div class="shell-response">
+      <p class="shell-hint" role="status">{message}</p>
+    </div>
 
     <div class="shell-crates">
       {#each shell.keys as letter, index (letter)}
         {@const n = sorted?.boxes.get(letter) ?? 0}
         {@const finger = fingerIdFor(`Key${letter.toUpperCase()}`)}
-        <div class="shell-crate" class:shell-woven={index === 1} class:shell-full={n === 10}>
+        <div class="shell-crate" class:shell-rose={index === 1} class:shell-full={n === 10}>
           <div class="shell-pile" aria-hidden="true">
             {#each Array.from({ length: n }, (_, i) => i) as i (i)}
               <svg viewBox="0 0 150 123" style:--tilt={`${((i % 3) - 1) * 15}deg`}>
@@ -193,13 +195,16 @@
     font: 800 20px/1.3 var(--f-num);
   }
   .shell-beach {
+    --shell-drop: 155px;
     position: relative;
     isolation: isolate;
     overflow: hidden;
     container-type: inline-size;
     display: grid;
+    align-content: space-between;
     justify-items: center;
-    gap: 5px;
+    gap: 8px;
+    min-height: 420px;
     padding: 22px clamp(12px, 4vw, 48px) 24px;
     border: var(--bw) solid var(--ink);
     border-radius: 28px;
@@ -216,10 +221,32 @@
   .shell-help {
     font-size: 16px;
   }
+  /* 给气泡留出独立的一行，错键时木箱不会移动。 */
+  .shell-response {
+    display: grid;
+    place-items: center;
+    min-height: 34px;
+  }
   .shell-hint {
-    min-height: 24px;
+    position: relative;
     font-size: 14px;
-    color: var(--ink);
+  }
+  .shell-hint:not(:empty) {
+    padding: 5px 11px;
+    border: 1.5px solid var(--ink);
+    border-radius: 12px;
+    background: var(--card);
+  }
+  .shell-hint:not(:empty)::before {
+    content: '';
+    position: absolute;
+    inset: -5px auto auto calc(50% - 4px);
+    width: 8px;
+    height: 8px;
+    transform: rotate(45deg);
+    border-top: 1.5px solid var(--ink);
+    border-left: 1.5px solid var(--ink);
+    background: var(--card);
   }
   .shell-pick {
     position: relative;
@@ -271,28 +298,49 @@
     width: 100%;
   }
   .shell-crate {
+    --crate-board: var(--paper-2);
+    --crate-grain: color-mix(in srgb, var(--ink) 20%, var(--crate-board));
     position: relative;
+    isolation: isolate;
     display: grid;
-    grid-template-rows: 52px auto;
+    grid-template-rows: 45px auto;
     min-width: 0;
-    border: var(--bw) solid var(--ink);
-    border-radius: 16px 16px 22px 22px;
-    background: color-mix(in srgb, var(--ring) 22%, var(--ink));
-    box-shadow: 0 5px 0 var(--ink);
+  }
+  .shell-rose {
+    --crate-board: color-mix(in srgb, var(--act-tint) 48%, var(--paper-2));
+  }
+  /* 后沿在贝壳后方，前板盖住贝壳下缘，露出箱口的一叠贝壳。 */
+  .shell-crate::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 14px 4px auto;
+    height: 45px;
+    transform: perspective(96px) rotateX(23deg);
+    border: 2px solid var(--ink);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--crate-board) 82%, var(--ink));
+    box-shadow: inset 0 6px var(--crate-board);
   }
   .shell-pile {
-    position: relative;
     align-self: end;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 29px));
+    grid-template-columns: repeat(5, minmax(0, 36px));
     justify-content: center;
-    padding: 4px 8px 0;
+    padding-inline: 8px;
+    margin-bottom: -7px;
   }
   .shell-pile svg {
     display: block;
-    margin-bottom: -4px;
+    margin-top: -9px;
     transform: rotate(var(--tilt));
     stroke-width: 6;
+  }
+  .shell-pile svg:nth-child(3n + 1) {
+    --shell-fill: var(--act-tint);
+  }
+  .shell-pile svg:nth-child(3n + 3) {
+    --shell-fill: color-mix(in srgb, var(--ring) 32%, var(--card));
   }
   .shell-label {
     position: relative;
@@ -300,26 +348,31 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    padding: 8px 5px;
-    border-top: var(--bw) solid var(--ink);
-    border-radius: 0 0 18px 18px;
-    background: repeating-linear-gradient(
-      var(--paper-2) 0 19px,
-      color-mix(in srgb, var(--ink) 19%, var(--paper-2)) 20px 21px
-    );
-  }
-  .shell-woven .shell-label {
+    padding: 12px 8px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 6px 6px 17px 17px;
     background:
-      repeating-linear-gradient(
-        45deg,
-        transparent 0 6px,
-        color-mix(in srgb, var(--ink) 11%, transparent) 6px 8px
-      ),
-      repeating-linear-gradient(
-        -45deg,
-        var(--paper-2) 0 6px,
-        color-mix(in srgb, var(--ring) 35%, var(--paper-2)) 6px 10px
-      );
+      linear-gradient(var(--crate-grain), var(--crate-grain)) 12% 25% / 21% 1px no-repeat,
+      linear-gradient(var(--crate-grain), var(--crate-grain)) 86% 75% / 27% 1px no-repeat,
+      linear-gradient(transparent 48%, var(--crate-grain) 48% 51%, transparent 51%),
+      linear-gradient(var(--card) 0 3px, var(--crate-board) 3px);
+    box-shadow: 0 4px 0 var(--ink);
+  }
+  .shell-label::before,
+  .shell-label::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--ink-soft);
+  }
+  .shell-label::before {
+    left: 8px;
+  }
+  .shell-label::after {
+    right: 8px;
   }
   .shell-label kbd {
     display: grid;
@@ -357,7 +410,7 @@
       opacity: 1;
     }
     to {
-      transform: translate(calc(var(--direction) * 25cqw), 120px) scale(0.16);
+      transform: translate(calc(var(--direction) * 25cqw), var(--shell-drop)) scale(0.16);
       opacity: 0;
     }
   }
@@ -374,6 +427,23 @@
   }
   :global(.still) .shell-shake {
     animation: none;
+  }
+  @media (max-width: 560px) {
+    .shell-beach {
+      --shell-drop: 126px;
+      min-height: 348px;
+    }
+    .shell-crate {
+      grid-template-rows: 34px auto;
+    }
+    .shell-crate::before {
+      top: 9px;
+      height: 35px;
+    }
+    .shell-label {
+      gap: 6px;
+      padding: 9px 5px;
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     .shell-flight {

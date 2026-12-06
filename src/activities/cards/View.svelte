@@ -694,7 +694,11 @@
               </div>
               <p class="c-mode-tip">直接按键盘 <kbd>Y</kbd>（对）或 <kbd>N</kbd>（错）最快哦！</p>
             {:else if cardsTask.mode === 'en'}
-              <div class="c-en-slots" aria-label="当前输入">
+              <div
+                class="c-en-slots"
+                style:--n={Math.max(1, [...currentCard.answer].length)}
+                aria-label="当前输入"
+              >
                 {#each [...currentCard.answer] as ch, idx (idx)}
                   <span
                     class="c-slot"
@@ -734,7 +738,11 @@
               </div>
             {:else}
               <div class="c-zh-area">
-                <div class="c-zh-preview" aria-live="polite">
+                <div
+                  class="c-zh-preview"
+                  style:--n={Math.max(1, draftChars.length, [...currentCard.answer].length)}
+                  aria-live="polite"
+                >
                   {#each Array.from( { length: Math.max(draftChars.length, [...currentCard.answer].length) } ) as _, i (i)}
                     <span
                       class="c-zh-cell"
@@ -1094,6 +1102,9 @@
     }
   }
   .c-card-frame {
+    width: 100%;
+    min-width: 0;
+    container-type: inline-size;
     border: 2.5px dashed color-mix(in srgb, var(--act-deep, #e79a0c) 45%, transparent);
     border-radius: 18px;
     padding: 16px 20px 22px;
@@ -1176,45 +1187,57 @@
     font-weight: 700;
   }
 
-  /* ---------- 加大打字字格 ---------- */
+  /* ---------- 加大打字字格 + 按字符数容器自适应 ---------- */
   .c-en-slots {
+    width: 100%;
+    --cap-gap: clamp(3px, calc((100cqi - 4px - var(--n, 6) * 34px) / max(1, var(--n, 6) - 1)), 8px);
+    --cap-w: clamp(
+      24px,
+      calc((100cqi - 4px - (var(--n, 6) - 1) * var(--cap-gap)) / var(--n, 6)),
+      52px
+    );
+    --cap-h: clamp(40px, calc(var(--cap-w) * 1.27), 66px);
+    --cap-fs: clamp(20px, calc(var(--cap-w) * 0.76), 38px);
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 8px;
+    gap: var(--cap-gap);
     max-width: 100%;
     padding-block: 4px;
   }
   .c-slot {
     position: relative;
-    min-width: 52px;
-    height: 66px;
-    padding: 0 8px;
-    border: var(--bw) solid var(--ink);
-    border-radius: 14px;
-    box-shadow: 0 4px 0 var(--ink);
+    flex: 0 0 var(--cap-w);
+    width: var(--cap-w);
+    height: var(--cap-h);
+    padding: 0;
+    border: clamp(2px, calc(var(--cap-w) * 0.08), var(--bw)) solid var(--ink);
+    border-radius: clamp(8px, calc(var(--cap-w) * 0.27), 14px);
+    box-shadow: 0 clamp(3px, calc(var(--cap-w) * 0.08), 4px) 0 var(--ink);
     background: var(--paper);
-    font: 700 38px/1 var(--f-type);
+    font: 700 var(--cap-fs) / 1 var(--f-type);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     transition: transform 0.12s ease;
   }
   .c-slot.cur {
+    z-index: 1;
     background: color-mix(in srgb, var(--act-tint, #ffe6a8) 85%, #fff);
     border-color: var(--act-deep, #e79a0c);
     box-shadow:
-      0 5px 0 var(--act-deep, #e79a0c),
-      0 0 0 4px color-mix(in srgb, var(--act-deep, #e79a0c) 24%, transparent);
+      0 clamp(4px, calc(var(--cap-w) * 0.1), 5px) 0 var(--act-deep, #e79a0c),
+      0 0 0 clamp(2px, calc(var(--cap-w) * 0.075), 4px)
+        color-mix(in srgb, var(--act-deep, #e79a0c) 24%, transparent);
     transform: translateY(-3px);
   }
   .c-slot.cur::after {
     content: '';
     position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 6px;
-    height: 4px;
+    left: clamp(4px, 18%, 10px);
+    right: clamp(4px, 18%, 10px);
+    bottom: clamp(3px, 9%, 6px);
+    height: clamp(3px, 7%, 4px);
     border-radius: 99px;
     background: var(--act-deep, #e79a0c);
     animation: c-blink 0.95s steps(2) infinite;
@@ -1226,7 +1249,8 @@
   }
   .c-slot.space {
     border-style: dashed;
-    min-width: 34px;
+    flex-basis: calc(var(--cap-w) * 0.72);
+    width: calc(var(--cap-w) * 0.72);
   }
   @keyframes c-blink {
     50% {
@@ -1253,20 +1277,29 @@
     justify-items: center;
   }
   .c-zh-preview {
+    width: 100%;
+    --cap-gap: clamp(3px, calc((100cqi - 4px - var(--n, 5) * 36px) / max(1, var(--n, 5) - 1)), 8px);
+    --cap-w: clamp(
+      32px,
+      calc((100cqi - 4px - (var(--n, 5) - 1) * var(--cap-gap)) / var(--n, 5)),
+      58px
+    );
+    --cap-fs: clamp(19px, calc(var(--cap-w) * 0.56), 30px);
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 8px;
+    gap: var(--cap-gap);
   }
   .c-zh-cell {
     position: relative;
-    width: 58px;
-    height: 58px;
-    border: var(--bw) solid var(--ink);
-    border-radius: 14px;
-    box-shadow: 0 4px 0 var(--ink);
+    flex: 0 0 var(--cap-w);
+    width: var(--cap-w);
+    height: var(--cap-w);
+    border: clamp(2px, calc(var(--cap-w) * 0.07), var(--bw)) solid var(--ink);
+    border-radius: clamp(8px, calc(var(--cap-w) * 0.24), 14px);
+    box-shadow: 0 clamp(3px, calc(var(--cap-w) * 0.07), 4px) 0 var(--ink);
     background: var(--paper);
-    font-size: 30px;
+    font-size: var(--cap-fs);
     font-weight: 700;
     display: inline-flex;
     align-items: center;
@@ -1519,28 +1552,20 @@
   }
   @media (max-width: 600px) {
     .c-wrap {
-      padding: 14px 12px 16px;
+      padding: 14px 10px 16px;
     }
     .c-table-stage {
-      padding: 14px 10px 20px;
+      padding: 14px 8px 18px;
+    }
+    .c-card {
+      padding: 8px;
     }
     .c-card-frame {
-      padding: 14px 12px 18px;
+      padding: 14px 8px 18px;
     }
     .c-back-far,
     .c-back-near {
       display: none;
-    }
-    .c-slot {
-      min-width: 36px;
-      height: 48px;
-      padding: 0 5px;
-      font-size: 26px;
-    }
-    .c-zh-cell {
-      width: 44px;
-      height: 44px;
-      font-size: 24px;
     }
     .c-tf-btn {
       min-width: 128px;

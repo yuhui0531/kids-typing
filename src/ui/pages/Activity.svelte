@@ -496,9 +496,9 @@
     busy={phase === 'saving' || !!app.rest}
   >
     {#if phase === 'run'}
-      <button class="cap btn small pause" onclick={pause}>
+      <button class="cap btn small pause" onclick={pause} aria-label="暂停并存档">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M11 3v10" /></svg>
-        暂停并存档
+        <span>暂停并存档</span>
       </button>
     {/if}
     <SyncChip />
@@ -987,6 +987,13 @@
     }
   }
   @media (max-width: 560px) {
+    .pause span {
+      display: none;
+    }
+    .pause {
+      padding-inline: 12px;
+      margin-right: 4px;
+    }
     .activity-screen {
       padding-inline: 12px;
     }

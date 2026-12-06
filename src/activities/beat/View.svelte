@@ -383,7 +383,7 @@
       <p class="bt-instruction">
         <span class="bt-tempo-pill">{tempo?.label}</span> 跟着灯光，打亮起来的字母！
       </p>
-      <div class="bt-word" aria-hidden="true">
+      <div class="bt-word" style:--n={Math.max(1, [...word].length)} aria-hidden="true">
         {#each [...word] as letter, i (i)}
           <span
             class="bt-letter"
@@ -585,6 +585,9 @@
 
   /* ---------- 控制台与鼓面键帽 ---------- */
   .bt-console {
+    width: 100%;
+    min-width: 0;
+    container-type: inline-size;
     background: var(--card);
     border-radius: 22px;
     padding: 20px 18px 22px;
@@ -687,24 +690,34 @@
     color: var(--ink-soft);
   }
 
-  /* ---------- 演奏打字字格 ---------- */
+  /* ---------- 演奏打字字格 + 按字符数容器自适应 ---------- */
   .bt-word {
+    width: 100%;
+    --cap-gap: clamp(3px, calc((100cqi - 4px - var(--n, 4) * 36px) / max(1, var(--n, 4) - 1)), 8px);
+    --cap-w: clamp(
+      30px,
+      calc((100cqi - 4px - (var(--n, 4) - 1) * var(--cap-gap)) / var(--n, 4)),
+      56px
+    );
+    --cap-h: clamp(44px, calc(var(--cap-w) * 1.22), 68px);
+    --cap-fs: clamp(26px, calc(var(--cap-w) * 0.78), 44px);
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 8px;
+    gap: var(--cap-gap);
     padding-block: 6px;
   }
   .bt-letter {
     position: relative;
-    min-width: 56px;
-    height: 68px;
-    padding: 0 10px;
-    border: var(--bw) solid var(--ink);
-    border-radius: 15px;
-    box-shadow: 0 5px 0 var(--ink);
+    flex: 0 0 var(--cap-w);
+    width: var(--cap-w);
+    height: var(--cap-h);
+    padding: 0;
+    border: clamp(2px, calc(var(--cap-w) * 0.08), var(--bw)) solid var(--ink);
+    border-radius: clamp(9px, calc(var(--cap-w) * 0.27), 15px);
+    box-shadow: 0 clamp(3px, calc(var(--cap-w) * 0.09), 5px) 0 var(--ink);
     background: var(--paper);
-    font: 700 clamp(34px, 6vw, 44px) / 1 var(--f-type);
+    font: 700 var(--cap-fs) / 1 var(--f-type);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -717,11 +730,13 @@
     transform: translateY(2px);
   }
   .bt-letter.next {
+    z-index: 1;
     background: color-mix(in srgb, var(--key-color, var(--act-deep)) 32%, #fff);
     border-color: var(--act-deep, #8466e4);
     box-shadow:
-      0 6px 0 var(--act-deep, #8466e4),
-      0 0 0 4px color-mix(in srgb, var(--act-deep, #8466e4) 24%, transparent);
+      0 clamp(4px, calc(var(--cap-w) * 0.11), 6px) 0 var(--act-deep, #8466e4),
+      0 0 0 clamp(2px, calc(var(--cap-w) * 0.075), 4px)
+        color-mix(in srgb, var(--act-deep, #8466e4) 24%, transparent);
     transform: translateY(-4px);
   }
   .bt-letter.next.beat-hit {
@@ -730,10 +745,10 @@
   .bt-letter.next::after {
     content: '';
     position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 6px;
-    height: 4px;
+    left: clamp(4px, 18%, 10px);
+    right: clamp(4px, 18%, 10px);
+    bottom: clamp(3px, 9%, 6px);
+    height: clamp(3px, 7%, 4px);
     border-radius: 99px;
     background: var(--act-deep, #8466e4);
   }
@@ -869,10 +884,10 @@
   }
   @media (max-width: 560px) {
     .bt-wrap {
-      padding: 14px 12px 16px;
+      padding: 14px 10px 16px;
     }
     .bt-console {
-      padding: 16px 12px 18px;
+      padding: 16px 10px 18px;
     }
     .bt-drum {
       width: min(100%, 106px);
@@ -882,12 +897,6 @@
     }
     .bt-drum-label {
       font-size: 21px;
-    }
-    .bt-letter {
-      min-width: 40px;
-      height: 52px;
-      padding: 0 6px;
-      font-size: 28px;
     }
   }
 </style>

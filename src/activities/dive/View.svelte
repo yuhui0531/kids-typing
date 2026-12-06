@@ -355,7 +355,11 @@
       <p class="dv-hint">{hint}</p>
     </div>
 
-    <div class="dv-word" aria-hidden="true">
+    <div
+      class="dv-word"
+      style:--n={Math.max(1, [...(prompt?.word ?? '')].length)}
+      aria-hidden="true"
+    >
       {#each [...(prompt?.word ?? '')] as letter, i (i)}
         <span
           class="dv-letter"
@@ -646,6 +650,9 @@
 
   /* ---------- 打字主角区 ---------- */
   .dv-prompt {
+    width: 100%;
+    min-width: 0;
+    container-type: inline-size;
     background: var(--card);
     border-radius: 22px;
     padding: 18px 18px 16px;
@@ -687,22 +694,32 @@
     color: var(--ink-soft);
   }
   .dv-word {
+    width: 100%;
+    --cap-gap: clamp(3px, calc((100cqi - 4px - var(--n, 4) * 36px) / max(1, var(--n, 4) - 1)), 8px);
+    --cap-w: clamp(
+      30px,
+      calc((100cqi - 4px - (var(--n, 4) - 1) * var(--cap-gap)) / var(--n, 4)),
+      56px
+    );
+    --cap-h: clamp(44px, calc(var(--cap-w) * 1.22), 68px);
+    --cap-fs: clamp(26px, calc(var(--cap-w) * 0.78), 44px);
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 8px;
+    gap: var(--cap-gap);
     margin: 6px 0 4px;
   }
   .dv-letter {
     position: relative;
-    min-width: 56px;
-    height: 68px;
-    padding: 0 10px;
-    border: var(--bw) solid var(--ink);
-    border-radius: 15px;
-    box-shadow: 0 5px 0 var(--ink);
+    flex: 0 0 var(--cap-w);
+    width: var(--cap-w);
+    height: var(--cap-h);
+    padding: 0;
+    border: clamp(2px, calc(var(--cap-w) * 0.08), var(--bw)) solid var(--ink);
+    border-radius: clamp(9px, calc(var(--cap-w) * 0.27), 15px);
+    box-shadow: 0 clamp(3px, calc(var(--cap-w) * 0.09), 5px) 0 var(--ink);
     background: var(--paper);
-    font: 700 clamp(34px, 6vw, 44px) / 1 var(--f-type);
+    font: 700 var(--cap-fs) / 1 var(--f-type);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -715,20 +732,22 @@
     transform: translateY(2px);
   }
   .dv-letter.next {
+    z-index: 1;
     background: color-mix(in srgb, var(--key-color, var(--act-deep)) 32%, #fff);
     border-color: var(--act-deep, #1c97ad);
     box-shadow:
-      0 6px 0 var(--act-deep, #1c97ad),
-      0 0 0 4px color-mix(in srgb, var(--act-deep, #1c97ad) 24%, transparent);
+      0 clamp(4px, calc(var(--cap-w) * 0.11), 6px) 0 var(--act-deep, #1c97ad),
+      0 0 0 clamp(2px, calc(var(--cap-w) * 0.075), 4px)
+        color-mix(in srgb, var(--act-deep, #1c97ad) 24%, transparent);
     transform: translateY(-4px);
   }
   .dv-letter.next::after {
     content: '';
     position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 6px;
-    height: 4px;
+    left: clamp(4px, 18%, 10px);
+    right: clamp(4px, 18%, 10px);
+    bottom: clamp(3px, 9%, 6px);
+    height: clamp(3px, 7%, 4px);
     border-radius: 99px;
     background: var(--act-deep, #1c97ad);
     animation: dv-blink 0.95s steps(2) infinite;
@@ -858,7 +877,10 @@
   }
   @media (max-width: 560px) {
     .dv-wrap {
-      padding: 14px 12px 16px;
+      padding: 14px 10px 16px;
+    }
+    .dv-prompt {
+      padding: 16px 10px 14px;
     }
     .dv-tank-row {
       flex-direction: column;
@@ -867,12 +889,6 @@
     }
     .dv-tank-gauge {
       align-self: flex-start;
-    }
-    .dv-letter {
-      min-width: 40px;
-      height: 52px;
-      padding: 0 6px;
-      font-size: 28px;
     }
     .dv-fish {
       grid-template-columns: repeat(5, minmax(0, 1fr));
