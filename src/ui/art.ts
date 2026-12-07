@@ -2,31 +2,104 @@
 
 import type { Wear } from '../engine/combo';
 
-const ARM_COLORS = ['pinky', 'ring', 'middle', 'index', 'index', 'middle', 'ring', 'pinky'];
-export const holdingArm = ARM_COLORS.length - 1;
+type Point = [number, number];
 
-// 右触手抬起尖端拿道具；每条触手以身体上的起点为转轴。
-export const mascotArms = ARM_COLORS.map((color, index) => {
-  const rootX = 30 + index * 8.6;
-  const armOffset = index - 3.5;
-  const curve =
-    index === holdingArm ? 'Q113 106 112 91' : `q${armOffset * 4} 22 ${armOffset * 7} 38`;
-  return { rootX, color, path: `M${rootX} 70 ${curve}` };
+// 沿中心线两侧偏移出一条由粗到细的触手轮廓，尖端收成圆头。
+function taperedPath(line: Point[], root = 6, tip = 1.4): string {
+  const side = (sign: number) =>
+    line.map(([x, y], i) => {
+      const [ax, ay] = line[Math.max(i - 1, 0)]!;
+      const [bx, by] = line[Math.min(i + 1, line.length - 1)]!;
+      const len = Math.hypot(bx - ax, by - ay) || 1;
+      const w = (root + (tip - root) * (i / (line.length - 1))) * sign;
+      return `${(x - ((by - ay) / len) * w).toFixed(1)} ${(y + ((bx - ax) / len) * w).toFixed(1)}`;
+    });
+  return `M${side(1).join('L')}A${tip} ${tip} 0 0 0 ${side(-1).reverse().join('L')}Z`;
+}
+
+// 吸盘落在卷曲内侧，越靠近尖端越小。
+function suckers(line: Point[], curl: number): { x: number; y: number; r: number }[] {
+  return [0.42, 0.56, 0.69, 0.8, 0.89].map((t) => {
+    const i = Math.round(t * (line.length - 1));
+    const [x, y] = line[i]!;
+    const [nx, ny] = line[i + 1]!;
+    const len = Math.hypot(nx - x, ny - y) || 1;
+    const off = (6 - 4.6 * t) * 0.3 * curl;
+    return {
+      x: +(x + ((ny - y) / len) * off).toFixed(1),
+      y: +(y - ((nx - x) / len) * off).toFixed(1),
+      r: +(1.9 - t * 1.2).toFixed(1),
+    };
+  });
+}
+
+// 8 条触手从身体下沿散开，外侧更长、尖端向外卷；后排先画，中间的压在最前面。
+const ARM_COUNT = 8;
+const ARM_STEPS = 26;
+const holdingRoot = ARM_COUNT - 1;
+const DRAW_ORDER = [0, 7, 1, 6, 2, 5, 3, 4];
+
+function armLine(index: number): Point[] {
+  const spread = (index - 3.5) / 3.5;
+  const rootX = 60 + spread * 27;
+  if (index === holdingRoot) {
+    // 右侧外触手抬起，尖端停在 (112, 91) 握住手持道具。
+    return Array.from({ length: ARM_STEPS }, (_, i) => {
+      const t = i / (ARM_STEPS - 1);
+      const u = 1 - t;
+      return [
+        u * u * rootX + 2 * u * t * 116 + t * t * 112,
+        u * u * 70 + 2 * u * t * 108 + t * t * 91,
+      ];
+    });
+  }
+  const out = spread < 0 ? 1 : -1;
+  const length = 44 - Math.abs(spread) * 5;
+  const curl = 150 + Math.abs(spread) * 90;
+  const angle = 90 - spread * 58;
+  let [x, y] = [rootX, 70];
+  const line: Point[] = [[x, y]];
+  for (let i = 1; i < ARM_STEPS; i++) {
+    const t = i / (ARM_STEPS - 1);
+    const turn = (angle + out * (curl * t ** 3 - 9 * Math.sin(t * Math.PI))) * (Math.PI / 180);
+    x += (Math.cos(turn) * length) / ARM_STEPS;
+    y += (Math.sin(turn) * length) / ARM_STEPS;
+    line.push([x, y]);
+  }
+  return line;
+}
+
+export const mascotArms = DRAW_ORDER.map((index) => {
+  const line = armLine(index);
+  const outward = index < 4 ? -1 : 1;
+  return {
+    rootX: +line[0]![0].toFixed(1),
+    back: index === 0 || index === 7 || index === 1 || index === 6,
+    path: taperedPath(line, index === holdingRoot ? 5.2 : 6),
+    suckers: index === holdingRoot ? [] : suckers(line, outward),
+  };
 });
+export const holdingArm = DRAW_ORDER.indexOf(holdingRoot);
 
 export const mascotPalettes: Record<NonNullable<Wear['color']>, { body: string; arm: string }> = {
-  'mint-green': { body: '#8be8c6', arm: '#44c9ab' },
-  'starry-purple': { body: '#bfa5f4', arm: '#9577dd' },
-  'lemon-yellow': { body: '#ffdf77', arm: '#f5b848' },
+  'mint-green': { body: '#8be8c6', arm: '#5fd6b2' },
+  'starry-purple': { body: '#bfa5f4', arm: '#a88be8' },
+  'lemon-yellow': { body: '#ffdf77', arm: '#fcc95a' },
 };
+export const DEFAULT_ARM = '#fb8b76';
 
-// 头像和整身共用同一张脸，主题只更换身体与触手的颜色。
+// 头像和整身共用同一张脸：圆顶章鱼头、高光、斑点、亮晶晶的大眼睛。
 export const mascotFaceSvg = `
-  <ellipse cx="60" cy="52" rx="38" ry="34" fill="var(--mascot-body, #ff9f8a)" stroke="var(--ink)" stroke-width="3"/>
-  <ellipse cx="46" cy="50" rx="7" ry="9" fill="#fff" stroke="var(--ink)" stroke-width="2.5"/><circle cx="47" cy="52" r="3.5" fill="var(--ink)"/>
-  <ellipse cx="74" cy="50" rx="7" ry="9" fill="#fff" stroke="var(--ink)" stroke-width="2.5"/><circle cx="75" cy="52" r="3.5" fill="var(--ink)"/>
-  <path d="M52 66 q8 7 16 0" stroke="var(--ink)" stroke-width="3" fill="none" stroke-linecap="round"/>
-  <circle cx="38" cy="63" r="5" fill="#FF6F7D" opacity=".5"/><circle cx="82" cy="63" r="5" fill="#FF6F7D" opacity=".5"/>`;
+  <path d="M60 14C85 14 99 31 99 51C99 66 94 75 84 78Q72 81 60 80Q48 81 36 78C26 75 21 66 21 51C21 31 35 14 60 14Z" fill="var(--mascot-body, #ff9f8a)" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round"/>
+  <ellipse cx="41" cy="28" rx="9" ry="5" transform="rotate(-32 41 28)" fill="#fff" opacity=".55"/>
+  <circle cx="52" cy="21" r="2.2" fill="#fff" opacity=".55"/>
+  <g fill="#000" opacity=".09"><circle cx="75" cy="24" r="3.4"/><circle cx="84" cy="33" r="2.3"/><circle cx="67" cy="19" r="1.8"/></g>
+  <ellipse cx="46" cy="50" rx="7.5" ry="9" fill="var(--ink)"/>
+  <ellipse cx="74" cy="50" rx="7.5" ry="9" fill="var(--ink)"/>
+  <circle cx="48.6" cy="46.4" r="3" fill="#fff"/><circle cx="43.6" cy="54.2" r="1.4" fill="#fff"/>
+  <circle cx="76.6" cy="46.4" r="3" fill="#fff"/><circle cx="71.6" cy="54.2" r="1.4" fill="#fff"/>
+  <path d="M55 63q5 4.5 10 0" stroke="var(--ink)" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+  <ellipse cx="35" cy="61" rx="5.5" ry="3.4" fill="#FF6F7D" opacity=".42"/><ellipse cx="85" cy="61" rx="5.5" ry="3.4" fill="#FF6F7D" opacity=".42"/>`;
 
 interface AvatarStyle {
   label: string;

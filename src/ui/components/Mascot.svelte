@@ -2,7 +2,7 @@
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
   import type { Wear } from '../../engine/combo';
-  import { holdingArm, mascotArms, mascotFaceSvg, mascotPalettes } from '../art';
+  import { DEFAULT_ARM, holdingArm, mascotArms, mascotFaceSvg, mascotPalettes } from '../art';
   import { app } from '../state.svelte';
   import WearIcon from './WearIcon.svelte';
 
@@ -72,12 +72,29 @@
   {#if !portrait}
     {#each mascotArms as arm, index (arm.rootX)}
       <g class="arm" style:--arm-root-x="{arm.rootX}px">
-        <path d={arm.path} stroke="var(--ink)" stroke-width="13" />
-        <path d={arm.path} stroke={palette?.arm ?? `var(--${arm.color})`} stroke-width="8" />
+        <path
+          d={arm.path}
+          fill={palette?.arm ?? DEFAULT_ARM}
+          stroke="var(--ink)"
+          stroke-width="2.6"
+          stroke-linejoin="round"
+        />
+        {#if arm.back}
+          <path d={arm.path} fill="#000" opacity=".08" />
+        {/if}
+        {#each arm.suckers as s (s.x)}
+          <circle cx={s.x} cy={s.y} r={s.r} fill="#fff" opacity=".6" />
+        {/each}
         {#if index === holdingArm && wear?.hand}
           <!-- 道具和触手用同一个旋转轴，握住的位置随挥手一起移动。 -->
           <WearIcon slot="hand" id={wear.hand} />
-          <ellipse cx="112" cy="91" rx="2.6" ry="3.3" fill={palette?.arm ?? 'var(--pinky)'} />
+          <path
+            d="M108.5 92.5q1-6 5.5-5.5 4 1 2 5-2 3.5-5.5 2.5"
+            fill={palette?.arm ?? DEFAULT_ARM}
+            stroke="var(--ink)"
+            stroke-width="2.2"
+            stroke-linejoin="round"
+          />
         {/if}
       </g>
     {/each}
@@ -126,10 +143,6 @@
 </svg>
 
 <style>
-  .arm > path {
-    fill: none;
-    stroke-linecap: round;
-  }
   .mascot.regular {
     overflow: visible;
   }
