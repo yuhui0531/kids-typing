@@ -219,6 +219,11 @@
     : res.kind === 'lesson' && res.passed
       ? { name: 'lesson', lessonId: lesson!.id }
       : undefined;
+  const hasAside = $derived(
+    Boolean(
+      s.breakdown || boardRef || res.unlocked || res.postureTip || (res.badges?.length ?? 0) > 0,
+    ),
+  );
   const coralFor = res.kind === 'lesson' ? res.coralDrill?.coralFor : undefined;
   const canRepair = $derived(coralFor && app.profile?.badges?.[`coral:${coralFor}`] === undefined);
 
@@ -237,186 +242,199 @@
 <svelte:window {onkeydown} />
 
 <section class="screen on" id="result">
-  <div class="cap rcard">
-    <div class="rmascot">
-      <Mascot
-        cheer={res.passed ? 1 : 0}
-        animated={app.profile?.settings.animations !== false && !prefersReducedMotion.current}
-        size={150}
-      />
-    </div>
-    <div class="h1">{headline}</div>
-    {#if res.kind === 'lesson'}<Stars n={res.stars} />{/if}
-    {#if res.coralCorrect !== undefined}
-      <p>首次答对了 {res.coralCorrect}/{CORAL_QUESTIONS} 题 · 答对 {CORAL_PASS} 题就能修好</p>
-    {/if}
-    <div class="tiles">
-      <div class="cap tile">
-        <div class="v">{accuracyPercent(s.accuracy)}%</div>
-        <div class="l">准确率</div>
+  <div class="cap rcard" class:has-aside={hasAside}>
+    <div class="result-main">
+      <div class="result-hero">
+        <div class="rmascot">
+          <Mascot
+            cheer={res.passed ? 1 : 0}
+            animated={app.profile?.settings.animations !== false && !prefersReducedMotion.current}
+            size={hasAside ? 96 : 112}
+          />
+        </div>
+        <div class="result-title">
+          <div class="h1">{headline}</div>
+          {#if res.kind === 'lesson'}<Stars n={res.stars} />{/if}
+        </div>
       </div>
-      <div class="cap tile">
-        <div class="v">{Math.round(res.inputMode === 'ime' ? s.cpm : s.wpm)}</div>
-        <div class="l">{res.inputMode === 'ime' ? '每分钟字数' : '每分钟单词'}</div>
-      </div>
-      <div class="cap tile">
-        <div class="v">{s.maxCombo}</div>
-        <div class="l">最多连对</div>
-      </div>
-      <div class="cap tile">
-        <div class="v">{time}</div>
-        <div class="l">用时</div>
-      </div>
-    </div>
-    {#if s.breakdown}
-      <section class="result-panel" aria-label="分数明细">
-        <div class="score-total">总分 <strong>{s.breakdown.total}</strong></div>
-        {#if best}
-          <b class="record">
-            🏆 新纪录！{best.gain === undefined ? '' : `比上次多 ${best.gain} 分`}
-          </b>
-        {/if}
-        {#if challenge && !res.passed}
-          <p class="muted">准确率到 {challengePass}% 就能过关拿海星币！</p>
-        {:else if boardRef && !res.passed}
-          <p class="muted">过关后才记录成绩</p>
-        {/if}
-        {#if res.passed && !reading && !readFailed && coins > 0}
-          <b class="record">本局获得 {coins} 海星币</b>
-        {/if}
-        <dl class="score-parts">
-          {#each scoreParts as [key, label] (key)}
-            {@const value = s.breakdown[key]}
-            {#if value !== 0 || key === 'chars' || key === 'accuracy'}
-              <div>
-                <dt>{label}</dt>
-                <dd>{value > 0 ? '+' : ''}{value}</dd>
-              </div>
-            {/if}
-          {/each}
-        </dl>
-      </section>
-    {/if}
-    {#if boardRef}
-      <section class="result-panel ranks">
-        <h2>
-          {challenge
-            ? personal
-              ? '今日挑战 · 个人前三局'
-              : '今日家庭挑战榜'
-            : personal
-              ? '个人前三局'
-              : '本关家庭榜'}
-        </h2>
-        {#if challenge && !personal}
-          <p class="muted">各练各的弱键</p>
-        {/if}
-        {#if personal && challenge && (reading || readFailed)}
-          <p class="muted">{reading ? '正在读取成绩…' : '暂时读不出成绩'}</p>
-        {:else if personal && mine.length}
-          <ol>
-            {#each mine as entry, index (entry.clientId ?? entry.id ?? index)}
-              {@const { month, day } = monthDay(entry.startedAt)}
-              <li class:current={entry.clientId === res.runId}>
-                <b class="rank-no">{index + 1}</b>
-                <span>
-                  {entry.clientId === res.runId ? '这一局' : `${month}月${day}日`}
-                </span>
-                <b class="rank-score">{entry.score} 分</b>
-              </li>
-            {/each}
-          </ol>
-        {:else if !personal && ranks.length}
-          <ol>
-            {#each visibleRanks as row (row.memberId)}
-              <li class:current={row.memberId === me}>
-                <b class="rank-no">{row.rank}</b>
-                <Avatar name={row.avatar} size={28} />
-                <span>
-                  {row.nickname ?? '小伙伴'}{row.memberId === me ? '（我）' : ''}
-                  {#if row.memberId === me && runSync === 'pending' && res.passed && s.score != null}
-                    <small class="muted">本局待同步</small>
-                  {/if}
-                </span>
-                <b class="rank-score">{row.value} 分</b>
-              </li>
-            {/each}
-          </ol>
-          {#if gap !== undefined}<p>离上一名还差 {gap} 分</p>{/if}
-        {:else}
-          <p class="muted">
-            {personal
-              ? '还没有过关成绩'
-              : reading
-                ? '正在读取成绩…'
-                : readFailed
-                  ? '暂时读不出成绩'
-                  : '还没有上榜成绩'}
-          </p>
-        {/if}
-      </section>
-    {/if}
-    {#if res.unlocked}
-      <div class="cap unlock">
-        <div class="unlock-id">{res.unlocked.id}</div>
-        <div><b>新关卡解锁！</b><br />{res.unlocked.title}</div>
-      </div>
-    {/if}
-    {#if res.postureTip}
-      <div class="cap posture-tip">
-        <b>小八说</b>
-        {res.postureTip === 'hunt'
-          ? '小手指们也想上场！下一局先摸摸 F 和 J 的小凸点。'
-          : '眼睛看屏幕，小手自己找键～'}
-      </div>
-    {/if}
-    <NewBadges badges={res.badges ?? []} />
-    {#if res.rescueFor}
-      <div class="muted">可以往后走了，以后记得回来重练 {res.rescueFor}</div>
-    {/if}
-    {#if res.saveNotice}<p role="status">{res.saveNotice}</p>{/if}
-    {#if app.family && runSync}
-      <div role="status" class="cloud" class:ok={runSync === 'synced'}>
-        <Icon name={runSync === 'synced' ? 'check' : 'cloud'} size={16} />
-        <span>
-          {runSync === 'pending'
-            ? app.online
-              ? '待同步 · 成绩已保存在本机'
-              : '待同步 · 联网后自动上传'
-            : runSync === 'rejected'
-              ? '云端未接受这条成绩 · 记录已保存在本机'
-              : '成绩已存到云端'}
-        </span>
-      </div>
-    {/if}
-    <div class="actions">
-      {#if res.fingerDrill}
-        <FingerDrillButton finger={res.fingerDrill} sessions={app.sessions} />
+      {#if res.coralCorrect !== undefined}
+        <p class="result-note">
+          首次答对了 {res.coralCorrect}/{CORAL_QUESTIONS} 题 · 答对 {CORAL_PASS} 题就能修好
+        </p>
       {/if}
-      {#if canRepair && res.coralDrill}
-        {@const drill = res.coralDrill}
-        <button class="cap btn" onclick={() => (app.route = drill)}>修补珊瑚</button>
+      <div class="tiles">
+        <div class="cap tile">
+          <div class="v">{accuracyPercent(s.accuracy)}%</div>
+          <div class="l">准确率</div>
+        </div>
+        <div class="cap tile">
+          <div class="v">{Math.round(res.inputMode === 'ime' ? s.cpm : s.wpm)}</div>
+          <div class="l">{res.inputMode === 'ime' ? '每分钟字数' : '每分钟单词'}</div>
+        </div>
+        <div class="cap tile">
+          <div class="v">{s.maxCombo}</div>
+          <div class="l">最多连对</div>
+        </div>
+        <div class="cap tile">
+          <div class="v">{time}</div>
+          <div class="l">用时</div>
+        </div>
+      </div>
+      {#if res.rescueFor}
+        <div class="muted">可以往后走了，以后记得回来重练 {res.rescueFor}</div>
       {/if}
-      {#if suggestion}
-        <div class="cap next-practice">
-          <p>{suggestion.text}</p>
-          <button class="cap btn small" onclick={() => (app.route = suggestion.route)}>
-            {suggestion.label}
-          </button>
+      {#if res.saveNotice}<p role="status">{res.saveNotice}</p>{/if}
+      {#if app.family && runSync}
+        <div role="status" class="cloud" class:ok={runSync === 'synced'}>
+          <Icon name={runSync === 'synced' ? 'check' : 'cloud'} size={16} />
+          <span>
+            {runSync === 'pending'
+              ? app.online
+                ? '待同步 · 成绩已保存在本机'
+                : '待同步 · 联网后自动上传'
+              : runSync === 'rejected'
+                ? '云端未接受这条成绩 · 记录已保存在本机'
+                : '成绩已存到云端'}
+          </span>
         </div>
       {/if}
-      {#if primary.label !== '回地图'}
-        <button class="cap btn" onclick={() => (app.route = { name: 'map' })}>回地图</button>
-      {/if}
-      {#if retry}
-        <button class="cap btn" onclick={() => (app.route = retry)}>
-          ↻ 再练一次 <kbd class="shortcut">R</kbd>
+      <div class="actions">
+        {#if res.fingerDrill}
+          <FingerDrillButton finger={res.fingerDrill} sessions={app.sessions} />
+        {/if}
+        {#if canRepair && res.coralDrill}
+          {@const drill = res.coralDrill}
+          <button class="cap btn" onclick={() => (app.route = drill)}>修补珊瑚</button>
+        {/if}
+        {#if suggestion}
+          <div class="cap next-practice">
+            <p>{suggestion.text}</p>
+            <button class="cap btn small" onclick={() => (app.route = suggestion.route)}>
+              {suggestion.label}
+            </button>
+          </div>
+        {/if}
+        {#if primary.label !== '回地图'}
+          <button class="cap btn" onclick={() => (app.route = { name: 'map' })}>回地图</button>
+        {/if}
+        {#if retry}
+          <button class="cap btn" onclick={() => (app.route = retry)}>
+            ↻ 再练一次 <kbd class="shortcut">R</kbd>
+          </button>
+        {/if}
+        <button class="cap btn primary" onclick={() => (app.route = primary.go())}>
+          {primary.label} <kbd class="shortcut">空格</kbd>
         </button>
-      {/if}
-      <button class="cap btn primary" onclick={() => (app.route = primary.go())}>
-        {primary.label} <kbd class="shortcut">空格</kbd>
-      </button>
+      </div>
     </div>
+
+    {#if hasAside}
+      <aside class="result-aside">
+        {#if s.breakdown}
+          <section class="result-panel" aria-label="分数明细">
+            <div class="score-total">总分 <strong>{s.breakdown.total}</strong></div>
+            {#if best}
+              <b class="record">
+                🏆 新纪录！{best.gain === undefined ? '' : `比上次多 ${best.gain} 分`}
+              </b>
+            {/if}
+            {#if challenge && !res.passed}
+              <p class="muted">准确率到 {challengePass}% 就能过关拿海星币！</p>
+            {:else if boardRef && !res.passed}
+              <p class="muted">过关后才记录成绩</p>
+            {/if}
+            {#if res.passed && !reading && !readFailed && coins > 0}
+              <b class="record">本局获得 {coins} 海星币</b>
+            {/if}
+            <dl class="score-parts">
+              {#each scoreParts as [key, label] (key)}
+                {@const value = s.breakdown[key]}
+                {#if value !== 0 || key === 'chars' || key === 'accuracy'}
+                  <div>
+                    <dt>{label}</dt>
+                    <dd>{value > 0 ? '+' : ''}{value}</dd>
+                  </div>
+                {/if}
+              {/each}
+            </dl>
+          </section>
+        {/if}
+        {#if res.unlocked}
+          <div class="cap unlock">
+            <div class="unlock-id">{res.unlocked.id}</div>
+            <div><b>新关卡解锁！</b><br />{res.unlocked.title}</div>
+          </div>
+        {/if}
+        {#if res.postureTip}
+          <div class="cap posture-tip">
+            <b>小八说</b>
+            {res.postureTip === 'hunt'
+              ? '小手指们也想上场！下一局先摸摸 F 和 J 的小凸点。'
+              : '眼睛看屏幕，小手自己找键～'}
+          </div>
+        {/if}
+        <NewBadges badges={res.badges ?? []} />
+        {#if boardRef}
+          <section class="result-panel ranks">
+            <h2>
+              {challenge
+                ? personal
+                  ? '今日挑战 · 个人前三局'
+                  : '今日家庭挑战榜'
+                : personal
+                  ? '个人前三局'
+                  : '本关家庭榜'}
+            </h2>
+            {#if challenge && !personal}
+              <p class="muted">各练各的弱键</p>
+            {/if}
+            {#if personal && challenge && (reading || readFailed)}
+              <p class="muted">{reading ? '正在读取成绩…' : '暂时读不出成绩'}</p>
+            {:else if personal && mine.length}
+              <ol>
+                {#each mine as entry, index (entry.clientId ?? entry.id ?? index)}
+                  {@const { month, day } = monthDay(entry.startedAt)}
+                  <li class:current={entry.clientId === res.runId}>
+                    <b class="rank-no">{index + 1}</b>
+                    <span>
+                      {entry.clientId === res.runId ? '这一局' : `${month}月${day}日`}
+                    </span>
+                    <b class="rank-score">{entry.score} 分</b>
+                  </li>
+                {/each}
+              </ol>
+            {:else if !personal && ranks.length}
+              <ol>
+                {#each visibleRanks as row (row.memberId)}
+                  <li class:current={row.memberId === me}>
+                    <b class="rank-no">{row.rank}</b>
+                    <Avatar name={row.avatar} size={28} />
+                    <span>
+                      {row.nickname ?? '小伙伴'}{row.memberId === me ? '（我）' : ''}
+                      {#if row.memberId === me && runSync === 'pending' && res.passed && s.score != null}
+                        <small class="muted">本局待同步</small>
+                      {/if}
+                    </span>
+                    <b class="rank-score">{row.value} 分</b>
+                  </li>
+                {/each}
+              </ol>
+              {#if gap !== undefined}<p>离上一名还差 {gap} 分</p>{/if}
+            {:else}
+              <p class="muted">
+                {personal
+                  ? '还没有过关成绩'
+                  : reading
+                    ? '正在读取成绩…'
+                    : readFailed
+                      ? '暂时读不出成绩'
+                      : '还没有上榜成绩'}
+              </p>
+            {/if}
+          </section>
+        {/if}
+      </aside>
+    {/if}
   </div>
 </section>
 
@@ -424,19 +442,20 @@
   .next-practice {
     background: #e1f4ec;
     padding: 12px;
-    margin-block: 10px;
+    margin-block: 4px;
+    width: 100%;
+    text-align: center;
   }
   .next-practice p {
     margin: 0 0 8px;
   }
   .posture-tip {
-    max-width: 36rem;
-    margin: 0.5rem auto;
-    padding: 0.6rem 0.8rem;
+    width: 100%;
+    padding: 10px 14px;
     text-align: left;
   }
   .posture-tip b {
-    margin-right: 0.35rem;
+    margin-right: 6px;
   }
   #result {
     justify-content: safe center;
@@ -444,18 +463,102 @@
   }
   .rcard {
     flex: none;
+    width: min(700px, 100%);
+    padding: 24px 30px 26px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  .rcard.has-aside {
+    width: min(1040px, 100%);
+  }
+  .result-main {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    min-width: 0;
+  }
+  .result-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    text-align: center;
+  }
+  .result-title {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .result-title .h1 {
+    font-size: clamp(32px, 3.6vw, 42px);
+    line-height: 1.15;
+  }
+  .result-title :global(.stars) {
+    margin-top: 0;
+  }
+  .result-title :global(.stars svg) {
+    width: 72px;
+    height: 72px;
+  }
+  .result-title :global(.stars .s:nth-child(2)) {
+    margin-top: -14px;
+  }
+  .rmascot {
+    position: static;
+    display: grid;
+    place-items: center;
+  }
+  .rmascot :global(.mascot) {
+    position: static;
+    width: 96px;
+    height: 96px;
+  }
+  .result-note {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: 15px;
+    text-align: center;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    width: 100%;
+  }
+  .tiles .tile {
+    width: auto;
+    padding: 10px 8px;
+  }
+  .tiles .tile .v {
+    font-size: 30px;
+  }
+  .result-aside {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+    min-width: 0;
   }
   .actions {
+    display: flex;
     flex-wrap: wrap;
     justify-content: center;
+    gap: 12px;
+    width: 100%;
   }
   .result-panel {
     display: grid;
     gap: 8px;
     width: 100%;
-    padding: 12px 16px;
-    border-radius: 14px;
+    padding: 14px 16px;
+    border-radius: 16px;
     background: var(--paper);
+    border: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
   }
   .result-panel p,
   .ranks h2,
@@ -470,7 +573,7 @@
     font-weight: 800;
   }
   .score-total strong {
-    font: 800 32px var(--f-num);
+    font: 800 30px var(--f-num);
   }
   .record {
     color: var(--good);
@@ -478,7 +581,7 @@
   .score-parts {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 18px;
+    gap: 6px 16px;
     font-size: 14px;
   }
   .score-parts div {
@@ -506,8 +609,8 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    min-height: 32px;
-    padding: 1px 8px;
+    min-height: 34px;
+    padding: 2px 8px;
     border-radius: 10px;
   }
   .ranks .current {
@@ -516,17 +619,39 @@
   .rank-score {
     margin-left: auto;
   }
-  @media (max-width: 700px) {
-    .rcard {
-      padding: 22px 16px;
-    }
-    .tiles {
+  @media (min-width: 900px) {
+    .rcard.has-aside {
       display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+      gap: 22px 28px;
+      align-items: start;
+    }
+    .rcard.has-aside .tiles {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .rcard.has-aside .result-hero {
+      flex-direction: row;
+      text-align: left;
+      gap: 16px;
       width: 100%;
     }
-    .tiles .tile {
-      width: auto;
+    .rcard.has-aside .result-title {
+      align-items: flex-start;
+    }
+    .rcard.has-aside .actions {
+      justify-content: flex-start;
+    }
+  }
+  @media (max-width: 700px) {
+    .rcard {
+      padding: 20px 16px;
+    }
+    .tiles {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .actions .btn {
+      font-size: 17px;
+      padding: 10px 16px;
     }
   }
 </style>
