@@ -21,6 +21,29 @@
   import FamilyContentCleanup from '../components/FamilyContentCleanup.svelte';
   import ParentPacks from '../../activities/cards/ParentPacks.svelte';
 
+  type TabId = 'weekly' | 'kids' | 'content' | 'account';
+  const TABS: readonly {
+    id: TabId;
+    label: string;
+    icon: import('../components/Icon.svelte').IconName;
+  }[] = [
+    { id: 'weekly', label: '学习周报', icon: 'chart' },
+    { id: 'kids', label: '孩子与设置', icon: 'users' },
+    { id: 'content', label: '卡包与内容', icon: 'folder' },
+    { id: 'account', label: '账户与备份', icon: 'cloud' },
+  ];
+  let activeTab = $state<TabId>('weekly');
+  let tabEls = $state<Record<string, HTMLButtonElement | null>>({});
+  let opacityDraft = $state<Record<string, number>>({});
+
+  function onTabKey(e: KeyboardEvent, index: number) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const next = TABS[(index + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length]!;
+    activeTab = next.id;
+    tabEls[next.id]?.focus();
+  }
+
   const repo = app.repo!;
   // 服务端 PIN，10 分钟有效
   const from = $derived(
@@ -257,282 +280,650 @@
       </button>
     </form>
   {:else}
-    <div class="parent-grid">
-      <FamilyCards />
-      <ParentPacks />
-      {#if app.profile}<FamilyContentCleanup />{/if}
+    <div class="parent-tabs pagecol" role="tablist" aria-label="家长区栏目">
+      {#each TABS as t, i (t.id)}
+        <button
+          type="button"
+          role="tab"
+          id="ptab-{t.id}"
+          aria-selected={activeTab === t.id}
+          aria-controls="ppanel-{t.id}"
+          tabindex={activeTab === t.id ? 0 : -1}
+          class="cap btn small ptab"
+          class:active={activeTab === t.id}
+          bind:this={tabEls[t.id]}
+          onclick={() => (activeTab = t.id)}
+          onkeydown={(e) => onTabKey(e, i)}
+        >
+          <Icon name={t.icon} size={18} />
+          <span>{t.label}</span>
+          {#if t.id === 'kids' && app.profiles.length}
+            <span class="tab-badge">{app.profiles.length}</span>
+          {/if}
+        </button>
+      {/each}
+    </div>
 
-      <!-- 备份 -->
-      <section class="cap pcard2">
-        <header>
-          <span class="pbadge c-sun"><Icon name="box" /></span>
-          <div class="ttl">备份文件</div>
-          <span
-            class="pill"
-            class:ok={daysAgo !== null && daysAgo <= 7}
-            class:warn={daysAgo === null || daysAgo > 7}
-          >
-            {daysAgo === null ? '从没导出过' : daysAgo === 0 ? '今天导出过' : `${daysAgo} 天前导出`}
-          </span>
-        </header>
-        <div class="ptip">把全部数据存成一个文件，放在电脑或网盘里，万一出事可以导回来。</div>
-        <div class="prow">
-          <button
-            class="cap btn small"
-            onclick={() => download(`kids-typing-备份-${stamp()}.json`)}
-          >
-            <Icon name="download" size={18} /> 导出
-          </button>
-        </div>
-      </section>
-
-      <!-- 档案 -->
-      <section class="cap pcard2 people">
-        <header>
-          <span class="pbadge c-green"><Icon name="users" /></span>
-          <div class="ttl">孩子的档案</div>
-          <span class="pill">{app.profiles.length} 个</span>
-        </header>
-        {#each app.profiles as p (p.id)}
-          <div class="person">
-            <Avatar name={p.avatar} size={52} />
-            <div class="who2">
-              <input
-                class="cap nick"
-                maxlength="8"
-                placeholder="（没起名）"
-                value={p.name ?? ''}
-                onchange={(e) => patchMember(p.id, { nickname: e.currentTarget.value.trim() })}
-              />
-              <span class="muted">
-                {new Date(p.createdAt).toLocaleDateString('zh-CN', {
-                  year: 'numeric',
-                  month: 'long',
-                  day: 'numeric',
-                })} 加入
-              </span>
-            </div>
-            <label class="switch" title="每个键都马上亮起提示，不按熟练度减弱">
-              <input
-                type="checkbox"
-                checked={p.settings.alwaysHint ?? false}
-                onchange={({ currentTarget: input }) =>
-                  updateSettings(
-                    p.id,
-                    { alwaysHint: input.checked },
-                    () => (input.checked = p.settings.alwaysHint ?? false),
-                  )}
-              />
-              <span class="track"><span class="knob"></span></span>
-              总是马上提示
-            </label>
-            <button
-              class="cap ibtn"
-              title="导出这个孩子"
-              aria-label="导出"
-              onclick={() => exportMember(p.id)}
-            >
-              <Icon name="download" />
-            </button>
-            {#if confirmDelete === p.id}
-              <div class="confirm2 inline">
-                删除前会自动导出备份
-                <button class="cap btn small" onclick={() => (confirmDelete = null)}>取消</button>
-                <button class="cap btn small danger" onclick={() => doDelete(p.id)}>
-                  确定删除
-                </button>
-              </div>
-            {:else}
-              <button
-                class="cap ibtn del"
-                title="删除"
-                aria-label="删除"
-                onclick={() => (confirmDelete = p.id)}
-              >
-                <Icon name="trash" />
-              </button>
-            {/if}
-            <div class="hand-prefs">
-              {#each [['startChord', '开局双手按住 F、J', '练习前用食指摸到 F、J 凸点；关闭后按空格或点击开始'], ['checkShiftSide', '检查左右 Shift', '从第 4 岛开始，提醒左手键配右 Shift、右手键配左 Shift']] as const as [key, label, description] (key)}
-                <label class="switch" title={description}>
-                  <input
-                    type="checkbox"
-                    checked={p.settings[key] ?? true}
-                    onchange={({ currentTarget: input }) =>
-                      updateSettings(
-                        p.id,
-                        { [key]: input.checked },
-                        () => (input.checked = p.settings[key] ?? true),
-                      )}
-                  />
-                  <span class="track"><span class="knob"></span></span>
-                  {label}
-                </label>
-              {/each}
-              <label class="switch" title="孩子停下来时，屏幕上的小手自动示范该用哪根手指">
-                <input
-                  type="checkbox"
-                  checked={p.settings.handDemo ?? true}
-                  onchange={({ currentTarget: input }) =>
-                    updateSettings(
-                      p.id,
-                      { handDemo: input.checked },
-                      () => (input.checked = p.settings.handDemo ?? true),
-                    )}
-                />
-                <span class="track"><span class="knob"></span></span>
-                小手示范指法
-              </label>
-              <label>
-                示范速度
-                <select
-                  value={p.settings.demoSpeed ?? 'slow'}
-                  onchange={({ currentTarget: select }) =>
-                    updateSettings(
-                      p.id,
-                      { demoSpeed: select.value as 'slow' | 'mid' | 'fast' },
-                      () => (select.value = p.settings.demoSpeed ?? 'slow'),
-                    )}
-                >
-                  <option value="slow">慢</option>
-                  <option value="mid">中</option>
-                  <option value="fast">快</option>
-                </select>
-              </label>
-              <label>
-                小手透明度
-                <input
-                  type="range"
-                  min="0.4"
-                  max="1"
-                  step="0.05"
-                  value={p.settings.handOpacity ?? HAND_OPACITY}
-                  onchange={({ currentTarget: input }) =>
-                    updateSettings(
-                      p.id,
-                      { handOpacity: Number(input.value) },
-                      () => (input.value = String(p.settings.handOpacity ?? HAND_OPACITY)),
-                    )}
-                />
-              </label>
-            </div>
-          </div>
-        {:else}
-          <div class="ptip">还没有档案</div>
-        {/each}
-      </section>
-
-      <!-- 周报 -->
-      {#if app.profiles.length}
-        <section class="cap pcard2 weekly">
-          <header>
-            <span class="pbadge c-rose"><Icon name="chart" /></span>
-            <div class="ttl">这周练得怎样</div>
-            <span class="pill">每天目标 {GOAL_MINUTES} 分钟</span>
-          </header>
-          <div class="reports">
-            {#each app.profiles as p (p.id)}
-              {@const r = reports[p.id]}
-              {@const details = raw[p.id]}
-              <div class="report">
-                <div class="rhead">
-                  <Avatar name={p.avatar} size={40} />
-                  <b>{p.name ?? '（没起名）'}</b>
+    {#if activeTab === 'weekly'}
+      <div
+        class="pagecol tab-panel"
+        role="tabpanel"
+        id="ppanel-weekly"
+        aria-labelledby="ptab-weekly"
+      >
+        {#if app.profiles.length}
+          <section class="cap pcard2 weekly">
+            <header>
+              <span class="pbadge c-rose"><Icon name="chart" /></span>
+              <div class="ttl">这周练得怎样</div>
+              <span class="pill">每天目标 {GOAL_MINUTES} 分钟</span>
+            </header>
+            <div class="reports">
+              {#each app.profiles as p (p.id)}
+                {@const r = reports[p.id]}
+                {@const details = raw[p.id]}
+                <div class="report-card">
+                  <div class="report-top">
+                    <div class="rhead">
+                      <Avatar name={p.avatar} size={44} />
+                      <div class="rhead-meta">
+                        <b>{p.name ?? '（没起名）'}</b>
+                        {#if r}
+                          <span class="pill" class:ok={(daysSince(r.lastAt) ?? 9) <= 1}>
+                            {!r.lastAt && r.opened ? '暂无最近练习记录' : lastText(r.lastAt)}
+                          </span>
+                        {/if}
+                      </div>
+                    </div>
+                    {#if r}
+                      <button
+                        class="cap btn small"
+                        onclick={() =>
+                          (app.route = { name: 'progress', memberId: p.id, parentFrom: from })}
+                      >
+                        <Icon name="chart" size={18} /> 看详细进步
+                      </button>
+                    {/if}
+                  </div>
                   {#if r}
-                    <span class="pill" class:ok={(daysSince(r.lastAt) ?? 9) <= 1}>
-                      {!r.lastAt && r.opened ? '暂无最近练习记录' : lastText(r.lastAt)}
-                    </span>
+                    <div class="report-body">
+                      <div class="rbars-box">
+                        <div class="rbars-cap">本周每天练习</div>
+                        <div class="rbars" aria-label="本周每天练习分钟数">
+                          {#each r.week as m, i (i)}
+                            <div
+                              class="rday"
+                              class:today={i === todayIdx}
+                              class:met={m >= GOAL_MINUTES}
+                            >
+                              <i
+                                style:height="{Math.min(100, (m / (GOAL_MINUTES * 2)) * 100)}%"
+                                title="{Math.round(m)} 分钟"
+                              ></i>
+                              <span>{DAYS[i]}</span>
+                            </div>
+                          {/each}
+                        </div>
+                      </div>
+                      <div class="report-metrics">
+                        <dl class="rnums">
+                          <div>
+                            <dt>本周</dt>
+                            <dd>{Math.round(r.minutes)}<small> 分钟</small></dd>
+                          </div>
+                          <div>
+                            <dt>练了</dt>
+                            <dd>{r.days}<small> 天</small></dd>
+                          </div>
+                          <div>
+                            <dt>连续</dt>
+                            <dd>{r.streak}<small> 天</small></dd>
+                          </div>
+                          <div>
+                            <dt>准确率</dt>
+                            <dd>
+                              {r.accuracy === null ? '—' : Math.round(r.accuracy * 100)}<small>
+                                {r.accuracy === null ? '' : '%'}
+                              </small>
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>速度</dt>
+                            <dd>
+                              {r.wpm === null ? '—' : Math.round(r.wpm)}<small>
+                                {r.wpm === null ? '' : ' 词/分'}
+                              </small>
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>已打通</dt>
+                            <dd>{r.opened}<small> / {real.length}</small></dd>
+                          </div>
+                        </dl>
+                        <div class="radvice">{advice(r)}</div>
+                      </div>
+                    </div>
+                    {#if details}
+                      <PostureReport
+                        sessions={details.ss}
+                        checks={p.settings.postureChecks}
+                        learned={details.learned}
+                        {now}
+                        save={(check) => savePostureCheck(p.id, check)}
+                      />
+                    {/if}
+                  {:else}
+                    <div class="ptip">读取中…</div>
                   {/if}
                 </div>
-                {#if r}
-                  <div class="rbars" aria-label="本周每天练习分钟数">
-                    {#each r.week as m, i (i)}
-                      <div class="rday" class:today={i === todayIdx} class:met={m >= GOAL_MINUTES}>
-                        <i
-                          style:height="{Math.min(100, (m / (GOAL_MINUTES * 2)) * 100)}%"
-                          title="{Math.round(m)} 分钟"
-                        ></i>
-                        <span>{DAYS[i]}</span>
+              {/each}
+            </div>
+          </section>
+        {:else}
+          <section class="cap pcard2 empty-parent">
+            <span class="pbadge c-rose"><Icon name="users" /></span>
+            <div class="ttl">还没有孩子的档案</div>
+            <div class="ptip">回到首页点「新的小伙伴」，给孩子选个头像就能开始记周报了。</div>
+            <button
+              class="cap btn small primary"
+              onclick={() => (app.route = { name: 'profiles' })}
+            >
+              去选人首页
+            </button>
+          </section>
+        {/if}
+      </div>
+    {:else if activeTab === 'kids'}
+      <div class="pagecol tab-panel" role="tabpanel" id="ppanel-kids" aria-labelledby="ptab-kids">
+        <section class="cap pcard2 people">
+          <header>
+            <span class="pbadge c-green"><Icon name="users" /></span>
+            <div class="ttl">孩子的档案与设置</div>
+            <span class="pill">{app.profiles.length} 个</span>
+          </header>
+          <div class="person-list">
+            {#each app.profiles as p (p.id)}
+              {@const speedVal = p.settings.demoSpeed ?? 'slow'}
+              {@const opacityVal = opacityDraft[p.id] ?? p.settings.handOpacity ?? HAND_OPACITY}
+              <article class="person-card">
+                <div class="person-head">
+                  <Avatar name={p.avatar} size={54} />
+                  <div class="who2">
+                    <input
+                      class="nick"
+                      maxlength="8"
+                      placeholder="（没起名）"
+                      aria-label="孩子昵称"
+                      value={p.name ?? ''}
+                      onchange={(e) =>
+                        patchMember(p.id, { nickname: e.currentTarget.value.trim() })}
+                    />
+                    <span class="muted">
+                      {new Date(p.createdAt).toLocaleDateString('zh-CN', {
+                        year: 'numeric',
+                        month: 'long',
+                        day: 'numeric',
+                      })} 加入
+                    </span>
+                  </div>
+                  <div class="person-actions">
+                    <button
+                      class="cap ibtn"
+                      title="导出这个孩子"
+                      aria-label="导出"
+                      onclick={() => exportMember(p.id)}
+                    >
+                      <Icon name="download" />
+                    </button>
+                    {#if confirmDelete === p.id}
+                      <div class="confirm2 inline">
+                        删除前会自动导出备份
+                        <button class="cap btn small" onclick={() => (confirmDelete = null)}>
+                          取消
+                        </button>
+                        <button class="cap btn small danger" onclick={() => doDelete(p.id)}>
+                          确定删除
+                        </button>
                       </div>
+                    {:else}
+                      <button
+                        class="cap ibtn del"
+                        title="删除"
+                        aria-label="删除"
+                        onclick={() => (confirmDelete = p.id)}
+                      >
+                        <Icon name="trash" />
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+                <div class="prefs-grid">
+                  <div class="pref-group">
+                    <div class="pref-title">提示与起手</div>
+                    <label class="switch" title="每个键都马上亮起提示，不按熟练度减弱">
+                      <input
+                        type="checkbox"
+                        checked={p.settings.alwaysHint ?? false}
+                        onchange={({ currentTarget: input }) =>
+                          updateSettings(
+                            p.id,
+                            { alwaysHint: input.checked },
+                            () => (input.checked = p.settings.alwaysHint ?? false),
+                          )}
+                      />
+                      <span class="track"><span class="knob"></span></span>
+                      总是马上提示
+                    </label>
+                    {#each [['startChord', '开局双手按住 F、J', '练习前用食指摸到 F、J 凸点；关闭后按空格或点击开始'], ['checkShiftSide', '检查左右 Shift', '从第 4 岛开始，提醒左手键配右 Shift、右手键配左 Shift']] as const as [key, label, description] (key)}
+                      <label class="switch" title={description}>
+                        <input
+                          type="checkbox"
+                          checked={p.settings[key] ?? true}
+                          onchange={({ currentTarget: input }) =>
+                            updateSettings(
+                              p.id,
+                              { [key]: input.checked },
+                              () => (input.checked = p.settings[key] ?? true),
+                            )}
+                        />
+                        <span class="track"><span class="knob"></span></span>
+                        {label}
+                      </label>
                     {/each}
                   </div>
-                  <dl class="rnums">
-                    <div>
-                      <dt>本周</dt>
-                      <dd>{Math.round(r.minutes)}<small> 分钟</small></dd>
+                  <div class="pref-group">
+                    <div class="pref-title">小手示范</div>
+                    <label class="switch" title="孩子停下来时，屏幕上的小手自动示范该用哪根手指">
+                      <input
+                        type="checkbox"
+                        checked={p.settings.handDemo ?? true}
+                        onchange={({ currentTarget: input }) =>
+                          updateSettings(
+                            p.id,
+                            { handDemo: input.checked },
+                            () => (input.checked = p.settings.handDemo ?? true),
+                          )}
+                      />
+                      <span class="track"><span class="knob"></span></span>
+                      小手示范指法
+                    </label>
+                    <div class="pref-row">
+                      <span class="pref-label">示范速度</span>
+                      <div class="speed-seg" role="group" aria-label="示范速度">
+                        {#each [['slow', '慢'], ['mid', '中'], ['fast', '快']] as const as [val, label] (val)}
+                          <button
+                            type="button"
+                            class="cap btn small seg-opt"
+                            aria-pressed={speedVal === val}
+                            onclick={() => updateSettings(p.id, { demoSpeed: val }, () => {})}
+                          >
+                            {label}
+                          </button>
+                        {/each}
+                      </div>
                     </div>
-                    <div>
-                      <dt>练了</dt>
-                      <dd>{r.days}<small> 天</small></dd>
-                    </div>
-                    <div>
-                      <dt>连续</dt>
-                      <dd>{r.streak}<small> 天</small></dd>
-                    </div>
-                    <div>
-                      <dt>准确率</dt>
-                      <dd>
-                        {r.accuracy === null ? '—' : Math.round(r.accuracy * 100)}<small>
-                          {r.accuracy === null ? '' : '%'}
-                        </small>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>速度</dt>
-                      <dd>
-                        {r.wpm === null ? '—' : Math.round(r.wpm)}<small>
-                          {r.wpm === null ? '' : ' 词/分'}
-                        </small>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>已打通</dt>
-                      <dd>{r.opened}<small> / {real.length}</small></dd>
-                    </div>
-                  </dl>
-                  <div class="radvice">{advice(r)}</div>
-                  {#if details}
-                    <PostureReport
-                      sessions={details.ss}
-                      checks={p.settings.postureChecks}
-                      learned={details.learned}
-                      {now}
-                      save={(check) => savePostureCheck(p.id, check)}
-                    />
-                  {/if}
-                  <button
-                    class="cap btn small"
-                    onclick={() =>
-                      (app.route = { name: 'progress', memberId: p.id, parentFrom: from })}
-                  >
-                    <Icon name="chart" size={18} /> 看详细进步
-                  </button>
-                {:else}
-                  <div class="ptip">读取中…</div>
-                {/if}
+                    <label class="pref-row">
+                      <span class="pref-label">小手透明度</span>
+                      <div class="range-wrap">
+                        <input
+                          class="opacity-range"
+                          type="range"
+                          min="0.4"
+                          max="1"
+                          step="0.05"
+                          value={opacityVal}
+                          oninput={({ currentTarget: input }) =>
+                            (opacityDraft = { ...opacityDraft, [p.id]: Number(input.value) })}
+                          onchange={({ currentTarget: input }) => {
+                            const nextVal = Number(input.value);
+                            void updateSettings(p.id, { handOpacity: nextVal }, () => {
+                              const nextDraft = { ...opacityDraft };
+                              delete nextDraft[p.id];
+                              opacityDraft = nextDraft;
+                              input.value = String(p.settings.handOpacity ?? HAND_OPACITY);
+                            });
+                          }}
+                        />
+                        <span class="range-val">{Math.round(opacityVal * 100)}%</span>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+              </article>
+            {:else}
+              <div class="empty-inline">
+                <Icon name="users" size={26} />
+                <span>还没有孩子档案，先回到首页添加一个吧。</span>
               </div>
             {/each}
           </div>
         </section>
-      {/if}
-    </div>
-    {#if msg}<div class="err-msg" role="alert">{msg}</div>{/if}
+      </div>
+    {:else if activeTab === 'content'}
+      <div
+        class="pagecol tab-panel parent-split"
+        role="tabpanel"
+        id="ppanel-content"
+        aria-labelledby="ptab-content"
+      >
+        <ParentPacks />
+        {#if app.profile}
+          <FamilyContentCleanup />
+        {:else}
+          <section class="cap pcard2 empty-parent">
+            <span class="pbadge c-rose"><Icon name="trash" /></span>
+            <div class="ttl">清理家庭内容</div>
+            <div class="ptip">
+              先在首页选择一个孩子的档案再进入家长区，就可以按分类清理家庭内容。
+            </div>
+          </section>
+        {/if}
+      </div>
+    {:else}
+      <div
+        class="pagecol tab-panel parent-split stretch"
+        role="tabpanel"
+        id="ppanel-account"
+        aria-labelledby="ptab-account"
+      >
+        <FamilyCards />
+        <section class="cap pcard2 backup-card">
+          <header>
+            <span class="pbadge c-sun"><Icon name="box" /></span>
+            <div class="ttl">备份文件</div>
+            <span
+              class="pill"
+              class:ok={daysAgo !== null && daysAgo <= 7}
+              class:warn={daysAgo === null || daysAgo > 7}
+            >
+              {daysAgo === null
+                ? '从没导出过'
+                : daysAgo === 0
+                  ? '今天导出过'
+                  : `${daysAgo} 天前导出`}
+            </span>
+          </header>
+          <div class="ptip">把全部数据存成一个文件，放在电脑或网盘里，万一出事可以导回来。</div>
+          <div class="prow">
+            <button
+              class="cap btn small primary"
+              onclick={() => download(`kids-typing-备份-${stamp()}.json`)}
+            >
+              <Icon name="download" size={18} /> 导出全部备份
+            </button>
+          </div>
+        </section>
+      </div>
+    {/if}
+    {#if msg}<div class="err-msg pagecol" role="alert">{msg}</div>{/if}
   {/if}
 </section>
 
 <style>
+  .parent-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .ptab {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 9px 16px;
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .ptab.active {
+    background: var(--ring);
+    color: var(--ink);
+  }
+  .tab-badge {
+    display: inline-grid;
+    place-items: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 99px;
+    font: 800 13px/1 var(--f-num);
+    background: var(--paper-2);
+    border: 2px solid var(--ink);
+  }
+  .ptab.active .tab-badge {
+    background: var(--card);
+  }
+  .tab-panel {
+    animation: rise 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  }
+  .parent-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .parent-split.stretch {
+    align-items: stretch;
+  }
+  .report-card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 18px 20px;
+    border-radius: 20px;
+    background: var(--paper-2);
+    border: 2px solid color-mix(in srgb, var(--ink) 22%, transparent);
+  }
+  .report-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .rhead-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .rhead-meta b {
+    flex: 0 0 auto;
+    font-size: 20px;
+  }
+  .report-body {
+    display: grid;
+    grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+    gap: 18px 24px;
+    align-items: stretch;
+  }
+  .rbars-box {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: var(--card);
+    border: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  }
+  .rbars-cap {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink-soft);
+  }
+  .report-metrics {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+  }
+  .rnums {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 14px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: var(--card);
+    border: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  }
+  .person-list {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .person-card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px 18px;
+    border-radius: 18px;
+    background: var(--paper);
+    border: 2px solid color-mix(in srgb, var(--ink) 20%, transparent);
+  }
+  .person-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+  }
+  .person-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .prefs-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .pref-group {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--card);
+    border: 2px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  }
+  .pref-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--ink-soft);
+    letter-spacing: 0.5px;
+  }
+  .pref-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 15px;
+    color: var(--ink-soft);
+  }
+  .pref-label {
+    font-weight: 600;
+  }
+  .speed-seg {
+    display: inline-flex;
+    gap: 6px;
+  }
+  .seg-opt {
+    padding: 5px 12px;
+    font-size: 14px;
+    border-radius: 10px;
+    background: var(--paper);
+  }
+  .seg-opt[aria-pressed='true'] {
+    background: var(--middle);
+    color: #fff;
+  }
+  .range-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .opacity-range {
+    appearance: none;
+    width: 128px;
+    height: 10px;
+    border-radius: 99px;
+    background: var(--paper-2);
+    border: 2px solid var(--ink);
+    cursor: pointer;
+  }
+  .opacity-range::-webkit-slider-thumb {
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--middle);
+    border: 2.5px solid var(--ink);
+    box-shadow: 0 2px 0 var(--ink);
+  }
+  .opacity-range::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--middle);
+    border: 2.5px solid var(--ink);
+    box-shadow: 0 2px 0 var(--ink);
+  }
+  .range-val {
+    min-width: 3.2em;
+    text-align: right;
+    font: 700 14px/1 var(--f-num);
+    color: var(--ink);
+  }
+  .empty-parent {
+    align-items: center;
+    text-align: center;
+    padding: 36px 24px;
+    gap: 12px;
+  }
+  .empty-inline {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 28px 16px;
+    border-radius: 16px;
+    background: var(--paper);
+    border: 2px dashed color-mix(in srgb, var(--ink) 20%, transparent);
+    color: var(--ink-soft);
+  }
   .nick {
     font: inherit;
     font-weight: 700;
-    border: 2px solid transparent;
+    border: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
     border-radius: 10px;
-    padding: 2px 6px;
-    background: transparent;
+    padding: 4px 10px;
+    background: var(--card);
     width: 9em;
+    max-width: 100%;
+    user-select: text;
   }
   .nick:hover,
   .nick:focus {
-    border-color: #e6dccb;
+    border-color: var(--ink);
     background: #fff;
+  }
+  @media (max-width: 960px) {
+    .parent-split {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 860px) {
+    .report-body,
+    .prefs-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 520px) {
+    .rnums {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .person-actions {
+      margin-left: 0;
+    }
   }
 </style>

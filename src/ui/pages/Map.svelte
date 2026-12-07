@@ -148,7 +148,7 @@
       <Icon name="medal" size={20} /> 勋章 {badgeCount}/{BADGES.length}
     </button>
     <button class="cap btn small" onclick={() => (app.route = { name: 'board' })}>
-      <Icon name="medal" size={20} /> 本周排行
+      <Icon name="trophy" size={20} /> 本周排行
     </button>
     <button class="cap btn small" onclick={() => (app.route = { name: 'progress' })}>
       <Icon name="chart" size={20} /> 我的进步
@@ -247,62 +247,94 @@
       </button>
     {/if}
     <div class="dock">
-      {#if challengeOpen}
-        <button
-          class="cap btn sun"
-          onclick={() => (app.route = { name: 'drill', challenge: true })}
-        >
-          今日挑战 · 专练你的弱键
-        </button>
-      {/if}
-      <button class="cap btn" onclick={() => (app.route = { name: 'wardrobe' })}>
-        <span><span aria-hidden="true">👒</span> 小八衣橱</span>
-        <span class="hint">
-          {balance === undefined
-            ? '给小八换装'
-            : wish
-              ? `${wish.name}还差 ${Math.max(0, wish.price - balance)} 币`
-              : `海星币 ${balance}`}
-        </span>
-      </button>
-      {#if drillOpen && weak.length}
-        <button class="cap btn sun" onclick={startDrill}>
-          🎯 今日加练<span class="hint">
-            {weak.map((k) => k.toUpperCase()).join(' 和 ')} 有点调皮，来练练？
+      <div class="dock-main">
+        <button class="cap btn primary dock-primary" onclick={continueFromMap}>
+          <Icon name={app.graduated ? 'sail' : 'play'} size={22} />
+          <span class="dock-copy">
+            <strong>{app.graduated ? '出海码头' : '继续上课'}</strong>
+            <span class="hint">
+              {app.graduated ? '用学到的本领去探险' : `${cur.id} · ${cur.title} · 按空格`}
+            </span>
           </span>
         </button>
-      {/if}
-      <button class="cap btn primary" onclick={continueFromMap}>
-        ▶ {app.graduated ? '出海码头' : '继续上课'}<span class="hint">
-          {app.graduated ? '用学到的本领去探险' : `${cur.id} · ${cur.title} · 按空格`}
-        </span>
-      </button>
-      {#if harborOpen && !app.graduated}
-        <button class="cap btn" onclick={() => (app.route = { name: 'harbor' })}>
-          ⛵ 出海码头
-        </button>
-      {/if}
-      <button
-        class="cap btn post-entry"
-        disabled={!harborOpen}
-        onclick={() => (app.route = { name: 'postoffice' })}
-      >
-        💌 漂流瓶邮局<span class="hint">
-          {harborOpen ? '自由练习 · 帮小八送一封信' : '完成 3-6 开放'}
-        </span>
-      </button>
-      {#if app.learnedKeys.length > 1}
+        {#if challengeOpen || (drillOpen && weak.length)}
+          <div class="dock-nudges">
+            {#if challengeOpen}
+              <button
+                class="cap btn dock-nudge"
+                onclick={() => (app.route = { name: 'drill', challenge: true })}
+              >
+                <Icon name="target" size={18} />
+                <span class="dock-copy">
+                  <strong>今日挑战</strong>
+                  <span class="hint">专练你的弱键</span>
+                </span>
+              </button>
+            {/if}
+            {#if drillOpen && weak.length}
+              <button class="cap btn dock-nudge" onclick={startDrill}>
+                <Icon name="target" size={18} />
+                <span class="dock-copy">
+                  <strong>今日加练</strong>
+                  <span class="hint">
+                    {weak.map((k) => k.toUpperCase()).join(' 和 ')} 有点调皮
+                  </span>
+                </span>
+              </button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+      <nav class="dock-nav" aria-label="快捷入口">
+        {#if harborOpen && !app.graduated}
+          <button class="cap btn dock-tile" onclick={() => (app.route = { name: 'harbor' })}>
+            <span class="dock-ico c-sea"><Icon name="sail" size={18} /></span>
+            <span class="dock-copy">
+              <strong>出海码头</strong>
+              <span class="hint">自由探险与创作</span>
+            </span>
+          </button>
+        {/if}
         <button
-          class="cap btn"
-          style="background:var(--pinky);color:#fff"
-          onclick={() => {
-            unlockAudio();
-            app.route = { name: 'games' };
-          }}
+          class="cap btn dock-tile post-entry"
+          disabled={!harborOpen}
+          onclick={() => (app.route = { name: 'postoffice' })}
         >
-          🎮 游戏<span class="hint">{unlockedGames} 种玩法，一局 3 分钟</span>
+          <span class="dock-ico c-mint"><Icon name="mail" size={18} /></span>
+          <span class="dock-copy">
+            <strong>漂流瓶邮局</strong>
+            <span class="hint">{harborOpen ? '帮小八送一封信' : '完成 3-6 开放'}</span>
+          </span>
         </button>
-      {/if}
+        <button class="cap btn dock-tile" onclick={() => (app.route = { name: 'wardrobe' })}>
+          <span class="dock-ico c-sun"><Icon name="shirt" size={18} /></span>
+          <span class="dock-copy">
+            <strong>小八衣橱</strong>
+            <span class="hint">
+              {balance === undefined
+                ? '给小八换装'
+                : wish
+                  ? `${wish.name}还差 ${Math.max(0, wish.price - balance)} 币`
+                  : `海星币 ${balance}`}
+            </span>
+          </span>
+        </button>
+        {#if app.learnedKeys.length > 1}
+          <button
+            class="cap btn dock-tile"
+            onclick={() => {
+              unlockAudio();
+              app.route = { name: 'games' };
+            }}
+          >
+            <span class="dock-ico c-coral"><Icon name="gamepad" size={18} /></span>
+            <span class="dock-copy">
+              <strong>游戏</strong>
+              <span class="hint">{unlockedGames} 种玩法，一局 3 分钟</span>
+            </span>
+          </button>
+        {/if}
+      </nav>
     </div>
   </div>
 </section>
@@ -338,12 +370,141 @@
     font: 800 11px/1.1 var(--f-num);
     letter-spacing: 0;
   }
+  .dock {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px 14px;
+    padding: 4px 18px 16px;
+  }
+  .dock-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  .dock-nudges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .dock-nav {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+  }
+  .dock .btn {
+    flex-direction: row;
+    align-items: center;
+    text-align: left;
+    gap: 10px;
+    white-space: nowrap;
+  }
+  .dock-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    line-height: 1.25;
+  }
+  .dock-copy strong {
+    font-weight: 800;
+  }
+  .dock .dock-primary {
+    padding: 10px 22px;
+    font-size: 20px;
+  }
+  .dock .dock-nudge {
+    background: #fff4cc;
+    padding: 8px 14px;
+    font-size: 16px;
+    border-radius: 14px;
+    box-shadow: 0 4px 0 var(--ink);
+  }
+  .dock .dock-tile {
+    padding: 8px 14px 8px 10px;
+    font-size: 16px;
+    border-radius: 15px;
+    box-shadow: 0 4px 0 var(--ink);
+  }
+  .dock-tile:disabled {
+    opacity: 0.62;
+    cursor: not-allowed;
+  }
+  .dock-ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: 2px solid var(--ink);
+    display: grid;
+    place-items: center;
+    flex: none;
+    color: var(--ink);
+  }
+  .dock-ico.c-sea {
+    background: var(--sea);
+  }
+  .dock-ico.c-mint {
+    background: #d3f2ea;
+  }
+  .dock-ico.c-sun {
+    background: #ffe6a8;
+  }
+  .dock-ico.c-coral {
+    background: #ffdcd5;
+  }
+  .dock .hint {
+    font-size: 12px;
+    font-weight: 500;
+  }
   @media (max-width: 700px) {
     .isles {
       flex: 1 0 auto;
     }
     .isle {
       min-height: 320px;
+    }
+    .dock {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+      padding: 4px 10px 12px;
+    }
+    .dock-main {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+    .dock .dock-primary {
+      width: 100%;
+      justify-content: center;
+      padding: 10px 14px;
+      font-size: 18px;
+    }
+    .dock-nudges {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 8px;
+    }
+    .dock-nav {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .dock .dock-tile,
+    .dock .dock-nudge {
+      white-space: normal;
+      padding: 8px 10px;
+      font-size: 15px;
+      gap: 8px;
+    }
+    .dock-copy strong {
+      overflow-wrap: anywhere;
     }
   }
 </style>

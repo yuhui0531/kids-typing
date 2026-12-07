@@ -119,9 +119,11 @@
       </div>
     </div>
   {:else}
-    <button class="link" onclick={() => (panel = 'delete')}>
-      <Icon name="trash" size={16} /> 注销家庭账户
-    </button>
+    <div class="danger-zone">
+      <button class="link" onclick={() => (panel = 'delete')}>
+        <Icon name="trash" size={16} /> 注销家庭账户
+      </button>
+    </div>
   {/if}
   {#if msg}<div class="ptip">{msg}</div>{/if}
 </section>
@@ -135,5 +137,10 @@
   input.cap {
     padding: 8px 10px;
     font-size: 16px;
+  }
+  .danger-zone {
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 2px dashed color-mix(in srgb, var(--ink) 16%, transparent);
   }
 </style>

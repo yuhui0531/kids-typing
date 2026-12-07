@@ -3,6 +3,7 @@
   import { app } from '../state.svelte';
   import { ymd } from '../../engine/time';
   import type { FamilyItem } from '../../activities/types';
+  import Icon from './Icon.svelte';
 
   const groups = [
     ['note', '家庭纸条'],
@@ -64,54 +65,156 @@
   }
 </script>
 
-<details class="cap pcard2">
-  <summary>清理家庭内容</summary>
-  {#if app.familyItemNotice}<p role="status">{app.familyItemNotice}</p>{/if}
-  <label>
-    内容类型
-    <select bind:value={selected}>
-      {#each groups as [type, label] (type)}
-        <option value={type}>{label}</option>
-      {/each}
-    </select>
-  </label>
+<section class="cap pcard2 cleanup-card" aria-labelledby="cleanup-title">
+  <header>
+    <span class="pbadge c-rose"><Icon name="trash" /></span>
+    <div class="ttl" id="cleanup-title">清理家庭内容</div>
+    <span class="pill">{items.length} 条</span>
+  </header>
+  <div class="ptip">可以按分类查看和删除全家成员创作的旧纸条、故事、小报和画图。</div>
+  {#if app.familyItemNotice}<p class="ptip ok" role="status">{app.familyItemNotice}</p>{/if}
+  <div class="type-pills" role="group" aria-label="内容类型">
+    {#each groups as [type, label] (type)}
+      <button
+        type="button"
+        class="cap btn small type-pill"
+        aria-pressed={selected === type}
+        onclick={() => (selected = type)}
+      >
+        {label}
+      </button>
+    {/each}
+  </div>
   {#if items.length}
-    <ul>
+    <ul class="cleanup-list">
       {#each items as item (item.id)}
-        <li>
-          <span>{ymd(item.createdAt)} · {description(item)}</span>
-          <button class="cap btn small" disabled={busy} onclick={() => remove(item)}>
-            {confirm === item.id ? '确认删除' : '删除'}
-          </button>
+        <li class="cleanup-row">
+          <div class="cleanup-meta">
+            <span class="cleanup-date">{ymd(item.createdAt)}</span>
+            <span class="cleanup-desc">{description(item)}</span>
+          </div>
+          <div class="cleanup-actions">
+            {#if confirm === item.id}
+              <button
+                type="button"
+                class="cap btn small"
+                disabled={busy}
+                onclick={() => (confirm = '')}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="cap btn small danger"
+                disabled={busy}
+                onclick={() => remove(item)}
+              >
+                确认删除
+              </button>
+            {:else}
+              <button
+                type="button"
+                class="cap btn small"
+                disabled={busy}
+                onclick={() => remove(item)}
+              >
+                删除
+              </button>
+            {/if}
+          </div>
         </li>
       {/each}
     </ul>
   {:else}
-    <p>这里没有可清理的条目。</p>
+    <div class="empty-box">
+      <Icon name="folder" size={26} />
+      <span>这个分类里还没有可清理的条目</span>
+    </div>
   {/if}
-  <p role="status">{message}</p>
-</details>
+  {#if message}<p class="ptip" role="status">{message}</p>{/if}
+</section>
 
 <style>
-  summary {
-    cursor: pointer;
-    min-height: 40px;
+  .cleanup-card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
   }
-  ul {
-    list-style: none;
-    padding: 0;
-    max-height: 24rem;
-    overflow-y: auto;
-  }
-  li {
+  .type-pills {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+  }
+  .type-pill {
+    font-size: 14px;
+    padding: 6px 12px;
+    border-radius: 12px;
+    background: var(--paper);
+  }
+  .type-pill[aria-pressed='true'] {
+    background: var(--ring);
+    color: var(--ink);
+  }
+  .cleanup-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    max-height: 24rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .cleanup-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
     justify-content: space-between;
     align-items: center;
-    padding: 6px 0;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: var(--paper);
+    border: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
   }
-  li button {
+  .cleanup-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+  }
+  .cleanup-date {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink-soft);
+  }
+  .cleanup-desc {
+    font-size: 15px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .cleanup-actions {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .cleanup-actions .btn {
     min-height: 36px;
+    font-size: 14px;
+    padding: 6px 12px;
+  }
+  .empty-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 26px 16px;
+    border-radius: 16px;
+    background: var(--paper);
+    border: 2px dashed color-mix(in srgb, var(--ink) 20%, transparent);
+    color: var(--ink-soft);
+    font-size: 14px;
+    text-align: center;
   }
 </style>

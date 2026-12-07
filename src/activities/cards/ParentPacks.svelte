@@ -307,9 +307,14 @@
   .inp {
     font: inherit;
     font-weight: 500;
-    padding: 8px 10px;
+    padding: 9px 12px;
     background: #fff;
     width: 100%;
+    border-radius: 12px;
+    box-shadow: 0 3px 0 var(--ink);
+  }
+  select.inp {
+    cursor: pointer;
   }
   .area {
     resize: vertical;
