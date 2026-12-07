@@ -1,0 +1,25 @@
+/* 全站视觉设计令牌（海岛键帽手绘风格） */
+:root {
+  /* 所有页面内容统一的最大宽度 */
+  --page: 1600px;
+  --ink: #2a2838;
+  --ink-soft: #6b6880;
+  --paper: #fff7e8;
+  --paper-2: #ffebc9;
+  --card: #fffdf8;
+  --pinky: #ff7b6b;
+  --ring: #ffbe2e;
+  --middle: #3fbf84;
+  --index: #3a9bef;
+  --thumb: #ae95f0;
+  --good: #2fae6b;
+  --bad: #ee4b55;
+  --sea: #bfe6f2;
+  --sea-2: #9fd7ea;
+  --r: 18px;
+  --bw: 3px;
+  --f-head: 'ZCOOL KuaiLe', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --f-body: 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
+  --f-type: 'Andika', 'Baloo 2', sans-serif;
+  --f-num: 'Baloo 2', 'Andika', sans-serif;
+}
