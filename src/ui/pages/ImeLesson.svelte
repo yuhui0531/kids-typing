@@ -270,41 +270,46 @@
     </div>
   </div>
   <ComboEffects {feedback} />
-  <div class="ime-text">
-    {#each words as w, i (i)}
-      <span class="w" class:cur={i === curWord} use:followWord={i === curWord}>
-        <small>{w.pinyin || ' '}</small>
-        <span>
-          {#each [...w.hanzi] as c, j (j)}
-            {@const k = starts[i]! + j}
-            <b class:ok={k < cursor && !missed.has(k)} class:miss={k < cursor && missed.has(k)}>
-              {c}
-            </b>
-          {/each}
+  <div class="cap ime-stage">
+    <div class="ime-ribbon" aria-hidden="true"></div>
+    <div class="ime-text">
+      {#each words as w, i (i)}
+        <span class="w" class:cur={i === curWord} use:followWord={i === curWord}>
+          <small>{w.pinyin || ' '}</small>
+          <span>
+            {#each [...w.hanzi] as c, j (j)}
+              {@const k = starts[i]! + j}
+              <b class:ok={k < cursor && !missed.has(k)} class:miss={k < cursor && missed.has(k)}>
+                {c}
+              </b>
+            {/each}
+          </span>
         </span>
-      </span>
-    {/each}
-  </div>
-  <input
-    class="cap ime-box"
-    bind:this={box}
-    aria-label="输入题目中的汉字"
-    aria-invalid={tip ? true : undefined}
-    aria-describedby={tip ? 'ime-feedback' : undefined}
-    placeholder="在这里打字"
-    autocomplete="off"
-    autocapitalize="off"
-    spellcheck="false"
-    onpaste={preventTextTransfer}
-    ondrop={preventTextTransfer}
-    oncompositionstart={() => (imeField.composing = true)}
-    oncompositionend={() => {
-      if (imeField.composing) take(false);
-    }}
-    oninput={(e) => take('isComposing' in e ? e.isComposing === true : imeField.composing)}
-  />
-  <div class="muted">
-    用中文输入法打拼音，按空格或数字键选字。{hasPhrases ? '整个词一起打也可以。' : ''}
+      {/each}
+    </div>
+    <input
+      class="cap ime-box"
+      bind:this={box}
+      aria-label="输入题目中的汉字"
+      aria-invalid={tip ? true : undefined}
+      aria-describedby={tip ? 'ime-feedback' : undefined}
+      placeholder="在这里打字"
+      autocomplete="off"
+      autocapitalize="off"
+      spellcheck="false"
+      onpaste={preventTextTransfer}
+      ondrop={preventTextTransfer}
+      oncompositionstart={() => (imeField.composing = true)}
+      oncompositionend={() => {
+        if (imeField.composing) take(false);
+      }}
+      oninput={(e) => take('isComposing' in e ? e.isComposing === true : imeField.composing)}
+    />
+    <div class="ime-hint muted">
+      用中文输入法打拼音，按 <kbd class="kbd">空格</kbd> 或数字键选字。{hasPhrases
+        ? '整个词一起打也可以。'
+        : ''}
+    </div>
   </div>
 </section>
 
@@ -346,6 +351,44 @@
 {/if}
 
 <style>
+  .ime-stage {
+    width: min(860px, 100%);
+    margin: 4px auto auto;
+    padding: 0 24px 20px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    background: var(--card);
+  }
+  .ime-ribbon {
+    width: calc(100% + 48px);
+    height: 10px;
+    background: repeating-linear-gradient(
+      -45deg,
+      #3fbf84 0 14px,
+      #fff 14px 22px,
+      #ff7b6b 22px 36px,
+      #fff 36px 44px
+    );
+    border-bottom: 2px solid var(--ink);
+  }
+  .ime-stage .ime-text {
+    margin: 6px auto 0;
+  }
+  .ime-stage .ime-box {
+    margin: 4px auto 0;
+    box-shadow: 0 4px 0 var(--ink);
+  }
+  .ime-hint {
+    font-size: 14px;
+    text-align: center;
+  }
+  .ime-hint .kbd {
+    font-size: 13px;
+    padding: 1px 8px;
+  }
   .ime-box[aria-invalid='true'] {
     border-color: var(--bad);
     background: color-mix(in srgb, var(--bad) 8%, var(--card));
@@ -355,8 +398,19 @@
     .stage {
       margin-top: auto;
     }
-    .ime-practice > .muted {
+    .ime-stage {
+      margin-top: 8px;
       margin-bottom: auto;
+    }
+  }
+  @media (max-width: 600px) {
+    .ime-stage {
+      padding: 0 12px 14px;
+      gap: 6px;
+    }
+    .ime-ribbon {
+      width: calc(100% + 24px);
+      height: 8px;
     }
   }
 </style>

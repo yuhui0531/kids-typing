@@ -141,51 +141,62 @@
 <div class="pagecol stack">
   {#if mail.length}
     <details class="cap mail-report">
-      <summary>💌 漂流瓶邮局 · 已送达 {mail.length} 封</summary>
-      {#each mail.slice(0, 5) as entry (entry.clientId ?? entry.id)}
-        {@const card = entry.postcard!}
-        {@const { month, day } = monthDay(entry.startedAt)}
-        <p>
-          <b>{month}月{day}日 · {'★'.repeat(totals(card).stars)}</b> · {mailAccuracyLabel(
-            entry.accuracy,
-          )} · {Math.round(entry.durationMs / 1000)} 秒
-        </p>
-        {#each mailHasReply(card.edition) ? PARTS : PARTS.filter((part) => part !== 'reply') as k (k)}
-          {@const speed = partSpeed(card.parts[k], k)}
-          <small>
-            {PART_NAMES[k]} · 首次正确 {card.parts[k].first}/{card.parts[k].chars} · {#if speed === null}计时不足{:else}{speed}
-              {k === 'reply' ? '字/分' : '词/分'}{/if}{card.parts[k].missed
-              ? ' · 再练 ' + card.parts[k].missed.replaceAll(' ', '␣')
-              : ''}
-          </small>
+      <summary>
+        <span class="mail-ico"><Icon name="mail" size={18} /></span>
+        <span>漂流瓶邮局 · 已送达 {mail.length} 封</span>
+      </summary>
+      <div class="mail-entries">
+        {#each mail.slice(0, 5) as entry (entry.clientId ?? entry.id)}
+          {@const card = entry.postcard!}
+          {@const { month, day } = monthDay(entry.startedAt)}
+          <article class="mail-entry">
+            <div class="mail-entry-head">
+              <b>{month}月{day}日 · {'★'.repeat(totals(card).stars)}</b>
+              <span class="pill ok">
+                {mailAccuracyLabel(entry.accuracy)} · {Math.round(entry.durationMs / 1000)} 秒
+              </span>
+            </div>
+            <div class="mail-parts">
+              {#each mailHasReply(card.edition) ? PARTS : PARTS.filter((part) => part !== 'reply') as k (k)}
+                {@const speed = partSpeed(card.parts[k], k)}
+                <span class="mail-part">
+                  <strong>{PART_NAMES[k]}</strong>
+                  首次正确 {card.parts[k].first}/{card.parts[k].chars} · {#if speed === null}计时不足{:else}{speed}
+                    {k === 'reply' ? '字/分' : '词/分'}{/if}{card.parts[k].missed
+                    ? ' · 再练 ' + card.parts[k].missed.replaceAll(' ', '␣')
+                    : ''}
+                </span>
+              {/each}
+            </div>
+          </article>
         {/each}
-      {/each}
+      </div>
     </details>
   {/if}
   <div class="stats">
     <div class="cap stat">
-      <span class="si">⭐</span>
+      <span class="si stat-ico c-sun"><Icon name="star" size={24} /></span>
       <b>{stars}<i> / {real.length * 3}</i></b>
       <small>拿到的星星</small>
     </div>
     <div class="cap stat">
-      <span class="si">🏝️</span>
+      <span class="si stat-ico c-green"><Icon name="island" size={24} /></span>
       <b>{cleared}<i> / {real.length}</i></b>
       <small>已打通课程</small>
     </div>
     <div class="cap stat">
-      <span class="si">⏱️</span>
+      <span class="si stat-ico c-sea"><Icon name="clock" size={24} /></span>
       <!-- eslint-disable-next-line svelte/no-at-html-tags -- 只有数字和固定的单位 -->
       <b>{@html fmtMin(totalMin)}</b>
       <small>累计练习（不含游戏）</small>
     </div>
     <div class="cap stat">
-      <span class="si">🔥</span>
+      <span class="si stat-ico c-red"><Icon name="flame" size={24} /></span>
       <b>{days}<i> 天</i></b>
       <small>{days ? '连续练习，别断哦' : '今天练一练就开始连续'}</small>
     </div>
     <div class="cap stat">
-      <span class="si">🎯</span>
+      <span class="si stat-ico c-violet"><Icon name="target" size={24} /></span>
       <b>
         {avgAcc === null ? '—' : `${Math.round(avgAcc * 100)}%`}{#if accDelta}<i
             class={accDelta > 0 ? 'up' : 'down'}
@@ -196,7 +207,7 @@
       <small>最近两周准确率</small>
     </div>
     <div class="cap stat">
-      <span class="si">⚡</span>
+      <span class="si stat-ico c-sun"><Icon name="bolt" size={24} /></span>
       <b>{bestWpm ? Math.round(bestWpm) : '—'}</b>
       <small>最高速度（词/分钟）</small>
     </div>
@@ -291,7 +302,7 @@
 
     <section class="cap pcard2">
       <header>
-        <span class="pbadge c-sea">🖐️</span>
+        <span class="pbadge c-sea"><Icon name="hand" /></span>
         <div class="ttl">哪根手指最棒？</div>
         {#if ranked.length > 1}
           <span class="pill ok">最稳：{ranked[0]!.name}</span>
@@ -324,7 +335,7 @@
   <div class="two">
     <section class="cap pcard2">
       <header>
-        <span class="pbadge c-sun">🏝️</span>
+        <span class="pbadge c-sun"><Icon name="island" /></span>
         <div class="ttl">每座小岛的星星</div>
         <span class="pill">
           {isles.filter((i) => i.cleared === i.total).length} / {isles.length} 座岛全打通
@@ -348,7 +359,9 @@
       <header>
         <span class="pbadge c-green"><Icon name="chart" /></span>
         <div class="ttl">练习日历</div>
-        <span class="pill" class:ok={days >= 3}>🔥 连续 {days} 天</span>
+        <span class="pill" class:ok={days >= 3}>
+          <Icon name="flame" size={14} /> 连续 {days} 天
+        </span>
       </header>
       <div class="cal">
         {#each DAYS as d (d)}<em>{d}</em>{/each}
@@ -387,18 +400,87 @@
 </div>
 
 <style>
+  .stat-ico {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    border: var(--bw) solid var(--ink);
+    display: grid;
+    place-items: center;
+    color: var(--ink);
+  }
+  .stat-ico.c-sea {
+    background: var(--sea);
+  }
+  .stat-ico.c-sun {
+    background: var(--ring);
+  }
+  .stat-ico.c-green {
+    background: color-mix(in srgb, var(--middle) 55%, white);
+  }
+  .stat-ico.c-red {
+    background: color-mix(in srgb, var(--pinky) 55%, white);
+  }
+  .stat-ico.c-violet {
+    background: color-mix(in srgb, var(--thumb) 55%, white);
+  }
   .mail-report {
     padding: 14px 18px;
   }
   .mail-report summary {
     cursor: pointer;
-    font-weight: bold;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
-  .mail-report p {
-    margin: 10px 0 4px;
+  .mail-ico {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: #d3f2ea;
+    border: 2px solid var(--ink);
   }
-  .mail-report small {
-    display: block;
-    line-height: 1.65;
+  .mail-entries {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .mail-entry {
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--paper);
+    border: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mail-entry-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 15px;
+  }
+  .mail-parts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .mail-part {
+    font-size: 13px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: var(--card);
+    border: 1.5px solid color-mix(in srgb, var(--ink) 18%, transparent);
+    color: var(--ink-soft);
+  }
+  .mail-part strong {
+    color: var(--ink);
+    margin-right: 4px;
   }
 </style>

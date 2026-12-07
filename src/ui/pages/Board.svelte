@@ -8,6 +8,7 @@
   import { api, errorText } from '../../store/family';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
+  import Icon, { type IconName } from '../components/Icon.svelte';
   import Mascot from '../components/Mascot.svelte';
   import SyncChip from '../components/SyncChip.svelte';
 
@@ -127,7 +128,7 @@
     {
       key: 'score',
       t: '总分榜',
-      icon: '⭐',
+      icon: 'star' as IconName,
       color: 'c-sun',
       hint: '每课只算最高分',
       unit: '分',
@@ -136,7 +137,7 @@
     {
       key: 'combo',
       t: '最长连击榜',
-      icon: '🔥',
+      icon: 'sparkle' as IconName,
       color: 'c-red',
       hint: '这周哪一局连对最多',
       unit: '连',
@@ -145,7 +146,7 @@
     {
       key: 'progress',
       t: '进步榜',
-      icon: '🌱',
+      icon: 'sprout' as IconName,
       color: 'c-green',
       hint: '比这周以前多拿了几分',
       unit: '分',
@@ -158,7 +159,7 @@
       ? [
           {
             t: '速度榜',
-            icon: '⚡',
+            icon: 'bolt' as IconName,
             color: 'c-sun',
             hint: '每分钟打几个词',
             unit: '词/分',
@@ -168,7 +169,7 @@
           },
           {
             t: '准确率榜',
-            icon: '🎯',
+            icon: 'target' as IconName,
             color: 'c-green',
             hint: '一次就打对的比例',
             unit: '%',
@@ -180,7 +181,7 @@
             ? [
                 {
                   t: '勤奋榜',
-                  icon: '💪',
+                  icon: 'flame' as IconName,
                   color: 'c-red',
                   hint: '这周练了几节课',
                   unit: '节',
@@ -198,6 +199,16 @@
       : [],
   );
 
+  let boardGroup = $state<'core' | 'challenge' | 'all'>('core');
+  const hasChallengeBoards = $derived(boards.length > 3);
+  const visibleBoards = $derived(
+    !hasChallengeBoards || boardGroup === 'all'
+      ? boards
+      : boardGroup === 'core'
+        ? boards.slice(0, 3)
+        : boards.slice(3),
+  );
+
   /** 全家合计和上一周比 */
   const totals = $derived.by(() => {
     if (!board) return [];
@@ -211,7 +222,7 @@
       k: 'count' | 'minutes' | 'chars',
       t: string,
       unit: string,
-      icon: string,
+      icon: IconName,
       color: string,
     ) => ({
       t,
@@ -222,10 +233,17 @@
       d: old && old[0]?.[k] !== undefined ? sum(rows, k) - sum(old, k) : null,
     });
     return [
-      item('count', '一共练了', '节课', '📚', 'c-sea'),
-      item('minutes', '一起练了', '分钟', '⏱️', 'c-violet'),
-      item('chars', '打对了', '个字', '⌨️', 'c-green'),
-      { t: '有人练习', unit: '天', icon: '📅', color: 'c-sun', v: days ?? 0, d: null },
+      item('count', '一共练了', '节课', 'book', 'c-sea'),
+      item('minutes', '一起练了', '分钟', 'clock', 'c-violet'),
+      item('chars', '打对了', '个字', 'keyboard', 'c-green'),
+      {
+        t: '有人练习',
+        unit: '天',
+        icon: 'calendar' as IconName,
+        color: 'c-sun',
+        v: days ?? 0,
+        d: null,
+      },
     ];
   });
 
@@ -304,7 +322,7 @@
         <div class="sums">
           {#each totals as t (t.t)}
             <div class="sum">
-              <span class="pbadge emoji {t.color}">{t.icon}</span>
+              <span class="pbadge {t.color}"><Icon name={t.icon} /></span>
               <div>
                 <small>{t.t}</small>
                 <div class="num">{t.v.toLocaleString()}<em>{t.unit}</em></div>
@@ -320,15 +338,44 @@
         </div>
       </section>
 
+      {#if hasChallengeBoards}
+        <div class="board-tabs" role="group" aria-label="榜单分类">
+          <button
+            type="button"
+            class="cap btn small btab"
+            aria-pressed={boardGroup === 'core'}
+            onclick={() => (boardGroup = 'core')}
+          >
+            基础榜
+          </button>
+          <button
+            type="button"
+            class="cap btn small btab"
+            aria-pressed={boardGroup === 'challenge'}
+            onclick={() => (boardGroup = 'challenge')}
+          >
+            挑战榜
+          </button>
+          <button
+            type="button"
+            class="cap btn small btab"
+            aria-pressed={boardGroup === 'all'}
+            onclick={() => (boardGroup = 'all')}
+          >
+            全部榜单
+          </button>
+        </div>
+      {/if}
+
       <!-- 家庭各项领奖台 -->
       <div class="boards">
-        {#each boards as b (b.t)}
+        {#each visibleBoards as b (b.t)}
           {@const ranked = b.rows.filter((r) => r.rank !== null)}
           {@const waiting = b.rows.filter((r) => r.rank === null)}
           {@const top = ranked.slice(0, 3)}
           <section class="cap pcard2 bcard">
             <header>
-              <span class="pbadge emoji {b.color}">{b.icon}</span>
+              <span class="pbadge {b.color}"><Icon name={b.icon} /></span>
               <div class="ttl">{b.t}</div>
               <span class="pill">{b.hint}</span>
             </header>
@@ -339,7 +386,11 @@
                   {#if r}
                     <div class="col p{Math.min(r.rank ?? 3, 3)}" class:me={isMe(r)}>
                       <div class="who">
-                        {#if r.rank === 1}<span class="crown" aria-hidden="true">👑</span>{/if}
+                        {#if r.rank === 1}
+                          <span class="crown" aria-hidden="true">
+                            <Icon name="crown" size={26} />
+                          </span>
+                        {/if}
                         <span class="ava">
                           <Avatar name={r.avatar} size={r.rank === 1 ? 72 : 56} />
                         </span>
@@ -355,7 +406,22 @@
               </div>
             {:else}
               <div class="empty">
-                <span class="emoji-big" aria-hidden="true">🏝️</span>
+                <svg
+                  viewBox="0 0 64 52"
+                  width="56"
+                  height="46"
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="#2a2838"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="6" y="26" width="16" height="18" rx="4" fill="#9fd7ea" />
+                  <rect x="24" y="14" width="16" height="30" rx="4" fill="#ffbe2e" />
+                  <rect x="42" y="30" width="16" height="14" rx="4" fill="#ffd8e5" />
+                  <path d="M29 10l3-5 3 5" stroke="#e79a0c" />
+                </svg>
                 <b>领奖台还空着</b>
                 <span class="ptip">
                   {b.empty ??
@@ -419,7 +485,7 @@
       {#if people.length}
         <section class="cap pcard2">
           <header>
-            <span class="pbadge emoji c-sea">🗓️</span>
+            <span class="pbadge c-sea"><Icon name="calendar" /></span>
             <div class="ttl">一周打卡</div>
             <span class="pill">每天练了几节 · 和{compareWeek}比</span>
           </header>
@@ -480,7 +546,7 @@
       {/if}
 
       <p class="ptip foot">
-        🔁 每周一 0 点重新开始。速度榜和准确率榜要完成 {BOARD_MIN_SAMPLES} 节课、打够 {BOARD_MIN_CHARS}
+        每周一 0 点重新开始。速度榜和准确率榜要完成 {BOARD_MIN_SAMPLES} 节课、打够 {BOARD_MIN_CHARS}
         个字才上榜。勤奋榜练了就算。 总分榜把本周每课的最高分加起来；最长连击榜取本周通关局中最长的一次。
         进步榜只算以前玩过的课，把本周超过旧纪录的分数加起来。
       </p>
@@ -518,9 +584,24 @@
     background: var(--ink);
     color: #fff;
   }
+  .board-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .btab {
+    background: var(--card);
+    border-radius: 13px;
+    padding: 7px 14px;
+    font-size: 15px;
+  }
+  .btab[aria-pressed='true'] {
+    background: var(--ring);
+    color: var(--ink);
+  }
   .boards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
     gap: 24px;
     align-items: stretch;
   }
@@ -576,9 +657,9 @@
     max-width: 100%;
   }
   .crown {
-    font-size: 30px;
+    color: #d99c00;
     line-height: 1;
-    margin-bottom: -6px;
+    margin-bottom: -4px;
     animation: bob 2.4s ease-in-out infinite;
   }
   @keyframes bob {

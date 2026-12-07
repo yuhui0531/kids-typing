@@ -7,14 +7,14 @@
   import { BADGES, BADGE_GROUPS, type Badge, type BadgeGroup } from '../../content/badges';
   import ReefScroll from '../../activities/reef/ReefScroll.svelte';
   import { app } from '../state.svelte';
-  import Icon from '../components/Icon.svelte';
+  import Icon, { type IconName } from '../components/Icon.svelte';
 
-  const GROUP_ICON: Record<BadgeGroup, string> = {
-    学习: '📘',
-    小岛: '🏝️',
-    坚持: '🔥',
-    本领: '💪',
-    游戏: '🎮',
+  const GROUP_ICON: Record<BadgeGroup, IconName> = {
+    学习: 'book',
+    小岛: 'island',
+    坚持: 'flame',
+    本领: 'bolt',
+    游戏: 'gamepad',
   };
   const GROUP_COLOR: Record<BadgeGroup, string> = {
     学习: 'c-sea',
@@ -137,7 +137,7 @@
       {@const list = BADGES.filter((b) => b.group === g)}
       <section class="cap pcard2">
         <header>
-          <span class="pbadge {GROUP_COLOR[g]} emoji">{GROUP_ICON[g]}</span>
+          <span class="pbadge {GROUP_COLOR[g]}"><Icon name={GROUP_ICON[g]} size={22} /></span>
           <div class="ttl">{g}</div>
           <span class="pill" class:ok={list.every((b) => got[b.id])}>
             {list.filter((b) => got[b.id]).length} / {list.length}
