@@ -30,10 +30,10 @@
   - 同屏最多一个 `.cap.btn.primary` 主按钮，确保在 `1280×720` 桌面首屏内完整可见。
   - 次要入口统一使用白底 `.cap.btn`（可配 `.pbadge` 或柔色图标底块），禁止在非主按钮上随意堆砌高饱和内联色块。
 - **表单与切换控件**：
-  - 分段切换（如家长区 Tab、示范速度、排行榜分类）：使用带 `aria-selected` / `aria-pressed` 状态的键帽胶囊按钮，选中态高亮为 `--ring`（金）或 `--middle`（绿）。
+  - 分段切换（如登录/注册、家长区 Tab、示范速度、排行榜分类、家庭内容筛选）：统一复用 [SegTabs.svelte](file:///Users/ronny/VscodeProjects/kids-typing/src/ui/components/SegTabs.svelte)（`mode="tabs" | "group"`、`variant="pills" | "track"`、`size="sm" | "md"`），不要重复手写 `aria-selected` / 方向键切换逻辑。
   - 开关：使用 `.switch`（46×26 圆角轨道 + 墨线圆钮），禁止直接裸露未修饰的 `<select>`、`<input type="range">` 或 `<details>` 充当核心表单。
-  - 模态弹窗：使用 `.veil.on` + `.cap.sheet`（注意显式覆写 `align-items: stretch` 当内容需要撑满宽度时），支持 `Escape` 键与点击遮罩关闭。
-  - 空状态：使用虚线暖纸底容器 + 线描 SVG 插画 + 引导语。
+  - 模态弹窗：统一复用 [ModalSheet.svelte](file:///Users/ronny/VscodeProjects/kids-typing/src/ui/components/ModalSheet.svelte)（内置 `.veil.on` + `.cap.sheet` + 标题栏与关闭按钮，`busy` 时禁用关闭，自动支持 `Escape` 与点击遮罩关闭）。
+  - 空状态：统一复用 [EmptyState.svelte](file:///Users/ronny/VscodeProjects/kids-typing/src/ui/components/EmptyState.svelte)（虚线暖纸底容器 + `<Icon />` 或 `art` 自定义 SVG 插画 + 引导语 + 可选 `action`）。
 
 ---
 

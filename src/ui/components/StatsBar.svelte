@@ -1,5 +1,6 @@
 <!-- 练习页顶栏：返回、标题、进度、准确率、用时、音效和全屏开关 -->
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import Mascot from './Mascot.svelte';
 
   let {
@@ -75,7 +76,7 @@
     <span class="stat-label">准确率</span>
     {accuracy === null ? '—' : `${Math.round(accuracy * 100)}%`}
   </div>
-  <div class="acc timer">⏱{mmss}</div>
+  <div class="acc timer"><Icon name="clock" size={16} /><span>{mmss}</span></div>
   <button
     class="cap tog"
     class:off={!sound}
@@ -86,7 +87,7 @@
       if (e.detail) focusPractice();
     }}
   >
-    {sound ? '🔊' : '🔈'}
+    <Icon name={sound ? 'volume' : 'volumeOff'} size={18} />
   </button>
   <button
     class="cap tog"
@@ -96,7 +97,7 @@
       if (e.detail) focusPractice();
     }}
   >
-    ⛶
+    <Icon name="expand" size={18} />
   </button>
 </div>
 
@@ -130,6 +131,13 @@
   }
   .stat-label {
     font: 700 14px var(--f-body);
+  }
+  .timer {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    white-space: nowrap;
   }
   @media (max-width: 700px) {
     .stat-label {

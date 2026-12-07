@@ -9,7 +9,6 @@
   import type { KeyStat } from '../../engine/adaptive';
   import type { SessionRec } from '../../store/db';
   import { ISLES, LESSONS } from '../../content/lessons';
-  import { ISLE_ICONS } from '../../content/badges';
   import { calendar, detectWeakHand, fingerStats, minutesByKind, streak } from '../../engine/stats';
   import { isMac } from '../state.svelte';
   import {
@@ -105,12 +104,14 @@
   const ranked = $derived(
     fingers.filter((f) => f.n >= 20).sort((a, b) => b.accuracy! - a.accuracy!),
   );
+  const ISLE_BG = ['#d6f2e2', '#cfe9fb', '#ffe6a8', '#ffd8e5', '#e4dcff'] as const;
   const isles = $derived(
     ISLES.map((isle, u) => {
       const ls = real.filter((l) => l.unit === u);
       return {
         ...isle,
-        icon: ISLE_ICONS[u] ?? '🏝️',
+        num: u,
+        bg: ISLE_BG[(u - 1 + ISLE_BG.length) % ISLE_BG.length],
         total: ls.length,
         cleared: ls.filter((l) => isCleared(progress[l.id])).length,
         stars: ls.reduce((n, l) => n + (progress[l.id]?.stars ?? 0), 0),
@@ -344,7 +345,7 @@
       <div class="islelist">
         {#each isles as isle (isle.name)}
           <div class:done={isle.cleared === isle.total} class:none={!isle.cleared}>
-            <span class="iicon">{isle.icon}</span>
+            <span class="iicon isle-badge" style:background={isle.bg}>{isle.num}</span>
             <span class="iname">{isle.name}</span>
             <span class="ibar">
               <b style:width="{(isle.stars / (isle.total * 3)) * 100}%"></b>
@@ -400,6 +401,20 @@
 </div>
 
 <style>
+  .isle-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    border: 2px solid var(--ink);
+    display: grid;
+    place-items: center;
+    font: 800 13px/1 var(--f-num);
+    color: var(--ink);
+    box-shadow: 0 2px 0 var(--ink);
+  }
+  .done .isle-badge {
+    background: var(--ring) !important;
+  }
   .stat-ico {
     width: 48px;
     height: 48px;

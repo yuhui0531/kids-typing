@@ -176,7 +176,11 @@
           class:here={cur.unit === u}
           class:clear={cleared === ls.length}
         >
-          <div class="name">{locked ? '🔒 ' : ''}{isle.name}</div>
+          <div class="name">
+            {#if locked}<span class="isle-lock" aria-hidden="true">
+                <Icon name="lock" size={14} />
+              </span>{/if}{isle.name}
+          </div>
           <div class="sub">{isle.sub}</div>
           <div class="nodes">
             <!-- 岛上的小路：按顺序连起每一课，走过的路变实线 -->
@@ -213,7 +217,9 @@
                 <span class="node-label">
                   {l.kind === 'quiz' ? '考' : l.id}
                   {#if best && best.startedAt >= weekFrom && best.startedAt < weekFrom + 7 * DAY}
-                    <span class="trophy" aria-label="本周新纪录">🏆</span>
+                    <span class="trophy" aria-label="本周新纪录">
+                      <Icon name="trophy" size={11} />
+                    </span>
                   {/if}
                 </span>
                 {#if stars || best}
@@ -354,8 +360,16 @@
   .scored .node-label {
     font-size: min(15px, 4cqh);
   }
+  .isle-lock {
+    display: inline-flex;
+    vertical-align: -2px;
+    margin-right: 4px;
+    color: var(--ink-soft);
+  }
   .trophy {
-    font-size: 10px;
+    display: inline-flex;
+    vertical-align: -1px;
+    color: #d99c00;
   }
   .node-meta {
     display: grid;

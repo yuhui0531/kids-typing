@@ -6,6 +6,7 @@
   import { copyText } from '../clipboard';
   import Icon from '../components/Icon.svelte';
   import Mascot from '../components/Mascot.svelte';
+  import SegTabs from '../components/SegTabs.svelte';
 
   /** embedded：嵌在首页（没登录时），不显示返回键 */
   let { embedded = false }: { embedded?: boolean } = $props();
@@ -149,9 +150,14 @@
   };
   const hero = $derived(HERO[step === 'pin' ? 'pin-step' : step === 'code' ? 'code' : mode]);
   const PERKS = [
-    ['☁️', '换设备，进度不丢'],
-    ['📊', '每周看看孩子进步'],
-    ['🏆', '全家一起比一比'],
+    ['cloud', '换设备，进度不丢'],
+    ['chart', '每周看看孩子进步'],
+    ['trophy', '全家一起比一比'],
+  ] as const;
+
+  const ACCOUNT_TABS = [
+    { id: 'login', label: '登录' },
+    { id: 'register', label: '注册新家庭' },
   ] as const;
 
   function go(m: Mode) {
@@ -190,24 +196,14 @@
       </div>
     {:else}
       {#if tabs}
-        <div class="tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'login'}
-            onclick={() => go('login')}
-          >
-            登录
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'register'}
-            onclick={() => go('register')}
-          >
-            注册新家庭
-          </button>
-        </div>
+        <SegTabs
+          items={ACCOUNT_TABS}
+          value={mode}
+          mode="tabs"
+          variant="track"
+          ariaLabel="登录或注册"
+          onChange={(id) => go(id as Mode)}
+        />
         {#if embedded}<p class="hint">给家长用：登录后，几台设备一起记进度</p>{/if}
       {/if}
       {#if mode === 'pin'}
@@ -311,7 +307,7 @@
         <div class="wl-pal">
           <Mascot size={132} dressed={false} />
           <span class="wl-sand"></span>
-          <span class="badge" aria-hidden="true">🔑</span>
+          <span class="badge" aria-hidden="true"><Icon name="key" size={22} /></span>
         </div>
         {#key hero[0]}
           <h1 class="wl-caps" aria-label={hero[0]}>
@@ -324,7 +320,9 @@
         {#if tabs}
           <ul class="perks">
             {#each PERKS as [icon, text], i (text)}
-              <li style:--d="{0.4 + 0.08 * i}s"><span>{icon}</span>{text}</li>
+              <li style:--d="{0.4 + 0.08 * i}s">
+                <span><Icon name={icon} size={16} /></span>{text}
+              </li>
             {/each}
           </ul>
         {/if}
@@ -361,29 +359,6 @@
   .acc-page .card {
     padding: 22px 28px 26px;
     box-shadow: 0 10px 0 var(--ink);
-  }
-  .tabs {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    padding: 5px;
-    gap: 5px;
-    background: var(--paper-2);
-    border: var(--bw) solid var(--ink);
-    border-radius: 14px;
-  }
-  .tabs button {
-    padding: 9px 0;
-    font-size: 18px;
-    font-weight: 700;
-    background: none;
-    border: 0;
-    border-radius: 9px;
-    color: var(--ink-soft);
-  }
-  .tabs [aria-selected='true'] {
-    background: var(--card);
-    color: var(--ink);
-    box-shadow: 0 3px 0 var(--ink);
   }
   .hint {
     margin-top: -4px;

@@ -6,6 +6,7 @@
   import type { SessionRec } from '../../store/db';
 
   import Icon from './Icon.svelte';
+  import ModalSheet from './ModalSheet.svelte';
 
   let {
     sessions,
@@ -76,8 +77,6 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => open && e.key === 'Escape' && closeModal()} />
-
 <div class="posture-report">
   <div class="posture-head">
     <div class="posture-title">
@@ -118,93 +117,69 @@
   <p class="posture-advice">{advice}</p>
 </div>
 
-{#if open}
-  <div
-    class="veil on"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="posture-modal-title"
-    tabindex="-1"
-    onclick={(e) => {
-      if (e.target === e.currentTarget) closeModal();
-    }}
-    onkeydown={(e) => {
-      if (e.key === 'Escape') closeModal();
+<ModalSheet
+  {open}
+  title="30 秒亲眼观察"
+  subtitle="观察结果会结合键盘数据，优先给出下一步指法建议。"
+  titleId="posture-modal-title"
+  busy={saving}
+  onClose={closeModal}
+>
+  <ol class="observe-steps">
+    <li>选一课孩子练过的熟键，请孩子慢打约 30 秒。</li>
+    <li>留意孩子有没有低头看键盘，以及哪些手指敲了键。</li>
+  </ol>
+  <form
+    class="observe-form"
+    onsubmit={(event) => {
+      event.preventDefault();
+      void saveCheck();
     }}
   >
-    <div class="cap sheet observe-modal">
-      <header class="modal-head">
-        <div>
-          <h3 id="posture-modal-title">30 秒亲眼观察</h3>
-          <p class="muted">观察结果会结合键盘数据，优先给出下一步指法建议。</p>
-        </div>
-        <button
-          type="button"
-          class="cap ibtn flat close-btn"
-          aria-label="关闭"
-          disabled={saving}
-          onclick={closeModal}
-        >
-          <Icon name="close" size={18} />
-        </button>
-      </header>
-      <ol class="observe-steps">
-        <li>选一课孩子练过的熟键，请孩子慢打约 30 秒。</li>
-        <li>留意孩子有没有低头看键盘，以及哪些手指敲了键。</li>
-      </ol>
-      <form
-        class="observe-form"
-        onsubmit={(event) => {
-          event.preventDefault();
-          void saveCheck();
+    <label class="switch">
+      <input
+        type="checkbox"
+        bind:checked={lookedDown}
+        disabled={saving}
+        onchange={() => {
+          observationAt = undefined;
+          saved = false;
         }}
-      >
-        <label class="switch">
-          <input
-            type="checkbox"
-            bind:checked={lookedDown}
-            disabled={saving}
-            onchange={() => {
-              observationAt = undefined;
-              saved = false;
-            }}
-          />
-          <span class="track"><span class="knob"></span></span>
-          有没有低头看键盘
-        </label>
-        <fieldset disabled={saving}>
-          <legend>用到的手指</legend>
-          <div class="fingers">
-            {#each FINGER_IDS as id (id)}
-              <button
-                class="cap btn small"
-                type="button"
-                aria-pressed={fingers.includes(id)}
-                onclick={() => toggle(id)}
-              >
-                {fingerName(id)}
-              </button>
-            {/each}
-          </div>
-        </fieldset>
-        {#if !fingers.length && !saved}<p class="tip">至少勾选一根手指后保存。</p>{/if}
-        <div class="modal-actions">
-          <button type="button" class="cap btn small" disabled={saving} onclick={closeModal}>
-            {saved ? '关闭' : '取消'}
-          </button>
+      />
+      <span class="track"><span class="knob"></span></span>
+      有没有低头看键盘
+    </label>
+    <fieldset disabled={saving}>
+      <legend>用到的手指</legend>
+      <div class="fingers">
+        {#each FINGER_IDS as id (id)}
           <button
-            class="cap btn small primary"
-            type="submit"
-            disabled={saving || saved || !fingers.length}
+            class="cap btn small"
+            type="button"
+            aria-pressed={fingers.includes(id)}
+            onclick={() => toggle(id)}
           >
-            {saving ? '保存中…' : saved ? '已保存' : '保存观察'}
+            {fingerName(id)}
           </button>
-          {#if saved}<span class="ok-status" role="status">已保存</span>{/if}
-        </div>
-      </form>
+        {/each}
+      </div>
+    </fieldset>
+    {#if !fingers.length && !saved}<p class="tip">至少勾选一根手指后保存。</p>{/if}
+    <div class="modal-actions">
+      <button type="button" class="cap btn small" disabled={saving} onclick={closeModal}>
+        {saved ? '关闭' : '取消'}
+      </button>
+      <button
+        class="cap btn small primary"
+        type="submit"
+        disabled={saving || saved || !fingers.length}
+      >
+        {saving ? '保存中…' : saved ? '已保存' : '保存观察'}
+      </button>
+      {#if saved}<span class="ok-status" role="status">已保存</span>{/if}
     </div>
-  </div>
-{/if}
+  </form>
+</ModalSheet>
 
 <style>
   .posture-report {
@@ -255,36 +230,6 @@
     font-size: 14px;
     color: var(--ink-soft);
     line-height: 1.5;
-  }
-  .observe-modal {
-    width: min(560px, calc(100vw - 24px));
-    max-height: calc(100dvh - 32px);
-    overflow-y: auto;
-    padding: 22px 24px;
-    align-items: stretch;
-    text-align: left;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .modal-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .modal-head h3 {
-    font-family: var(--f-head);
-    font-size: 24px;
-    font-weight: 400;
-  }
-  .modal-head .muted {
-    font-size: 14px;
-    margin-top: 2px;
-  }
-  .close-btn {
-    color: var(--ink-soft);
-    flex: none;
   }
   .observe-steps {
     margin: 0;

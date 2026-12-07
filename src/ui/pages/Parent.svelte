@@ -4,7 +4,9 @@
   import PageHeader from '../components/PageHeader.svelte';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import SegTabs from '../components/SegTabs.svelte';
   import { HAND_OPACITY } from '../components/Hands.svelte';
   import { GOAL_MINUTES } from '../../engine/goal';
   import { isCleared } from '../../engine/progress';
@@ -33,16 +35,19 @@
     { id: 'account', label: '账户与备份', icon: 'cloud' },
   ];
   let activeTab = $state<TabId>('weekly');
-  let tabEls = $state<Record<string, HTMLButtonElement | null>>({});
   let opacityDraft = $state<Record<string, number>>({});
 
-  function onTabKey(e: KeyboardEvent, index: number) {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
-    const next = TABS[(index + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length]!;
-    activeTab = next.id;
-    tabEls[next.id]?.focus();
-  }
+  const SPEED_OPTS = [
+    { id: 'slow', label: '慢' },
+    { id: 'mid', label: '中' },
+    { id: 'fast', label: '快' },
+  ] as const;
+
+  const tabItems = $derived(
+    TABS.map((t) =>
+      t.id === 'kids' && app.profiles.length ? { ...t, badge: app.profiles.length } : t,
+    ),
+  );
 
   const repo = app.repo!;
   // 服务端 PIN，10 分钟有效
@@ -280,29 +285,16 @@
       </button>
     </form>
   {:else}
-    <div class="parent-tabs pagecol" role="tablist" aria-label="家长区栏目">
-      {#each TABS as t, i (t.id)}
-        <button
-          type="button"
-          role="tab"
-          id="ptab-{t.id}"
-          aria-selected={activeTab === t.id}
-          aria-controls="ppanel-{t.id}"
-          tabindex={activeTab === t.id ? 0 : -1}
-          class="cap btn small ptab"
-          class:active={activeTab === t.id}
-          bind:this={tabEls[t.id]}
-          onclick={() => (activeTab = t.id)}
-          onkeydown={(e) => onTabKey(e, i)}
-        >
-          <Icon name={t.icon} size={18} />
-          <span>{t.label}</span>
-          {#if t.id === 'kids' && app.profiles.length}
-            <span class="tab-badge">{app.profiles.length}</span>
-          {/if}
-        </button>
-      {/each}
-    </div>
+    <SegTabs
+      class="pagecol"
+      items={tabItems}
+      value={activeTab}
+      mode="tabs"
+      ariaLabel="家长区栏目"
+      idPrefix="ptab-"
+      controlsPrefix="ppanel-"
+      onChange={(id) => (activeTab = id as TabId)}
+    />
 
     {#if activeTab === 'weekly'}
       <div
@@ -421,15 +413,20 @@
           </section>
         {:else}
           <section class="cap pcard2 empty-parent">
-            <span class="pbadge c-rose"><Icon name="users" /></span>
-            <div class="ttl">还没有孩子的档案</div>
-            <div class="ptip">回到首页点「新的小伙伴」，给孩子选个头像就能开始记周报了。</div>
-            <button
-              class="cap btn small primary"
-              onclick={() => (app.route = { name: 'profiles' })}
+            <EmptyState
+              icon="users"
+              title="还没有孩子的档案"
+              hint="回到首页点「新的小伙伴」，给孩子选个头像就能开始记周报了。"
             >
-              去选人首页
-            </button>
+              {#snippet action()}
+                <button
+                  class="cap btn small primary"
+                  onclick={() => (app.route = { name: 'profiles' })}
+                >
+                  去选人首页
+                </button>
+              {/snippet}
+            </EmptyState>
           </section>
         {/if}
       </div>
@@ -549,18 +546,18 @@
                     </label>
                     <div class="pref-row">
                       <span class="pref-label">示范速度</span>
-                      <div class="speed-seg" role="group" aria-label="示范速度">
-                        {#each [['slow', '慢'], ['mid', '中'], ['fast', '快']] as const as [val, label] (val)}
-                          <button
-                            type="button"
-                            class="cap btn small seg-opt"
-                            aria-pressed={speedVal === val}
-                            onclick={() => updateSettings(p.id, { demoSpeed: val }, () => {})}
-                          >
-                            {label}
-                          </button>
-                        {/each}
-                      </div>
+                      <SegTabs
+                        items={SPEED_OPTS}
+                        value={speedVal}
+                        size="sm"
+                        ariaLabel="示范速度"
+                        onChange={(id) =>
+                          updateSettings(
+                            p.id,
+                            { demoSpeed: id as 'slow' | 'mid' | 'fast' },
+                            () => {},
+                          )}
+                      />
                     </div>
                     <label class="pref-row">
                       <span class="pref-label">小手透明度</span>
@@ -591,10 +588,7 @@
                 </div>
               </article>
             {:else}
-              <div class="empty-inline">
-                <Icon name="users" size={26} />
-                <span>还没有孩子档案，先回到首页添加一个吧。</span>
-              </div>
+              <EmptyState icon="users" hint="还没有孩子档案，先回到首页添加一个吧。" />
             {/each}
           </div>
         </section>
@@ -611,11 +605,11 @@
           <FamilyContentCleanup />
         {:else}
           <section class="cap pcard2 empty-parent">
-            <span class="pbadge c-rose"><Icon name="trash" /></span>
-            <div class="ttl">清理家庭内容</div>
-            <div class="ptip">
-              先在首页选择一个孩子的档案再进入家长区，就可以按分类清理家庭内容。
-            </div>
+            <EmptyState
+              icon="trash"
+              title="清理家庭内容"
+              hint="先在首页选择一个孩子的档案再进入家长区，就可以按分类清理家庭内容。"
+            />
           </section>
         {/if}
       </div>
@@ -660,36 +654,6 @@
 </section>
 
 <style>
-  .parent-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .ptab {
-    background: var(--card);
-    border-radius: 14px;
-    padding: 9px 16px;
-    font-size: 16px;
-    font-weight: 700;
-  }
-  .ptab.active {
-    background: var(--ring);
-    color: var(--ink);
-  }
-  .tab-badge {
-    display: inline-grid;
-    place-items: center;
-    min-width: 22px;
-    height: 22px;
-    padding: 0 6px;
-    border-radius: 99px;
-    font: 800 13px/1 var(--f-num);
-    background: var(--paper-2);
-    border: 2px solid var(--ink);
-  }
-  .ptab.active .tab-badge {
-    background: var(--card);
-  }
   .tab-panel {
     animation: rise 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
   }
@@ -823,20 +787,6 @@
   .pref-label {
     font-weight: 600;
   }
-  .speed-seg {
-    display: inline-flex;
-    gap: 6px;
-  }
-  .seg-opt {
-    padding: 5px 12px;
-    font-size: 14px;
-    border-radius: 10px;
-    background: var(--paper);
-  }
-  .seg-opt[aria-pressed='true'] {
-    background: var(--middle);
-    color: #fff;
-  }
   .range-wrap {
     display: flex;
     align-items: center;
@@ -875,21 +825,10 @@
     color: var(--ink);
   }
   .empty-parent {
-    align-items: center;
-    text-align: center;
-    padding: 36px 24px;
-    gap: 12px;
+    padding: 20px;
   }
-  .empty-inline {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    padding: 28px 16px;
-    border-radius: 16px;
-    background: var(--paper);
-    border: 2px dashed color-mix(in srgb, var(--ink) 20%, transparent);
-    color: var(--ink-soft);
+  .empty-parent :global(.empty-state) {
+    width: 100%;
   }
   .nick {
     font: inherit;

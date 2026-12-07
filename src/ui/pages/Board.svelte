@@ -8,8 +8,10 @@
   import { api, errorText } from '../../store/family';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
   import Icon, { type IconName } from '../components/Icon.svelte';
   import Mascot from '../components/Mascot.svelte';
+  import SegTabs from '../components/SegTabs.svelte';
   import SyncChip from '../components/SyncChip.svelte';
 
   type Board = {
@@ -200,6 +202,11 @@
   );
 
   let boardGroup = $state<'core' | 'challenge' | 'all'>('core');
+  const BOARD_GROUP_TABS = [
+    { id: 'core', label: '基础榜' },
+    { id: 'challenge', label: '挑战榜' },
+    { id: 'all', label: '全部榜单' },
+  ] as const;
   const hasChallengeBoards = $derived(boards.length > 3);
   const visibleBoards = $derived(
     !hasChallengeBoards || boardGroup === 'all'
@@ -339,32 +346,13 @@
       </section>
 
       {#if hasChallengeBoards}
-        <div class="board-tabs" role="group" aria-label="榜单分类">
-          <button
-            type="button"
-            class="cap btn small btab"
-            aria-pressed={boardGroup === 'core'}
-            onclick={() => (boardGroup = 'core')}
-          >
-            基础榜
-          </button>
-          <button
-            type="button"
-            class="cap btn small btab"
-            aria-pressed={boardGroup === 'challenge'}
-            onclick={() => (boardGroup = 'challenge')}
-          >
-            挑战榜
-          </button>
-          <button
-            type="button"
-            class="cap btn small btab"
-            aria-pressed={boardGroup === 'all'}
-            onclick={() => (boardGroup = 'all')}
-          >
-            全部榜单
-          </button>
-        </div>
+        <SegTabs
+          items={BOARD_GROUP_TABS}
+          value={boardGroup}
+          size="sm"
+          ariaLabel="榜单分类"
+          onChange={(id) => (boardGroup = id as 'core' | 'challenge' | 'all')}
+        />
       {/if}
 
       <!-- 家庭各项领奖台 -->
@@ -405,29 +393,30 @@
                 {/each}
               </div>
             {:else}
-              <div class="empty">
-                <svg
-                  viewBox="0 0 64 52"
-                  width="56"
-                  height="46"
-                  aria-hidden="true"
-                  fill="none"
-                  stroke="#2a2838"
-                  stroke-width="3"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <rect x="6" y="26" width="16" height="18" rx="4" fill="#9fd7ea" />
-                  <rect x="24" y="14" width="16" height="30" rx="4" fill="#ffbe2e" />
-                  <rect x="42" y="30" width="16" height="14" rx="4" fill="#ffd8e5" />
-                  <path d="M29 10l3-5 3 5" stroke="#e79a0c" />
-                </svg>
-                <b>领奖台还空着</b>
-                <span class="ptip">
-                  {b.empty ??
-                    `完成 ${BOARD_MIN_SAMPLES} 节课、打够 ${BOARD_MIN_CHARS} 个字就能上榜。`}
-                </span>
-              </div>
+              <EmptyState
+                title="领奖台还空着"
+                hint={b.empty ??
+                  `完成 ${BOARD_MIN_SAMPLES} 节课、打够 ${BOARD_MIN_CHARS} 个字就能上榜。`}
+              >
+                {#snippet art()}
+                  <svg
+                    viewBox="0 0 64 52"
+                    width="56"
+                    height="46"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="#2a2838"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <rect x="6" y="26" width="16" height="18" rx="4" fill="#9fd7ea" />
+                    <rect x="24" y="14" width="16" height="30" rx="4" fill="#ffbe2e" />
+                    <rect x="42" y="30" width="16" height="14" rx="4" fill="#ffd8e5" />
+                    <path d="M29 10l3-5 3 5" stroke="#e79a0c" />
+                  </svg>
+                {/snippet}
+              </EmptyState>
             {/if}
 
             {#if ranked.length > 3}
@@ -584,21 +573,6 @@
     background: var(--ink);
     color: #fff;
   }
-  .board-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .btab {
-    background: var(--card);
-    border-radius: 13px;
-    padding: 7px 14px;
-    font-size: 15px;
-  }
-  .btab[aria-pressed='true'] {
-    background: var(--ring);
-    color: var(--ink);
-  }
   .boards {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
@@ -735,21 +709,6 @@
     content: '（我）';
     color: var(--index);
     font-size: 14px;
-  }
-
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    padding: 28px 12px;
-    border-radius: 16px;
-    background: var(--paper);
-    border: 2px dashed color-mix(in srgb, var(--ink) 22%, transparent);
-    font-size: 18px;
-  }
-  .emoji-big {
-    font-size: 44px;
   }
 
   .rest {

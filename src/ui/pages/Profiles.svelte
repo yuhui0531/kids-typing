@@ -79,8 +79,8 @@
     </div>
   {:else}
     {#if app.recoveryPending}
-      <p role="status">
-        有 {app.recoveryPending} 次成绩尚未写入本机，请保留这个标签页。
+      <p class="cap recovery-bar" role="status">
+        <span>有 {app.recoveryPending} 次成绩尚未写入本机，请保留这个标签页。</span>
         <button
           class="cap btn small"
           disabled={app.recovering}
@@ -368,6 +368,30 @@
   }
   .make input.name {
     height: 52px;
+    box-shadow: 0 3px 0 color-mix(in srgb, var(--ink) 22%, transparent);
+    transition:
+      border-color 0.15s,
+      box-shadow 0.15s;
+  }
+  .make input.name:focus {
+    outline: none;
+    border-color: var(--index);
+    box-shadow: 0 4px 0 var(--index);
+  }
+  .recovery-bar {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px 14px;
+    margin: 14px auto 0;
+    width: min(680px, 100%);
+    padding: 10px 16px;
+    background: var(--paper-2);
+    font-size: 15px;
+    font-weight: 700;
   }
   .make input.name:not(.pin) {
     width: 230px;
@@ -404,7 +428,7 @@
     -webkit-touch-callout: none;
   }
   .foot {
-    opacity: 0.55;
+    opacity: 0.88;
     transition: opacity 0.2s;
     display: flex;
     flex-wrap: wrap;

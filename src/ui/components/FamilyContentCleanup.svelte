@@ -3,14 +3,16 @@
   import { app } from '../state.svelte';
   import { ymd } from '../../engine/time';
   import type { FamilyItem } from '../../activities/types';
+  import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
+  import SegTabs from './SegTabs.svelte';
 
   const groups = [
-    ['note', '家庭纸条'],
-    ['relay', '接力故事'],
-    ['creation', '群岛小报'],
-    ['maze-pattern', '迷宫画图'],
-    ['memory', '灯塔纪念'],
+    { id: 'note', label: '家庭纸条' },
+    { id: 'relay', label: '接力故事' },
+    { id: 'creation', label: '群岛小报' },
+    { id: 'maze-pattern', label: '迷宫画图' },
+    { id: 'memory', label: '灯塔纪念' },
   ] as const;
   let selected = $state<string>('note');
   let items = $state.raw<FamilyItem[]>([]);
@@ -73,18 +75,13 @@
   </header>
   <div class="ptip">可以按分类查看和删除全家成员创作的旧纸条、故事、小报和画图。</div>
   {#if app.familyItemNotice}<p class="ptip ok" role="status">{app.familyItemNotice}</p>{/if}
-  <div class="type-pills" role="group" aria-label="内容类型">
-    {#each groups as [type, label] (type)}
-      <button
-        type="button"
-        class="cap btn small type-pill"
-        aria-pressed={selected === type}
-        onclick={() => (selected = type)}
-      >
-        {label}
-      </button>
-    {/each}
-  </div>
+  <SegTabs
+    items={groups}
+    value={selected}
+    size="sm"
+    ariaLabel="内容类型"
+    onChange={(id) => (selected = id)}
+  />
   {#if items.length}
     <ul class="cleanup-list">
       {#each items as item (item.id)}
@@ -126,10 +123,7 @@
       {/each}
     </ul>
   {:else}
-    <div class="empty-box">
-      <Icon name="folder" size={26} />
-      <span>这个分类里还没有可清理的条目</span>
-    </div>
+    <EmptyState icon="folder" hint="这个分类里还没有可清理的条目" />
   {/if}
   {#if message}<p class="ptip" role="status">{message}</p>{/if}
 </section>
@@ -139,21 +133,6 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
-  }
-  .type-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .type-pill {
-    font-size: 14px;
-    padding: 6px 12px;
-    border-radius: 12px;
-    background: var(--paper);
-  }
-  .type-pill[aria-pressed='true'] {
-    background: var(--ring);
-    color: var(--ink);
   }
   .cleanup-list {
     list-style: none;
@@ -202,19 +181,5 @@
     min-height: 36px;
     font-size: 14px;
     padding: 6px 12px;
-  }
-  .empty-box {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 26px 16px;
-    border-radius: 16px;
-    background: var(--paper);
-    border: 2px dashed color-mix(in srgb, var(--ink) 20%, transparent);
-    color: var(--ink-soft);
-    font-size: 14px;
-    text-align: center;
   }
 </style>
