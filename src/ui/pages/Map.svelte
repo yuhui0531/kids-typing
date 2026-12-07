@@ -24,7 +24,7 @@
   const pages = $derived(Math.ceil(ISLES.length / perPage));
   /** n 课在岛上的位置（%）：左右交替的之字形，从上到下铺满整座岛 */
   const spots = (n: number) =>
-    Array.from({ length: n }, (_, j) => [j % 2 ? 73 : 27, n > 1 ? 14 + (j * 76) / (n - 1) : 50]);
+    Array.from({ length: n }, (_, j) => [j % 2 ? 73 : 27, n > 1 ? 11 + (j * 78) / (n - 1) : 50]);
 
   const now = Date.now();
   const weekFrom = weekStart(now);
@@ -208,30 +208,31 @@
                 class:lock={!open}
                 class:quiz={l.kind === 'quiz'}
                 class:scored={best !== undefined}
+                class:has-stars={Boolean(stars)}
                 style:left="{POS[j]![0]}%"
                 style:top="{POS[j]![1]}%"
                 disabled={!open}
                 title={l.title}
                 onclick={() => startLesson(l.id)}
               >
-                <span class="node-label">
-                  {l.kind === 'quiz' ? '考' : l.id}
-                  {#if best && best.startedAt >= weekFrom && best.startedAt < weekFrom + 7 * DAY}
-                    <span class="trophy" aria-label="本周新纪录">
-                      <Icon name="trophy" size={11} />
-                    </span>
-                  {/if}
-                </span>
-                {#if stars || best}
-                  <span class="node-meta">
-                    {#if stars}
-                      <span class="st">{'★'.repeat(stars)}{'☆'.repeat(3 - stars)}</span>
-                    {/if}
-                    {#if best}
-                      <span class="best" title="个人最佳 {best.score} 分">
-                        {shortScore(best.score)}
-                      </span>
-                    {/if}
+                <span class="node-label">{l.kind === 'quiz' ? '考' : l.id}</span>
+                {#if best}
+                  <span class="best" title="个人最佳 {best.score} 分">
+                    {shortScore(best.score)}
+                  </span>
+                {/if}
+                {#if best && best.startedAt >= weekFrom && best.startedAt < weekFrom + 7 * DAY}
+                  <span class="trophy" aria-label="本周新纪录" title="本周新纪录">
+                    <Icon name="trophy" size={11} />
+                  </span>
+                {/if}
+                {#if stars}
+                  <span class="st" aria-label="{stars} 颗星">
+                    <span class="st-on">{'★'.repeat(stars)}</span>{#if stars < 3}<span
+                        class="st-off"
+                      >
+                        {'☆'.repeat(3 - stars)}
+                      </span>{/if}
                   </span>
                 {/if}
                 {#if p?.provisional}<span class="redo">待回炉</span>{/if}
@@ -346,15 +347,22 @@
 </section>
 
 <style>
-  /* 把分数放在星级下面，窄屏也为航线和课程节点保留足够高度。 */
+  /* 星星与本周新纪录奖杯挂在节点边缘，圆内仅留课号与最佳分。 */
+  .nodes {
+    margin-bottom: 6px;
+  }
   .node {
     align-content: center;
     line-height: 1;
   }
+  .node.has-stars {
+    padding-bottom: 6px;
+  }
   .node.scored {
-    min-width: 54px;
-    min-height: 46px;
-    padding: 0;
+    min-width: 56px;
+    min-height: 50px;
+    padding: 1px 4px 8px;
+    gap: 1px;
     grid-template-columns: minmax(0, 1fr);
   }
   .scored .node-label {
@@ -367,22 +375,49 @@
     color: var(--ink-soft);
   }
   .trophy {
-    display: inline-flex;
-    vertical-align: -1px;
-    color: #d99c00;
-  }
-  .node-meta {
+    position: absolute;
+    top: -5px;
+    left: -6px;
+    z-index: 3;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
     display: grid;
-    justify-items: center;
-    max-width: 100%;
+    place-items: center;
+    background: var(--ring);
+    color: var(--ink);
+    border: 2px solid var(--ink);
+    box-shadow: 0 2px 0 var(--ink);
   }
-  .node-meta .st {
-    letter-spacing: -1px;
-    font-size: 9px;
+  .st {
+    position: absolute;
+    left: 50%;
+    bottom: -9px;
+    transform: translateX(-50%);
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    padding: 1.5px 6px;
+    border-radius: 99px;
+    background: var(--ink);
+    border: 1.5px solid var(--card);
+    box-shadow: 0 2px 0 color-mix(in srgb, var(--ink) 40%, transparent);
+    font-size: 11px;
+    line-height: 1;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+  .st-on {
+    color: #ffd447;
+  }
+  .st-off {
+    color: rgba(255, 255, 255, 0.36);
   }
   .best {
-    font: 800 11px/1.1 var(--f-num);
+    font: 800 11.5px/1.1 var(--f-num);
     letter-spacing: 0;
+    opacity: 0.96;
   }
   .dock {
     position: relative;
@@ -477,11 +512,22 @@
     font-weight: 500;
   }
   @media (max-width: 700px) {
+    .trophy {
+      width: 18px;
+      height: 18px;
+      top: -4px;
+      left: -5px;
+    }
+    .st {
+      bottom: -8px;
+      padding: 1.5px 5px;
+      font-size: 10.5px;
+    }
     .isles {
       flex: 1 0 auto;
     }
     .isle {
-      min-height: 320px;
+      min-height: 440px;
     }
     .dock {
       flex-direction: column;

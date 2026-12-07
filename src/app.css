@@ -334,13 +334,6 @@
   background: #e9e4da;
   color: var(--ink-soft);
 }
-.node .st {
-  font-size: 13px;
-  letter-spacing: -2px;
-  white-space: nowrap;
-  color: #e8a400;
-  text-shadow: 0 1px 0 var(--ink);
-}
 .node .redo {
   position: absolute;
   top: -10px;
