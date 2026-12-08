@@ -826,31 +826,30 @@
                 按本次建议开始（{formatActivityParamsLabel(activity.id, entry.params)}）
                 <kbd>空格</kbd>
               </button>
-              {#each stashedDrafts as stashed (stashed.runId)}
-                <button class="cap btn" onclick={() => void resumeStashed(stashed)}>
-                  先接着玩未完成的 {formatActivityParamsLabel(activity.id, stashed.params)}
-                </button>
-              {/each}
             {:else if draft}
+              <button class="cap btn" onclick={() => start()}>新开一局</button>
               <button class="cap btn primary big" onclick={() => start(draft)}>
                 接着玩 <kbd>空格</kbd>
               </button>
-              <button class="cap btn" onclick={() => start()}>新开一局</button>
-            {:else if stashedDrafts.length > 0}
-              <button class="cap btn primary big" onclick={() => start()}>
-                开始 <kbd>空格</kbd>
-              </button>
-              {#each stashedDrafts as stashed (stashed.runId)}
-                <button class="cap btn" onclick={() => void resumeStashed(stashed)}>
-                  接着玩未完成的 {formatActivityParamsLabel(activity.id, stashed.params)}
-                </button>
-              {/each}
             {:else}
               <button class="cap btn primary big" onclick={() => start()}>
                 开始 <kbd>空格</kbd>
               </button>
             {/if}
           </div>
+          {#if stashedDrafts.length > 0 && (entry.params !== undefined || !draft)}
+            <div class="launch-stashed" aria-label="未完成的练习">
+              <span class="launch-stashed-label">未完成的练习</span>
+              <div class="launch-stashed-btns">
+                {#each stashedDrafts as stashed (stashed.runId)}
+                  <button class="cap btn small" onclick={() => void resumeStashed(stashed)}>
+                    {entry.params !== undefined ? '先接着玩 ' : '接着玩 '}
+                    {formatActivityParamsLabel(activity.id, stashed.params)}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
         </div>
       </div>
     {:else if phase === 'result' && result}
@@ -908,20 +907,20 @@
           </div>
         {/if}
         <div class="launch-actions">
+          <button class="cap btn" onclick={() => void leave()}>{backButtonLabel}</button>
           {#if entry.back?.next}
             {@const next = entry.back.next}
-            <button class="cap btn primary big" onclick={() => void leave(next.route)}>
-              {next.label}
-            </button>
             <button class="cap btn" onclick={() => start()}>
               {activity.scoring === 'none' ? '再看一眼' : '再玩一局'}
+            </button>
+            <button class="cap btn primary big" onclick={() => void leave(next.route)}>
+              {next.label}
             </button>
           {:else}
             <button class="cap btn primary big" onclick={() => start()}>
               {activity.scoring === 'none' ? '再看一眼' : '再玩一局'}
             </button>
           {/if}
-          <button class="cap btn" onclick={() => void leave()}>{backButtonLabel}</button>
         </div>
       </div>
     {:else}
@@ -1230,6 +1229,26 @@
     align-items: center;
     gap: 12px;
     margin-top: 6px;
+  }
+  .launch-stashed {
+    width: 100%;
+    display: grid;
+    gap: 8px;
+    margin-top: 4px;
+    padding: 10px 12px;
+    border: 2px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--paper-2) 70%, #fff);
+  }
+  .launch-stashed-label {
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--ink-soft);
+  }
+  .launch-stashed-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
   /* ---------- 结算 ---------- */
   .finish {

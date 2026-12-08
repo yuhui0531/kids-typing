@@ -1469,7 +1469,11 @@
           </p>
         {/if}
 
-        {#if currentEditor.mode === 'repair' && !activeTrace.reachedGoal}
+        {#if !titleValid}
+          <p class="rb-save-hint err">先给路书起个 1 到 {ROUTE_MAX_TITLE_CHARS} 字的名字吧。</p>
+        {:else if hasSyntaxError}
+          <p class="rb-save-hint err">先把标红或空白的那一行指令改对再保存。</p>
+        {:else if currentEditor.mode === 'repair' && !activeTrace.reachedGoal}
           <p class="rb-save-hint">把偏航的那一条改对，让小八从起点走到港口旗帜就能保存。</p>
         {:else if currentEditor.mode === 'repair' && repairDiff > 2}
           <p class="rb-save-hint err">修理模式一次最多改 2 行哦（当前改了 {repairDiff} 行）。</p>
@@ -2260,7 +2264,11 @@
   .rb-draft-tools {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
+    padding-top: 12px;
+    margin-top: 2px;
+    border-top: 2px dashed color-mix(in srgb, var(--ink) 22%, transparent);
   }
   .rb-fork-btn {
     min-height: 40px;

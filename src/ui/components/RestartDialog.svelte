@@ -227,8 +227,12 @@
     padding: 10px 18px;
   }
   .confirm-btn {
-    background: var(--card);
+    background: color-mix(in srgb, var(--bad) 10%, var(--card));
+    border-color: color-mix(in srgb, var(--bad) 55%, var(--ink));
     color: var(--ink);
+  }
+  .confirm-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bad) 18%, var(--card));
   }
   @media (max-width: 480px) {
     .restart-sheet {

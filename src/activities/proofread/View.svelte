@@ -987,6 +987,27 @@
           {/each}
         </div>
 
+        {#if currentHintUsed && !currentFixed}
+          <div class="pf-hint-banner" role="note">
+            <strong>小提示：</strong>{currentItem.hintText}
+            {#if currentItem.pinyin}
+              <span class="pf-pinyin-pill">拼音：{currentItem.pinyin}</span>
+            {/if}
+          </div>
+        {/if}
+
+        {#if feedback}
+          <div
+            class="pf-callout"
+            class:ok={feedbackKind === 'ok'}
+            class:bad={feedbackKind === 'bad'}
+            role="status"
+            aria-live="polite"
+          >
+            {feedback}
+          </div>
+        {/if}
+
         <div class="pf-board-foot">
           {#if currentFixed}
             <button
@@ -996,6 +1017,7 @@
               onclick={() => void advanceRound()}
             >
               {activeIndex < items.length - 1 ? '下一份单据' : '完成校对'}
+              <kbd class="pf-kbd">Enter</kbd>
             </button>
           {:else}
             <button type="button" class="cap btn small pf-hint-btn" onclick={useHint}>
@@ -1027,27 +1049,6 @@
         </p>
       </aside>
     </div>
-
-    {#if currentHintUsed && !currentFixed}
-      <div class="pf-hint-banner" role="note">
-        <strong>小提示：</strong>{currentItem.hintText}
-        {#if currentItem.pinyin}
-          <span class="pf-pinyin-pill">拼音：{currentItem.pinyin}</span>
-        {/if}
-      </div>
-    {/if}
-
-    {#if feedback}
-      <div
-        class="pf-callout"
-        class:ok={feedbackKind === 'ok'}
-        class:bad={feedbackKind === 'bad'}
-        role="status"
-        aria-live="polite"
-      >
-        {feedback}
-      </div>
-    {/if}
   {/if}
 </div>
 
@@ -1413,6 +1414,14 @@
   .pf-hint-btn,
   .pf-next-btn {
     min-height: 42px;
+  }
+  .pf-kbd {
+    display: inline-grid;
+    place-items: center;
+    padding: 1px 6px;
+    border: 2px solid currentColor;
+    border-radius: 6px;
+    font: 800 12px var(--f-type);
   }
 
   /* 右侧情境变化插画 */

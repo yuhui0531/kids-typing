@@ -942,37 +942,49 @@
           </p>
         {/if}
 
-        <div class="sl-controls">
-          <button
-            type="button"
-            class="cap btn sl-move-btn"
-            onclick={() => movePuppet('f')}
-            aria-label="按 F 移近灯"
-          >
-            <kbd>F</kbd> 移近
-          </button>
-          <button
-            type="button"
-            class="cap btn sl-move-btn"
-            onclick={() => movePuppet('j')}
-            aria-label="按 J 移远灯"
-          >
-            <kbd>J</kbd> 移远
-          </button>
-          <button
-            type="button"
-            class="cap btn small"
-            onclick={showChallengeHint}
-            disabled={hintOpen}
-          >
-            {hintOpen ? '已看提示' : '看看提示'}
-          </button>
-          <button type="button" class="cap btn small" onclick={retryChallenge}> 再试一下 </button>
-          {#if challengeMatched}
-            <button type="button" class="cap btn primary" onclick={confirmChallenge}>
-              确认完成 <kbd>Enter</kbd>
+        <div class="sl-controls-stack">
+          <div class="sl-controls sl-controls-main">
+            <button
+              type="button"
+              class="cap btn sl-move-btn"
+              onclick={() => movePuppet('f')}
+              aria-label="按 F 移近灯"
+            >
+              <kbd>F</kbd> 移近
             </button>
-          {/if}
+            <button
+              type="button"
+              class="cap btn sl-move-btn"
+              onclick={() => movePuppet('j')}
+              aria-label="按 J 移远灯"
+            >
+              <kbd>J</kbd> 移远
+            </button>
+            <button
+              type="button"
+              class="cap btn sl-confirm-btn"
+              class:primary={challengeMatched}
+              disabled={!challengeMatched}
+              onclick={confirmChallenge}
+            >
+              {#if challengeMatched}
+                确认完成 <kbd>Enter</kbd>
+              {:else}
+                调好后确认
+              {/if}
+            </button>
+          </div>
+          <div class="sl-controls sl-controls-aux">
+            <button
+              type="button"
+              class="cap btn small"
+              onclick={showChallengeHint}
+              disabled={hintOpen}
+            >
+              {hintOpen ? '已看提示' : '看看提示'}
+            </button>
+            <button type="button" class="cap btn small" onclick={retryChallenge}> 再试一下 </button>
+          </div>
         </div>
       </div>
     {/if}
@@ -1128,6 +1140,22 @@
     justify-content: center;
     align-items: center;
     gap: 10px;
+  }
+  .sl-controls-stack {
+    display: grid;
+    gap: 10px;
+    justify-items: center;
+  }
+  .sl-controls-aux {
+    padding-top: 8px;
+    border-top: 2px dashed color-mix(in srgb, var(--ink) 22%, transparent);
+    width: min(100%, 420px);
+  }
+  .sl-confirm-btn {
+    min-height: 46px;
+    min-width: 152px;
+    justify-content: center;
+    font-size: 16px;
   }
   .sl-choice-btn,
   .sl-move-btn {
