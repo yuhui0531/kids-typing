@@ -1008,7 +1008,7 @@
 
 {#if finishing || leaving || restSaving || saveError}
   <div class="veil on">
-    <div class="cap sheet" role="status">
+    <div class="cap sheet" role={saveError ? 'alert' : 'status'}>
       <div class="big">
         {saveError || (leaveAfterSave ? '保存完成后将返回地图…' : '正在保存到本机…')}
       </div>
@@ -1018,9 +1018,20 @@
         >
           保存后回地图
         </button>{/if}
-      {#if saveError}<button class="cap btn primary" onclick={retrySave} use:focusControl>
-          重新保存
-        </button>{/if}
+      {#if saveError}
+        <div class="pause-actions">
+          <button class="cap btn primary" onclick={retrySave} use:focusControl> 重新保存 </button>
+          <button
+            class="cap btn"
+            onclick={() => {
+              saveError = '';
+              app.route = { name: 'map' };
+            }}
+          >
+            先回地图
+          </button>
+        </div>
+      {/if}
     </div>
   </div>
 {/if}

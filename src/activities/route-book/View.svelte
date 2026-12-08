@@ -80,15 +80,7 @@
     'jump',
   ] as const;
 
-  let {
-    runId,
-    paused,
-    checkpoint,
-    compose,
-    update,
-    finish,
-    onForkDraft,
-  }: ActivityViewProps & { onForkDraft?: () => void } = $props();
+  let { runId, paused, checkpoint, compose, update, finish }: ActivityViewProps = $props();
 
   const memberId = $derived(app.profile?.id ?? 'local');
   const familyKey = $derived(app.family?.id ?? 'local');
@@ -639,15 +631,20 @@
         ...(currentEditor.repairedFrom && { repairedFrom: [...currentEditor.repairedFrom] }),
       },
     };
-    localDrafts = [snapshot, ...localDrafts].slice(0, 20);
     if (app.repo && app.profile?.id) {
-      await app.repo.saveCreativeDraftCopy(memberId, 'route-book', {
-        id: snapshot.id,
-        savedAt: snapshot.savedAt,
-        ...(snapshot.draft.title ? { title: snapshot.draft.title } : {}),
-        payload: snapshot as unknown as import('../types').Json,
-      });
+      try {
+        await app.repo.saveCreativeDraftCopy(memberId, 'route-book', {
+          id: snapshot.id,
+          savedAt: snapshot.savedAt,
+          ...(snapshot.draft.title ? { title: snapshot.draft.title } : {}),
+          payload: snapshot as unknown as import('../types').Json,
+        });
+      } catch {
+        errorNotice = '草稿暂时没存好，请再试一次。';
+        return;
+      }
     }
+    localDrafts = [snapshot, ...localDrafts].slice(0, 20);
 
     if (tabKey === 'repair') {
       const nextSeed = (currentEditor.mapSeed + 1) % XIAOBA_BROKEN_ROUTES.length;
@@ -665,7 +662,7 @@
         true,
       );
     }
-    onForkDraft?.();
+    errorNotice = '';
     statusNotice = '已把当前草稿放进草稿箱，并为你另开一份！';
   }
 

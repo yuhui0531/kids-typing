@@ -308,10 +308,11 @@
     if (busy || app.rest || segmentRestartOpen) return;
     try {
       await pendingWrite;
-      app.route = backTo === 'harbor' ? { name: 'harbor' } : { name: 'map' };
     } catch {
-      error = '邮袋还没有存好，请重试保存。';
+      checkpoint();
+      pendingWrite = Promise.resolve();
     }
+    app.route = backTo === 'harbor' ? { name: 'harbor' } : { name: 'map' };
   }
 
   function openSegmentRestart() {

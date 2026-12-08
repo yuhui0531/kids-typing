@@ -7,9 +7,15 @@
   import { SHELL_MS, sortShells, type ShellTask } from './logic';
   import type { ActivityViewProps, Json } from '../types';
 
-  let { task, elapsedMs, paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let { task, elapsedMs, time, paused, checkpoint, update, finish }: ActivityViewProps = $props();
   const shell = $derived(task as ShellTask);
-  let sorted = $derived(sortShells(shell, checkpoint ?? [], Math.min(elapsedMs, SHELL_MS)));
+  const replayElapsed = $derived(
+    Math.min(
+      Math.max(elapsedMs, (checkpoint as [number, string][] | null)?.at(-1)?.[0] ?? 0),
+      SHELL_MS,
+    ),
+  );
+  let sorted = $derived(sortShells(shell, checkpoint ?? [], replayElapsed));
   let message = $state('');
   // 新输入才播收纳或摇晃反馈，恢复存档时直接显示已有进度。
   let tap = $state(0);
@@ -32,7 +38,7 @@
     )
       return;
     const events = (checkpoint ?? []) as [number, string][];
-    const at = Math.floor(elapsedMs);
+    const at = Math.min(SHELL_MS, Math.floor(time()));
     if (events.length >= 250 || at - (events.at(-1)?.[0] ?? -40) < 40) return;
     const next: Json = [...events, [at, input.key]];
     const correct = input.key === target;
