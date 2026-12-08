@@ -17,7 +17,10 @@
     progressHighlights,
     streak,
   } from '../../engine/stats';
-  import { isMac } from '../state.svelte';
+  import { activityContext } from '../../activities/index';
+  import type { FamilyItem, VariantExposure } from '../../activities/types';
+  import { buildGrowthSummary } from '../../engine/learning-evidence';
+  import { app, isMac } from '../state.svelte';
   import {
     PART_NAMES,
     PARTS,
@@ -33,11 +36,19 @@
     progress,
     keyStats,
     sessions,
+    variantExposure = {},
+    familyItems = [],
+    alwaysHint = false,
+    readonly = false,
   }: {
     progress: Record<string, LessonProgress>;
     keyStats: Record<string, KeyStat>;
     /** 这个成员的全部练习记录 */
     sessions: readonly SessionRec[];
+    variantExposure?: Readonly<Record<string, VariantExposure | undefined>>;
+    familyItems?: readonly FamilyItem[];
+    alwaysHint?: boolean;
+    readonly?: boolean;
   } = $props();
 
   const DAYS = ['一', '二', '三', '四', '五', '六', '日'];
@@ -103,7 +114,21 @@
   const fmtMin = (m: number) =>
     m >= 60 ? `${Math.floor(m / 60)}<i> 小时 </i>${m % 60}<i> 分</i>` : `${m}<i> 分钟</i>`;
   const days = $derived(streak(sessions, now));
-  const highlights = $derived(progressHighlights(keyStats, sessions));
+  const highlights = $derived(progressHighlights(keyStats, sessions, { alwaysHint }));
+  const growth = $derived(
+    buildGrowthSummary({
+      sessions,
+      familyItems,
+      variantExposure,
+      ctx: activityContext(progress),
+    }),
+  );
+  const triedNewActivities = $derived(
+    (['shadow-lab', 'proofread', 'route-book'] as const)
+      .map((id) => growth.activities[id])
+      .filter((item) => item.sessionCount > 0),
+  );
+  let skippedNudgeId = $state<string | null>(null);
   const cal = $derived(calendar(sessions, now));
   const calLevel = (m: number | null) =>
     m === null ? 'future' : m <= 0 ? '' : m < 5 ? 'l1' : m < 10 ? 'l2' : m < 20 ? 'l3' : 'l4';
@@ -237,6 +262,60 @@
           </div>
         {/each}
       </div>
+    </section>
+  {/if}
+
+  {#if triedNewActivities.length}
+    {@const nudge = growth.gentleRecommendation}
+    <section class="cap pcard2 growth-notes">
+      <header>
+        <span class="pbadge c-sea"><Icon name="sparkle" /></span>
+        <div class="ttl">出海本领成长</div>
+      </header>
+      {#if growth.primaryNote}
+        <div class="note-item growth-primary">
+          <span class="note-ico c-green"><Icon name="sprout" size={18} /></span>
+          <span>{growth.primaryNote}</span>
+        </div>
+      {/if}
+      <div class="stage-row">
+        {#each triedNewActivities as act (act.activityId)}
+          <div class="stage-chip stage-{act.stage}">
+            <strong>{act.title}</strong>
+            <span class="stage-pill">{act.stageLabel}</span>
+          </div>
+        {/each}
+      </div>
+      {#if nudge && !readonly && skippedNudgeId !== nudge.variantId}
+        <div class="nudge-bar">
+          <div class="nudge-copy">
+            <strong>{nudge.title} · 新尝试</strong>
+            <span>{nudge.reason}</span>
+          </div>
+          <div class="nudge-actions">
+            <button
+              type="button"
+              class="cap btn small"
+              onclick={() => (skippedNudgeId = nudge.variantId)}
+            >
+              先跳过
+            </button>
+            <button
+              type="button"
+              class="cap btn small primary"
+              onclick={() =>
+                (app.route = {
+                  name: 'activity',
+                  id: nudge.activityId,
+                  params: nudge.params,
+                  back: { label: '我的进步', route: { name: 'progress' } },
+                })}
+            >
+              {nudge.label} →
+            </button>
+          </div>
+        </div>
+      {/if}
     </section>
   {/if}
 
@@ -559,5 +638,69 @@
   .mail-part strong {
     color: var(--ink);
     margin-right: 4px;
+  }
+  .growth-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .stage-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .stage-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 99px;
+    background: var(--paper);
+    border: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
+    font-size: 14px;
+  }
+  .stage-pill {
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 800;
+    background: var(--card);
+    border: 1.5px solid color-mix(in srgb, var(--ink) 20%, transparent);
+  }
+  .stage-transfer .stage-pill {
+    background: #d6f2e2;
+  }
+  .stage-independent .stage-pill {
+    background: #cfe9fb;
+  }
+  .stage-guided .stage-pill {
+    background: #fff3c4;
+  }
+  .nudge-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--sea) 28%, var(--paper));
+    border: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
+  }
+  .nudge-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 14px;
+    min-width: 0;
+    flex: 1 1 220px;
+  }
+  .nudge-copy span {
+    color: var(--ink-soft);
+  }
+  .nudge-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 </style>

@@ -113,46 +113,196 @@ export interface ProgressHighlight {
   text: string;
 }
 
+export interface StatsSessionLike {
+  kind: RecLite['kind'];
+  complete: boolean;
+  startedAt?: number;
+  refId?: string;
+  suspicious?: boolean;
+  syncRejection?: string;
+  perKey?: Record<string, { n: number; err: number; medianMs?: number }>;
+  unhintedKeys?: Record<string, number>;
+  alwaysHint?: boolean;
+  sessionConfusions?: Record<string, Record<string, number>>;
+}
+
+export interface FeedbackStatsOptions {
+  alwaysHint?: boolean;
+}
+
+export const UNHINTED_MIN_SAMPLES = 10;
+const CONQUER_MIN_WINDOW_SAMPLES = 10;
+const CONQUER_EARLY_MIN_COUNT = 2;
+const CONQUER_EARLY_MIN_RATE = 0.08;
+const CONQUER_RECENT_MAX_RATE = 0.03;
+const CONQUER_RECENT_MAX_KEY_ERR = 0.08;
+const CONQUER_MIN_DROP = 0.06;
+
 const keyLabel = (k: string) => (k === ' ' ? '空格' : k.toUpperCase());
 
-function blindKeys(keyStats: Readonly<Record<string, KeyStat>>) {
+function fastAccurateKeys(keyStats: Readonly<Record<string, KeyStat>>) {
   return Object.entries(keyStats)
     .filter(([k, s]) => k !== ' ' && hintLevel(s) === 'weak')
     .sort((a, b) => a[1].emaErr - b[1].emaErr || a[1].emaMs - b[1].emaMs)
     .map(([k]) => k);
 }
 
-function findConqueredPair(keyStats: Readonly<Record<string, KeyStat>>) {
-  let best: { key: string; other: string; count: number } | undefined;
-  for (const [key, s] of Object.entries(keyStats)) {
-    if (key === ' ' || s.n < 30 || s.emaErr > 0.06) continue;
-    for (const [other, count] of Object.entries(s.confusions)) {
-      if (other === ' ' || other === key || count < 2) continue;
-      if (!best || count > best.count) best = { key, other, count };
+/** 仅依据未被 alwaysHint 覆盖的真实未亮提示记录统计「没用屏幕提示就按对」的键。 */
+export function unhintedProvenKeys(
+  keyStats: Readonly<Record<string, KeyStat>>,
+  sessions: readonly StatsSessionLike[],
+  options?: FeedbackStatsOptions,
+): string[] {
+  if (options?.alwaysHint) return [];
+  const counts = new Map<string, number>();
+  for (const s of sessions) {
+    if (
+      (s.kind !== 'lesson' && s.kind !== 'drill') ||
+      !s.complete ||
+      s.suspicious ||
+      s.syncRejection ||
+      s.alwaysHint ||
+      !s.unhintedKeys
+    ) {
+      continue;
+    }
+    for (const [key, n] of Object.entries(s.unhintedKeys)) {
+      if (key === ' ' || typeof n !== 'number' || !Number.isFinite(n) || n <= 0) continue;
+      counts.set(key, (counts.get(key) ?? 0) + n);
     }
   }
+  return [...counts.entries()]
+    .filter(([k, n]) => n >= UNHINTED_MIN_SAMPLES && (!keyStats[k] || keyStats[k]!.emaErr <= 0.08))
+    .sort((a, b) => (keyStats[a[0]]?.emaErr ?? 0) - (keyStats[b[0]]?.emaErr ?? 0) || b[1] - a[1])
+    .map(([k]) => k);
+}
+
+/** 比较同一键对在早期与近期窗口的错率变化；样本不足或老记录无分段证据时不返回突破结论。 */
+export function findConqueredPair(
+  sessions: readonly StatsSessionLike[],
+): { key: string; other: string } | null {
+  const segmented = sessions
+    .filter(
+      (s) =>
+        (s.kind === 'lesson' || s.kind === 'drill') &&
+        s.complete &&
+        !s.suspicious &&
+        !s.syncRejection &&
+        s.perKey !== undefined &&
+        s.sessionConfusions !== undefined,
+    )
+    .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+
+  if (segmented.length < 2) return null;
+
+  const candidateKeys = new Set<string>();
+  for (const s of segmented) {
+    for (const key of Object.keys(s.perKey ?? {})) {
+      if (key !== ' ') candidateKeys.add(key);
+    }
+  }
+
+  let best: { key: string; other: string; drop: number; earlyCount: number } | undefined;
+
+  for (const key of candidateKeys) {
+    const keySessions = segmented.filter((s) => (s.perKey?.[key]?.n ?? 0) > 0);
+    if (keySessions.length < 2) continue;
+
+    const totalN = keySessions.reduce((sum, s) => sum + (s.perKey?.[key]?.n ?? 0), 0);
+    if (totalN < CONQUER_MIN_WINDOW_SAMPLES * 2) continue;
+
+    let bestSplit = -1;
+    let bestBalance = Infinity;
+    let runningN = 0;
+    for (let i = 1; i < keySessions.length; i++) {
+      runningN += keySessions[i - 1]!.perKey?.[key]?.n ?? 0;
+      const earlyN = runningN;
+      const recentN = totalN - runningN;
+      if (earlyN >= CONQUER_MIN_WINDOW_SAMPLES && recentN >= CONQUER_MIN_WINDOW_SAMPLES) {
+        const balance = Math.abs(earlyN - recentN);
+        if (balance < bestBalance) {
+          bestBalance = balance;
+          bestSplit = i;
+        }
+      }
+    }
+    if (bestSplit < 1) continue;
+
+    const earlyWin = keySessions.slice(0, bestSplit);
+    const recentWin = keySessions.slice(bestSplit);
+    const earlyN = earlyWin.reduce((sum, s) => sum + (s.perKey?.[key]?.n ?? 0), 0);
+    const recentN = recentWin.reduce((sum, s) => sum + (s.perKey?.[key]?.n ?? 0), 0);
+    const recentKeyErr = recentWin.reduce((sum, s) => sum + (s.perKey?.[key]?.err ?? 0), 0);
+    if (recentKeyErr / recentN > CONQUER_RECENT_MAX_KEY_ERR) continue;
+
+    const earlyConfusions = new Map<string, number>();
+    for (const s of earlyWin) {
+      for (const [other, count] of Object.entries(s.sessionConfusions?.[key] ?? {})) {
+        if (other === ' ' || other === key || count <= 0) continue;
+        earlyConfusions.set(other, (earlyConfusions.get(other) ?? 0) + count);
+      }
+    }
+
+    for (const [other, earlyPairCount] of earlyConfusions.entries()) {
+      const earlyRate = earlyPairCount / earlyN;
+      if (earlyPairCount < CONQUER_EARLY_MIN_COUNT || earlyRate < CONQUER_EARLY_MIN_RATE) continue;
+
+      const recentPairCount = recentWin.reduce(
+        (sum, s) => sum + (s.sessionConfusions?.[key]?.[other] ?? 0),
+        0,
+      );
+      const recentRate = recentPairCount / recentN;
+      const drop = earlyRate - recentRate;
+      if (
+        recentRate <= CONQUER_RECENT_MAX_RATE &&
+        drop >= CONQUER_MIN_DROP &&
+        recentRate <= earlyRate * 0.4
+      ) {
+        if (!best || drop > best.drop || (drop === best.drop && earlyPairCount > best.earlyCount)) {
+          best = { key, other, drop, earlyCount: earlyPairCount };
+        }
+      }
+    }
+  }
+
   return best ? { key: best.key, other: best.other } : null;
 }
 
-/** 提炼 1–3 条真实能力变化；样本不足时留空，不给孩子贴薄弱标签。 */
+/** 提炼 1–3 条真实能力变化；样本不足时留空，不给孩子贴薄弱标签，绝不夸大盲打。 */
 export function progressHighlights(
   keyStats: Readonly<Record<string, KeyStat>>,
-  sessions: readonly Pick<RecLite, 'kind' | 'complete'>[],
+  sessions: readonly StatsSessionLike[],
+  options?: FeedbackStatsOptions,
 ): ProgressHighlight[] {
   const out: ProgressHighlight[] = [];
-  const blind = blindKeys(keyStats);
-  if (blind.length >= 1) {
-    const top = blind
-      .slice(0, blind.length <= 6 ? 6 : 4)
+  const unhinted = unhintedProvenKeys(keyStats, sessions, options);
+  const fast = fastAccurateKeys(keyStats);
+
+  if (unhinted.length >= 1) {
+    const top = unhinted
+      .slice(0, unhinted.length <= 6 ? 6 : 4)
       .map(keyLabel)
       .join('、');
     out.push({
       icon: 'sprout',
       tone: 'green',
       text:
-        blind.length <= 6
-          ? `不用提示也能稳稳盲打：${top}`
-          : `已有 ${blind.length} 个键不用提示就能盲打（如 ${top} 等）`,
+        unhinted.length <= 6
+          ? `最近 ${top} 没用屏幕提示就按对了`
+          : `最近 ${top} 等 ${unhinted.length} 个键没用屏幕提示就按对了`,
+    });
+  } else if (fast.length >= 1) {
+    const top = fast
+      .slice(0, fast.length <= 6 ? 6 : 4)
+      .map(keyLabel)
+      .join('、');
+    out.push({
+      icon: 'sprout',
+      tone: 'green',
+      text:
+        fast.length <= 6
+          ? `最近 ${top} 按得又快又准，可以试试少一点提示`
+          : `最近 ${top} 等 ${fast.length} 个键按得又快又准，可以试试少一点提示`,
     });
   } else {
     const medium = Object.entries(keyStats)
@@ -169,12 +319,12 @@ export function progressHighlights(
     }
   }
 
-  const conquered = findConqueredPair(keyStats);
+  const conquered = findConqueredPair(sessions);
   if (conquered) {
     out.push({
       icon: 'check',
       tone: 'green',
-      text: `以前常把 ${keyLabel(conquered.key)} 按成 ${keyLabel(conquered.other)}，现在已经能稳稳分清啦`,
+      text: `以前常把 ${keyLabel(conquered.key)} 按成 ${keyLabel(conquered.other)}，现在已经能分清啦`,
     });
   }
 
@@ -211,10 +361,11 @@ export function progressHighlights(
 
 /** 家长区「这周练得怎样」：一个孩子一份周报 */
 export function weekReport(
-  sessions: readonly RecLite[],
+  sessions: readonly (RecLite & StatsSessionLike)[],
   keyStats: Readonly<Record<string, KeyStat>>,
   opened: number,
   now: number,
+  options?: FeedbackStatsOptions,
 ) {
   const week = weekMinutes(sessions, now);
   const last = Math.max(0, ...sessions.filter(played).map((s) => s.startedAt));
@@ -237,7 +388,8 @@ export function weekReport(
     wpm: wpm(inRange(sessions, w0, w0 + 7 * DAY)),
     opened,
     weak,
-    blindCount: blindKeys(keyStats).length,
-    conqueredPair: findConqueredPair(keyStats),
+    unhintedCount: unhintedProvenKeys(keyStats, sessions, options).length,
+    fastAccurateCount: fastAccurateKeys(keyStats).length,
+    conqueredPair: findConqueredPair(sessions),
   };
 }

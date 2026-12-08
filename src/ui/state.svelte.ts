@@ -64,7 +64,7 @@ import {
 import { MissingProfileError, Repo, type PracticeWrite } from '../store/repo';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
-import { CLOCK_TOO_FAR_AHEAD, dayStart, weekStart } from '../engine/time';
+import { CLOCK_TOO_FAR_AHEAD, dayStart, weekStart, ymd } from '../engine/time';
 
 /** 三种加练共用练习页；每日挑战在开局时才随机出题。 */
 export type DrillRoute =
@@ -818,15 +818,20 @@ export class AppState {
     const repo = this.repo;
     if (!profile || !repo) return [];
     // 从同一档案读取进度，异步刷新也不会把其他成员的进度混入。
-    const [sessions, progress] = await Promise.all([
+    const [sessions, progress, familyItems, variantExposure] = await Promise.all([
       repo.listSessions(profile.id),
       repo.getProgress(profile.id),
+      repo.listFamilyItems('routebook'),
+      repo.getVariantExposure(profile.id),
     ]);
     if (!current() || repo !== this.repo || this.profile?.id !== profile.id) return [];
     const eligible = earnedBadges({
       progress,
       sessions,
       games: profile.games ?? {},
+      memberId: profile.id,
+      familyItems,
+      variantExposure,
     }).filter((b) => !profile.badges?.[b.id]);
     if (!eligible.length) return [];
     const { profile: updated, fresh } = await repo.awardBadges(
@@ -977,10 +982,12 @@ export class AppState {
     run: PracticeRun,
     kind: 'lesson' | 'drill',
     refId: string,
-    summary: SessionSummary,
+    summary: SessionSummary &
+      Partial<Pick<SessionRec, 'unhintedKeys' | 'alwaysHint' | 'sessionConfusions'>>,
     lesson?: PracticeWrite['lesson'],
     trackKeys = true,
     coral?: true,
+    extras?: Partial<Pick<SessionRec, 'unhintedKeys' | 'alwaysHint' | 'sessionConfusions'>>,
   ) {
     const {
       activeMs,
@@ -992,8 +999,17 @@ export class AppState {
       bounty,
       bountySeed,
       bountyWeak,
+      unhintedKeys: summaryUnhintedKeys,
+      alwaysHint: summaryAlwaysHint,
+      sessionConfusions: summarySessionConfusions,
       ...metrics
     } = summary;
+    const unhintedKeys = extras?.unhintedKeys ?? summaryUnhintedKeys;
+    const alwaysHint =
+      extras?.alwaysHint ??
+      summaryAlwaysHint ??
+      (this.profile?.settings.alwaysHint ? true : undefined);
+    const sessionConfusions = extras?.sessionConfusions ?? summarySessionConfusions;
     return this.commit({
       session: {
         ...run,
@@ -1001,6 +1017,9 @@ export class AppState {
         ...(score !== undefined && { score, scoreVer: SCORE_VERSION }),
         ...(summary.complete && bounty?.length && { bounty, bountySeed, bountyWeak }),
         ...(coral && { coral }),
+        ...(unhintedKeys !== undefined && { unhintedKeys }),
+        ...(alwaysHint !== undefined && { alwaysHint }),
+        ...(sessionConfusions !== undefined && { sessionConfusions }),
         medianMs: medianMs ?? null,
         kind,
         refId,
@@ -1013,7 +1032,13 @@ export class AppState {
   }
 
   /** 离开时只写练习快照，完成时才处理珊瑚奖励或兜底进度。 */
-  saveDrill(route: DrillRoute, summary: SessionSummary, run: PracticeRun) {
+  saveDrill(
+    route: DrillRoute,
+    summary: SessionSummary &
+      Partial<Pick<SessionRec, 'unhintedKeys' | 'alwaysHint' | 'sessionConfusions'>>,
+    run: PracticeRun,
+    extras?: Partial<Pick<SessionRec, 'unhintedKeys' | 'alwaysHint' | 'sessionConfusions'>>,
+  ) {
     return this.save(
       run,
       'drill',
@@ -1022,6 +1047,7 @@ export class AppState {
       summary.complete && route.rescueFor ? { rescueFor: route.rescueFor } : undefined,
       !route.ime,
       route.coralFor ? true : undefined,
+      extras,
     );
   }
 
@@ -1068,9 +1094,11 @@ export class AppState {
 
   async finishLesson(
     lesson: Lesson,
-    summary: SessionSummary,
+    summary: SessionSummary &
+      Partial<Pick<SessionRec, 'unhintedKeys' | 'alwaysHint' | 'sessionConfusions'>>,
     run: PracticeRun,
     ime?: readonly ImeWord[],
+    extras?: Partial<Pick<SessionRec, 'unhintedKeys' | 'alwaysHint' | 'sessionConfusions'>>,
   ): Promise<LessonResult> {
     const reviewing = lesson.id !== this.nextLesson?.id;
     const stars = lessonStars(lesson, summary);
@@ -1087,6 +1115,8 @@ export class AppState {
         attempt: { stars, accuracy: summary.accuracy, wpm: summary.wpm },
       },
       !lesson.ime,
+      undefined,
+      extras,
     );
     this.gamesInRow = 0;
     const nextLesson = reviewing
@@ -1122,13 +1152,15 @@ export class AppState {
 
   async finishDrill(
     route: Extract<Route, { name: 'drill' }>,
-    summary: SessionSummary,
+    summary: SessionSummary &
+      Partial<Pick<SessionRec, 'unhintedKeys' | 'alwaysHint' | 'sessionConfusions'>>,
     run: PracticeRun,
+    extras?: Partial<Pick<SessionRec, 'unhintedKeys' | 'alwaysHint' | 'sessionConfusions'>>,
   ): Promise<LessonResult> {
     const wasUnlocked = new SvelteSet(
       LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id),
     );
-    const saved = await this.saveDrill(route, summary, run);
+    const saved = await this.saveDrill(route, summary, run, extras);
     const correct = route.coralFor ? coralCorrect(summary.observations, !!route.ime) : undefined;
     const { observations: _, ...rest } = summary;
     return {
@@ -1212,12 +1244,19 @@ export class AppState {
       badgeIds,
       draftKey,
     });
-    await this.finishExtras();
+    if (result.passed || written.session.complete) {
+      await this.markErrandDone(activity.id, written.session.startedAt).catch(() => {});
+    }
+    const { badges: medals } = await this.finishExtras();
     const coins = await repo
       .listCoinRecords(run.profileId)
       .then((records) => coinsForRun(records, run.profileId, run.runId))
       .catch(() => 0);
-    return { coins, badgeIds: badgeIds.filter((id) => written.profile.badges?.[id] !== undefined) };
+    return {
+      coins,
+      badgeIds: badgeIds.filter((id) => written.profile.badges?.[id] !== undefined),
+      medals,
+    };
   }
 
   /** 更新单件心愿，使用已有成员状态同步。 */
@@ -1225,6 +1264,66 @@ export class AppState {
     const repo = this.repo;
     if (!repo || !this.profile) return;
     const p = await repo.setWish(this.profile.id, id);
+    if (repo !== this.repo) return;
+    this.showProfile(p);
+    this.changes?.postMessage(true);
+    this.requestSync(0);
+  }
+
+  /** 设置展示板（最多 3 枚），使用已有成员状态同步。 */
+  async setShowcase(ids: readonly string[]) {
+    const repo = this.repo;
+    if (!repo || !this.profile) return;
+    const p = await repo.saveShowcase(this.profile.id, ids);
+    if (repo !== this.repo) return;
+    this.showProfile(p);
+    this.changes?.postMessage(true);
+    this.requestSync(0);
+  }
+
+  /** 向展示板添加一枚，已满 3 枚绝不自动顶掉已有项。 */
+  async addToShowcase(id: string): Promise<boolean> {
+    if (!this.repo || !this.profile || !id) return false;
+    const current = this.profile.showcase ?? [];
+    if (current.includes(id)) return true;
+    if (current.length >= 3) return false;
+    await this.setShowcase([...current, id]);
+    return true;
+  }
+
+  /** 今日不参加某个差事邀请（按 UTC+8 自然日）。 */
+  async dismissErrandToday(key: string) {
+    const repo = this.repo;
+    if (!repo || !this.profile) return;
+    const p = await repo.updateErrands(this.profile.id, {
+      dismissKey: key,
+      dismissYmd: ymd(Date.now()),
+    });
+    if (repo !== this.repo) return;
+    this.showProfile(p);
+    this.changes?.postMessage(true);
+    this.requestSync(0);
+  }
+
+  /** 记录活动差事已完成（取最早时间戳）。 */
+  async markErrandDone(activityId: string, at = Date.now()) {
+    const repo = this.repo;
+    if (!repo || !this.profile) return;
+    const p = await repo.updateErrands(this.profile.id, {
+      doneId: activityId,
+      doneAt: at,
+    });
+    if (repo !== this.repo) return;
+    this.showProfile(p);
+    this.changes?.postMessage(true);
+    this.requestSync(0);
+  }
+
+  /** 切换孩子阅读偏好（多看图 / 读短句），离线可保存并排队同步。 */
+  async setReadingMode(mode: 'visual' | 'short') {
+    const repo = this.repo;
+    if (!repo || !this.profile) return;
+    const p = await repo.patchSettings(this.profile.id, { readingMode: mode });
     if (repo !== this.repo) return;
     this.showProfile(p);
     this.changes?.postMessage(true);

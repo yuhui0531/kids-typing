@@ -13,6 +13,10 @@
     seconds,
     sound,
     onBack,
+    onPause,
+    onRestart,
+    pauseDisabled = false,
+    restartDisabled = false,
     onSound,
     focusPractice,
   }: {
@@ -25,6 +29,10 @@
     seconds: number;
     sound: boolean;
     onBack: () => void;
+    onPause?: () => void;
+    onRestart?: () => void;
+    pauseDisabled?: boolean;
+    restartDisabled?: boolean;
     onSound: () => void;
     focusPractice: () => void;
   } = $props();
@@ -37,15 +45,41 @@
 </script>
 
 <div class="pbar pagecol" class:scored={score !== undefined}>
-  <div class="back-control">
-    <button
-      class="cap btn small"
-      onclick={onBack}
-      aria-describedby={progress > 0 && progress < 1 ? 'restart-note' : undefined}
-    >
-      ← 地图
-    </button>
-    {#if progress > 0 && progress < 1}<small id="restart-note">再进会从头开始</small>{/if}
+  <div class="bar-controls">
+    <div class="back-control">
+      <button
+        type="button"
+        class="cap btn small"
+        onclick={onBack}
+        aria-describedby={progress > 0 && progress < 1 ? 'restart-note' : undefined}
+      >
+        ← 地图
+      </button>
+      {#if progress > 0 && progress < 1}<small id="restart-note">再进会从头开始</small>{/if}
+    </div>
+    {#if onPause}
+      <button
+        type="button"
+        class="cap btn small bar-action pause-action"
+        disabled={pauseDisabled}
+        aria-label="暂停"
+        onclick={onPause}
+      >
+        <Icon name="pause" size={16} />
+        <span>暂停</span>
+      </button>
+    {/if}
+    {#if onRestart}
+      <button
+        type="button"
+        class="cap btn small bar-action desktop-restart"
+        disabled={restartDisabled}
+        onclick={onRestart}
+      >
+        <Icon name="restart" size={16} />
+        <span>这局重来</span>
+      </button>
+    {/if}
   </div>
   <div class="title">{title}</div>
   <div
@@ -139,9 +173,30 @@
     gap: 4px;
     white-space: nowrap;
   }
+  .bar-controls {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    flex: none;
+  }
+  .bar-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 40px;
+    white-space: nowrap;
+  }
   @media (max-width: 700px) {
-    .stat-label {
+    .stat-label,
+    .desktop-restart {
       display: none;
+    }
+    .bar-controls {
+      gap: 6px;
+    }
+    .pause-action {
+      padding: 6px 10px;
+      font-size: 14px;
     }
     :global(#practice) .scored .progress {
       grid-row: 3;

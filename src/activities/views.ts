@@ -19,4 +19,7 @@ export const ACTIVITY_VIEWS: Readonly<
   cards: () => import('./cards/View.svelte'),
   repair: () => import('./repair/View.svelte'),
   grocery: () => import('./grocery/View.svelte'),
+  'shadow-lab': () => import('./shadow-lab/View.svelte'),
+  proofread: () => import('./proofread/View.svelte'),
+  'route-book': () => import('./route-book/View.svelte'),
 };

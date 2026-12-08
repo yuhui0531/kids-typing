@@ -1,8 +1,7 @@
 <!-- 结算页：星星、成绩、新解锁；空格 = 主按钮，R = 再练一次 -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { SvelteSet } from 'svelte/reactivity';
-  import { milestoneErrand, nextPractice, type PracticeInvite } from '../next-practice';
+  import { resolveResultInvite } from '../next-practice';
   import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
   import { lookStyle } from '../../activities/look';
   import { prefersReducedMotion } from 'svelte/motion';
@@ -39,30 +38,52 @@
       () => {},
     );
   });
-  const suggestion = $derived(
-    nextPractice(res.confusions ?? [], app.activityContext, app.keyStats),
-  );
-  const playedActivities = $derived(
-    new SvelteSet(
-      app.sessions.filter((entry) => entry.kind === 'activity').map((entry) => entry.refId),
-    ),
-  );
-  const hasMailSent = $derived(app.sessions.some((entry) => entry.postcard && entry.complete));
-  const invite = $derived.by<PracticeInvite | undefined>(() => {
-    if (suggestion) {
-      return {
-        kicker: '小八建议',
-        text: suggestion.text,
-        label: suggestion.label,
-        activityId: suggestion.route.name === 'activity' ? suggestion.route.id : undefined,
-        route: suggestion.route,
-      };
+  let allSessions = $state.raw<SessionRec[]>([]);
+  let historyReady = $state(false);
+  let dismissedHere = $state(false);
+
+  $effect(() => {
+    const repo = app.repo;
+    const id = app.profile?.id;
+    void app.dataRev;
+    if (!repo || !id) {
+      allSessions = app.sessions;
+      historyReady = true;
+      return;
     }
-    if (res.kind === 'lesson' && res.passed && !res.needRescue) {
-      return milestoneErrand(res.lessonId, app.activityContext, playedActivities, hasMailSent);
-    }
-    return undefined;
+    let live = true;
+    historyReady = false;
+    void repo
+      .listSessions(id)
+      .then((rows) => {
+        if (!live) return;
+        allSessions = rows;
+        historyReady = true;
+      })
+      .catch(() => {
+        if (!live) return;
+        allSessions = app.sessions;
+        historyReady = true;
+      });
+    return () => (live = false);
   });
+
+  const invite = $derived.by(() => {
+    if (dismissedHere) return undefined;
+    return resolveResultInvite({
+      result: res,
+      ctx: app.activityContext,
+      stats: app.keyStats,
+      profile: app.profile,
+      allSessions,
+      historyReady,
+    });
+  });
+
+  async function dismissInvite(errandKey: string) {
+    dismissedHere = true;
+    await app.dismissErrandToday(errandKey);
+  }
 
   function goInvite(target: Route) {
     if (target.name === 'activity') {
@@ -360,9 +381,18 @@
             <span class="invite-kicker">{invite.kicker}</span>
             <p>{invite.text}</p>
           </div>
-          <button class="cap btn small invite-go" onclick={() => goInvite(invite.route)}>
-            {invite.label} →
-          </button>
+          <div class="invite-actions">
+            <button
+              type="button"
+              class="cap btn small invite-dismiss"
+              onclick={() => void dismissInvite(invite.errandKey)}
+            >
+              今天到这儿
+            </button>
+            <button class="cap btn small invite-go" onclick={() => goInvite(invite.route)}>
+              {invite.label} →
+            </button>
+          </div>
         </div>
       {/if}
       <div class="actions">
@@ -545,6 +575,19 @@
     font-size: 15px;
     font-weight: 700;
     line-height: 1.45;
+  }
+  .invite-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .invite-dismiss {
+    min-height: 40px;
+    background: var(--paper);
+    color: var(--ink-soft);
+    white-space: nowrap;
   }
   .invite-go {
     flex: none;
@@ -760,8 +803,12 @@
       flex-wrap: wrap;
       padding: 12px;
     }
-    .invite-go {
+    .invite-actions {
       width: 100%;
+    }
+    .invite-dismiss,
+    .invite-go {
+      flex: 1 1 0;
       justify-content: center;
     }
   }

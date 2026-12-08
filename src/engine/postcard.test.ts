@@ -4,6 +4,7 @@ import {
   newMail,
   openMailCover,
   replayMail,
+  resetMailSegment,
   PARTS,
   typeMail,
   pinyinForSelection,
@@ -138,4 +139,69 @@ it('旧长程瓶封面从首键补录证据，仍保留原来的瓶子和本局 
   expect(checked?.intervals).toHaveLength(3);
   expect(checked?.intervals.reduce((sum, [from, to]) => sum + to - from, 0)).toBe(totals(draft).ms);
   expect(replayMail(draft, bottle, raw, 0, at - 1)).toBeNull();
+});
+
+it('resetMailSegment 在 from === 0 时仅清空当前段并保留已完成段', () => {
+  const bottle = makeBottle(55, 6);
+  const draft = newMail(bottle, { runId: 'seg-1', profileId: 'm', startedAt: 1000 }, []);
+  let at = 1000;
+  for (const ch of bottle.english) typeMail(draft, 'english', bottle.english, ch, 100, (at += 100));
+  const beforeEnglish = { ...draft.parts.english };
+  typeMail(draft, 'pinyin', bottle.pinyin, bottle.pinyin.slice(0, 12), 120, at + 200);
+
+  const next = resetMailSegment(draft, 'pinyin', 0, bottle.pinyin);
+  expect(next).not.toBe(draft);
+  expect(draft.parts.pinyin.chars).toBe(12);
+  expect(next.parts.english).toEqual(beforeEnglish);
+  expect(next.parts.pinyin).toEqual(blankPart());
+  expect(next.inputs?.pinyin).toEqual([]);
+  expect(next.inputs?.english).toEqual(draft.inputs?.english);
+  expect(next.step).toBe('pinyin');
+  expect(next.gate).toBe(false);
+});
+
+it('resetMailSegment 在长程瓶第 2 页起重练时保留前面已盖的章且可通过 replayMail', () => {
+  const bottle = makeBottle(88, 6);
+  const draft = newMail(bottle, { runId: 'seg-2', profileId: 'm', startedAt: 1000 }, []);
+  let at = 1000;
+  for (const ch of bottle.english) typeMail(draft, 'english', bottle.english, ch, 80, (at += 80));
+
+  const characters = bottle.pinyinHint.match(/\p{Script=Han}/gu) ?? [];
+  const pages = readingPages(characters.join(''), 24);
+  const page2Syllable = pages[1]!;
+  const syllables = bottle.pinyin.split(' ');
+  const page2CharFrom = syllables.slice(0, page2Syllable).join(' ').length + 1;
+
+  // 先正常走完第 1 页并多打一点第 2 页（含一次跨页与一次错字）
+  for (const ch of bottle.pinyin.slice(0, page2CharFrom - 1)) {
+    typeMail(draft, 'pinyin', bottle.pinyin, ch, 90, (at += 90));
+  }
+  // 单次整词上屏跨过 page2CharFrom 边界，接着在第 2 页打错一个字母
+  typeMail(
+    draft,
+    'pinyin',
+    bottle.pinyin,
+    bottle.pinyin.slice(page2CharFrom - 1, page2CharFrom + 4),
+    100,
+    (at += 200),
+  );
+  typeMail(draft, 'pinyin', bottle.pinyin, '!', 100, (at += 120));
+  draft.gate = true;
+
+  const reset = resetMailSegment(draft, 'pinyin', page2CharFrom, bottle.pinyin);
+  expect(reset.parts.pinyin.chars).toBe(page2CharFrom);
+  expect(reset.parts.pinyin.missed).toBe('');
+  expect(reset.gate).toBe(false);
+  expect(reset.wrong).toBe(false);
+
+  // 从第 2 页开头继续完成拼音和回信，验证 replayMail 仍然通过
+  for (const ch of bottle.pinyin.slice(page2CharFrom)) {
+    typeMail(reset, 'pinyin', bottle.pinyin, ch, 90, (at += 90));
+  }
+  const replyTarget = bottle.replies[reset.choice]!;
+  for (const ch of replyTarget) {
+    typeMail(reset, 'reply', replyTarget, ch, 110, (at += 110));
+  }
+  const checked = replayMail(reset, bottle, { v: 1, startedAt: 1000, inputs: reset.inputs }, 0, at);
+  expect(checked).not.toBeNull();
 });

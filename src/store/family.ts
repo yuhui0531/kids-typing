@@ -170,6 +170,18 @@ export async function pushOutbox(
       )
     );
   });
+  // 在上传练习记录前先同步成员变式曝光证据，保证服务端授章与本机使用同一份提示曝光记录。
+  const exposureMembers = await Promise.all(
+    [...new Set(queue.map((o) => o.memberId))].map(async (id) => {
+      const variantExposure = await repo.getVariantExposure(id);
+      return Object.keys(variantExposure).length > 0 ? { id, variantExposure } : null;
+    }),
+  );
+  const preExposure = exposureMembers.filter((m): m is NonNullable<typeof m> => m !== null);
+  if (preExposure.length) {
+    await api('POST', '/api/sync', { members: preExposure }, signal);
+    signal?.throwIfAborted();
+  }
   for (let i = 0; i < queue.length; i += BATCH) {
     const batch = queue.slice(i, i + BATCH);
     const r = await api<{
@@ -210,6 +222,13 @@ export async function pushOutbox(
       wearAt: p.wearAt,
       wish: p.wish ?? null,
       wishAt: p.wishAt,
+      ...(p.errands !== undefined && { errands: p.errands }),
+      ...(p.errandsAt !== undefined && { errandsAt: p.errandsAt }),
+      ...(p.showcase !== undefined && { showcase: p.showcase }),
+      ...(p.showcaseAt !== undefined && { showcaseAt: p.showcaseAt }),
+      ...(p.settings.readingMode !== undefined && { readingMode: p.settings.readingMode }),
+      ...(p.readingModeAt !== undefined && { readingModeAt: p.readingModeAt }),
+      ...(p.variantExposure !== undefined && { variantExposure: p.variantExposure }),
     }));
     const r = await api<{ gone: string[]; members?: MemberStateAck[] }>(
       'POST',
@@ -260,11 +279,17 @@ export function uploadShape(
     suspicious: _s,
     rainCorrectChars: _rainChars,
     syncRejection: _rejection,
+    unhintedKeys,
+    alwaysHint,
+    sessionConfusions,
     ...rest
   } = rec;
   return {
     ...rest,
     ...activity,
+    ...(unhintedKeys !== undefined && { unhintedKeys }),
+    ...(alwaysHint !== undefined && { alwaysHint }),
+    ...(sessionConfusions !== undefined && { sessionConfusions }),
     memberId: profileId,
     medianMs: rec.medianMs ?? null,
     // 中文词尾追加标记；普通字符沿用原有四项。

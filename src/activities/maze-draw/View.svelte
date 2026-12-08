@@ -4,7 +4,7 @@
   import { app } from '../../ui/state.svelte';
   import { dayIndex, dayStart } from '../../engine/time';
   import { MAX_CODE } from '../maze/commands';
-  import type { ActivityViewProps } from '../types';
+  import type { ActivityViewProps, Json } from '../types';
   import {
     DAILY_DRAWINGS,
     DRAW_MS,
@@ -44,6 +44,11 @@
   let saved = $state<{ id: string; code: string; points: number[] }[]>([]);
   let albumOpen = $state(false);
   const albumId = $props.id();
+  let draftCopies = $state.raw<
+    Array<{ id: string; savedAt: number; title?: string; payload: Json }>
+  >([]);
+  let draftBoxOpen = $state(false);
+  const draftBoxId = `${albumId}-drafts`;
   let feedback = $state('');
   let codeInput = $state<HTMLTextAreaElement>();
   let saving = $state(false);
@@ -126,9 +131,11 @@
     const member = app.profile?.id;
     if (!repo || !member) return;
     let live = true;
-    void repo
-      .listFamilyItems(PATTERN_TYPE)
-      .then((items) => {
+    void Promise.all([
+      repo.listFamilyItems(PATTERN_TYPE),
+      repo.listCreativeDraftCopies(member, 'maze-draw'),
+    ])
+      .then(([items, copies]) => {
         if (!live) return;
         saved = items
           .filter((item) => item.memberId === member && !item.deleted)
@@ -137,6 +144,7 @@
             const preview = decodePattern(item.json);
             return preview ? [{ id: item.id, ...preview }] : [];
           });
+        draftCopies = copies;
       })
       .catch(() => {
         if (live) feedback = '图册还没读好，重新打开试试。';
@@ -286,6 +294,16 @@
         >
           我的图册 · {saved.length} 幅
         </button>
+        {#if draftCopies.length > 0}
+          <button
+            class="cap btn small"
+            aria-expanded={draftBoxOpen}
+            aria-controls={draftBoxId}
+            onclick={() => (draftBoxOpen = !draftBoxOpen)}
+          >
+            历史草稿 · {draftCopies.length} 份
+          </button>
+        {/if}
         <button
           class="cap btn small"
           onclick={() => (app.route = { name: 'activity', id: 'maze' })}
@@ -293,6 +311,29 @@
           去走迷宫
         </button>
       </div>
+      {#if draftCopies.length > 0}
+        <div class="draw-drafts" id={draftBoxId} hidden={!draftBoxOpen}>
+          {#each draftCopies as copy (copy.id)}
+            {@const copyObj =
+              copy.payload && typeof copy.payload === 'object' && !Array.isArray(copy.payload)
+                ? copy.payload
+                : null}
+            {@const copyCode = typeof copyObj?.code === 'string' ? copyObj.code : ''}
+            <button
+              type="button"
+              class="cap btn small draw-draft-btn"
+              disabled={!seconds || saving || canLeave || !copyCode}
+              onclick={() => {
+                edit(copyCode);
+                feedback = '已恢复历史草稿到画纸。';
+              }}
+            >
+              <span>{copy.title || copyCode || '历史草稿'}</span>
+              <small>恢复到画纸</small>
+            </button>
+          {/each}
+        </div>
+      {/if}
       <div class="draw-gallery" id={albumId} hidden={!albumOpen}>
         {#each saved as entry, i (entry.id)}
           <button
@@ -550,8 +591,31 @@
     gap: 12px;
     margin-top: 16px;
   }
-  .draw-gallery[hidden] {
+  .draw-gallery[hidden],
+  .draw-drafts[hidden] {
     display: none;
+  }
+  .draw-drafts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .draw-draft-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    text-align: left;
+  }
+  .draw-draft-btn span {
+    font-family: var(--f-type);
+    overflow-wrap: anywhere;
+  }
+  .draw-draft-btn small {
+    color: var(--ink-soft);
+    font-size: 12px;
+    flex: none;
   }
   .draw-thumbnail {
     width: 100%;

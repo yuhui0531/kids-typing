@@ -67,6 +67,23 @@ export class PracticeFeedback {
     clearTimeout(this.shieldTimer);
   }
 
+  /** 局中重来时清空连击、护盾与短提示，保留影子参照用时。 */
+  reset() {
+    this.dispose();
+    this.combo = 0;
+    this.shields = 0;
+    this.shield = undefined;
+    this.points = 0;
+    this.hit = 0;
+    this.wave = 0;
+    this.confetti = 0;
+    this.award = undefined;
+    this.note = undefined;
+    this.slowFrom = undefined;
+    this.wasBehind = false;
+    this.overtook = false;
+  }
+
   /** 连击特效取自已处理的计分事件，中文仅在词末得分。 */
   update(event: ComboEvent) {
     const previous = this.combo;

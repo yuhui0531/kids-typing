@@ -120,6 +120,15 @@ export interface ActivityReplay<Task = unknown> {
   verify(task: Task, evidence: unknown, elapsedMs: number): ActivityResult | null;
 }
 
+export interface VariantExposure {
+  concept: string;
+  firstSeenAt: number;
+  hintExposed?: boolean;
+  answerExposed?: boolean;
+  firstPredictionCorrect?: boolean;
+  guidedDone?: boolean;
+}
+
 export interface Activity<Task = unknown> {
   id: string;
   version: number;
@@ -153,6 +162,8 @@ export interface Activity<Task = unknown> {
   collections?: Readonly<Record<string, CollectionRule>>;
   suggest?(ctx: SuggestionContext): ActivitySuggestion | undefined;
   harborPriority?(ctx: UnlockCtx): number;
+  restartMode?: 'round' | 'creative' | 'none';
+  hasMeaningfulAction?(payload: Json): boolean;
 }
 
 export interface ActivityViewProps<Task = unknown> {
@@ -173,4 +184,9 @@ export interface ActivityViewProps<Task = unknown> {
   /** 保存纯 JSON 观测/作品，在每个可暂停点调用。 */
   update(payload: Json, safePoint?: boolean): void;
   finish(payload: Json): void;
+  readingMode?: 'visual' | 'short';
+  onForkDraft?: () => Promise<void>;
+  recordExposure?: (variantId: string, patch: Partial<VariantExposure>) => Promise<void>;
+  getExposure?: (variantId: string) => VariantExposure | undefined;
+  onMeaningfulAction?: () => void;
 }

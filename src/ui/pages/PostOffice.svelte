@@ -19,15 +19,18 @@
     pinyinForSelection,
     mailAccuracyLabel,
     totals,
+    resetMailSegment,
     type MailDraft,
     type Part,
     typeMail,
   } from '../../engine/postcard';
+  import { canOpenRestart } from '../../engine/restart';
   import { ActiveSample } from '../../engine/rest';
   import { coinsForRun } from '../../engine/combo';
   import { app, isMac } from '../state.svelte';
   import Stars from '../components/Stars.svelte';
   import SyncChip from '../components/SyncChip.svelte';
+  import RestartDialog from '../components/RestartDialog.svelte';
   import harbor from '../art/bottle-harbor.webp';
 
   let { from: backTo }: { from?: 'harbor' } = $props();
@@ -62,15 +65,20 @@
   const pageIndex = $derived(pages.filter((start) => start <= displayCursor).length - 1);
   const from = $derived(pages[pageIndex] ?? 0);
   const until = $derived(pages[pageIndex + 1] ?? displayText.length);
+  const targetFrom = $derived(
+    !spelling ? from : from === 0 ? 0 : syllables.slice(0, from).join(' ').length + 1,
+  );
   let hintedSyllable = $state(-1);
   let showSound = $state(false);
   let hint = $state(''),
     error = $state(''),
     busy = $state(false);
+  let segmentRestartOpen = $state(false);
+  let segmentRestartError = $state('');
   let box = $state<HTMLInputElement>();
   let handGuide = $state<ReturnType<typeof Hands>>();
-  let composing = false,
-    last = 0;
+  let composing = $state(false);
+  let last = 0;
   const repo = app.repo!;
   const key = `postcard:${app.profile!.id}` as const;
   const tabKey = `postoffice.pending.${app.family!.id}.${app.profile!.id}`;
@@ -297,12 +305,70 @@
     }
   }
   async function leave() {
-    if (busy || app.rest) return;
+    if (busy || app.rest || segmentRestartOpen) return;
     try {
       await pendingWrite;
       app.route = backTo === 'harbor' ? { name: 'harbor' } : { name: 'map' };
     } catch {
       error = '邮袋还没有存好，请重试保存。';
+    }
+  }
+
+  function openSegmentRestart() {
+    if (
+      !draft ||
+      !part ||
+      !canOpenRestart({
+        rest: app.rest,
+        phase: draft.step,
+        busy,
+        composing,
+      }) ||
+      segmentRestartOpen
+    )
+      return;
+    segmentRestartError = '';
+    segmentRestartOpen = true;
+  }
+
+  function cancelSegmentRestart() {
+    segmentRestartOpen = false;
+    segmentRestartError = '';
+    focusTask();
+  }
+
+  async function confirmSegmentRestart() {
+    if (!draft || !part) return;
+    segmentRestartError = '';
+    const prevDraft = draft;
+    const prevHinted = hintedSyllable;
+    const prevShowSound = showSound;
+    const prevHint = hint;
+    const prevLast = last;
+    const nextDraft = resetMailSegment($state.snapshot(draft), part, targetFrom, target);
+    draft = nextDraft;
+    hintedSyllable = -1;
+    showSound = false;
+    hint = '';
+    last = 0;
+    try {
+      await persist();
+      try {
+        sessionStorage.removeItem(tabKey);
+      } catch {
+        /* Storage may be disabled. */
+      }
+      unflushed = false;
+      segmentRestartOpen = false;
+      focusTask();
+    } catch {
+      draft = prevDraft;
+      hintedSyllable = prevHinted;
+      showSound = prevShowSound;
+      hint = prevHint;
+      last = prevLast;
+      error = '';
+      segmentRestartError = '保存失败，请再试一次。';
     }
   }
   // 图集按两行排列，每行四枚岛民邮票。
@@ -338,18 +404,38 @@
 
 <svelte:window
   onkeydown={(event) => {
-    if (event.key === 'Escape' && !event.isComposing && !composing && !event.repeat) void leave();
+    if (
+      segmentRestartOpen ||
+      event.key !== 'Escape' ||
+      event.isComposing ||
+      composing ||
+      event.repeat
+    )
+      return;
+    void leave();
   }}
 />
 
-<section class="screen on office" aria-label="漂流瓶邮局">
+<section class="screen on office" aria-label="漂流瓶邮局" inert={segmentRestartOpen || !!app.rest}>
   <PageHeader
     title="漂流瓶邮局"
     backLabel={backTo === 'harbor' ? '码头' : '地图'}
     onBack={leave}
     {busy}
   >
-    <SyncChip />
+    <div class="office-header-actions">
+      {#if part}
+        <button
+          type="button"
+          class="cap btn small desktop-segment-restart"
+          disabled={busy || !!app.rest || composing}
+          onclick={openSegmentRestart}
+        >
+          重练这一段
+        </button>
+      {/if}
+      <SyncChip />
+    </div>
   </PageHeader>
   <main class="letter pagecol" class:cover={draft?.step === 'cover'}>
     {#if draft && bottle}
@@ -515,6 +601,16 @@
               <div class="mail-meter">
                 <progress max={target.length} value={cursor} aria-label="本段输入进度"
                 ></progress><small>{cursor} / {target.length} 字符</small>
+              </div>
+              <div class="segment-actions">
+                <button
+                  type="button"
+                  class="cap btn small mobile-segment-restart"
+                  disabled={busy || !!app.rest || composing}
+                  onclick={openSegmentRestart}
+                >
+                  重练这一段
+                </button>
               </div>
               {#if spelling}
                 <div class="spelling-line">
@@ -737,6 +833,17 @@
   </main>
 </section>
 
+<RestartDialog
+  open={segmentRestartOpen && !app.rest && !!part}
+  title="要重练这一段吗？"
+  message={`会从本段第 ${pageIndex + 1} 页开头重新开始，之前盖好的章都会保留。`}
+  cancelLabel="接着练"
+  confirmLabel="重练这一段"
+  error={segmentRestartError}
+  onCancel={cancelSegmentRestart}
+  onConfirm={confirmSegmentRestart}
+/>
+
 <style>
   .office {
     --mail-ink: #194643;
@@ -754,6 +861,29 @@
   }
   .office :global(.ptop h1) {
     color: var(--mail-ink);
+  }
+  .office-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .desktop-segment-restart,
+  .mobile-segment-restart {
+    min-height: 40px;
+  }
+  .segment-actions {
+    display: none;
+  }
+  @media (max-width: 700px) {
+    .desktop-segment-restart {
+      display: none;
+    }
+    .segment-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
   }
   .letter {
     position: relative;

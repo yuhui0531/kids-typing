@@ -13,6 +13,8 @@
     { id: 'creation', label: '群岛小报' },
     { id: 'maze-pattern', label: '迷宫画图' },
     { id: 'memory', label: '灯塔纪念' },
+    { id: 'routebook', label: '领航员路书' },
+    { id: 'routebook-receipt', label: '路书回执' },
   ] as const;
   let selected = $state<string>('note');
   let items = $state.raw<FamilyItem[]>([]);
@@ -44,7 +46,7 @@
   function description(item: FamilyItem) {
     const data = item.json;
     if (!data || typeof data !== 'object' || Array.isArray(data)) return item.id.slice(-8);
-    const label = data.title ?? data.text ?? data.code;
+    const label = data.title ?? data.text ?? data.note ?? data.code;
     return typeof label === 'string' ? label.slice(0, 50) : item.id.slice(-8);
   }
 

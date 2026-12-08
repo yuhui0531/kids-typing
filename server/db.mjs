@@ -59,6 +59,8 @@ CREATE INDEX IF NOT EXISTS family_items_type ON family_items(family_id, type, de
 CREATE INDEX IF NOT EXISTS family_items_member ON family_items(member_id);
 CREATE INDEX IF NOT EXISTS family_note_reply ON family_items(family_id, member_id, json_extract(json, '$.replyTo'))
   WHERE type='note';
+CREATE INDEX IF NOT EXISTS family_routebook_receipt ON family_items(family_id, member_id, json_extract(json, '$.routeItemId'))
+  WHERE type='routebook-receipt' AND deleted=0;
 CREATE TABLE IF NOT EXISTS family_pack_versions (
   id TEXT NOT NULL REFERENCES family_items(id) ON DELETE CASCADE, ver INTEGER NOT NULL, json TEXT NOT NULL,
   PRIMARY KEY (id, ver)

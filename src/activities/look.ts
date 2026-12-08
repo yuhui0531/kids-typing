@@ -20,6 +20,9 @@ const LOOKS: Readonly<Record<string, ActivityLook>> = {
   relay: { tint: '#e5e0ff', deep: '#6a59e0' },
   seasons: { tint: '#dcf1ff', deep: '#3f95d4' },
   postoffice: { tint: '#d3f2ea', deep: '#2b9b82' },
+  'shadow-lab': { tint: '#ffeab8', deep: '#d98218' },
+  proofread: { tint: '#d4f2ec', deep: '#1e9585' },
+  'route-book': { tint: '#dbeeff', deep: '#2b78c6' },
 };
 
 const FALLBACK: ActivityLook = { tint: '#e8f4f8', deep: '#3a9bef' };

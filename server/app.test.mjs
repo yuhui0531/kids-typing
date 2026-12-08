@@ -1498,7 +1498,11 @@ it('活动上传按版本和已学键重放，海星币与贝壳只能由有效�
       activity: { activityVer: 1, seed: 85, params, payload: data.payload },
     },
   ]);
-  expect(Object.keys(pull.members[0].badges).sort()).toEqual(['shell:d', 'shell:s']);
+  expect(Object.keys(pull.members[0].badges).sort()).toEqual([
+    'island-shell-postman',
+    'shell:d',
+    'shell:s',
+  ]);
   expect(coinsFor(pull.records, member.id)).toBe(10);
   const retry = await c.call('POST', '/api/sync', { records: [{ ...data, ver: 2, payload: [] }] });
   expect(retry.body.accepted).toMatchObject([{ clientId: data.clientId, ver: 2 }]);
@@ -2122,7 +2126,11 @@ it('补传多个收藏时每条活动历史只重建一次收藏', async () => {
         },
       ],
     });
-    expect(Object.keys(body.members[0].badges).sort()).toEqual(['shell:d', 'shell:s']);
+    expect(Object.keys(body.members[0].badges).sort()).toEqual([
+      'island-shell-postman',
+      'shell:d',
+      'shell:s',
+    ]);
     expect(earn).toHaveBeenCalledOnce();
   } finally {
     earn.mockRestore();

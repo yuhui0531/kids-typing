@@ -1,6 +1,12 @@
 // IndexedDB 封装（design.md 3.5）：本机小库 kids-typing 只记当前家庭和令牌；登录的家庭各用一个 kids-typing-f-<familyId>（family-design 1.5）。
 
-import type { ActivityEvidence, ActivityRun, FamilyItem } from '../activities/types';
+import type {
+  ActivityEvidence,
+  ActivityRun,
+  FamilyItem,
+  Json,
+  VariantExposure,
+} from '../activities/types';
 import type { ActiveInterval } from '../engine/active-intervals';
 import type { RainEvidence } from '../engine/rain';
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
@@ -37,6 +43,7 @@ export interface Profile {
     startChord?: boolean;
     checkShiftSide?: boolean;
     postureChecks?: PostureCheck[];
+    readingMode?: 'visual' | 'short';
   };
   /** 各种游戏的最好成绩（按玩法 id） */
   games?: Record<string, { level: number; score: number }>;
@@ -49,6 +56,12 @@ export interface Profile {
   wearAt?: number;
   wish?: string | null;
   wishAt?: number;
+  readingModeAt?: number;
+  errands?: { done?: Record<string, number>; dismissedDay?: Record<string, string> };
+  errandsAt?: number;
+  showcase?: string[];
+  showcaseAt?: number;
+  variantExposure?: Record<string, VariantExposure>;
 }
 
 export interface ProgressRec extends LessonProgress {
@@ -103,6 +116,9 @@ export interface SessionRec extends Partial<import('../content/challenge').Chall
   suspicious?: boolean;
   /** 服务端终止重试的原因，保留在本机记录上。 */
   syncRejection?: string;
+  unhintedKeys?: Record<string, number>;
+  alwaysHint?: boolean;
+  sessionConfusions?: Record<string, Record<string, number>>;
 }
 
 export type CoinRow = CoinRecord & { id: number; profileId: string };
@@ -191,6 +207,10 @@ export interface Meta {
   [board: `board:${string}`]: { at: number; data: CachedBoard } | undefined;
   [mail: `postcard:${string}`]: import('../engine/postcard').MailDraft | undefined;
   [tip: `posture-tip:${string}`]: { day: number; hunt: string[]; peek: string[] } | undefined;
+  [exposure: `variant-exposure:${string}`]: Record<string, VariantExposure> | undefined;
+  [stash: `activity-stash:${string}`]: Record<string, ActivityRun | ActivityRun[]> | undefined;
+  [drafts: `creative-drafts:${string}`]:
+    Array<{ id: string; savedAt: number; title?: string; payload: Json }> | undefined;
   lastExportAt?: number;
   lastSnapshotAt?: number;
   persistGranted?: boolean;

@@ -135,6 +135,31 @@
     <rect x="24" y="28" width="16" height="12" rx="2" fill="#fff" transform="rotate(-8 32 34)" />
     <path d="m25 30 7 5 7-6" stroke-width="2" transform="rotate(-8 32 34)" />
     <path d="M6 56q6-4 12 0m28 0q6-4 12 0" stroke={look.deep} />
+  {:else if id === 'shadow-lab'}
+    <path d="M12 21h8l2 14H10Z" fill="#ffd36b" />
+    <circle cx="16" cy="19" r="3.5" fill={look.deep} />
+    <path d="M10 47h12M16 35v12" />
+    <path d="M22 25l26-10M22 32l26 14" stroke={look.deep} stroke-width="2" stroke-dasharray="3 3" />
+    <ellipse cx="34" cy="31" rx="6" ry="4" fill={look.tint} />
+    <path d="m28 31-4-3v6Z" fill={look.deep} stroke-width="2.2" />
+    <rect x="48" y="12" width="8" height="40" rx="3" fill="#fff" />
+    <ellipse cx="52" cy="31" rx="2.5" ry="9" fill="#2a2838" stroke="none" />
+  {:else if id === 'proofread'}
+    <rect x="8" y="10" width="32" height="38" rx="5" fill={look.tint} />
+    <path d="M14 19h18M14 26h14" stroke-width="2.5" />
+    <rect x="18" y="16" width="32" height="40" rx="5" fill="#fff" />
+    <path d="M24 25h20M24 33h12" stroke-width="2.5" />
+    <rect x="24" y="39" width="13" height="8" rx="2" fill="#ffd36b" stroke-width="2" />
+    <circle cx="46" cy="43" r="9" fill={look.tint} />
+    <path d="m52 50 5 5" stroke-width="4" />
+    <path d="m42 43 3 3 5-6" stroke={look.deep} stroke-width="2.5" />
+  {:else if id === 'route-book'}
+    <rect x="8" y="10" width="48" height="44" rx="7" fill={look.tint} />
+    <rect x="13" y="15" width="38" height="34" rx="4" fill="#fff" stroke-width="2.5" />
+    <path d="M20 41V27h18v-5" stroke={look.deep} stroke-width="3" stroke-dasharray="2 5" />
+    <circle cx="20" cy="41" r="3.5" fill="#ffd36b" stroke-width="2" />
+    <path d="M40 28V18h7l-2 3 2 3h-7" fill={look.deep} stroke-width="2" />
+    <path d="M39 45 51 33l4 4-12 12-5 1Z" fill="#ffd36b" stroke-width="2.2" />
   {:else}
     <circle cx="32" cy="32" r="22" fill={look.tint} />
     <path d="M22 34q10 10 20 0" />

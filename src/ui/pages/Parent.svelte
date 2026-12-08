@@ -43,6 +43,11 @@
     { id: 'fast', label: '快' },
   ] as const;
 
+  const READING_MODE_OPTS = [
+    { id: 'visual', label: '多看图' },
+    { id: 'short', label: '读短句' },
+  ] as const;
+
   const tabItems = $derived(
     TABS.map((t) =>
       t.id === 'kids' && app.profiles.length ? { ...t, badge: app.profiles.length } : t,
@@ -102,7 +107,13 @@
   });
   const reports = $derived(
     Object.fromEntries(
-      Object.entries(raw).map(([id, r]) => [id, weekReport(r.ss, r.ks, r.opened, now)]),
+      Object.entries(raw).map(([id, r]) => {
+        const profile = app.profiles.find((p) => p.id === id);
+        return [
+          id,
+          weekReport(r.ss, r.ks, r.opened, now, { alwaysHint: profile?.settings.alwaysHint }),
+        ];
+      }),
     ) as Record<string, Report>,
   );
   const todayIdx = $derived(weekday(now));
@@ -123,18 +134,27 @@
     if (r.days === 0) return '这周还没练，每天 10 分钟就够，慢慢来。';
     if (r.conqueredPair && !r.weak.length) {
       const pair = `${r.conqueredPair.key.toUpperCase()} 按成 ${r.conqueredPair.other.toUpperCase()}`;
-      return r.blindCount >= 1
-        ? `以前常把 ${pair}，现在已经能稳稳分清；已有 ${r.blindCount} 个键不用提示就能盲打。`
-        : `以前常把 ${pair}，现在已经能稳稳分清，继续保持就好。`;
+      return r.unhintedCount >= 1
+        ? `以前常把 ${pair}，现在已经能分清；已有 ${r.unhintedCount} 个键没用屏幕提示就按对了。`
+        : r.fastAccurateCount >= 1
+          ? `以前常把 ${pair}，现在已经能分清；已有 ${r.fastAccurateCount} 个键按得又快又准，可以试试少一点提示。`
+          : `以前常把 ${pair}，现在已经能分清，继续保持就好。`;
     }
     if (r.weak.length) {
       const weak = r.weak.map((k) => k.toUpperCase()).join('、');
-      return r.blindCount >= 3
-        ? `已有 ${r.blindCount} 个键能盲打；${weak} 常按错，可以让孩子去「加练」或「贝壳辨键」专门练一练。`
-        : `${weak} 常按错，可以让孩子去「加练」专门练一练。`;
+      return r.unhintedCount >= 3
+        ? `已有 ${r.unhintedCount} 个键没用屏幕提示就按对了；${weak} 常按错，可以让孩子去「加练」或「贝壳辨键」专门练一练。`
+        : r.fastAccurateCount >= 3
+          ? `已有 ${r.fastAccurateCount} 个键按得又快又准；${weak} 常按错，可以让孩子去「加练」或「贝壳辨键」专门练一练。`
+          : `${weak} 常按错，可以让孩子去「加练」专门练一练。`;
     }
-    if (r.blindCount >= 3) {
-      return `已有 ${r.blindCount} 个键不用提示就能盲打，${
+    if (r.unhintedCount >= 3) {
+      return `已有 ${r.unhintedCount} 个键没用屏幕提示就按对了，${
+        r.days >= 5 ? '这周也很坚持，记得夸夸孩子！' : `这周练了 ${r.days} 天，保持节奏就好。`
+      }`;
+    }
+    if (r.fastAccurateCount >= 3) {
+      return `已有 ${r.fastAccurateCount} 个键按得又快又准，可以试试少一点提示，${
         r.days >= 5 ? '这周也很坚持，记得夸夸孩子！' : `这周练了 ${r.days} 天，保持节奏就好。`
       }`;
     }
@@ -456,6 +476,7 @@
           <div class="person-list">
             {#each app.profiles as p (p.id)}
               {@const speedVal = p.settings.demoSpeed ?? 'slow'}
+              {@const readingModeVal = p.settings.readingMode ?? 'short'}
               {@const opacityVal = opacityDraft[p.id] ?? p.settings.handOpacity ?? HAND_OPACITY}
               <article class="person-card">
                 <div class="person-head">
@@ -542,6 +563,17 @@
                         {label}
                       </label>
                     {/each}
+                    <div class="pref-row">
+                      <span class="pref-label">阅读提示偏好</span>
+                      <SegTabs
+                        items={READING_MODE_OPTS}
+                        value={readingModeVal}
+                        size="sm"
+                        ariaLabel="阅读提示偏好"
+                        onChange={(id) =>
+                          updateSettings(p.id, { readingMode: id as 'visual' | 'short' }, () => {})}
+                      />
+                    </div>
                   </div>
                   <div class="pref-group">
                     <div class="pref-title">小手示范</div>

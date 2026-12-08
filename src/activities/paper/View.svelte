@@ -55,6 +55,10 @@
   let statusMsg = $state('');
   let confirmDeleteId = $state<string | null>(null);
   let items = $state.raw<PaperCardItem[]>([]);
+  let draftCopies = $state.raw<
+    Array<{ id: string; savedAt: number; title?: string; payload: Json }>
+  >([]);
+  let draftBoxOpen = $state(false);
   let rewardedToday = $state(false);
 
   const prompts = $derived(dailyPrompts(draft.date));
@@ -84,6 +88,15 @@
     publishedItem = null;
     statusMsg = '';
     if (!paused) update(draft as unknown as Json, safePoint);
+  }
+
+  function restoreDraftCopy(payload: Json) {
+    if (paused) return;
+    const restored = restorePaperDraft(payload, todayYmd);
+    syncDraft(restored, true);
+    draftBoxOpen = false;
+    statusMsg = '已恢复历史草稿！';
+    beep('ok');
   }
 
   function insertPrompt(word: string) {
@@ -247,13 +260,15 @@
     void Promise.all([
       repo.listFamilyItems('creation'),
       repo.listCoinRecordsOnDay(profileId, day, day + DAY),
+      repo.listCreativeDraftCopies(profileId, 'paper'),
     ])
-      .then(([rawItems, records]) => {
+      .then(([rawItems, records, copies]) => {
         if (!live) return;
         items = rawItems
           .map(parsePaperCreation)
           .filter((item): item is PaperCardItem => item !== null)
           .sort((a, b) => b.createdAt - a.createdAt);
+        draftCopies = copies;
         const todayIdx = dayIndex(Date.now());
         rewardedToday = records.some(
           (r) =>
@@ -512,6 +527,38 @@
         {/if}
         {#if elapsedMs >= 150_000}
           <p class="reward-note">这一段快结束了，草稿会保留。</p>
+        {/if}
+        {#if draftCopies.length > 0}
+          <div class="draft-history">
+            <button
+              type="button"
+              class="cap btn small"
+              aria-expanded={draftBoxOpen}
+              onclick={() => (draftBoxOpen = !draftBoxOpen)}
+            >
+              历史草稿 · {draftCopies.length} 份
+            </button>
+            {#if draftBoxOpen}
+              <ul class="draft-list" aria-label="保留的历史草稿">
+                {#each draftCopies as copy (copy.id)}
+                  {@const restored = restorePaperDraft(copy.payload, todayYmd)}
+                  <li>
+                    <div class="draft-meta">
+                      <strong>{copy.title || restored.title || '未命名草稿'}</strong>
+                      <small>{restored.date} · {countPaperChars(restored.text)} 字</small>
+                    </div>
+                    <button
+                      type="button"
+                      class="cap btn small"
+                      onclick={() => restoreDraftCopy(copy.payload)}
+                    >
+                      恢复草稿
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
         {/if}
       </section>
 
@@ -911,6 +958,45 @@
     font-size: 14px;
     color: var(--good);
     font-weight: 700;
+  }
+  .draft-history {
+    display: grid;
+    gap: 8px;
+    justify-items: start;
+    padding-top: 4px;
+    border-top: 1.5px dashed color-mix(in srgb, var(--ink) 24%, transparent);
+  }
+  .draft-list {
+    width: 100%;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .draft-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 2px solid var(--ink);
+    border-radius: 12px;
+    background: var(--paper);
+  }
+  .draft-meta {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .draft-meta strong {
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .draft-meta small {
+    font-size: 12px;
+    color: var(--ink-soft);
   }
   .preview-col {
     display: grid;

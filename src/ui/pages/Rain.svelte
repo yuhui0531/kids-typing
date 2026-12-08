@@ -13,6 +13,8 @@
   import { GAMES, MEDALS, RAIN_COMBO_BONUS } from '../../content/games';
   import type { Badge } from '../../content/badges';
   import NewBadges from '../components/NewBadges.svelte';
+  import RestartDialog from '../components/RestartDialog.svelte';
+  import { canOpenRestart, hasRainAction } from '../../engine/restart';
   import { app } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
   import {
@@ -152,9 +154,83 @@
   let startPending = false;
   let attemptAt = startedAt;
   let attemptId: string = runId;
+  let restartOpen = $state(false);
+  let restartFromPause = $state(false);
+  let restartError = $state('');
+  let restartEpoch = 0;
+
+  function resetRainState() {
+    cancelAnimationFrame(raf);
+    last = undefined;
+    clock = 0;
+    activeIntervals = [];
+    windowAt = 0;
+    windowElapsed = 0;
+    clearTimeout(comboTimer);
+    comboReward = undefined;
+    banner = '';
+    pauseHint = '';
+    cheer = 0;
+    record = false;
+    badges = [];
+    earned = 0;
+    evidence.events = [];
+    attemptAt = Date.now();
+    attemptId = crypto.randomUUID();
+    run = new RainRun(game, evidence.keys, evidence.seed);
+    render();
+    phase = 'ready';
+  }
+
+  function requestRestart(source: 'bar' | 'pause') {
+    if (!loaded || !canOpenRestart({ rest: app.rest, phase }) || restartOpen) return;
+    if (
+      !hasRainAction({
+        elapsed,
+        eventCount: evidence.events.length,
+        score,
+        missed,
+      })
+    ) {
+      resetRainState();
+      return;
+    }
+    if (phase === 'run') {
+      closeWindow();
+      phase = 'paused';
+      last = undefined;
+      cancelAnimationFrame(raf);
+    }
+    restartFromPause = source === 'pause';
+    restartError = '';
+    restartOpen = true;
+  }
+
+  function cancelRestart() {
+    restartOpen = false;
+    restartError = '';
+    if (!restartFromPause) void start();
+  }
+
+  async function confirmRestart() {
+    restartError = '';
+    const oldId = attemptId;
+    try {
+      await repo.clearRainDraft(saveKey, oldId);
+      await repo.discardIncompleteAttempt(oldId, saveKey);
+    } catch {
+      restartError = '清理刚才这局记录失败，请再试一次。';
+      return;
+    }
+    restartEpoch++;
+    restartOpen = false;
+    resetRainState();
+  }
+
   async function end(exit = false) {
     if (app.rest || phase === 'saving' || phase === 'over') return;
     if (phase === 'run') closeWindow();
+    const myEpoch = restartEpoch;
     exitAfterSave = exit;
     phase = 'saving';
     cancelAnimationFrame(raf);
@@ -175,10 +251,12 @@
         activeIntervals,
         saveKey,
       ));
+      if (restartEpoch !== myEpoch) return;
       app.gamesInRow++;
       phase = 'over';
       if (exit) app.route = { name: 'games' };
     } catch {
+      if (restartEpoch !== myEpoch) return;
       phase = 'saveError';
     }
   }
@@ -214,7 +292,7 @@
   }
 
   function onInput(i: KeyInput) {
-    if (app.rest) return;
+    if (app.rest || restartOpen) return;
     if (phase === 'run') {
       const reason = rainPauseHint(i);
       if (reason !== undefined) {
@@ -245,10 +323,11 @@
 
   onMount(() => {
     let live = true;
+    const mountEpoch = restartEpoch;
     void repo
       .loadRainDraft(saveKey)
       .then((draft) => {
-        if (!live || !draft) return;
+        if (!live || restartEpoch !== mountEpoch || !draft) return;
         run = new RainRun(game, draft.evidence.keys, draft.evidence.seed);
         for (const [at, key] of draft.evidence.events) {
           run.advance(at);
@@ -294,9 +373,33 @@
   });
 </script>
 
-<section class="screen on" id="rain" inert={phase !== 'run'} bind:this={screen} tabindex="-1">
+<section
+  class="screen on"
+  id="rain"
+  inert={phase !== 'run' || restartOpen}
+  bind:this={screen}
+  tabindex="-1"
+>
   <div class="pbar pagecol">
-    <button class="cap btn small" onclick={() => end(true)}> ← 游戏 </button>
+    <div class="rain-nav">
+      <button type="button" class="cap btn small" onclick={() => end(true)}> ← 游戏 </button>
+      <button
+        type="button"
+        class="cap btn small"
+        disabled={phase !== 'run' || !!app.rest}
+        onclick={() => void pause('')}
+      >
+        暂停
+      </button>
+      <button
+        type="button"
+        class="cap btn small desktop-restart"
+        disabled={!loaded || !canOpenRestart({ rest: app.rest, phase })}
+        onclick={() => requestRestart('bar')}
+      >
+        这局重来
+      </button>
+    </div>
     <div class="title">{game.icon} {game.title}</div>
     <div class="spacer"></div>
     <div class="acc">第 {level} 关 {medal?.icon ?? ''}</div>
@@ -356,7 +459,7 @@
   </div>
 </section>
 
-{#if phase === 'ready'}
+{#if phase === 'ready' && !restartOpen}
   <div class="veil on">
     <button class="cap sheet" onclick={start} use:focusControl>
       <div class="h2">{game.icon} {game.title}</div>
@@ -366,12 +469,38 @@
       <div class="big">准备好了按 <span class="kbd" style="padding:2px 40px">空格</span></div>
     </button>
   </div>
-{:else if phase === 'paused'}
+{:else if phase === 'paused' && !restartOpen}
   <div class="veil on">
-    <button class="cap sheet" onclick={start} use:focusControl>
-      <div class="h2">{pauseHint || '休息一下 ☕'}</div>
-      <div class="big">点这里或按空格继续</div>
-    </button>
+    <div
+      class="cap sheet pause-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="rain-pause-title"
+    >
+      <div class="h2" id="rain-pause-title">{pauseHint || '休息一下 ☕'}</div>
+      <div class="big">先歇一会儿，随时可以接着玩</div>
+      <div class="pause-actions">
+        <button type="button" class="cap btn primary" onclick={start} use:focusControl>
+          继续练习
+        </button>
+        <button type="button" class="cap btn" onclick={() => requestRestart('pause')}>
+          这局重来
+        </button>
+        <button
+          type="button"
+          class="cap btn"
+          onclick={() => {
+            if (hasRainAction({ elapsed, eventCount: evidence.events.length, score, missed })) {
+              void end(true);
+            } else {
+              app.route = { name: 'games' };
+            }
+          }}
+        >
+          回游戏大厅
+        </button>
+      </div>
+    </div>
   </div>
 {:else if phase === 'saving' || phase === 'saveError'}
   <div class="veil on">
@@ -427,6 +556,14 @@
   </div>
 {/if}
 
+<RestartDialog
+  open={restartOpen && !app.rest && phase !== 'saving' && phase !== 'saveError' && phase !== 'over'}
+  cancelLabel={restartFromPause ? '回到暂停' : '接着练'}
+  error={restartError}
+  onCancel={cancelRestart}
+  onConfirm={confirmRestart}
+/>
+
 <style>
   .field .drop.lock {
     outline: 3px solid var(--ink);
@@ -480,5 +617,36 @@
   }
   h2:focus {
     outline: none;
+  }
+  .rain-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .rain-nav .btn {
+    min-height: 40px;
+  }
+  .pause-sheet {
+    width: min(440px, calc(100vw - 24px));
+  }
+  .pause-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+  }
+  .pause-actions .btn {
+    min-height: 44px;
+  }
+  @media (max-width: 700px) {
+    .desktop-restart {
+      display: none;
+    }
+    .pbar {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
   }
 </style>

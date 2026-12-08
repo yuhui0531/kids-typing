@@ -6,7 +6,7 @@
   import Avatar from '../../ui/components/Avatar.svelte';
   import { AVATARS } from '../../ui/art';
   import { app, REST_AFTER_MS } from '../../ui/state.svelte';
-  import type { ActivityViewProps, FamilyItem } from '../types';
+  import type { ActivityViewProps, FamilyItem, Json } from '../types';
   import { copyText, NOTE_MAX, readNote, TEMPLATES, validAnswer } from './logic';
 
   type Mode = 'inbox' | 'write' | 'copy' | 'reply' | 'read';
@@ -23,6 +23,10 @@
   let notice = $state('');
   let pin = $state('');
   let pinMessage = $state('');
+  let draftCopies = $state.raw<
+    Array<{ id: string; savedAt: number; title?: string; payload: Json }>
+  >([]);
+  let draftBoxOpen = $state(false);
   const member = $derived(app.profile?.id ?? '');
   const draft = $derived((checkpoint as Draft | null) ?? empty);
   const source = $derived(items?.find(({ id }) => id === draft.id));
@@ -76,10 +80,14 @@
     const repo = app.repo;
     if (!repo) return;
     let live = true;
-    void repo.listFamilyItems('note').then(
-      (rows) => {
+    void Promise.all([
+      repo.listFamilyItems('note'),
+      member ? repo.listCreativeDraftCopies(member, 'notes') : Promise.resolve([]),
+    ]).then(
+      ([rows, copies]) => {
         if (live) {
           items = rows;
+          draftCopies = copies;
           failed = false;
         }
       },
@@ -96,6 +104,22 @@
     if (mark && reading && !paused && !busy && app.practiceMs >= REST_AFTER_MS)
       update(checkpoint, true);
   });
+
+  async function restoreDraftCopy(payload: Json) {
+    if (paused || busy || !payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+    const obj = payload as Record<string, unknown>;
+    const rawMode = obj.mode;
+    const mode: Mode =
+      rawMode === 'copy' || rawMode === 'reply' || rawMode === 'write' ? rawMode : 'write';
+    const id = typeof obj.id === 'string' && obj.id ? obj.id : crypto.randomUUID();
+    const to = typeof obj.to === 'string' ? obj.to : '';
+    const text = typeof obj.text === 'string' ? obj.text : '';
+    update({ mode, id, to, text }, true);
+    draftBoxOpen = false;
+    notice = '已找回保留的纸条草稿。';
+    await tick();
+    editor?.focus();
+  }
 
   /** 切换纸条时把焦点带到新标题或正在写的纸条。 */
   async function switchTo(mode: Mode, id = '', saved = false) {
@@ -565,6 +589,44 @@
         重读信箱
       </button>
     {/if}
+    {#if draftCopies.length > 0}
+      <div class="note-drafts">
+        <button
+          type="button"
+          class="cap btn small"
+          disabled={paused || busy}
+          aria-expanded={draftBoxOpen}
+          onclick={() => (draftBoxOpen = !draftBoxOpen)}
+        >
+          历史草稿 · {draftCopies.length} 份
+        </button>
+        {#if draftBoxOpen}
+          <ul class="note-draft-list" aria-label="保留的纸条草稿">
+            {#each draftCopies as copy (copy.id)}
+              {@const copyObj =
+                copy.payload && typeof copy.payload === 'object' && !Array.isArray(copy.payload)
+                  ? (copy.payload as Record<string, unknown>)
+                  : null}
+              {@const copyText = typeof copyObj?.text === 'string' ? copyObj.text.trim() : ''}
+              <li>
+                <div class="note-draft-meta">
+                  <strong>{copy.title || copyText || '未命名纸条'}</strong>
+                  {#if copyText}<small>{[...copyText].length} 字</small>{/if}
+                </div>
+                <button
+                  type="button"
+                  class="cap btn small"
+                  disabled={paused || busy}
+                  onclick={() => void restoreDraftCopy(copy.payload)}
+                >
+                  找回草稿
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
     <p role="status">{notice}</p>
   </div>
 </section>
@@ -807,6 +869,39 @@
   }
   p[role='status']:empty {
     display: none;
+  }
+  .note-drafts {
+    width: 100%;
+    display: grid;
+    gap: 8px;
+  }
+  .note-draft-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .note-draft-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border: 2px solid var(--ink);
+    border-radius: 14px;
+    background: var(--paper-2);
+  }
+  .note-draft-meta {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .note-draft-meta strong {
+    font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   @media (max-width: 720px) {
     .note-mailroom {

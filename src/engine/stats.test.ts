@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calendar,
   detectWeakHand,
+  findConqueredPair,
   fingerStats,
   minutesByKind,
   progressHighlights,
@@ -127,7 +128,7 @@ it('弱手只比较满 30 次的双手样本，达到准确率或速度阈值时
   expect(detectWeakHand({ f: k(30, 0, 500), j: k(29, 0, 650), k: k(1, 0, 0) })).toBeUndefined();
 });
 
-it('具体能力进步叙事：样本不足留空，有盲打/易混突破/出海实战时生成摘要', () => {
+it('具体能力进步叙事：无真实无提示证据不夸大盲打，alwaysHint 开启时不计入无提示完成', () => {
   const k = (
     n: number,
     emaErr: number,
@@ -143,7 +144,8 @@ it('具体能力进步叙事：样本不足留空，有盲打/易混突破/出�
 
   expect(progressHighlights({ f: k(5, 0, 400) }, [])).toEqual([]);
 
-  const highlights = progressHighlights(
+  // 1) 无 unhintedKeys 证据且无分段混淆记录时，绝不说“盲打”或“以前常混现在分清”
+  const noDirectEvidence = progressHighlights(
     {
       f: k(60, 0.02, 420),
       j: k(55, 0.03, 450),
@@ -152,14 +154,116 @@ it('具体能力进步叙事：样本不足留空，有盲打/易混突破/出�
     },
     [{ kind: 'activity', complete: true }],
   );
-  expect(highlights.map((h) => h.text)).toEqual([
-    '不用提示也能稳稳盲打：F、J',
-    '以前常把 D 按成 S，现在已经能稳稳分清啦',
+  expect(noDirectEvidence.map((h) => h.text)).toEqual([
+    '最近 F、J 按得又快又准，可以试试少一点提示',
     '已在出海任务里实战练习 1 局，把学过的键真正用起来啦',
+  ]);
+  expect(noDirectEvidence.some((h) => h.text.includes('盲打'))).toBe(false);
+
+  // 2) 开启 alwaysHint 时，即使携带 unhintedKeys 也不能算成无提示完成
+  const withAlwaysHint = progressHighlights({ f: k(60, 0.02, 420), j: k(55, 0.03, 450) }, [
+    { kind: 'lesson', complete: true, alwaysHint: true, unhintedKeys: { f: 20, j: 20 } },
+  ]);
+  expect(withAlwaysHint[0]?.text).toBe('最近 F、J 按得又快又准，可以试试少一点提示');
+
+  // 3) 有真实无提示证据时，只说“没用屏幕提示就按对了”（不推断孩子没低头看键盘）
+  const withRealUnhinted = progressHighlights({ f: k(60, 0.02, 420), j: k(55, 0.03, 450) }, [
+    {
+      kind: 'lesson',
+      startedAt: 1000,
+      complete: true,
+      alwaysHint: false,
+      unhintedKeys: { f: 14, j: 12 },
+      perKey: { d: { n: 15, err: 4 } },
+      sessionConfusions: { d: { s: 4 } },
+    },
+    {
+      kind: 'lesson',
+      startedAt: 2000,
+      complete: true,
+      alwaysHint: false,
+      unhintedKeys: { f: 10, j: 10 },
+      perKey: { d: { n: 16, err: 0 } },
+      sessionConfusions: {},
+    },
+  ]);
+  expect(withRealUnhinted.map((h) => h.text)).toEqual([
+    '最近 F、J 没用屏幕提示就按对了',
+    '以前常把 D 按成 S，现在已经能分清啦',
   ]);
 });
 
-it('周报同步返回盲打键数与已克服的混淆键对', () => {
+it('混淆突破真实性：必须有足够早期与近期分段样本且错率显著下降，老记录不伪造突破', () => {
+  // 老记录无 sessionConfusions -> null
+  expect(
+    findConqueredPair([
+      { kind: 'lesson', startedAt: 1000, complete: true, perKey: { d: { n: 20, err: 5 } } },
+      { kind: 'lesson', startedAt: 2000, complete: true, perKey: { d: { n: 20, err: 0 } } },
+    ]),
+  ).toBeNull();
+
+  // 早期样本不足（< 10）-> null
+  expect(
+    findConqueredPair([
+      {
+        kind: 'lesson',
+        startedAt: 1000,
+        complete: true,
+        perKey: { d: { n: 5, err: 3 } },
+        sessionConfusions: { d: { s: 3 } },
+      },
+      {
+        kind: 'lesson',
+        startedAt: 2000,
+        complete: true,
+        perKey: { d: { n: 20, err: 0 } },
+        sessionConfusions: {},
+      },
+    ]),
+  ).toBeNull();
+
+  // 近期仍然常混 -> null
+  expect(
+    findConqueredPair([
+      {
+        kind: 'lesson',
+        startedAt: 1000,
+        complete: true,
+        perKey: { d: { n: 15, err: 4 } },
+        sessionConfusions: { d: { s: 4 } },
+      },
+      {
+        kind: 'lesson',
+        startedAt: 2000,
+        complete: true,
+        perKey: { d: { n: 15, err: 3 } },
+        sessionConfusions: { d: { s: 3 } },
+      },
+    ]),
+  ).toBeNull();
+
+  // 早期和近期均有足够样本且显著下降 -> { key: 'd', other: 's' }
+  expect(
+    findConqueredPair([
+      {
+        kind: 'lesson',
+        startedAt: 1000,
+        complete: true,
+        perKey: { d: { n: 14, err: 4 } },
+        sessionConfusions: { d: { s: 4 } },
+      },
+      {
+        kind: 'lesson',
+        startedAt: 2000,
+        complete: true,
+        perKey: { d: { n: 16, err: 0 } },
+        sessionConfusions: {},
+      },
+    ]),
+  ).toEqual({ key: 'd', other: 's' });
+});
+
+it('周报返回真实无提示键数、快准键数与分段证实的混淆突破', () => {
   const k = (
     n: number,
     emaErr: number,
@@ -174,7 +278,20 @@ it('周报同步返回盲打键数与已克服的混淆键对', () => {
   });
   const now = at(2026, 11, 26, 18);
   const report = weekReport(
-    [s(now, 5)],
+    [
+      {
+        ...s(now - 86400000, 5),
+        perKey: { d: { n: 12, err: 3 } },
+        sessionConfusions: { d: { s: 3 } },
+      },
+      {
+        ...s(now, 5),
+        alwaysHint: false,
+        unhintedKeys: { f: 12 },
+        perKey: { d: { n: 14, err: 0 } },
+        sessionConfusions: {},
+      },
+    ],
     {
       f: k(60, 0.02, 400),
       j: k(50, 0.03, 450),
@@ -183,6 +300,24 @@ it('周报同步返回盲打键数与已克服的混淆键对', () => {
     4,
     now,
   );
-  expect(report.blindCount).toBe(2);
+  expect(report.fastAccurateCount).toBe(2);
+  expect(report.unhintedCount).toBe(1);
   expect(report.conqueredPair).toEqual({ key: 'd', other: 's' });
+
+  // 家长开启 alwaysHint 时，周报也不能算成无提示完成
+  const alwaysHintReport = weekReport(
+    [
+      {
+        ...s(now, 5),
+        alwaysHint: false,
+        unhintedKeys: { f: 12 },
+      },
+    ],
+    { f: k(60, 0.02, 400) },
+    4,
+    now,
+    { alwaysHint: true },
+  );
+  expect(alwaysHintReport.unhintedCount).toBe(0);
+  expect(alwaysHintReport.fastAccurateCount).toBe(1);
 });

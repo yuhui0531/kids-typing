@@ -46,6 +46,8 @@
   import StatsBar from '../components/StatsBar.svelte';
   import Mascot from '../components/Mascot.svelte';
   import ComboEffects from '../components/ComboEffects.svelte';
+  import RestartDialog from '../components/RestartDialog.svelte';
+  import { canOpenRestart, hasLessonAction } from '../../engine/restart';
   import {
     FRENZY,
     SPARK,
@@ -62,7 +64,7 @@
   const lesson = r.name === 'lesson' ? LESSONS.find((l) => l.id === r.lessonId)! : undefined;
   // 每次进入练习页时出题，暂停和继续使用同一份题。
   const challenge = r.name === 'drill' && r.challenge ? app.challengeSnapshot() : undefined;
-  const run = { ...app.newRun(), ...challenge };
+  let run = { ...app.newRun(), ...challenge };
   const seed = Number.parseInt(run.runId.slice(0, 8), 16);
   const weakHand = lesson?.review ? detectWeakHand(app.keyStats)?.hand : undefined;
   const text =
@@ -97,14 +99,17 @@
   const refId = r.name === 'drill' ? drillRef(r) : r.lessonId;
   const source = lesson ?? LESSONS.find((l) => l.id === refId);
   const unit = source?.unit ?? CHALLENGE_UNIT;
-  const session = new Session(text, {
-    unit,
-    scored: lesson?.kind !== 'guide',
-    bounty,
-    bountySeed: seed,
-    bountyWeak,
-  });
   const scored = lesson?.kind !== 'guide';
+  function createSession() {
+    return new Session(text, {
+      unit,
+      scored,
+      bounty,
+      bountySeed: seed,
+      bountyWeak,
+    });
+  }
+  let session = createSession();
   const feedback = new PracticeFeedback(practiceShadowMs(scored ? lesson?.id : undefined));
   onDestroy(() => feedback.dispose());
   const previous = app.sessions
@@ -115,11 +120,19 @@
         !!entry.coral === (r.name === 'drill' && !!r.coralFor),
     )
     .at(-1);
+  let showPreviousNote = $state(Boolean(previous && !previous.complete));
   let finishing = $state(false);
   let saveError = $state('');
   let restSaving = $state(false);
   let leaving = $state(false);
   let leaveAfterSave = $state(false);
+  let restartOpen = $state(false);
+  let restartFromPause = $state(false);
+  let restartError = $state('');
+  let restartEpoch = 0;
+  let unhintedKeys: Record<string, number> = {};
+  let sessionConfusions: Record<string, Record<string, number>> = {};
+  let alwaysHintSeen = Boolean(app.profile?.settings.alwaysHint);
 
   // 已通过的新键课默认直接准备，孩子仍能主动重看。
   const warmup = lesson?.kind === 'lesson' ? fingerWarmup(lesson.newKeys) : [];
@@ -145,8 +158,10 @@
   let touchUsed = $state(false);
   const settings = $derived(app.profile?.settings);
   const requireChord = $derived(scored && settings?.startChord !== false && !spaceStart);
-  const posture =
-    scored && unit > 0 && refId !== '1-1' ? new PostureTracker(source?.newKeys) : undefined;
+  function createPosture() {
+    return scored && unit > 0 && refId !== '1-1' ? new PostureTracker(source?.newKeys) : undefined;
+  }
+  let posture = createPosture();
   const lowercaseOnly = !/[A-Z]/.test(text);
   const shiftLearned = source ? unit >= 4 : isCleared(app.progress['4-1']);
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 按键监听内部状态，不进渲染。
@@ -284,14 +299,39 @@
     setTimeout(() => toast === t && (toast = ''), 1800);
   }
 
+  function evidenceExtras() {
+    const confusions = Object.fromEntries(
+      Object.entries(sessionConfusions).map(([k, row]) => [k, { ...row }]),
+    );
+    return {
+      alwaysHint: alwaysHintSeen || !!settings?.alwaysHint,
+      ...(Object.keys(unhintedKeys).length > 0 && { unhintedKeys: { ...unhintedKeys } }),
+      ...(Object.keys(confusions).length > 0 && { sessionConfusions: confusions }),
+    };
+  }
+
   async function flush() {
     if (session.done || !session.cursor) return true;
+    const myEpoch = restartEpoch;
+    const currentRun = run;
+    const extras = evidenceExtras();
     try {
       const summary = session.summary(performance.now());
-      if (r.name === 'drill') await app.saveDrill(r, summary, run);
-      else await app.save(run, 'lesson', r.lessonId, summary);
-      return true;
+      if (r.name === 'drill') await app.saveDrill(r, summary, currentRun, extras);
+      else
+        await app.save(
+          currentRun,
+          'lesson',
+          r.lessonId,
+          summary,
+          undefined,
+          true,
+          undefined,
+          extras,
+        );
+      return restartEpoch === myEpoch;
     } catch {
+      if (restartEpoch !== myEpoch) return true;
       saveError = '练习进度还没有保存，请再试一次。';
       return false;
     }
@@ -437,8 +477,86 @@
     return () => clearTimeout(t);
   });
 
+  function resetLessonState() {
+    resetChord();
+    shiftsHeld.clear();
+    shiftTipAt = 0;
+    shiftCue = undefined;
+    handGuide?.releaseAll();
+    posture?.reset();
+    posture = createPosture();
+    active.sample(performance.now(), false);
+    run = { ...app.newRun(), ...challenge };
+    session = createSession();
+    missed.clear();
+    earned.clear();
+    feedback.reset();
+    unhintedKeys = {};
+    sessionConfusions = {};
+    alwaysHintSeen = Boolean(settings?.alwaysHint);
+    errN = 0;
+    flash = undefined;
+    sayWrong = false;
+    home = false;
+    toast = '';
+    started = false;
+    beforeStart = 'ready';
+    showStartFallback = false;
+    showPreviousNote = false;
+    now = performance.now();
+    v++;
+    phase = 'ready';
+  }
+
+  function requestRestart(source: 'bar' | 'pause') {
+    if (
+      !canOpenRestart({ rest: app.rest, phase, finishing, leaving }) ||
+      restartOpen ||
+      saveError ||
+      phase === 'warmup'
+    )
+      return;
+    if (
+      !hasLessonAction({
+        cursor: session.cursor,
+        errN,
+        wrongsOnCurrent: session.wrongsOnCurrent,
+      })
+    ) {
+      resetLessonState();
+      return;
+    }
+    if (phase === 'run') pause('paused', false);
+    restartFromPause = source === 'pause';
+    restartError = '';
+    restartOpen = true;
+  }
+
+  function cancelRestart() {
+    restartOpen = false;
+    restartError = '';
+    if (!restartFromPause) void resume();
+  }
+
+  async function confirmRestart() {
+    restartError = '';
+    const oldRunId = run.runId;
+    try {
+      await app.repo?.discardIncompleteAttempt(oldRunId);
+    } catch {
+      restartError = '清理刚才这局记录失败，请再试一次。';
+      return;
+    }
+    restartEpoch++;
+    restartOpen = false;
+    resetLessonState();
+  }
+
   async function finish() {
     if (finishing) return;
+    const myEpoch = restartEpoch;
+    const currentRun = run;
+    const extras = evidenceExtras();
     finishing = true;
     phase = 'done';
     saveError = '';
@@ -448,10 +566,10 @@
       const lastStroke = handGuide?.whenHome();
       const result =
         r.name === 'drill'
-          ? await app.finishDrill(r, summary, run)
-          : await app.finishLesson(lesson!, summary, run);
+          ? await app.finishDrill(r, summary, currentRun, extras)
+          : await app.finishLesson(lesson!, summary, currentRun, undefined, extras);
       await lastStroke;
-      if (app.route !== r) return;
+      if (restartEpoch !== myEpoch || app.route !== r) return;
       if (leaveAfterSave) app.route = { name: 'map' };
       else if (lesson?.kind === 'guide') {
         const next = LESSONS[LESSONS.indexOf(lesson) + 1];
@@ -459,15 +577,16 @@
           next?.kind === 'guide' ? { name: 'lesson', lessonId: next.id } : { name: 'map' };
       } else app.route = { name: 'result', result };
     } catch {
+      if (restartEpoch !== myEpoch) return;
       saveError = '成绩还没有保存，请再试一次。';
     } finally {
-      finishing = false;
+      if (restartEpoch === myEpoch) finishing = false;
     }
   }
 
   /** 输入提示解除时保留准备页的第一颗暗号键，正文仍按原流程恢复。 */
   function onInput(i: KeyInput) {
-    if (app.rest || phase === 'done' || leaving || saveError) return;
+    if (app.rest || restartOpen || phase === 'done' || leaving || saveError) return;
     if (i.type === 'pause') return pause('paused');
     if (i.type === 'ime') return pause('ime');
     if (i.type === 'caps') return pause('caps');
@@ -510,6 +629,10 @@
     if (i.key === 'Escape') return pause('paused');
     if (i.key.length !== 1 && i.key !== 'Backspace') return;
     if (i.key !== session.expected) posture?.breakPair();
+    if (settings?.alwaysHint) alwaysHintSeen = true;
+    const expectedChar = session.expected;
+    const isFirstTry = session.wrongsOnCurrent === 0;
+    const isUnhinted = !settings?.alwaysHint && !highlight && !demoing;
     const t = performance.now();
     const res = session.press(i.key, t);
     if (res.type === 'backspaceHint') return showToast('不用删，直接按对的键就行 👍');
@@ -519,11 +642,16 @@
     if (scored) feedback.update(res);
     sayWrong = res.type === 'wrong';
     if (res.type === 'wrong') {
+      const row = (sessionConfusions[res.expected] ??= {});
+      row[res.pressed] = (row[res.pressed] ?? 0) + 1;
       if (res.firstMiss) missed.add(res.index);
       errN++;
       flash = { code: i.code, ok: false, n: errN };
       beep('bad');
       return;
+    }
+    if (isFirstTry && isUnhinted && expectedChar !== undefined) {
+      unhintedKeys[expectedChar] = (unhintedKeys[expectedChar] ?? 0) + 1;
     }
     if (!session.observations[res.index]!.err) posture?.down(i.code, i.t);
     if (i.shiftKey) checkShift(i.key);
@@ -642,7 +770,7 @@
   class:rehearsal={phase === 'warmup'}
   bind:this={screen}
   tabindex="-1"
-  inert={['ready', 'paused', 'rest', 'ime', 'caps'].includes(phase)}
+  inert={['ready', 'paused', 'rest', 'ime', 'caps'].includes(phase) || restartOpen}
 >
   <StatsBar
     title={coralQuestion ? `${title} · 第 ${coralQuestion}/${CORAL_QUESTIONS} 题` : title}
@@ -654,6 +782,10 @@
     animated={feedback.animated}
     sound={app.profile?.settings.sound ?? true}
     onBack={back}
+    onPause={phase === 'run' ? () => pause('paused') : undefined}
+    onRestart={phase !== 'warmup' ? () => requestRestart('bar') : undefined}
+    pauseDisabled={phase !== 'run' || !!app.rest}
+    restartDisabled={!!app.rest || finishing || leaving || !!saveError || phase === 'warmup'}
     focusPractice={() => screen?.focus({ preventScroll: true })}
     onSound={() => app.setSoundOn(!app.profile?.settings.sound)}
   />
@@ -751,7 +883,7 @@
 </section>
 
 {#snippet readyContent()}
-  {#if previous && !previous.complete}<div>上次练了一部分，这次从头开始。</div>{/if}
+  {#if showPreviousNote}<div>上次练了一部分，这次从头开始。</div>{/if}
   <div class="h2">{isPostureOnly ? '先学坐姿和手型' : '准备好了吗？'}</div>
   <div class="steps">
     <div class="cap"><span class="n">1</span>坐直，<br />眼睛看屏幕</div>
@@ -779,7 +911,7 @@
   {/if}
 {/snippet}
 
-{#if phase === 'ready'}
+{#if phase === 'ready' && !restartOpen}
   <div class="veil on ready-veil">
     {#if requireChord}
       <div class="cap sheet chord-sheet" tabindex="-1" use:focusControl>
@@ -835,12 +967,26 @@
       </div>
     {/if}
   </div>
-{:else if phase === 'paused'}
+{:else if phase === 'paused' && !restartOpen}
   <div class="veil on">
-    <button class="cap sheet" onclick={resume} use:focusControl>
-      <div class="h2">休息一下 ☕</div>
-      <div class="big">点这里或按空格继续</div>
-    </button>
+    <div
+      class="cap sheet pause-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="lesson-pause-title"
+    >
+      <div class="h2" id="lesson-pause-title">休息一下 ☕</div>
+      <div class="big">先歇一会儿，随时可以接着练</div>
+      <div class="pause-actions">
+        <button type="button" class="cap btn primary" onclick={resume} use:focusControl>
+          继续练习
+        </button>
+        <button type="button" class="cap btn" onclick={() => requestRestart('pause')}>
+          这局重来
+        </button>
+        <button type="button" class="cap btn" onclick={back}>回地图</button>
+      </div>
+    </div>
   </div>
 {:else if phase === 'ime' || phase === 'caps'}
   <div class="veil on">
@@ -878,6 +1024,14 @@
     </div>
   </div>
 {/if}
+
+<RestartDialog
+  open={restartOpen && !app.rest && !finishing && !leaving && !saveError}
+  cancelLabel={restartFromPause ? '回到暂停' : '接着练'}
+  error={restartError}
+  onCancel={cancelRestart}
+  onConfirm={confirmRestart}
+/>
 
 <style>
   .warmup {
@@ -1053,5 +1207,18 @@
   }
   .challenge-key small {
     font-size: 0.75em;
+  }
+  .pause-sheet {
+    width: min(440px, calc(100vw - 24px));
+  }
+  .pause-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+  }
+  .pause-actions .btn {
+    min-height: 44px;
   }
 </style>

@@ -1,14 +1,23 @@
 // 勋章墙：根据课程进度、练习记录和游戏成绩算出该得的勋章。纯逻辑，拿到就永久保存在档案里。
 
+import type { FamilyItem } from '../activities/types';
 import { isCleared, type LessonProgress } from '../engine/progress';
-import { isEffective } from '../engine/metrics';
+import { isEffective, isIme } from '../engine/metrics';
 import { DAY, dayStart, weekStart } from '../engine/time';
 import { GAMES } from './games';
-import { isIme } from '../engine/metrics';
 import { fingerCoverage, type Posture } from '../engine/posture';
+import {
+  evaluateIslandBadges,
+  ISLAND_BADGES,
+  mergeVariantExposureMaps,
+  type VariantExposureHint,
+} from './island-badges';
+export { evaluateIslandBadges, ISLAND_BADGES, mergeVariantExposureMaps, type VariantExposureHint };
 import { ISLES, LESSONS } from './lessons';
 
 export interface BadgeSession {
+  profileId?: string;
+  memberId?: string;
   kind: 'lesson' | 'drill' | 'game' | 'activity';
   startedAt: number;
   durationMs: number;
@@ -19,6 +28,15 @@ export interface BadgeSession {
   targetChars: number;
   posture?: Posture;
   perKey?: Readonly<Record<string, { n: number }>>;
+  suspicious?: boolean;
+  activityPassed?: boolean;
+  activity?: {
+    activityVer?: number;
+    seed?: number;
+    params?: unknown;
+    payload?: unknown;
+  };
+  postcard?: unknown;
 }
 
 export interface BadgeInput {
@@ -26,9 +44,13 @@ export interface BadgeInput {
   /** 全部练习记录（不只最近两周） */
   sessions: readonly BadgeSession[];
   games: Readonly<Record<string, { level: number; score: number }>>;
+  /** 可选：成员 ID、家庭条目与变式曝光表（用于路书和影子迁移徽章判定） */
+  memberId?: string;
+  familyItems?: readonly FamilyItem[];
+  variantExposure?: Readonly<Record<string, VariantExposureHint | undefined>>;
 }
 
-export type BadgeGroup = '学习' | '小岛' | '坚持' | '本领' | '游戏';
+export type BadgeGroup = '学习' | '海岛' | '小岛' | '坚持' | '本领' | '游戏';
 
 export interface Badge {
   id: string;
@@ -77,6 +99,27 @@ export function bestWeekDays(s: BadgeInput): number {
 
 const minutes = (s: BadgeInput) => practice(s).reduce((m, x) => m + x.durationMs, 0) / 60000;
 const has = (b: boolean) => (b ? 1 : 0);
+
+const islandBadgeCache = new WeakMap<BadgeInput, ReadonlySet<string>>();
+function islandEarned(s: BadgeInput): ReadonlySet<string> {
+  const cached = islandBadgeCache.get(s);
+  if (cached) return cached;
+  const memberId =
+    s.memberId ??
+    s.sessions.find((x) => x.profileId !== undefined)?.profileId ??
+    s.sessions.find((x) => x.memberId !== undefined)?.memberId ??
+    '';
+  const result = new Set(
+    evaluateIslandBadges({
+      memberId,
+      sessions: s.sessions,
+      familyItems: s.familyItems ?? [],
+      variantExposure: s.variantExposure,
+    }),
+  );
+  islandBadgeCache.set(s, result);
+  return result;
+}
 
 /** 只在有结论的完整练习中累计连胜，手指覆盖由逐键计数计算。 */
 function fingeringStreak({ sessions }: BadgeInput): number {
@@ -267,9 +310,17 @@ export const BADGES: readonly Badge[] = [
     goal: GAMES.length,
     value: (s) => GAMES.filter((g) => s.games[g.id]).length,
   },
+  ...ISLAND_BADGES.map((b): Badge => ({
+    id: b.id,
+    group: b.group,
+    icon: b.icon,
+    title: b.title,
+    how: b.how,
+    value: (s) => has(islandEarned(s).has(b.id)),
+  })),
 ];
 
-export const BADGE_GROUPS: readonly BadgeGroup[] = ['学习', '小岛', '坚持', '本领', '游戏'];
+export const BADGE_GROUPS: readonly BadgeGroup[] = ['学习', '海岛', '小岛', '坚持', '本领', '游戏'];
 
 /** 现在满足条件的全部勋章 */
 export function earnedBadges(s: BadgeInput): Badge[] {

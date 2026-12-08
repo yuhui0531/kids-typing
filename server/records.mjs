@@ -28,6 +28,7 @@ import {
 } from '../src/content/challenge';
 import { CLOCK_TOO_FAR_AHEAD, ymd } from '../src/engine/time';
 import { activityContext } from '../src/activities/index';
+import { limitedJson } from '../src/engine/bounded-json';
 import { verifyRain } from '../src/engine/rain';
 import { MAX_ACTIVE_INTERVALS } from '../src/engine/active-intervals';
 import { GAMES } from '../src/content/games';
@@ -45,6 +46,46 @@ const num = (x, lo, hi) => typeof x === 'number' && Number.isFinite(x) && x >= l
 const int = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** 有界校验本局未亮屏提示的首次正确次数映射，防止超大对象写入。 */
+function readUnhintedKeys(raw) {
+  if (!isObj(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length > 200) return null;
+  const out = {};
+  for (const k of keys) {
+    if (FORBIDDEN_KEYS.has(k) || k.length < 1 || k.length > 4) return null;
+    const v = raw[k];
+    if (!int(v, 0, 10000)) return null;
+    out[k] = v;
+  }
+  return limitedJson(out, 4096) ? out : null;
+}
+
+/** 有界校验本局错键混淆矩阵，防止恶意嵌套或超大 JSON。 */
+function readSessionConfusions(raw) {
+  if (!isObj(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length > 200) return null;
+  const out = {};
+  for (const k of keys) {
+    if (FORBIDDEN_KEYS.has(k) || k.length < 1 || k.length > 4) return null;
+    const row = raw[k];
+    if (!isObj(row)) return null;
+    const pressedKeys = Object.keys(row);
+    if (pressedKeys.length > 50) return null;
+    const cleanRow = {};
+    for (const pressed of pressedKeys) {
+      if (FORBIDDEN_KEYS.has(pressed) || pressed.length < 1 || pressed.length > 4) return null;
+      const count = row[pressed];
+      if (!int(count, 0, 10000)) return null;
+      cleanRow[pressed] = count;
+    }
+    out[k] = cleanRow;
+  }
+  return limitedJson(out, 8192) ? out : null;
+}
 
 /** 接收有限的汇总字段，丢弃额外字段，指法数据不参与防刷。 */
 function readPosture(raw, maxChars) {
@@ -454,6 +495,19 @@ export function checkRecord(
     !!postcard &&
     ['english', 'pinyin'].some((k) => postcard.parts[k].ms < postcard.parts[k].chars * 40);
   const ime = isIme(r);
+  let unhintedKeys;
+  if (r.unhintedKeys !== undefined) {
+    unhintedKeys = readUnhintedKeys(r.unhintedKeys);
+    if (!unhintedKeys) return { reason: 'bad unhintedKeys' };
+  }
+  if (r.alwaysHint !== undefined && typeof r.alwaysHint !== 'boolean') {
+    return { reason: 'bad alwaysHint' };
+  }
+  let sessionConfusions;
+  if (r.sessionConfusions !== undefined) {
+    sessionConfusions = readSessionConfusions(r.sessionConfusions);
+    if (!sessionConfusions) return { reason: 'bad sessionConfusions' };
+  }
   // 观察只附在支持的完整英文练习上，汇总无效时主记录仍照常校验和计分。
   const posture =
     r.complete &&
@@ -559,6 +613,9 @@ export function checkRecord(
       ...(postcard && { postcard }),
       ...(mailReplay && { postcardVerified: true }),
       ...(posture && { posture }),
+      ...(kind !== 'game' && !mail && unhintedKeys !== undefined && { unhintedKeys }),
+      ...(kind !== 'game' && !mail && r.alwaysHint !== undefined && { alwaysHint: r.alwaysHint }),
+      ...(kind !== 'game' && !mail && sessionConfusions !== undefined && { sessionConfusions }),
       ...(scored && { scoreVer: r.scoreVer ?? 1 }),
     },
     perKey,
@@ -626,6 +683,11 @@ export function recordOut(r) {
       }),
     }),
     ...(payload?.postcardVerified === true && { postcardVerified: true }),
+    ...(payload?.unhintedKeys !== undefined && { unhintedKeys: payload.unhintedKeys }),
+    ...(payload?.alwaysHint !== undefined && { alwaysHint: payload.alwaysHint }),
+    ...(payload?.sessionConfusions !== undefined && {
+      sessionConfusions: payload.sessionConfusions,
+    }),
     ...(r.coral && { coral: true, coralCorrect: r.coral_correct }),
     ...(r.postcard_json && { postcard: JSON.parse(r.postcard_json) }),
     ...(r.posture_json && { posture: JSON.parse(r.posture_json) }),

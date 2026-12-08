@@ -1,5 +1,13 @@
 import { COLLECTIONS } from '../activities/index';
-import type { ActivityRun, FamilyItem } from '../activities/types';
+import { mergeVariantExposureMaps } from '../content/island-badges';
+import {
+  readStashedList,
+  removeStashedDraft,
+  upsertStashedDraft,
+  type ActivityStashMap,
+} from '../engine/stash';
+import type { ActivityRun, FamilyItem, Json, VariantExposure } from '../activities/types';
+import { ymd } from '../engine/time';
 import type { IDBPObjectStore } from 'idb';
 import { applyObservations, type KeyStat } from '../engine/adaptive';
 import type { KeyObservation } from '../engine/session';
@@ -43,8 +51,21 @@ export interface PracticeWrite {
   game?: { mode: string; level: number; score: number };
 }
 
-export type MemberStateAck = Pick<Profile, 'id' | 'badges' | 'wearAt' | 'wish' | 'wishAt'> & {
-  settings: Pick<Profile['settings'], 'wear'>;
+export type MemberStateAck = Pick<
+  Profile,
+  | 'id'
+  | 'badges'
+  | 'wearAt'
+  | 'wish'
+  | 'wishAt'
+  | 'errands'
+  | 'errandsAt'
+  | 'showcase'
+  | 'showcaseAt'
+  | 'readingModeAt'
+  | 'variantExposure'
+> & {
+  settings: Pick<Profile['settings'], 'wear' | 'readingMode'>;
 };
 
 export interface FamilyItemAck {
@@ -144,6 +165,39 @@ function normalizeProfileWear(profile: Profile): Profile {
   return profile;
 }
 
+function mergeErrands(
+  local: Profile | undefined,
+  remote: Profile,
+): { errands?: Profile['errands']; errandsAt?: number } {
+  if (
+    local?.errands === undefined &&
+    remote.errands === undefined &&
+    local?.errandsAt === undefined &&
+    remote.errandsAt === undefined
+  ) {
+    return {};
+  }
+  const localDone = local?.errands?.done ?? {};
+  const remoteDone = remote.errands?.done ?? {};
+  const done: Record<string, number> = { ...localDone, ...remoteDone };
+  for (const [k, t] of Object.entries(localDone)) {
+    done[k] = Object.hasOwn(done, k) ? Math.min(t, done[k]!) : t;
+  }
+  const localNewer = (local?.errandsAt ?? 0) > (remote.errandsAt ?? 0);
+  const dismissedDay = localNewer ? local?.errands?.dismissedDay : remote.errands?.dismissedDay;
+  const maxAt = Math.max(local?.errandsAt ?? 0, remote.errandsAt ?? 0);
+  const errands: NonNullable<Profile['errands']> = {
+    ...(Object.keys(done).length > 0 && { done }),
+    ...(dismissedDay && Object.keys(dismissedDay).length > 0 && { dismissedDay }),
+  };
+  return {
+    ...(Object.keys(errands).length > 0 && { errands }),
+    ...((local?.errandsAt !== undefined || remote.errandsAt !== undefined) && {
+      errandsAt: maxAt,
+    }),
+  };
+}
+
 /** 拉取与家长编辑共用合并规则，保留尚未上传的成绩、勋章和设置。 */
 function mergeMember(local: Profile | undefined, remote: Profile): Profile {
   const games = { ...local?.games, ...remote.games };
@@ -154,7 +208,15 @@ function mergeMember(local: Profile | undefined, remote: Profile): Profile {
   const localSound = local && (local.soundAt ?? 0) > (remote.soundAt ?? 0);
   const localWish = local && (local.wishAt ?? 0) > (remote.wishAt ?? 0);
   const localWear = local && (local.wearAt ?? 0) > (remote.wearAt ?? 0);
-  return normalizeProfileWear({
+  const localShowcase = local && (local.showcaseAt ?? 0) > (remote.showcaseAt ?? 0);
+  const localReadingMode =
+    local &&
+    ((local.readingModeAt ?? 0) > (remote.readingModeAt ?? 0) ||
+      (local.settings.readingMode !== undefined &&
+        remote.settings.readingMode === undefined &&
+        remote.readingModeAt === undefined));
+  const mergedErrands = mergeErrands(local, remote);
+  const base: Profile = {
     ...remote,
     games,
     badges,
@@ -162,11 +224,24 @@ function mergeMember(local: Profile | undefined, remote: Profile): Profile {
       ...remote.settings,
       ...(localSound && { sound: local.settings.sound }),
       ...(localWear && { wear: local.settings.wear }),
+      ...(localReadingMode &&
+        local.settings.readingMode !== undefined && { readingMode: local.settings.readingMode }),
     },
     ...(localSound && { soundAt: local.soundAt }),
     ...(localWear && { wearAt: local.wearAt }),
     ...(localWish && { wish: local.wish, wishAt: local.wishAt }),
-  });
+    ...(localReadingMode &&
+      local.readingModeAt !== undefined && { readingModeAt: local.readingModeAt }),
+    ...(localShowcase && {
+      showcase: local.showcase,
+      showcaseAt: local.showcaseAt,
+    }),
+  };
+  if (mergedErrands.errands !== undefined) base.errands = mergedErrands.errands;
+  else delete base.errands;
+  if (mergedErrands.errandsAt !== undefined) base.errandsAt = mergedErrands.errandsAt;
+  else delete base.errandsAt;
+  return normalizeProfileWear(base);
 }
 
 export class Repo {
@@ -202,7 +277,17 @@ export class Repo {
     for (const [id, revision] of Object.entries(dirty)) {
       if (pending.has(id)) continue;
       const profile = await profiles.get(id);
-      if (profile) ready.push({ profile: normalizeProfileWear(profile), revision });
+      if (profile) {
+        const exp = (await meta.get(`variant-exposure:${id}`)) as
+          Record<string, VariantExposure> | undefined;
+        ready.push({
+          profile: {
+            ...normalizeProfileWear(profile),
+            ...(exp && Object.keys(exp).length > 0 && { variantExposure: exp }),
+          },
+          revision,
+        });
+      }
     }
     await tx.done;
     return ready;
@@ -240,6 +325,63 @@ export class Repo {
       if (local.wishAt === sent.wishAt && remote.wishAt !== undefined) {
         local.wish = remote.wish;
         local.wishAt = remote.wishAt;
+      }
+      if (local.readingModeAt === sent.readingModeAt && remote.readingModeAt !== undefined) {
+        if (
+          remote.settings?.readingMode === 'visual' ||
+          remote.settings?.readingMode === 'short' ||
+          remote.settings?.readingMode === undefined
+        ) {
+          local.settings.readingMode = remote.settings?.readingMode;
+        }
+        local.readingModeAt = remote.readingModeAt;
+      }
+      if (
+        local.showcaseAt === sent.showcaseAt &&
+        (remote.showcase !== undefined || remote.showcaseAt !== undefined)
+      ) {
+        if (Array.isArray(remote.showcase)) {
+          local.showcase = [
+            ...new Set(
+              remote.showcase.filter((x): x is string => typeof x === 'string' && x.length > 0),
+            ),
+          ].slice(0, 3);
+        }
+        if (remote.showcaseAt !== undefined) local.showcaseAt = remote.showcaseAt;
+      }
+      if (remote.errands !== undefined || remote.errandsAt !== undefined) {
+        const validDone = Object.fromEntries(
+          Object.entries(remote.errands?.done ?? {}).filter(
+            ([, v]) => typeof v === 'number' && Number.isFinite(v),
+          ),
+        );
+        const validDismissed = Object.fromEntries(
+          Object.entries(remote.errands?.dismissedDay ?? {}).filter(
+            ([, v]) => typeof v === 'string',
+          ),
+        );
+        if (local.errandsAt === sent.errandsAt) {
+          local.errands = {
+            ...(Object.keys(validDone).length > 0 && { done: validDone }),
+            ...(Object.keys(validDismissed).length > 0 && { dismissedDay: validDismissed }),
+          };
+          if (remote.errandsAt !== undefined) local.errandsAt = remote.errandsAt;
+        } else {
+          const mergedDone = { ...validDone, ...local.errands?.done };
+          for (const [k, t] of Object.entries(validDone)) {
+            mergedDone[k] = Object.hasOwn(mergedDone, k) ? Math.min(t, mergedDone[k]!) : t;
+          }
+          local.errands = {
+            ...(Object.keys(mergedDone).length > 0 && { done: mergedDone }),
+            ...(local.errands?.dismissedDay && { dismissedDay: local.errands.dismissedDay }),
+          };
+        }
+      }
+      if (remote.variantExposure && typeof remote.variantExposure === 'object') {
+        const expKey = `variant-exposure:${remote.id}` as const;
+        const prevExp = (await meta.get(expKey)) as Record<string, VariantExposure> | undefined;
+        const mergedExp = mergeVariantExposureMaps(prevExp, remote.variantExposure);
+        if (Object.keys(mergedExp).length > 0) await meta.put(mergedExp, expKey);
       }
       for (const [key, at] of Object.entries(remote.badges ?? {})) {
         (local.badges ??= {})[key] = Math.min(local.badges[key] ?? at, at);
@@ -384,11 +526,163 @@ export class Repo {
     await tx.done;
   }
 
+  /** 主动将待续局切换为主存档：单事务内先保留当前不同局到暂存区，再写入目标局并移除其暂存副本。 */
+  async activateStashedDraft(
+    key: `activity:${string}`,
+    stashKey: `activity-stash:${string}`,
+    activityId: string,
+    targetRun: ActivityRun,
+  ): Promise<{ ok: boolean; draft?: ActivityRun; stashedList: ActivityRun[] }> {
+    const tx = this.db.transaction(['meta', 'sessions'], 'readwrite');
+    const meta = tx.objectStore('meta');
+    const session = await tx.objectStore('sessions').index('byClient').get(targetRun.runId);
+    if (session?.complete) {
+      await tx.done;
+      const stashMap = (await this.getMeta(stashKey)) as ActivityStashMap | undefined;
+      return { ok: false, stashedList: readStashedList(stashMap, activityId) };
+    }
+    const current = (await meta.get(key)) as ActivityRun | undefined;
+    let stashMap = (await meta.get(stashKey)) as ActivityStashMap | undefined;
+    if (current && current.runId !== targetRun.runId) {
+      stashMap = upsertStashedDraft(stashMap, activityId, current);
+    }
+    await meta.put(targetRun, key);
+    const nextStash = removeStashedDraft(stashMap, activityId, targetRun.runId);
+    if (nextStash) await meta.put(nextStash, stashKey);
+    else await meta.delete(stashKey);
+    await tx.done;
+    return {
+      ok: true,
+      draft: targetRun,
+      stashedList: readStashedList(nextStash, activityId),
+    };
+  }
+
+  /** 主动将当前主存档移入暂存区并清空主存档槽，用于接受不同参数的新邀请。 */
+  async stashCurrentActivityDraft(
+    key: `activity:${string}`,
+    stashKey: `activity-stash:${string}`,
+    activityId: string,
+    expectedRunId: string,
+  ): Promise<ActivityRun[]> {
+    const tx = this.db.transaction('meta', 'readwrite');
+    const meta = tx.objectStore('meta');
+    const current = (await meta.get(key)) as ActivityRun | undefined;
+    let stashMap = (await meta.get(stashKey)) as ActivityStashMap | undefined;
+    if (current && current.runId === expectedRunId) {
+      stashMap = upsertStashedDraft(stashMap, activityId, current);
+      await meta.put(stashMap, stashKey);
+      await meta.delete(key);
+    }
+    await tx.done;
+    return readStashedList(stashMap, activityId);
+  }
+
   /** 只删除同一局，保留另一标签页已经开启的玩法。 */
   async clearActivityDraft(key: `activity:${string}`, runId: string) {
     const tx = this.db.transaction('meta', 'readwrite');
     const current = (await tx.store.get(key)) as ActivityRun | undefined;
     if (current?.runId === runId) await tx.store.delete(key);
+    await tx.done;
+  }
+
+  /** 仅当 meta[key]?.runId === runId 时删除雨滴草稿。 */
+  async clearRainDraft(key: `rain:${string}`, runId: string): Promise<void> {
+    const tx = this.db.transaction('meta', 'readwrite');
+    const current = (await tx.store.get(key)) as RainDraft | undefined;
+    if (current?.runId === runId) await tx.store.delete(key);
+    await tx.done;
+  }
+
+  /** 局中重来时在单事务内仅删除未完成尝试、对应待上传条目及匹配草稿，绝不删已完成历史成绩。 */
+  async discardIncompleteAttempt(clientId: string, draftKey?: string): Promise<void> {
+    const tx = this.db.transaction(['sessions', 'outbox', 'meta'], 'readwrite');
+    const byClient = tx.objectStore('sessions').index('byClient');
+    let hasComplete = false;
+    let cursor = await byClient.openCursor(clientId);
+    while (cursor) {
+      if (cursor.value.complete) hasComplete = true;
+      else await cursor.delete();
+      cursor = await cursor.continue();
+    }
+    if (!hasComplete) await tx.objectStore('outbox').delete(clientId);
+    if (draftKey) {
+      const meta = tx.objectStore('meta');
+      const draft = (await meta.get(draftKey)) as { runId?: string } | undefined;
+      if (draft?.runId === clientId) await meta.delete(draftKey);
+    }
+    await tx.done;
+  }
+
+  async getVariantExposure(profileId: string): Promise<Record<string, VariantExposure>> {
+    const key = `variant-exposure:${profileId}` as const;
+    return ((await this.db.get('meta', key)) as Meta[typeof key]) ?? {};
+  }
+
+  /** 单调记录变式曝光，hintExposed/answerExposed/guidedDone 置 true 后不回退。 */
+  async recordVariantExposure(
+    profileId: string,
+    variantId: string,
+    patch: Partial<VariantExposure>,
+  ): Promise<Record<string, VariantExposure>> {
+    const key = `variant-exposure:${profileId}` as const;
+    const tx = this.db.transaction('meta', 'readwrite');
+    const current = ((await tx.store.get(key)) as Meta[typeof key]) ?? {};
+    const prev = current[variantId];
+    const nextEntry: VariantExposure = {
+      concept: prev?.concept ?? patch.concept ?? '',
+      firstSeenAt: prev?.firstSeenAt ?? patch.firstSeenAt ?? Date.now(),
+      ...((prev?.hintExposed || patch.hintExposed) && { hintExposed: true }),
+      ...((prev?.answerExposed || patch.answerExposed) && { answerExposed: true }),
+      ...((prev?.guidedDone || patch.guidedDone) && { guidedDone: true }),
+      ...(prev?.firstPredictionCorrect !== undefined
+        ? { firstPredictionCorrect: prev.firstPredictionCorrect }
+        : patch.firstPredictionCorrect !== undefined
+          ? { firstPredictionCorrect: patch.firstPredictionCorrect }
+          : {}),
+    };
+    const next = { ...current, [variantId]: nextEntry };
+    await tx.store.put(next, key);
+    await markMember(tx.store, profileId);
+    await tx.done;
+    return next;
+  }
+
+  /** 保留最近 20 份创作草稿副本，避免无限膨胀。 */
+  async saveCreativeDraftCopy(
+    profileId: string,
+    activityId: string,
+    entry: { id: string; savedAt: number; title?: string; payload: Json },
+  ): Promise<void> {
+    const key = `creative-drafts:${profileId}:${activityId}` as const;
+    const tx = this.db.transaction('meta', 'readwrite');
+    const prev = ((await tx.store.get(key)) as Meta[typeof key]) ?? [];
+    const next = [entry, ...prev.filter((item) => item.id !== entry.id)]
+      .sort((a, b) => b.savedAt - a.savedAt)
+      .slice(0, 20);
+    await tx.store.put(next, key);
+    await tx.done;
+  }
+
+  async listCreativeDraftCopies(
+    profileId: string,
+    activityId: string,
+  ): Promise<Array<{ id: string; savedAt: number; title?: string; payload: Json }>> {
+    const key = `creative-drafts:${profileId}:${activityId}` as const;
+    return ((await this.db.get('meta', key)) as Meta[typeof key]) ?? [];
+  }
+
+  async deleteCreativeDraftCopy(
+    profileId: string,
+    activityId: string,
+    copyId: string,
+  ): Promise<void> {
+    const key = `creative-drafts:${profileId}:${activityId}` as const;
+    const tx = this.db.transaction('meta', 'readwrite');
+    const prev = ((await tx.store.get(key)) as Meta[typeof key]) ?? [];
+    const next = prev.filter((item) => item.id !== copyId);
+    if (next.length) await tx.store.put(next, key);
+    else await tx.store.delete(key);
     await tx.done;
   }
 
@@ -641,8 +935,15 @@ export class Repo {
     const tx = this.db.transaction(stores, 'readwrite');
     const pending = new Set((await tx.objectStore('outbox').getAll()).map((o) => o.memberId));
     const profiles = tx.objectStore('profiles');
+    const meta = tx.objectStore('meta');
     for (const m of p.members) {
       await profiles.put(mergeMember(await profiles.get(m.id), m));
+      if (m.variantExposure && typeof m.variantExposure === 'object') {
+        const expKey = `variant-exposure:${m.id}` as const;
+        const prevExp = (await meta.get(expKey)) as Record<string, VariantExposure> | undefined;
+        const mergedExp = mergeVariantExposureMaps(prevExp, m.variantExposure);
+        if (Object.keys(mergedExp).length > 0) await meta.put(mergedExp, expKey);
+      }
     }
     // 跳过了的进度：游标不前进，下次还会再拉到
     let skipped = false;
@@ -689,7 +990,6 @@ export class Repo {
         changed = true;
       }
     }
-    const meta = tx.objectStore('meta');
     const previousCursor = (await meta.get('pullCursor')) as number | undefined;
     if (!skipped && p.cursor > (previousCursor ?? 0)) await meta.put(p.cursor, 'pullCursor');
     await tx.done;
@@ -719,8 +1019,18 @@ export class Repo {
     await meta.put(crypto.randomUUID(), `coin-revision:${id}`);
     this.coinCache.delete(id);
     await meta.delete(`postcard:${id}`);
+    await meta.delete(`variant-exposure:${id}`);
     for (const key of await meta.getAllKeys()) {
-      if (key.startsWith(`activity:${id}:`) || key.startsWith(`rain:${id}:`))
+      if (
+        key.startsWith(`activity:${id}:`) ||
+        key.startsWith(`rain:${id}:`) ||
+        key === `variant-exposure:${id}` ||
+        key.startsWith(`variant-exposure:${id}:`) ||
+        key === `activity-stash:${id}` ||
+        key.startsWith(`activity-stash:${id}:`) ||
+        key === `creative-drafts:${id}` ||
+        key.startsWith(`creative-drafts:${id}:`)
+      )
         await meta.delete(key);
     }
     const items = tx.objectStore('familyItems');
@@ -899,6 +1209,8 @@ export class Repo {
     profile.editedAt = Date.now();
     if (patch.sound !== undefined) profile.soundAt = profile.editedAt;
     if (patch.wear !== undefined) profile.wearAt = Math.max(Date.now(), (profile.wearAt ?? 0) + 1);
+    if (patch.readingMode !== undefined)
+      profile.readingModeAt = Math.max(Date.now(), (profile.readingModeAt ?? 0) + 1);
     await store.put(normalizeProfileWear(profile));
     await markMember(tx.objectStore('meta'), id);
     await tx.done;
@@ -918,6 +1230,63 @@ export class Repo {
     await markMember(tx.objectStore('meta'), id);
     await tx.done;
     return profile;
+  }
+
+  /** 保存展示板（最多 3 枚去重），独立时间戳同步。 */
+  async saveShowcase(profileId: string, showcase: readonly string[]): Promise<Profile> {
+    const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
+    const store = tx.objectStore('profiles');
+    const profile = await store.get(profileId);
+    if (!profile) throw new MissingProfileError();
+    profile.showcase = [
+      ...new Set(showcase.filter((item) => typeof item === 'string' && item.length > 0)),
+    ].slice(0, 3);
+    profile.showcaseAt = Math.max(Date.now(), (profile.showcaseAt ?? 0) + 1);
+    await store.put(normalizeProfileWear(profile));
+    await markMember(tx.objectStore('meta'), profileId);
+    await tx.done;
+    return profile;
+  }
+
+  /** 更新差事完成记录与今日跳过标记，done 取最早时间戳。 */
+  async updateErrands(
+    profileId: string,
+    patch: { doneId?: string; doneAt?: number; dismissKey?: string; dismissYmd?: string },
+  ): Promise<Profile> {
+    const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
+    const store = tx.objectStore('profiles');
+    const profile = await store.get(profileId);
+    if (!profile) throw new MissingProfileError();
+    const prev = profile.errands ?? {};
+    const done = { ...prev.done };
+    const dismissedDay = { ...prev.dismissedDay };
+    let changed = false;
+    if (patch.doneId) {
+      const at = patch.doneAt ?? Date.now();
+      const existing = done[patch.doneId];
+      if (existing === undefined || at < existing) {
+        done[patch.doneId] = at;
+        changed = true;
+      }
+    }
+    if (patch.dismissKey) {
+      const day = patch.dismissYmd ?? ymd(Date.now());
+      if (dismissedDay[patch.dismissKey] !== day) {
+        dismissedDay[patch.dismissKey] = day;
+        changed = true;
+      }
+    }
+    if (changed) {
+      profile.errands = {
+        ...(Object.keys(done).length > 0 && { done }),
+        ...(Object.keys(dismissedDay).length > 0 && { dismissedDay }),
+      };
+      profile.errandsAt = Math.max(Date.now(), (profile.errandsAt ?? 0) + 1);
+      await store.put(normalizeProfileWear(profile));
+      await markMember(tx.objectStore('meta'), profileId);
+    }
+    await tx.done;
+    return normalizeProfileWear(profile);
   }
 
   /** 同一事务读取历史和购买标记，防止多个标签页同时用掉同一笔币。 */

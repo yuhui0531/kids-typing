@@ -13,6 +13,8 @@
   import StatsBar from '../components/StatsBar.svelte';
   import Mascot from '../components/Mascot.svelte';
   import ComboEffects from '../components/ComboEffects.svelte';
+  import RestartDialog from '../components/RestartDialog.svelte';
+  import { canOpenRestart, hasImeLessonAction } from '../../engine/restart';
   import { STAR_TRAIL, PracticeFeedback, practiceShadowMs } from '../practice-feedback.svelte';
 
   let { lesson, drill }: { lesson: Lesson; drill?: DrillRoute } = $props();
@@ -32,7 +34,10 @@
   const FULL: Record<string, string> = { ',': '，', '.': '。', '?': '？', '!': '！' };
   const PUNCT_KEY: Record<string, string> = { '，': ',', '。': '.', '？': '?', '！': '!' };
 
-  const session = new Session(text, { unit: L.unit, ime: words.map((word) => word.hanzi.length) });
+  function createSession() {
+    return new Session(text, { unit: L.unit, ime: words.map((word) => word.hanzi.length) });
+  }
+  let session = createSession();
   const refId = rescue ? drillRef(rescue) : L.id;
   const feedback = new PracticeFeedback(practiceShadowMs(rescue ? undefined : L.id));
   onDestroy(() => feedback.dispose());
@@ -44,11 +49,16 @@
         !!entry.coral === !!rescue?.coralFor,
     )
     .at(-1);
-  const run = app.newRun();
+  let showPreviousNote = $state(Boolean(previous && !previous.complete));
+  let run = app.newRun();
   let finishing = $state(false);
   let saveError = $state('');
   let leaving = $state(false);
   let leaveAfterSave = $state(false);
+  let restartOpen = $state(false);
+  let restartFromPause = $state(false);
+  let restartError = $state('');
+  let restartEpoch = 0;
 
   let phase = $state<'ready' | 'run' | 'paused' | 'done'>('ready');
   let v = $state(0);
@@ -76,19 +86,22 @@
 
   async function save() {
     if (session.done || !session.cursor) return true;
+    const myEpoch = restartEpoch;
+    const currentRun = run;
     try {
       const summary = session.summary(performance.now());
-      if (rescue) await app.saveDrill(rescue, summary, run);
-      else await app.save(run, 'lesson', refId, summary, undefined, false);
-      return true;
+      if (rescue) await app.saveDrill(rescue, summary, currentRun);
+      else await app.save(currentRun, 'lesson', refId, summary, undefined, false);
+      return restartEpoch === myEpoch;
     } catch {
+      if (restartEpoch !== myEpoch) return true;
       saveError = '练习进度还没有保存，请再试一次。';
       return false;
     }
   }
 
   async function start() {
-    if (app.rest) return;
+    if (app.rest || restartOpen) return;
     unlockAudio();
     imeField.clear(box);
     now = performance.now();
@@ -110,8 +123,73 @@
     if (flush) void save();
   }
 
+  function resetImeState() {
+    imeField.clear(box);
+    active.sample(performance.now(), false);
+    run = app.newRun();
+    session = createSession();
+    missed.clear();
+    feedback.reset();
+    tip = '';
+    showPreviousNote = false;
+    now = performance.now();
+    v++;
+    phase = 'ready';
+  }
+
+  function requestRestart(source: 'bar' | 'pause') {
+    if (
+      !canOpenRestart({
+        rest: app.rest,
+        phase,
+        finishing,
+        leaving,
+        composing: imeField.composing,
+      }) ||
+      restartOpen ||
+      saveError
+    )
+      return;
+    if (
+      !hasImeLessonAction({
+        cursor: session.cursor,
+        wrongsOnCurrent: session.wrongsOnCurrent,
+        missedCount: missed.size,
+      })
+    ) {
+      resetImeState();
+      return;
+    }
+    if (phase === 'run') pause(false);
+    restartFromPause = source === 'pause';
+    restartError = '';
+    restartOpen = true;
+  }
+
+  function cancelRestart() {
+    restartOpen = false;
+    restartError = '';
+    if (!restartFromPause) void start();
+  }
+
+  async function confirmRestart() {
+    restartError = '';
+    const oldRunId = run.runId;
+    try {
+      await app.repo?.discardIncompleteAttempt(oldRunId);
+    } catch {
+      restartError = '清理刚才这局记录失败，请再试一次。';
+      return;
+    }
+    restartEpoch++;
+    restartOpen = false;
+    resetImeState();
+  }
+
   async function finish() {
     if (finishing) return;
+    const myEpoch = restartEpoch;
+    const currentRun = run;
     finishing = true;
     phase = 'done';
     saveError = '';
@@ -119,8 +197,9 @@
     try {
       const route = app.route;
       const result = rescue
-        ? await app.finishDrill(rescue, summary, run)
-        : await app.finishLesson(L, summary, run, words);
+        ? await app.finishDrill(rescue, summary, currentRun)
+        : await app.finishLesson(L, summary, currentRun, words);
+      if (restartEpoch !== myEpoch) return;
       result.inputMode = 'ime';
       if (result.needRescue)
         result.retryWords = words.filter((word, i) =>
@@ -129,9 +208,10 @@
       if (app.route === route)
         app.route = leaveAfterSave ? { name: 'map' } : { name: 'result', result };
     } catch {
+      if (restartEpoch !== myEpoch) return;
       saveError = '成绩还没有保存，请再试一次。';
     } finally {
-      finishing = false;
+      if (restartEpoch === myEpoch) finishing = false;
     }
   }
 
@@ -186,12 +266,19 @@
       app.activeTick(active.sample(now, phase === 'run' && document.visibilityState === 'visible'));
     }, 200);
     const onKey = (e: KeyboardEvent) => {
-      if (app.rest || leaving || saveError) return;
       if (
-        (phase === 'ready' || phase === 'paused') &&
-        (e.key === 'Enter' || e.key === ' ') &&
-        !e.isComposing
-      ) {
+        app.rest ||
+        leaving ||
+        saveError ||
+        restartOpen ||
+        imeField.composing ||
+        e.isComposing ||
+        e.key === 'Process' ||
+        e.keyCode === 229
+      )
+        return;
+      if ((phase === 'ready' || phase === 'paused') && (e.key === 'Enter' || e.key === ' ')) {
+        if (e.target instanceof HTMLButtonElement) return;
         e.preventDefault();
         start();
       }
@@ -231,7 +318,7 @@
 <section
   class="screen on ime-practice"
   id="practice"
-  inert={phase === 'ready' || phase === 'paused'}
+  inert={phase === 'ready' || phase === 'paused' || restartOpen}
 >
   <StatsBar
     title={rescue?.coralFor
@@ -247,6 +334,10 @@
     animated={feedback.animated}
     sound={app.profile?.settings.sound ?? true}
     onBack={back}
+    onPause={phase === 'run' ? () => pause(true) : undefined}
+    onRestart={() => requestRestart('bar')}
+    pauseDisabled={phase !== 'run' || !!app.rest}
+    restartDisabled={!!app.rest || finishing || leaving || !!saveError}
     focusPractice={() => box?.focus({ preventScroll: true })}
     onSound={() => app.setSoundOn(!app.profile?.settings.sound)}
   />
@@ -313,21 +404,36 @@
   </div>
 </section>
 
-{#if phase === 'ready' || phase === 'paused'}
+{#if phase === 'ready' && !restartOpen}
   <div class="veil on">
     <button class="cap sheet" onclick={start} use:focusControl>
-      {#if phase === 'ready' && previous && !previous.complete}<div>
-          上次练了一部分，这次从头开始。
-        </div>{/if}
-      <div class="h2">{phase === 'ready' ? '用输入法打汉字' : '休息一下 ☕'}</div>
+      {#if showPreviousNote}<div>上次练了一部分，这次从头开始。</div>{/if}
+      <div class="h2">用输入法打汉字</div>
       <div class="big">
-        {#if phase === 'ready'}
-          先打开<b>中文输入法</b>，<br />准备好了按 <kbd class="kbd">回车</kbd>，或点这里
-        {:else}
-          点这里继续
-        {/if}
+        先打开<b>中文输入法</b>，<br />准备好了按 <kbd class="kbd">回车</kbd>，或点这里
       </div>
     </button>
+  </div>
+{:else if phase === 'paused' && !restartOpen}
+  <div class="veil on">
+    <div
+      class="cap sheet pause-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ime-pause-title"
+    >
+      <div class="h2" id="ime-pause-title">休息一下 ☕</div>
+      <div class="big">先歇一会儿，随时可以接着练</div>
+      <div class="pause-actions">
+        <button type="button" class="cap btn primary" onclick={start} use:focusControl>
+          继续练习
+        </button>
+        <button type="button" class="cap btn" onclick={() => requestRestart('pause')}>
+          这局重来
+        </button>
+        <button type="button" class="cap btn" onclick={back}>回地图</button>
+      </div>
+    </div>
   </div>
 {/if}
 
@@ -349,6 +455,14 @@
     </div>
   </div>
 {/if}
+
+<RestartDialog
+  open={restartOpen && !app.rest && !finishing && !leaving && !saveError}
+  cancelLabel={restartFromPause ? '回到暂停' : '接着练'}
+  error={restartError}
+  onCancel={cancelRestart}
+  onConfirm={confirmRestart}
+/>
 
 <style>
   .ime-stage {
@@ -412,5 +526,18 @@
       width: calc(100% + 24px);
       height: 8px;
     }
+  }
+  .pause-sheet {
+    width: min(440px, calc(100vw - 24px));
+  }
+  .pause-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+  }
+  .pause-actions .btn {
+    min-height: 44px;
   }
 </style>

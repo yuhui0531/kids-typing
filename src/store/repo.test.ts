@@ -498,3 +498,220 @@ it('一次性重排服务端没确认过的旧格式完成课程', async () => {
   expect(await repo.requeueUnconfirmedLessons()).toBe(0);
   expect(await repo.listOutbox()).toEqual([]);
 });
+
+it('discardIncompleteAttempt 仅删除未完成尝试与匹配草稿，绝不删已完成历史成绩', async () => {
+  const p = await mk('bear');
+  const finishedId = crypto.randomUUID();
+  const draftRunId = crypto.randomUUID();
+  const otherRunId = crypto.randomUUID();
+  const draftKey = `activity:${p.id}:shells` as const;
+
+  await repo.commitPractice({
+    session: { ...session(p.id, 1000), runId: finishedId, complete: true },
+    observations: [],
+  });
+  await repo.commitPractice({
+    session: { ...session(p.id, 2000), runId: draftRunId, complete: false },
+    observations: [],
+  });
+  await repo.saveActivityDraft(draftKey, {
+    id: 'shells',
+    runId: draftRunId,
+    profileId: p.id,
+    startedAt: 2000,
+    elapsedMs: 400,
+    activityVer: 1,
+    params: ['s', 'l'],
+    payload: [[200, 's']],
+    seed: 1,
+  });
+
+  // 即使误传已完成尝试的 runId，也不得删除已完成成绩
+  await repo.discardIncompleteAttempt(finishedId, draftKey);
+  expect((await repo.listSessions(p.id)).some((s) => s.clientId === finishedId)).toBe(true);
+  expect(await repo.getMeta(draftKey)).toBeDefined();
+
+  // 删除未完成尝试会清除其 session、outbox 与同 runId 草稿，但保留其他草稿和已完成记录
+  await repo.discardIncompleteAttempt(draftRunId, draftKey);
+  const remaining = await repo.listSessions(p.id);
+  expect(remaining.map((s) => s.clientId)).toEqual([finishedId]);
+  expect(await repo.hasOutbox(draftRunId)).toBe(false);
+  expect(await repo.hasOutbox(finishedId)).toBe(true);
+  expect(await repo.getMeta(draftKey)).toBeUndefined();
+
+  await repo.saveActivityDraft(draftKey, {
+    id: 'shells',
+    runId: otherRunId,
+    profileId: p.id,
+    startedAt: 3000,
+    elapsedMs: 100,
+    activityVer: 1,
+    params: ['d', 's'],
+    payload: [],
+    seed: 2,
+  });
+  await repo.discardIncompleteAttempt(draftRunId, draftKey);
+  expect((await repo.getMeta(draftKey))?.runId).toBe(otherRunId);
+});
+
+it('异键对 activity-stash 与变式曝光单调保留按成员隔离', async () => {
+  const [a, b] = await Promise.all([mk('bear'), mk('cat')]);
+  const stashedRun = {
+    id: 'shells',
+    runId: crypto.randomUUID(),
+    profileId: a.id,
+    startedAt: 1000,
+    elapsedMs: 500,
+    activityVer: 1,
+    params: ['d', 's'],
+    payload: [[100, 'd']],
+    seed: 7,
+  };
+  await repo.setMeta(`activity-stash:${a.id}`, { shells: stashedRun });
+  expect((await repo.getMeta(`activity-stash:${a.id}`))?.shells).toEqual(stashedRun);
+  expect(await repo.getMeta(`activity-stash:${b.id}`)).toBeUndefined();
+
+  await repo.recordVariantExposure(a.id, 'shadow:shell:s7:t3', {
+    concept: 'shadow-size',
+    firstSeenAt: 100,
+    hintExposed: true,
+    firstPredictionCorrect: false,
+  });
+  // 后续同一变式不能把 hintExposed/firstPredictionCorrect 洗白回退
+  const nextExp = await repo.recordVariantExposure(a.id, 'shadow:shell:s7:t3', {
+    concept: 'shadow-size',
+    firstSeenAt: 999,
+    hintExposed: false,
+    guidedDone: true,
+    firstPredictionCorrect: true,
+  });
+  expect(nextExp['shadow:shell:s7:t3']).toEqual({
+    concept: 'shadow-size',
+    firstSeenAt: 100,
+    hintExposed: true,
+    guidedDone: true,
+    firstPredictionCorrect: false,
+  });
+  expect(await repo.getVariantExposure(b.id)).toEqual({});
+
+  await repo.dropProfile(a.id);
+  expect(await repo.getMeta(`activity-stash:${a.id}`)).toBeUndefined();
+  expect(await repo.getVariantExposure(a.id)).toEqual({});
+});
+
+it('两份草稿连续换邀请后刷新可分别恢复，且创作草稿副本支持跨玩法存取与删除', async () => {
+  const [a] = await Promise.all([mk('bear')]);
+  const dsRun = {
+    id: 'shells',
+    runId: 'run-ds',
+    profileId: a.id,
+    startedAt: 1000,
+    elapsedMs: 400,
+    activityVer: 1,
+    params: ['d', 's'],
+    payload: [[100, 'd']],
+    seed: 1,
+  };
+  const slRun = {
+    id: 'shells',
+    runId: 'run-sl',
+    profileId: a.id,
+    startedAt: 2000,
+    elapsedMs: 600,
+    activityVer: 1,
+    params: ['s', 'l'],
+    payload: [[150, 's']],
+    seed: 2,
+  };
+  await repo.setMeta(`activity-stash:${a.id}`, { shells: [slRun, dsRun] });
+  const reloadedStash = await repo.getMeta(`activity-stash:${a.id}`);
+  expect(
+    Array.isArray(reloadedStash?.shells) ? reloadedStash.shells.map((r) => r.runId) : [],
+  ).toEqual(['run-sl', 'run-ds']);
+
+  // 纸条、接力、路书共用 creative-drafts 存储与删除
+  await repo.saveCreativeDraftCopy(a.id, 'notes', {
+    id: 'note-1',
+    savedAt: 100,
+    title: '第一行纸条',
+    payload: { mode: 'write', id: 'note-1', to: '', text: '第一行\n第二行' },
+  });
+  await repo.saveCreativeDraftCopy(a.id, 'relay', {
+    id: 'relay-1',
+    savedAt: 200,
+    title: '接力开头',
+    payload: { thread: 't-1', pageId: '', order: 1, text: '从前有座海岛', writing: true },
+  });
+  await repo.saveCreativeDraftCopy(a.id, 'route-book', {
+    id: 'rb-1',
+    savedAt: 300,
+    title: '海湾航线',
+    payload: { tab: 'author', draft: { title: '海湾航线', lines: ['go 2', 'turn left'] } },
+  });
+
+  expect((await repo.listCreativeDraftCopies(a.id, 'notes'))[0]?.id).toBe('note-1');
+  expect((await repo.listCreativeDraftCopies(a.id, 'relay'))[0]?.id).toBe('relay-1');
+  expect((await repo.listCreativeDraftCopies(a.id, 'route-book'))[0]?.id).toBe('rb-1');
+
+  await repo.deleteCreativeDraftCopy(a.id, 'route-book', 'rb-1');
+  expect(await repo.listCreativeDraftCopies(a.id, 'route-book')).toEqual([]);
+
+  // 真实仓储重放：先存较早 D/S，再存较新 S/L，最后主动切回较早 D/S
+  const key = `activity:${a.id}:shells` as const;
+  const stashKey = `activity-stash:${a.id}` as const;
+  await repo.saveActivityDraft(key, dsRun);
+  await repo.stashCurrentActivityDraft(key, stashKey, 'shells', dsRun.runId);
+  await repo.saveActivityDraft(key, slRun);
+
+  // saveActivityDraft 原有防迟到保护不会用较早的 D/S 覆盖较新的 S/L
+  await repo.saveActivityDraft(key, dsRun);
+  expect((await repo.getMeta(key))?.runId).toBe(slRun.runId);
+
+  // 主动切换使用 activateStashedDraft：D/S 原子成为主存档，S/L 安全留在暂存区
+  const swapped = await repo.activateStashedDraft(key, stashKey, 'shells', dsRun);
+  expect(swapped.ok).toBe(true);
+  expect((await repo.getMeta(key))?.runId).toBe(dsRun.runId);
+  const afterStash = await repo.getMeta(stashKey);
+  expect(Array.isArray(afterStash?.shells) ? afterStash.shells.map((r) => r.runId) : []).toEqual([
+    slRun.runId,
+  ]);
+});
+
+it('showcase 与 errands 按成员隔离，合并不串板且取最早 done/最新 readingMode', async () => {
+  const [a, b] = await Promise.all([mk('bear'), mk('cat')]);
+  const aUpdated = await repo.saveShowcase(a.id, [
+    'first-lesson',
+    'first-lesson',
+    'island-shell-postman',
+    'comeback',
+    'stars-30',
+  ]);
+  expect(aUpdated.showcase).toEqual(['first-lesson', 'island-shell-postman', 'comeback']);
+  expect((await repo.listProfiles()).find((p) => p.id === b.id)?.showcase).toBeUndefined();
+
+  await repo.updateErrands(a.id, {
+    doneId: 'shells',
+    doneAt: 2000,
+    dismissKey: 'milestone:beat',
+    dismissYmd: '2026-12-08',
+  });
+  const aDoneEarlier = await repo.updateErrands(a.id, { doneId: 'shells', doneAt: 1200 });
+  expect(aDoneEarlier.errands?.done?.shells).toBe(1200);
+  expect(aDoneEarlier.errands?.dismissedDay?.['milestone:beat']).toBe('2026-12-08');
+  expect((await repo.listProfiles()).find((p) => p.id === b.id)?.errands).toBeUndefined();
+
+  const remoteA: Profile = {
+    ...aDoneEarlier,
+    errands: {
+      done: { shells: 900, beat: 3000 },
+      dismissedDay: { 'milestone:dive': '2026-12-09' },
+    },
+    errandsAt: (aDoneEarlier.errandsAt ?? 0) + 10,
+    settings: { ...aDoneEarlier.settings, readingMode: 'visual' },
+    readingModeAt: 5000,
+  };
+  const merged = await repo.mergeProfile(remoteA);
+  expect(merged?.errands?.done).toEqual({ shells: 900, beat: 3000 });
+  expect(merged?.errands?.dismissedDay).toEqual({ 'milestone:dive': '2026-12-09' });
+  expect(merged?.settings.readingMode).toBe('visual');
+});

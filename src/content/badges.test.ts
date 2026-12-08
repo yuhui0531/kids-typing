@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { BADGES, bestWeekDays, earnedBadges, longestStreak, type BadgeInput } from './badges';
+import {
+  BADGES,
+  BADGE_GROUPS,
+  bestWeekDays,
+  earnedBadges,
+  longestStreak,
+  type BadgeInput,
+} from './badges';
+import { ISLAND_BADGE_IDS } from './island-badges';
 import type { LessonProgress } from '../engine/progress';
 
 const DAY = 86400000;
@@ -97,5 +105,52 @@ describe('badges', () => {
     };
     expect(ids(s)).not.toContain('wpm-20');
     expect(ids(s)).not.toContain('wpm-30');
+  });
+
+  it('包含全部 8 枚海岛徽章并通过纯证据评估', () => {
+    expect(BADGE_GROUPS).toContain('海岛');
+    for (const id of ISLAND_BADGE_IDS) {
+      expect(BADGES.some((b) => b.id === id)).toBe(true);
+    }
+
+    const withActivities: BadgeInput = {
+      progress: {},
+      games: {},
+      memberId: 'child-1',
+      sessions: [
+        lesson(mon, {
+          profileId: 'child-1',
+          kind: 'activity',
+          refId: 'shells',
+          activityPassed: true,
+        }),
+        lesson(mon + DAY, { profileId: 'child-1', kind: 'activity', refId: 'dive' }),
+        lesson(mon + 2 * DAY, { profileId: 'child-1', kind: 'activity', refId: 'cards' }),
+      ],
+      familyItems: [
+        {
+          id: 'rb-author-1',
+          familyId: 'fam-1',
+          memberId: 'child-1',
+          type: 'routebook',
+          json: {
+            kind: 'routebook',
+            mode: 'author',
+            title: '到海港',
+            lines: ['forward 2'],
+            outcome: { reachedGoal: true, reachedStep: 1, totalLines: 1 },
+          },
+          ver: 1,
+          createdAt: mon,
+          updatedAt: mon,
+          deleted: false,
+        },
+      ],
+    };
+    const got = ids(withActivities);
+    expect(got).toContain('island-shell-postman');
+    expect(got).toContain('island-explorer');
+    expect(got).toContain('island-route-author');
+    expect(got).not.toContain('island-route-fixer');
   });
 });

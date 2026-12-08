@@ -40,6 +40,11 @@ import { GAMES } from '../src/content/games';
 import { FINGER_IDS } from '../src/engine/fingers';
 import { MAX_POSTURE_CHECKS } from '../src/engine/posture';
 import { BADGES } from '../src/content/badges';
+import {
+  evaluateIslandBadges,
+  ISLAND_BADGE_SET,
+  mergeVariantExposureMaps,
+} from '../src/content/island-badges';
 import { CHALLENGE_ID, LESSONS } from '../src/content/lessons';
 import { adminRoutes } from './admin.mjs';
 
@@ -156,6 +161,7 @@ const SETTINGS = {
   postureChecks: validPostureChecks,
   demoSpeed: (v) => ['slow', 'mid', 'fast'].includes(v),
   handOpacity: (v) => typeof v === 'number' && v >= 0.4 && v <= 1,
+  readingMode: (v) => v === 'visual' || v === 'short',
 };
 /** 仅返回可由家长修改且通过校验的设置。 */
 function checkSettings(s, serverNow) {
@@ -191,9 +197,19 @@ function memberSettings(m) {
   return settings;
 }
 
-/** 装扮心愿内部与设置一起存储，对外独立于家长设置合并。 */
+/** 装扮心愿、阅读偏好、差事与展示板内部与设置一起存储，对外独立于家长设置合并。 */
 export const memberOut = (m) => {
-  const { wish, wishAt, ...settings } = memberSettings(m);
+  const {
+    wish,
+    wishAt,
+    readingModeAt,
+    errands,
+    errandsAt,
+    showcase,
+    showcaseAt,
+    variantExposure,
+    ...settings
+  } = memberSettings(m);
   return {
     id: m.id,
     ...(m.nickname && { name: m.nickname }),
@@ -203,6 +219,12 @@ export const memberOut = (m) => {
     editedAt: m.edited_at,
     settings,
     ...(wishAt !== undefined && { wish, wishAt }),
+    ...(readingModeAt !== undefined && { readingModeAt }),
+    ...(errands !== undefined && { errands }),
+    ...(errandsAt !== undefined && { errandsAt }),
+    ...(showcase !== undefined && { showcase }),
+    ...(showcaseAt !== undefined && { showcaseAt }),
+    ...(variantExposure !== undefined && { variantExposure }),
     games: JSON.parse(m.games_json),
     badges: JSON.parse(m.badges_json),
     soundAt: m.sound_at,
@@ -473,8 +495,18 @@ export function createApp({
               rainLevel: r.rainLevel,
               rainCorrectChars: r.rainCorrectChars,
             })
-          : r.postcardVerified
-            ? JSON.stringify({ postcardVerified: true })
+          : r.postcardVerified ||
+              r.unhintedKeys !== undefined ||
+              r.alwaysHint !== undefined ||
+              r.sessionConfusions !== undefined
+            ? JSON.stringify({
+                ...(r.postcardVerified && { postcardVerified: true }),
+                ...(r.unhintedKeys !== undefined && { unhintedKeys: r.unhintedKeys }),
+                ...(r.alwaysHint !== undefined && { alwaysHint: r.alwaysHint }),
+                ...(r.sessionConfusions !== undefined && {
+                  sessionConfusions: r.sessionConfusions,
+                }),
+              })
             : null,
     );
     q('DELETE FROM record_intervals WHERE member_id=? AND client_id=?').run(memberId, r.clientId);
@@ -621,8 +653,146 @@ export function createApp({
     return verified;
   }
 
+  const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const ERRAND_ID_RE = /^[a-z0-9_-]{1,64}$/i;
+
+  function isShowcasableKey(key, badges) {
+    if (typeof key !== 'string' || !key || key.length > 100) return false;
+    if (key.startsWith('own:') || key.startsWith('coral:')) return false;
+    if (!Object.hasOwn(badges, key)) return false;
+    if (medalIds.has(key)) return true;
+    const sep = key.indexOf(':');
+    if (sep <= 0) return false;
+    const ns = key.slice(0, sep);
+    const id = key.slice(sep + 1);
+    const col = COLLECTIONS.get(ns);
+    return !!col && !id.includes(':') && (col.rule.accepts?.(id) ?? true);
+  }
+
+  function sanitizeErrandsDone(raw, serverNow) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [k, t] of Object.entries(raw)) {
+      if (Object.keys(out).length >= 64) break;
+      if (
+        FORBIDDEN_KEYS.has(k) ||
+        !ERRAND_ID_RE.test(k) ||
+        typeof t !== 'number' ||
+        !Number.isFinite(t) ||
+        t < 0 ||
+        t > serverNow + 300000
+      )
+        continue;
+      out[k] = t;
+    }
+    return out;
+  }
+
+  function sanitizeDismissedDay(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [k, day] of Object.entries(raw)) {
+      if (Object.keys(out).length >= 64) break;
+      if (
+        FORBIDDEN_KEYS.has(k) ||
+        typeof k !== 'string' ||
+        !k ||
+        k.length > 64 ||
+        typeof day !== 'string' ||
+        !YMD_RE.test(day)
+      )
+        continue;
+      out[k] = day;
+    }
+    return out;
+  }
+
+  function sanitizeVariantExposure(raw, serverNow) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (Object.keys(out).length >= 200) break;
+      if (
+        FORBIDDEN_KEYS.has(k) ||
+        typeof k !== 'string' ||
+        !k ||
+        k.length > 128 ||
+        !v ||
+        typeof v !== 'object' ||
+        Array.isArray(v)
+      )
+        continue;
+      const concept =
+        typeof v.concept === 'string' && v.concept.length <= 64 ? v.concept : undefined;
+      const firstSeenAt =
+        typeof v.firstSeenAt === 'number' &&
+        Number.isFinite(v.firstSeenAt) &&
+        v.firstSeenAt >= 0 &&
+        v.firstSeenAt <= serverNow + 300000
+          ? v.firstSeenAt
+          : undefined;
+      out[k] = {
+        ...(concept !== undefined && { concept }),
+        ...(firstSeenAt !== undefined && { firstSeenAt }),
+        ...(v.hintExposed === true && { hintExposed: true }),
+        ...(v.answerExposed === true && { answerExposed: true }),
+        ...(v.guidedDone === true && { guidedDone: true }),
+        ...(typeof v.firstPredictionCorrect === 'boolean' && {
+          firstPredictionCorrect: v.firstPredictionCorrect,
+        }),
+      };
+    }
+    return out;
+  }
+
+  function serverIslandBadges(familyId, memberId, overrideExposure) {
+    const memberRecords = q(
+      'SELECT * FROM records WHERE member_id=? AND complete=1 AND suspicious=0',
+    )
+      .all(memberId)
+      .map(recordOut);
+    const routebooks = familyItems.list(familyId, 'routebook');
+    let variantExposure = overrideExposure;
+    if (variantExposure === undefined) {
+      const mRow = q('SELECT settings_json FROM members WHERE id=?').get(memberId);
+      if (mRow) variantExposure = JSON.parse(mRow.settings_json).variantExposure;
+    }
+    return new Set(
+      evaluateIslandBadges({
+        memberId,
+        sessions: memberRecords,
+        familyItems: routebooks,
+        variantExposure,
+      }),
+    );
+  }
+
+  function awardIslandBadgesForMember(familyId, memberId, earnedAt) {
+    const earned = serverIslandBadges(familyId, memberId);
+    if (!earned.size) return;
+    const current = q('SELECT badges_json FROM members WHERE id=?').get(memberId);
+    if (!current) return;
+    const badges = JSON.parse(current.badges_json);
+    let changed = false;
+    for (const id of earned) {
+      if (!Object.hasOwn(badges, id)) {
+        badges[id] = earnedAt;
+        changed = true;
+      }
+    }
+    if (changed) {
+      q('UPDATE members SET badges_json=?, updated_at=? WHERE id=?').run(
+        JSON.stringify(badges),
+        clock(),
+        memberId,
+      );
+    }
+  }
+
   /** 成员上的游戏最好成绩、勋章、音效开关 */
   function mergeMemberState(m, s) {
+    const serverNow = now();
     const games = JSON.parse(m.games_json);
     if (s.games && typeof s.games === 'object')
       for (const [k, g] of Object.entries(s.games)) {
@@ -635,15 +805,30 @@ export function createApp({
           score: Math.max(g.score, cur?.score ?? 0),
         };
       }
+    const settings = memberSettings(m);
+    if (s.variantExposure !== undefined && typeof s.variantExposure === 'object' && s.variantExposure !== null) {
+      const incomingExp = sanitizeVariantExposure(s.variantExposure, serverNow);
+      const mergedExp = mergeVariantExposureMaps(settings.variantExposure, incomingExp);
+      if (Object.keys(mergedExp).length > 0) settings.variantExposure = mergedExp;
+    }
     const badges = JSON.parse(m.badges_json);
+    const verifiedIsland = serverIslandBadges(m.family_id, m.id, settings.variantExposure);
     if (s.badges && typeof s.badges === 'object') {
       // 同批按获得时间结算，先写入的物品会占用后续物品的预算。
       const entries = Object.entries(s.badges)
-        .filter(([, t]) => Number.isInteger(t) && t >= 0 && t <= now() + 300000)
+        .filter(([, t]) => Number.isInteger(t) && t >= 0 && t <= serverNow + 300000)
         .sort(([a, at], [b, bt]) => at - bt || a.localeCompare(b));
       const verifiedCollections = verifyCollections(m, entries, badges);
       let balance;
       for (const [k, t] of entries) {
+        if (ISLAND_BADGE_SET.has(k)) {
+          if (Object.hasOwn(badges, k)) {
+            badges[k] = Math.min(t, badges[k]);
+          } else if (verifiedIsland.has(k)) {
+            badges[k] = t;
+          }
+          continue;
+        }
         const item = shopBadge.get(k);
         const lessonId = coralBadge.get(k);
         if (!medalIds.has(k) && !item && !lessonId) {
@@ -657,10 +842,10 @@ export function createApp({
         if (item) {
           // 已购可以跨季穿戴；首次合并按离线购买时点校验货架和解锁。
           if (
-            !shopItemAvailable(item, Math.min(t, now())) ||
+            !shopItemAvailable(item, Math.min(t, serverNow)) ||
             ('season' in item &&
-              (t > now() ||
-                t < now() - 3 * DAY ||
+              (t > serverNow ||
+                t < serverNow - 3 * DAY ||
                 t < m.created_at ||
                 !(rewardProgress(m.id)['3-6']?.firstPassedAt <= t)))
           )
@@ -690,15 +875,16 @@ export function createApp({
         badges[k] = t;
       }
     }
+    for (const id of verifiedIsland) {
+      if (!Object.hasOwn(badges, id)) badges[id] = serverNow;
+    }
     // 音效开关孩子自己改，单独一个时间戳，不和家长设置互相覆盖
-    const settings = memberSettings(m);
     let soundAt = m.sound_at;
     if (typeof s.sound === 'boolean' && Number.isInteger(s.soundAt) && s.soundAt > m.sound_at) {
       settings.sound = s.sound;
-      soundAt = Math.min(s.soundAt, now());
+      soundAt = Math.min(s.soundAt, serverNow);
     }
     // 连同拥有标记上传，穿戴和家长设置分别合并。
-    const serverNow = now();
     let wearAt = Math.min(m.wear_at, serverNow);
     const incomingWearAt = Number.isInteger(s.wearAt) ? Math.min(s.wearAt, serverNow) : 0;
     if (incomingWearAt > wearAt) {
@@ -708,8 +894,16 @@ export function createApp({
         wearAt = incomingWearAt;
       }
     }
-    const gj = JSON.stringify(games);
-    const bj = JSON.stringify(badges);
+    if (
+      (s.readingMode === 'visual' || s.readingMode === 'short') &&
+      Number.isInteger(s.readingModeAt)
+    ) {
+      const incomingReadingModeAt = Math.min(s.readingModeAt, serverNow);
+      if (incomingReadingModeAt > (settings.readingModeAt ?? 0)) {
+        settings.readingMode = s.readingMode;
+        settings.readingModeAt = incomingReadingModeAt;
+      }
+    }
     if (
       Number.isInteger(s.wishAt) &&
       Math.min(s.wishAt, serverNow) > (settings.wishAt ?? 0) &&
@@ -718,6 +912,48 @@ export function createApp({
       settings.wish = s.wish;
       settings.wishAt = Math.min(s.wishAt, serverNow);
     }
+    if (
+      (s.errands !== undefined && typeof s.errands === 'object' && s.errands !== null) ||
+      Number.isInteger(s.errandsAt)
+    ) {
+      const incomingErrandsAt =
+        Number.isInteger(s.errandsAt) && s.errandsAt >= 0 ? Math.min(s.errandsAt, serverNow) : 0;
+      const prevDone = sanitizeErrandsDone(settings.errands?.done, serverNow);
+      const nextDone = sanitizeErrandsDone(s.errands?.done, serverNow);
+      const mergedDone = { ...prevDone };
+      for (const [k, t] of Object.entries(nextDone)) {
+        if (Object.keys(mergedDone).length >= 64 && !Object.hasOwn(mergedDone, k)) break;
+        mergedDone[k] = Object.hasOwn(mergedDone, k) ? Math.min(mergedDone[k], t) : t;
+      }
+      const prevDismissed = sanitizeDismissedDay(settings.errands?.dismissedDay);
+      const incomingDismissed = sanitizeDismissedDay(s.errands?.dismissedDay);
+      const mergedDismissed =
+        incomingErrandsAt > (settings.errandsAt ?? 0) ? incomingDismissed : prevDismissed;
+      const mergedErrands = {
+        ...(Object.keys(mergedDone).length > 0 && { done: mergedDone }),
+        ...(Object.keys(mergedDismissed).length > 0 && { dismissedDay: mergedDismissed }),
+      };
+      if (Object.keys(mergedErrands).length > 0) settings.errands = mergedErrands;
+      else delete settings.errands;
+      if (settings.errandsAt !== undefined || Number.isInteger(s.errandsAt)) {
+        settings.errandsAt = Math.max(settings.errandsAt ?? 0, incomingErrandsAt);
+      }
+    }
+    if (Array.isArray(s.showcase) && s.showcase.length <= 3 && Number.isInteger(s.showcaseAt)) {
+      const incomingShowcaseAt = Math.min(s.showcaseAt, serverNow);
+      if (incomingShowcaseAt > (settings.showcaseAt ?? 0)) {
+        const cleanShowcase = [...new Set(s.showcase)];
+        if (
+          cleanShowcase.length === s.showcase.length &&
+          cleanShowcase.every((id) => isShowcasableKey(id, badges))
+        ) {
+          settings.showcase = cleanShowcase;
+          settings.showcaseAt = incomingShowcaseAt;
+        }
+      }
+    }
+    const gj = JSON.stringify(games);
+    const bj = JSON.stringify(badges);
     const sj = JSON.stringify(settings);
     if (
       gj !== m.games_json ||
@@ -731,9 +967,18 @@ export function createApp({
     return {
       id: m.id,
       badges,
-      settings: { wear: settings.wear },
+      settings: {
+        wear: settings.wear,
+        ...(settings.readingMode !== undefined && { readingMode: settings.readingMode }),
+      },
       wearAt,
       ...(settings.wishAt !== undefined && { wish: settings.wish, wishAt: settings.wishAt }),
+      ...(settings.readingModeAt !== undefined && { readingModeAt: settings.readingModeAt }),
+      ...(settings.errands !== undefined && { errands: settings.errands }),
+      ...(settings.errandsAt !== undefined && { errandsAt: settings.errandsAt }),
+      ...(settings.showcase !== undefined && { showcase: settings.showcase }),
+      ...(settings.showcaseAt !== undefined && { showcaseAt: settings.showcaseAt }),
+      ...(settings.variantExposure !== undefined && { variantExposure: settings.variantExposure }),
     };
   }
 
@@ -978,12 +1223,19 @@ export function createApp({
         patch.postureChecks,
         serverNow,
       );
+    const nextSettings = {
+      ...settings,
+      ...patch,
+      ...(patch.readingMode !== undefined && {
+        readingModeAt: Math.max(serverNow, (settings.readingModeAt ?? 0) + 1),
+      }),
+    };
     q(
       'UPDATE members SET nickname=?, avatar=?, settings_json=?, edited_at=?, updated_at=?, wear_at=? WHERE id=?',
     ).run(
       body.nickname === undefined ? m.nickname : body.nickname?.trim() || null,
       body.avatar ?? m.avatar,
-      JSON.stringify({ ...settings, ...patch }),
+      JSON.stringify(nextSettings),
       now(),
       t,
       patch.wear ? now() : m.wear_at,
@@ -1111,8 +1363,13 @@ export function createApp({
     let challengeReplays = 0;
     const allowChallengeReplay = () => challengeReplays++ < MAX_CHALLENGE_REPLAYS_PER_SYNC;
     tx(db, () => {
-      for (const item of items)
-        itemAcks.push(familyItems.write(fid, members, ctx.login.pin_until > receivedAt, item));
+      for (const item of items) {
+        const ack = familyItems.write(fid, members, ctx.login.pin_until > receivedAt, item);
+        itemAcks.push(ack);
+        if (!ack.reason && ack.item && !ack.item.deleted && ack.item.type === 'routebook') {
+          awardIslandBadgesForMember(fid, ack.item.memberId, ack.item.createdAt);
+        }
+      }
       for (const r of records) {
         const mid = typeof r?.memberId === 'string' ? r.memberId : '';
         const clientId = typeof r?.clientId === 'string' ? r.clientId : undefined;
@@ -1176,17 +1433,22 @@ export function createApp({
             continue;
           }
         }
-        if (storeRecord(fid, mid, c) === 'accepted' && c.activity && !c.suspicious) {
-          const ids = activityBadges(c.activity, c.rec.activity, c.result);
-          if (ids.length) {
-            const current = q('SELECT badges_json FROM members WHERE id=?').get(mid);
-            const badges = JSON.parse(current.badges_json);
-            for (const id of ids) badges[id] ??= c.rec.startedAt;
-            q('UPDATE members SET badges_json=?, updated_at=? WHERE id=?').run(
-              JSON.stringify(badges),
-              clock(),
-              mid,
-            );
+        if (storeRecord(fid, mid, c) === 'accepted' && !c.suspicious) {
+          if (c.activity) {
+            const ids = activityBadges(c.activity, c.rec.activity, c.result);
+            if (ids.length) {
+              const current = q('SELECT badges_json FROM members WHERE id=?').get(mid);
+              const badges = JSON.parse(current.badges_json);
+              for (const id of ids) badges[id] ??= c.rec.startedAt;
+              q('UPDATE members SET badges_json=?, updated_at=? WHERE id=?').run(
+                JSON.stringify(badges),
+                clock(),
+                mid,
+              );
+            }
+          }
+          if (c.activity || c.rec.postcard || c.rec.refId === POSTCARD) {
+            awardIslandBadgesForMember(fid, mid, c.rec.startedAt);
           }
         }
         // 已存的版本更高也算确认：客户端可以清队列

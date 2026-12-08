@@ -277,3 +277,123 @@ export function readingPages(text: string, limit: number): number[] {
   }
   return starts;
 }
+
+/** 克隆草稿并在单段重练时保留已完成段落与当前页之前已盖的章。 */
+export function resetMailSegment(
+  draft: MailDraft,
+  part: Part,
+  from: number,
+  target: string,
+): MailDraft {
+  const safeFrom = Math.max(0, Math.min(from, target.length));
+  const cloneParts: Record<Part, PostPart> = {
+    english: { ...draft.parts.english },
+    pinyin: { ...draft.parts.pinyin },
+    reply: { ...draft.parts.reply },
+  };
+  const cloneInputs: MailEvidence['inputs'] | undefined = draft.inputs
+    ? {
+        english: draft.inputs.english.map((e) => [...e] as MailInput),
+        pinyin: draft.inputs.pinyin.map((e) => [...e] as MailInput),
+        reply: draft.inputs.reply.map((e) => [...e] as MailInput),
+      }
+    : undefined;
+
+  // 用于同步恢复连击状态：先复原当前 part 之前已走完的段，再截断当前 part。
+  const probe: MailDraft = {
+    edition: draft.edition,
+    seed: draft.seed,
+    choice: draft.choice,
+    run: { ...draft.run },
+    recent: [...draft.recent],
+    step: part,
+    wrong: false,
+    combo: 0,
+    best: 0,
+    parts: {
+      english: { ...cloneParts.english },
+      pinyin: { ...cloneParts.pinyin },
+      reply: { ...cloneParts.reply },
+    },
+  };
+
+  if (safeFrom === 0) {
+    cloneParts[part] = blankPart();
+    if (cloneInputs) cloneInputs[part] = [];
+    // 若重练第一段，连击与最高连击归零；否则保留此前已完成段落的最大值并归零当前连击。
+    const best =
+      part === 'english'
+        ? 0
+        : Math.max(0, ...PARTS.slice(0, PARTS.indexOf(part)).map((p) => cloneParts[p].first));
+    return {
+      ...draft,
+      run: { ...draft.run },
+      recent: [...draft.recent],
+      step: part,
+      gate: false,
+      wrong: false,
+      combo: 0,
+      best: Math.min(draft.best, best),
+      parts: cloneParts,
+      ...(cloneInputs && { inputs: cloneInputs }),
+    };
+  }
+
+  if (cloneInputs) {
+    probe.parts[part] = blankPart();
+    const keptInputs: MailInput[] = [];
+    for (const [at, ms, rawInput] of cloneInputs[part]) {
+      const before = probe.parts[part].chars;
+      if (before >= safeFrom) break;
+      let matched = 0;
+      while (
+        matched < rawInput.length &&
+        before + matched < target.length &&
+        rawInput[matched] === target[before + matched]
+      ) {
+        matched++;
+      }
+      if (
+        before + matched > safeFrom ||
+        (before + matched === safeFrom && matched < rawInput.length)
+      ) {
+        const sliced = rawInput.slice(0, safeFrom - before);
+        if (sliced.length > 0) {
+          typeMail(probe, part, target, sliced, ms);
+          keptInputs.push([at, ms, sliced]);
+        }
+        break;
+      }
+      typeMail(probe, part, target, rawInput, ms);
+      keptInputs.push([at, ms, rawInput]);
+    }
+    cloneParts[part] = probe.parts[part];
+    cloneInputs[part] = keptInputs;
+  } else {
+    const prev = cloneParts[part];
+    cloneParts[part] = {
+      ...prev,
+      chars: Math.min(prev.chars, safeFrom),
+      first: Math.min(prev.first, safeFrom),
+    };
+    probe.combo = 0;
+    probe.wrong = false;
+  }
+
+  const priorBest = PARTS.slice(0, PARTS.indexOf(part)).reduce(
+    (max, p) => Math.max(max, cloneParts[p].first),
+    0,
+  );
+  return {
+    ...draft,
+    run: { ...draft.run },
+    recent: [...draft.recent],
+    step: part,
+    gate: false,
+    wrong: probe.wrong,
+    combo: probe.combo,
+    best: Math.max(probe.best, Math.min(draft.best, priorBest)),
+    parts: cloneParts,
+    ...(cloneInputs && { inputs: cloneInputs }),
+  };
+}

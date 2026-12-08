@@ -30,7 +30,7 @@
   let showAllLocked = $state(false);
   const previewPool = $derived.by(() => {
     const items: { id: string; title: string; unlockHint: string; open: boolean }[] = [];
-    for (const id of ['beat', 'dive'] as const) {
+    for (const id of ['shadow-lab', 'proofread', 'shells', 'beat', 'dive'] as const) {
       const a = ACTIVITIES.get(id);
       if (a)
         items.push({
@@ -46,7 +46,7 @@
       unlockHint: '通关 3-6 后开放',
       open: fullHarbor,
     });
-    for (const id of ['cards', 'lighthouse'] as const) {
+    for (const id of ['cards', 'route-book', 'lighthouse'] as const) {
       const a = ACTIVITIES.get(id);
       if (a)
         items.push({
@@ -224,28 +224,32 @@
     </div>
 
     {#if !fullHarbor}
-      <header class="sign">
-        <h2>现在就能玩</h2>
-        <span>用刚学会的键就能出发</span>
-      </header>
-      <div class="tiles cards">
-        {#each unlocked as a, i (a.id)}
-          {@const saved = saves.some((d) => d.id === a.id)}
-          <button
-            class="card"
-            style={lookStyle(a.id)}
-            style:--i={i}
-            onclick={() => (app.route = { name: 'activity', id: a.id, resume: saved })}
-          >
-            <span class="art"><ActivityEmblem id={a.id} size={58} /></span>
-            <span class="body">
-              <strong>{a.title}</strong>
-              <small>{a.desc}</small>
-            </span>
-            {#if saved}<span class="chip">有存档</span>{/if}
-          </button>
-        {/each}
-      </div>
+      {#if unlocked.length}
+        <header class="sign">
+          <h2>现在就能玩</h2>
+          <span>用刚学会的键就能出发</span>
+        </header>
+        <div class="tiles cards">
+          {#each unlocked as a, i (a.id)}
+            {@const saved = saves.some((d) => d.id === a.id)}
+            <button
+              class="card"
+              style={lookStyle(a.id)}
+              style:--i={i}
+              onclick={() => (app.route = { name: 'activity', id: a.id, resume: saved })}
+            >
+              <span class="art"><ActivityEmblem id={a.id} size={58} /></span>
+              <span class="body">
+                <strong>{a.title}</strong>
+                <small>{a.desc}</small>
+              </span>
+              {#if saved}<span class="chip">有存档</span>{/if}
+            </button>
+          {/each}
+        </div>
+      {:else}
+        <p class="ptip">通关 1-1（学会 F 和 J）后就会开放第一批出海玩法。</p>
+      {/if}
 
       {#if previewPool.length}
         <header class="sign">
@@ -277,7 +281,9 @@
 
     {#if fullHarbor || showAllLocked}
       {#each groups as [category, label, hint] (category)}
-        {@const list = activities.filter((a) => a.category === category)}
+        {@const list = activities.filter(
+          (a) => a.category === category && (fullHarbor || !a.unlock(app.activityContext)),
+        )}
         {#if list.length || category === 'play'}
           <header class="sign">
             <h2>{label}</h2>

@@ -1,6 +1,7 @@
 <!-- 我的进步：读这个成员的全部记录交给 ProgressView。带 memberId 时是家长只读视角，返回家长区 -->
 <script lang="ts">
   import PageHeader from '../components/PageHeader.svelte';
+  import type { FamilyItem, VariantExposure } from '../../activities/types';
   import type { KeyStat } from '../../engine/adaptive';
   import type { LessonProgress } from '../../engine/progress';
   import type { Profile, SessionRec } from '../../store/db';
@@ -21,6 +22,8 @@
     progress: Record<string, LessonProgress>;
     keyStats: Record<string, KeyStat>;
     sessions: SessionRec[];
+    variantExposure: Record<string, VariantExposure>;
+    familyItems: FamilyItem[];
   } | null>(null);
 
   let failed = $state(false);
@@ -37,9 +40,13 @@
       app.repo.getProgress(id),
       app.repo.getKeyStats(id),
       app.repo.listSessions(id),
+      app.repo.getVariantExposure(id),
+      app.repo.listFamilyItems('routebook'),
     ])
-      .then(([progress, keyStats, sessions]) => {
-        if (live) data = { memberId: id, progress, keyStats, sessions };
+      .then(([progress, keyStats, sessions, variantExposure, familyItems]) => {
+        if (live) {
+          data = { memberId: id, progress, keyStats, sessions, variantExposure, familyItems };
+        }
       })
       .catch(() => {
         if (live) failed = true;
@@ -79,6 +86,14 @@
     {#if finger}
       <div class="pagecol"><FingerDrillButton {finger} sessions={data.sessions} /></div>
     {/if}
-    <ProgressView progress={data.progress} keyStats={data.keyStats} sessions={data.sessions} />
+    <ProgressView
+      progress={data.progress}
+      keyStats={data.keyStats}
+      sessions={data.sessions}
+      variantExposure={data.variantExposure}
+      familyItems={data.familyItems}
+      alwaysHint={member.settings.alwaysHint ?? false}
+      readonly={viewer}
+    />
   {/if}
 </section>

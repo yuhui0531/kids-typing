@@ -303,3 +303,162 @@ it('护眼在存档前不会打开，保存失败后可在原安全点重试', a
   expect(resume).toHaveBeenCalledOnce();
   expect(state.practiceMs).toBe(0);
 });
+
+it('checkBadges 传入 memberId、routebook 家庭条目与变式曝光，支持即时授章与防刷拦截', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'check-badges-integration'));
+  try {
+    state.repo = repo;
+    state.family = { id: 'fam', name: '海岛家', account: 'fam' };
+    const sibling = { ...child, id: 'sibling' };
+    await repo.updateProfile(child);
+    await repo.updateProfile(sibling);
+
+    // sibling 写了成功路书，不能算到 child 头上
+    await repo.saveFamilyItem({
+      id: 'rb-sibling',
+      familyId: 'fam',
+      memberId: sibling.id,
+      type: 'routebook',
+      deleted: false,
+      json: {
+        kind: 'routebook',
+        rootId: 'r-sib',
+        rev: 1,
+        mapSeed: 0,
+        mapKind: 'starter',
+        rulesVer: 1,
+        title: '别人的路书',
+        lines: ['go 4'],
+        mode: 'author',
+        outcome: { reachedGoal: true, reachedStep: 1, totalLines: 1 },
+      },
+    });
+    // child 做过一次引导影子实验和一次新变式无提示挑战，但该变式在 exposure 里被标为已曝光提示
+    await repo.recordVariantExposure(child.id, 'shadow:shell:s7:t3', {
+      concept: 'shadow-size',
+      firstSeenAt: 10,
+      hintExposed: true,
+    });
+    await repo.saveResult(child.id, {
+      session: {
+        profileId: child.id,
+        clientId: 'sh-1',
+        ver: 1,
+        kind: 'activity',
+        refId: 'shadow-lab',
+        startedAt: 1000,
+        durationMs: 5000,
+        complete: true,
+        targetChars: 4,
+        firstTryCorrect: 4,
+        extraErrors: 0,
+        accuracy: 1,
+        cpm: 48,
+        wpm: 0,
+        maxCombo: 0,
+        perKey: {},
+        activityPassed: true,
+        activity: {
+          activityVer: 1,
+          seed: 1,
+          params: { guidedSilhouette: 'fish', challengeVariantId: 'shadow:shell:s7:t3' },
+          payload: {
+            predict: { question: 'nearer', firstChoice: 'bigger', resolved: true },
+            explore: {
+              startPos: 5,
+              steps: [
+                [100, 'f'],
+                [200, 'j'],
+                [300, 'j'],
+              ],
+            },
+            challenge: {
+              variantId: 'shadow:shell:s7:t3',
+              startPos: 7,
+              targetPos: 3,
+              steps: [
+                [400, 'f'],
+                [500, 'f'],
+                [600, 'f'],
+                [700, 'f'],
+              ],
+              hintUsed: false,
+              confirmedAt: 800,
+            },
+          },
+        },
+      },
+    });
+
+    state.profile = child;
+    const firstAwarded = await state.checkBadges();
+    expect(firstAwarded.map((b) => b.id)).toContain('island-light-observer');
+    expect(firstAwarded.map((b) => b.id)).not.toContain('island-shadow-transfer');
+    expect(firstAwarded.map((b) => b.id)).not.toContain('island-route-author');
+
+    // child 自己保存路书后，checkBadges 应即时授予 island-route-author
+    await repo.saveFamilyItem({
+      id: 'rb-child',
+      familyId: 'fam',
+      memberId: child.id,
+      type: 'routebook',
+      deleted: false,
+      json: {
+        kind: 'routebook',
+        rootId: 'r-child',
+        rev: 1,
+        mapSeed: 0,
+        mapKind: 'starter',
+        rulesVer: 1,
+        title: '我的路书',
+        lines: ['go 4'],
+        mode: 'author',
+        outcome: { reachedGoal: true, reachedStep: 1, totalLines: 1 },
+      },
+    });
+    const secondAwarded = await state.checkBadges();
+    expect(secondAwarded.map((b) => b.id)).toEqual(['island-route-author']);
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    state.repo = null;
+    state.family = null;
+    repo.db.close();
+  }
+});
+
+it('addToShowcase、setReadingMode 与 dismissErrandToday 保持档案隔离且满 3 枚不顶掉已有项', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'showcase-isolation'));
+  try {
+    state.repo = repo;
+    const childB = { ...child, id: 'child-b' };
+    await repo.updateProfile(child);
+    await repo.updateProfile(childB);
+    state.profiles = [child, childB];
+    state.profile = child;
+
+    expect(await state.addToShowcase('first-lesson')).toBe(true);
+    expect(await state.addToShowcase('comeback')).toBe(true);
+    expect(await state.addToShowcase('stars-30')).toBe(true);
+    expect(await state.addToShowcase('stars-100')).toBe(false);
+    expect(state.profile?.showcase).toEqual(['first-lesson', 'comeback', 'stars-30']);
+
+    await state.setReadingMode('visual');
+    await state.dismissErrandToday('milestone:shells');
+    expect(state.profile?.settings.readingMode).toBe('visual');
+    expect(state.profile?.errands?.dismissedDay?.['milestone:shells']).toBeDefined();
+
+    // 切换到 childB 不串展示板与差事状态
+    await state.selectProfile(childB);
+    expect(state.profile?.id).toBe('child-b');
+    expect(state.profile?.showcase).toBeUndefined();
+    expect(state.profile?.settings.readingMode).toBeUndefined();
+    expect(state.profile?.errands).toBeUndefined();
+  } finally {
+    state.repo = null;
+    repo.db.close();
+  }
+});

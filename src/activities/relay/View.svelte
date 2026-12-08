@@ -5,7 +5,7 @@
   import { app, REST_AFTER_MS } from '../../ui/state.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import { AVATARS } from '../../ui/art';
-  import type { ActivityViewProps, FamilyItem } from '../types';
+  import type { ActivityViewProps, FamilyItem, Json } from '../types';
   import { books, chapterLength, CHAPTER_MAX, CHAPTER_MIN, readChapter, STARTERS } from './logic';
 
   type Draft = { thread: string; pageId: string; order: number; text: string; writing: boolean };
@@ -18,6 +18,10 @@
   let busy = $state(false);
   let editor = $state<HTMLTextAreaElement>();
   let pageTitle = $state<HTMLHeadingElement>();
+  let draftCopies = $state.raw<
+    Array<{ id: string; savedAt: number; title?: string; payload: Json }>
+  >([]);
+  let draftBoxOpen = $state(false);
   const draft = $derived((checkpoint as Draft | null) ?? empty);
   const library = $derived(books(items ?? []));
   const pages = $derived(library.get(draft.thread) ?? []);
@@ -42,9 +46,16 @@
     const repo = app.repo;
     if (!repo) return;
     let live = true;
-    void repo.listFamilyItems('relay').then(
-      (rows) => {
-        if (live) items = rows;
+    const member = app.profile?.id;
+    void Promise.all([
+      repo.listFamilyItems('relay'),
+      member ? repo.listCreativeDraftCopies(member, 'relay') : Promise.resolve([]),
+    ]).then(
+      ([rows, copies]) => {
+        if (live) {
+          items = rows;
+          draftCopies = copies;
+        }
       },
       () => {
         if (live) error = '故事册暂时打不开。';
@@ -58,6 +69,23 @@
     if (mark && !paused && !busy && !draft.writing && app.practiceMs >= REST_AFTER_MS)
       update(checkpoint, true);
   });
+
+  async function restoreDraftCopy(payload: Json) {
+    if (paused || busy || !payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+    const obj = payload as Record<string, unknown>;
+    const thread = typeof obj.thread === 'string' && obj.thread ? obj.thread : crypto.randomUUID();
+    const pageId = typeof obj.pageId === 'string' ? obj.pageId : '';
+    const order =
+      typeof obj.order === 'number' && Number.isInteger(obj.order) && obj.order >= 1
+        ? obj.order
+        : 1;
+    const text = typeof obj.text === 'string' ? obj.text : '';
+    error = '';
+    update({ thread, pageId, order, text, writing: true }, true);
+    draftBoxOpen = false;
+    await tick();
+    editor?.focus();
+  }
 
   /** 翻页后把焦点带回正文标题，屏幕阅读器也能接着读。 */
   async function read(thread: string, pageId = '') {
@@ -324,6 +352,44 @@
       {@render writeBook()}
     {/if}
   {/if}
+  {#if draftCopies.length > 0}
+    <div class="relay-drafts">
+      <button
+        type="button"
+        class="cap btn small"
+        disabled={paused || busy}
+        aria-expanded={draftBoxOpen}
+        onclick={() => (draftBoxOpen = !draftBoxOpen)}
+      >
+        历史草稿 · {draftCopies.length} 份
+      </button>
+      {#if draftBoxOpen}
+        <ul class="relay-draft-list" aria-label="保留的故事草稿">
+          {#each draftCopies as copy (copy.id)}
+            {@const copyObj =
+              copy.payload && typeof copy.payload === 'object' && !Array.isArray(copy.payload)
+                ? (copy.payload as Record<string, unknown>)
+                : null}
+            {@const copyText = typeof copyObj?.text === 'string' ? copyObj.text.trim() : ''}
+            <li>
+              <div class="relay-draft-meta">
+                <strong>{copy.title || copyText || '未命名故事页'}</strong>
+                {#if copyText}<small>{chapterLength(copyText)} 字</small>{/if}
+              </div>
+              <button
+                type="button"
+                class="cap btn small"
+                disabled={paused || busy}
+                onclick={() => void restoreDraftCopy(copy.payload)}
+              >
+                找回草稿
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
   {#if error}
     <div role="alert">{error}</div>
     {#if !items}<button
@@ -566,6 +632,45 @@
   }
   button:disabled {
     opacity: 0.64;
+  }
+  .relay-drafts {
+    width: 100%;
+    display: grid;
+    gap: 8px;
+    justify-items: start;
+  }
+  .relay-draft-list {
+    width: 100%;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .relay-draft-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border: 2px solid var(--ink);
+    border-radius: 14px;
+    background: var(--card);
+  }
+  .relay-draft-meta {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .relay-draft-meta strong {
+    font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .relay-draft-meta small {
+    font-size: 13px;
+    color: var(--ink-soft);
   }
   @media (max-width: 720px) {
     .relay-spread {

@@ -61,7 +61,7 @@
   const unlockedActivities = $derived(
     [...ACTIVITIES.values()].filter((a) => a.unlock(app.activityContext)).length,
   );
-  const harborOpen = $derived(unlockedActivities > 0);
+  const harborOpen = $derived(unlockedActivities > 0 || app.activityContext.cleared('1-1'));
   const badgeCount = $derived(
     BADGES.filter((b) => Object.hasOwn(app.profile?.badges ?? {}, b.id)).length,
   );
@@ -304,7 +304,11 @@
             <span class="dock-copy">
               <strong>出海码头</strong>
               <span class="hint">
-                {postOpen ? '自由探险与创作' : `已开放 ${unlockedActivities} 个玩法`}
+                {postOpen
+                  ? '自由探险与创作'
+                  : unlockedActivities > 0
+                    ? `已开放 ${unlockedActivities} 个玩法`
+                    : '出海看看'}
               </span>
             </span>
           </button>

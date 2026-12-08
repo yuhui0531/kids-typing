@@ -8,7 +8,15 @@ import { recordOut } from './records.mjs';
 const ID = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
 const MAX_BYTES = 8192;
 const MAX_VER = 1_000_000;
-const PARENT_CLEANUP = new Set(['creation', 'maze-pattern', 'note', 'relay', 'memory']);
+const PARENT_CLEANUP = new Set([
+  'creation',
+  'maze-pattern',
+  'note',
+  'relay',
+  'memory',
+  'routebook',
+  'routebook-receipt',
+]);
 
 /** 数据库字段在同步接口统一为 camelCase。 */
 export function familyItemOut(row) {
@@ -61,6 +69,9 @@ export function familyItemStore(db, clock, now) {
   const packVersion = db.prepare('SELECT json FROM family_pack_versions WHERE id=? AND ver=?');
   const replyExists = db.prepare(`SELECT 1 FROM family_items WHERE family_id=? AND member_id=?
     AND type='note' AND json_extract(json, '$.replyTo')=? AND id<>? LIMIT 1`);
+  const routeReceiptExists =
+    db.prepare(`SELECT 1 FROM family_items WHERE family_id=? AND member_id=?
+    AND type='routebook-receipt' AND deleted=0 AND json_extract(json, '$.routeItemId')=? AND id<>? LIMIT 1`);
   const get = (familyId, id) => {
     const row = find.get(id);
     return row?.family_id === familyId && !row.deleted ? familyItemOut(row) : undefined;
@@ -158,6 +169,13 @@ export function familyItemStore(db, clock, now) {
         replyExists.get(familyId, raw.memberId, raw.json.replyTo, raw.id)
       )
         return fail('note already answered');
+      if (
+        !raw.deleted &&
+        raw.type === 'routebook-receipt' &&
+        raw.json?.routeItemId &&
+        routeReceiptExists.get(familyId, raw.memberId, raw.json.routeItemId, raw.id)
+      )
+        return fail('routebook receipt already exists');
       if (!raw.deleted && raw.type === 'maze-pattern') {
         const artwork = decodePattern(raw.json);
         if (artwork) {

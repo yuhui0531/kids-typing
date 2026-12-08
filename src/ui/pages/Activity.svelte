@@ -17,15 +17,28 @@
     type ActivityResult,
     type ActivityViewProps,
     type Json,
+    type VariantExposure,
   } from '../../activities/types';
+  import type { Badge } from '../../content/badges';
   import { dayStart } from '../../engine/time';
   import { coinsForRun } from '../../engine/combo';
   import { initialActive, snapshotActive } from '../../engine/active-intervals';
   import { ActiveSample } from '../../engine/rest';
+  import { readStashedList } from '../../engine/stash';
+  import {
+    canOpenRestart,
+    extractCreativeDraftTitle,
+    formatActivityParamsLabel,
+    hasActivityAction,
+    paramsEqual,
+    resolveActivityRestartMode,
+  } from '../../engine/restart';
   import { unlockAudio } from '../../audio/sound';
   import { app, type Route } from '../state.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import SyncChip from '../components/SyncChip.svelte';
+  import Icon from '../components/Icon.svelte';
+  import RestartDialog from '../components/RestartDialog.svelte';
   import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
   import { lookStyle } from '../../activities/look';
 
@@ -39,17 +52,33 @@
   const repo = app.repo!;
   const profile = app.profile!;
   const key = `activity:${profile.id}:${entry.id}` as const;
+  const stashKey = `activity-stash:${profile.id}` as const;
   const tabKey = `kids-typing.${app.family?.id}.${key}`;
   const active = new ActiveSample();
   let windowAt = 0;
   let sampledAt = 0;
   let held = false;
   let printing = false;
-  let composing = false;
+  let composing = $state(false);
   let windowElapsed = 0;
   let ctx = $state.raw(activityContext(app.progress));
   let View = $state<Component<ActivityViewProps>>();
   let draft = $state.raw<ActivityRun>();
+  let stashedDrafts = $state.raw<ActivityRun[]>([]);
+  let exposures = $state.raw<Record<string, VariantExposure>>({});
+  let pendingRestartConfig = $state.raw<
+    { seed: number; params: Json; activityVer: number } | undefined
+  >(undefined);
+  const plainJson = <T,>(value: T): T => {
+    if (value === null || value === undefined || typeof value !== 'object') return value;
+    return JSON.parse(JSON.stringify($state.snapshot(value))) as T;
+  };
+  let viewMeaningfulAction = $state(false);
+  let restartOpen = $state(false);
+  let restartFromPause = $state(false);
+  let restartError = $state('');
+  let restartEpoch = 0;
+  const restartMode = $derived(resolveActivityRestartMode(activity));
   const CATEGORY_LABEL = {
     learn: '练本领',
     play: '去探险',
@@ -61,7 +90,14 @@
   let task = $state.raw<unknown>();
   let run = $state.raw<ActivityRun>();
   let result = $state<ActivityResult>();
-  let summary = $state<{ coins: number; badgeIds: string[] }>();
+  let summary = $state<{
+    coins: number;
+    badgeIds: string[];
+    medals?: Badge[];
+    newBadgeIds?: string[];
+  }>();
+  let showcaseAdded = $state(false);
+  let showcaseBusy = $state(false);
   const wonBadges = $derived(
     summary?.badgeIds.filter((id) => Object.hasOwn(app.profile?.badges ?? {}, id)) ?? [],
   );
@@ -86,13 +122,16 @@
   async function load() {
     phase = 'loading';
     loadErr = false;
+    const mountEpoch = restartEpoch;
     try {
-      const [stored, items, module] = await Promise.all([
+      const [stored, items, module, stashMap, exposureMap] = await Promise.all([
         repo.getMeta(key),
         activity?.id === 'cards' ? repo.listFamilyItems('pack') : [],
         activity && ACTIVITY_VIEWS[activity.id]?.(),
+        repo.getMeta(stashKey),
+        repo.getVariantExposure(profile.id),
       ]);
-      if (app.route !== entry) return;
+      if (app.route !== entry || restartEpoch !== mountEpoch) return;
       const byId = new Map(items.map((item) => [item.id, item]));
       ctx = activityContext(app.progress, (id) => byId.get(id));
       draft = stored;
@@ -111,6 +150,51 @@
       } catch {
         // IndexedDB 是主存档。
       }
+      let stashedList = readStashedList(stashMap, entry.id);
+      if (entry.params !== undefined) {
+        if (draft && !paramsEqual(entry.params, draft.params)) {
+          const matched = stashedList.find((s) => paramsEqual(entry.params, s.params));
+          if (matched) {
+            const swapped = await repo.activateStashedDraft(key, stashKey, entry.id, matched);
+            clearJournal();
+            if (swapped.ok) {
+              draft = swapped.draft;
+              stashedList = swapped.stashedList;
+            } else {
+              stashedList = await repo.stashCurrentActivityDraft(
+                key,
+                stashKey,
+                entry.id,
+                draft.runId,
+              );
+              draft = undefined;
+            }
+          } else {
+            stashedList = await repo.stashCurrentActivityDraft(
+              key,
+              stashKey,
+              entry.id,
+              draft.runId,
+            );
+            clearJournal();
+            draft = undefined;
+          }
+        } else if (!draft && stashedList.length) {
+          const matched = stashedList.find((s) => paramsEqual(entry.params, s.params));
+          if (matched) {
+            const swapped = await repo.activateStashedDraft(key, stashKey, entry.id, matched);
+            if (swapped.ok) draft = swapped.draft;
+            stashedList = swapped.stashedList;
+          }
+        }
+      } else if (!draft && stashedList.length === 1) {
+        const only = stashedList[0]!;
+        const swapped = await repo.activateStashedDraft(key, stashKey, entry.id, only);
+        if (swapped.ok) draft = swapped.draft;
+        stashedList = swapped.stashedList;
+      }
+      stashedDrafts = stashedList;
+      exposures = exposureMap ?? {};
       View = module?.default;
       if (entry.fresh && View) start();
       else if (entry.resume && draft && View) start(draft);
@@ -125,7 +209,7 @@
   async function checkpoint() {
     if (!run || phase === 'result' || !hasDraft()) return true;
     try {
-      const saved = phase === 'run' ? withTiming(run) : run;
+      const saved = plainJson(phase === 'run' ? withTiming(run) : run);
       await repo.saveActivityDraft(key, saved);
       return true;
     } catch {
@@ -155,15 +239,19 @@
   /** 可以沿用已保存的种子，也可以按新的建议参数开始。 */
   function start(saved?: ActivityRun) {
     if (!activity || !canPlay || app.rest) return;
-    const initial = saved ?? {
-      id: activity.id,
-      ...app.newRun(),
-      elapsedMs: 0,
-      activityVer: activity.version,
-      seed: crypto.getRandomValues(new Uint32Array(1))[0]!,
-      params: entry.params ?? activity.params?.(ctx, app.keyStats) ?? null,
-      payload: null,
-    };
+    const rawParams =
+      pendingRestartConfig?.params ?? entry.params ?? activity.params?.(ctx, app.keyStats) ?? null;
+    const initial = saved
+      ? plainJson(saved)
+      : {
+          id: activity.id,
+          ...app.newRun(),
+          elapsedMs: 0,
+          activityVer: pendingRestartConfig?.activityVer ?? activity.version,
+          seed: pendingRestartConfig?.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]!,
+          params: plainJson(rawParams),
+          payload: null,
+        };
     task =
       replayVersion(activity, initial.activityVer)?.build(initial.seed, initial.params, ctx) ??
       null;
@@ -171,6 +259,9 @@
       error = saved ? '这份旧存档打不开，可以重新开一局。' : '这局暂时不能开始。';
       return;
     }
+    pendingRestartConfig = undefined;
+    viewMeaningfulAction = false;
+    showcaseAdded = false;
     unlockAudio();
     app.activitySettled = activity.scoring === 'none' || activity.category === 'family';
     if (app.activitySettled) app.syncIfStale();
@@ -184,6 +275,157 @@
     held = false;
     active.sample(sampledAt, true);
     phase = 'run';
+  }
+
+  async function resumeStashed(saved: ActivityRun) {
+    if (!activity || !canPlay || app.rest) return;
+    try {
+      const swapped = await repo.activateStashedDraft(key, stashKey, activity.id, saved);
+      stashedDrafts = swapped.stashedList;
+      if (!swapped.ok || !swapped.draft) {
+        error = '这一局已经完成，不需要再继续啦。';
+        return;
+      }
+      clearJournal();
+      draft = swapped.draft;
+    } catch {
+      error = '暂时没法恢复刚才那局，请再试一次。';
+      return;
+    }
+    start(saved);
+  }
+
+  async function handleRecordExposure(variantId: string, patch: Partial<VariantExposure>) {
+    const next = await repo.recordVariantExposure(profile.id, variantId, patch);
+    exposures = next;
+  }
+
+  function handleGetExposure(variantId: string) {
+    return exposures[variantId];
+  }
+
+  async function resetToReady(discardAttempt: boolean) {
+    const oldRun = run;
+    if (!oldRun || !activity) return;
+    if (discardAttempt) {
+      await repo.discardIncompleteAttempt(oldRun.runId, key);
+    } else {
+      await repo.clearActivityDraft(key, oldRun.runId);
+    }
+    clearJournal();
+    restartEpoch++;
+    active.sample(performance.now(), false);
+    held = false;
+    draft = undefined;
+    pendingRestartConfig = {
+      seed: oldRun.seed,
+      params: plainJson(oldRun.params),
+      activityVer: oldRun.activityVer,
+    };
+    run = undefined;
+    task = undefined;
+    viewMeaningfulAction = false;
+    error = '';
+    phase = 'ready';
+  }
+
+  async function forkCreativeDraft() {
+    const oldRun = run;
+    if (!oldRun || !activity) return;
+    const meaningful = hasActivityAction(activity, oldRun.payload) || viewMeaningfulAction;
+    if (meaningful && oldRun.payload !== null) {
+      const title = extractCreativeDraftTitle(oldRun.payload);
+      await repo.saveCreativeDraftCopy(profile.id, activity.id, {
+        id: oldRun.runId,
+        savedAt: Date.now(),
+        ...(title ? { title } : {}),
+        payload: plainJson(oldRun.payload),
+      });
+    }
+    await repo.discardIncompleteAttempt(oldRun.runId, key);
+    clearJournal();
+    restartEpoch++;
+    draft = undefined;
+    app.dataRev++;
+    const nextRun: ActivityRun = {
+      id: activity.id,
+      ...app.newRun(),
+      elapsedMs: 0,
+      activityVer: activity.version,
+      seed: oldRun.seed,
+      params: plainJson(oldRun.params),
+      payload: null,
+    };
+    openWindow(nextRun);
+    viewMeaningfulAction = false;
+    error = '';
+    sampledAt = performance.now();
+    held = false;
+    active.sample(sampledAt, true);
+    phase = 'run';
+  }
+
+  function requestRestart(source: 'bar' | 'pause') {
+    if (
+      !canOpenRestart({
+        rest: app.rest,
+        phase,
+        busy: phase === 'saving',
+        composing,
+        restartMode,
+      }) ||
+      restartOpen ||
+      restartMode === 'none'
+    )
+      return;
+    const meaningful = hasActivityAction(activity, run?.payload ?? null) || viewMeaningfulAction;
+    if (restartMode === 'round' && !meaningful) {
+      void resetToReady(false);
+      return;
+    }
+    if (restartMode === 'creative' && !meaningful) {
+      void forkCreativeDraft();
+      return;
+    }
+    if (phase === 'run') {
+      if (run) run = withTiming({ ...run, elapsedMs: time() });
+      phase = 'paused';
+      active.sample(performance.now(), false);
+    }
+    restartFromPause = source === 'pause';
+    restartError = '';
+    restartOpen = true;
+  }
+
+  function cancelRestart() {
+    restartOpen = false;
+    restartError = '';
+    if (!restartFromPause) resume();
+  }
+
+  async function confirmRestart() {
+    restartError = '';
+    try {
+      if (restartMode === 'creative') await forkCreativeDraft();
+      else await resetToReady(true);
+      restartOpen = false;
+    } catch {
+      restartError =
+        restartMode === 'creative'
+          ? '保存草稿副本失败，请再试一次。'
+          : '清理刚才这局记录失败，请再试一次。';
+    }
+  }
+
+  async function pinToShowcase(id: string) {
+    if (showcaseBusy || !id) return;
+    showcaseBusy = true;
+    try {
+      const ok = await app.addToShowcase(id);
+      if (ok) showcaseAdded = true;
+    } finally {
+      showcaseBusy = false;
+    }
   }
 
   /** 停表、存档，再允许外壳弹出护眼层。 */
@@ -278,13 +520,19 @@
   async function restart(params: Json) {
     await discard();
     if (app.route === entry)
-      app.route = { name: 'activity', id: entry.id, params, fresh: true, back: entry.back };
+      app.route = {
+        name: 'activity',
+        id: entry.id,
+        params: plainJson(params),
+        fresh: true,
+        back: entry.back,
+      };
   }
 
   /** 由玩法提供安全点，护眼无需了解具体游戏过程。 */
   function update(payload: Json, safePoint = false) {
     if (!run || phase !== 'run' || app.rest) return;
-    run = { ...run, payload };
+    run = { ...run, payload: plainJson(payload) };
     redirect = false;
     if (safePoint) app.restAt(pause, resume);
   }
@@ -292,9 +540,12 @@
   /** 客户端判定和服务端重放调用相同版本。 */
   async function finish(payload: Json) {
     if (!activity || !run || app.rest || (phase !== 'run' && phase !== 'paused')) return;
+    const myEpoch = restartEpoch;
+    const existingBadges = new Set(Object.keys(app.profile?.badges ?? {}));
+    const cleanPayload = plainJson(payload);
     let submitted = {
       ...(phase === 'run' ? withTiming({ ...run, elapsedMs: time() }) : run),
-      payload,
+      payload: cleanPayload,
     };
     if (activity.id === 'paper' && dayStart(submitted.startedAt) !== dayStart(Date.now())) {
       // 跨日续写的旧区间仍已计入护眼，今日奖励只使用今天的活跃区间。
@@ -335,7 +586,7 @@
           submitted.startedAt,
         );
       }
-      if (app.route !== entry) return;
+      if (app.route !== entry || restartEpoch !== myEpoch) return;
       const viewing = activity.scoring === 'none';
       const checked = viewing
         ? { score: 0, chars: 0, passed: true }
@@ -350,8 +601,11 @@
       if (viewing) await repo.clearActivityDraft(key, submitted.runId);
       else saved = await app.finishActivity(activity, submitted, checked, key);
       clearJournal();
-      if (app.route !== entry) return;
-      summary = saved;
+      if (app.route !== entry || restartEpoch !== myEpoch) return;
+      const freshMedals = (saved?.medals ?? []).map((m) => m.id);
+      const freshCollections = (saved?.badgeIds ?? []).filter((id) => !existingBadges.has(id));
+      const newBadgeIds = [...new Set([...freshMedals, ...freshCollections])];
+      summary = saved ? { ...saved, newBadgeIds } : undefined;
       result = checked;
       phase = 'result';
       app.activitySettled = true;
@@ -473,7 +727,7 @@
 
 <svelte:window
   onkeydown={(event) => {
-    if (event.isComposing || event.repeat || app.rest) return;
+    if (restartOpen || event.isComposing || composing || event.repeat || app.rest) return;
     if (phase === 'ready' && canPlay && View && (event.key === ' ' || event.key === 'Enter')) {
       const target = event.target as HTMLElement | null;
       if (target?.closest('button, input, textarea, select, [contenteditable]')) return;
@@ -492,6 +746,7 @@
   class:still={profile.settings.animations === false}
   style={lookStyle(activity?.id)}
   aria-label={activity?.title ?? '玩法'}
+  inert={restartOpen}
 >
   <PageHeader
     title={activity?.title ?? '出海玩法'}
@@ -499,13 +754,26 @@
     onBack={() => void leave()}
     busy={phase === 'saving' || !!app.rest}
   >
-    {#if phase === 'run'}
-      <button class="cap btn small pause" onclick={pause} aria-label="暂停并存档">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M11 3v10" /></svg>
-        <span>暂停并存档</span>
-      </button>
-    {/if}
-    <SyncChip />
+    <div class="activity-header-actions">
+      {#if phase === 'run'}
+        <button class="cap btn small pause" onclick={pause} aria-label="暂停并存档">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M11 3v10" /></svg>
+          <span>暂停并存档</span>
+        </button>
+        {#if restartMode !== 'none'}
+          <button
+            type="button"
+            class="cap btn small desktop-restart"
+            disabled={!!app.rest || composing}
+            onclick={() => requestRestart('bar')}
+          >
+            <Icon name="restart" size={16} />
+            <span>{restartMode === 'creative' ? '另开一份' : '这局重来'}</span>
+          </button>
+        {/if}
+      {/if}
+      <SyncChip />
+    </div>
   </PageHeader>
   <main class="pagecol stage">
     {#if phase === 'loading'}
@@ -532,14 +800,33 @@
             {#if activity.durationMs}<li>⏱ 一局 {durationText(activity.durationMs)}</li>{/if}
             {#if activity.ranked}<li>🏆 进家庭榜</li>{/if}
             {#if activity.scoring === 'creative'}<li>📚 作品会留下来</li>{/if}
-            <li>⭐ 能赚海星币</li>
+            {#if activity.coins.dailyFullCap > 0}<li>⭐ 能赚海星币</li>{/if}
           </ul>
           <div class="launch-actions">
-            {#if draft}
+            {#if entry.params !== undefined && stashedDrafts.length > 0}
+              <button class="cap btn primary big" onclick={() => start()}>
+                按本次建议开始（{formatActivityParamsLabel(activity.id, entry.params)}）
+                <kbd>空格</kbd>
+              </button>
+              {#each stashedDrafts as stashed (stashed.runId)}
+                <button class="cap btn" onclick={() => void resumeStashed(stashed)}>
+                  先接着玩未完成的 {formatActivityParamsLabel(activity.id, stashed.params)}
+                </button>
+              {/each}
+            {:else if draft}
               <button class="cap btn primary big" onclick={() => start(draft)}>
                 接着玩 <kbd>空格</kbd>
               </button>
               <button class="cap btn" onclick={() => start()}>新开一局</button>
+            {:else if stashedDrafts.length > 0}
+              <button class="cap btn primary big" onclick={() => start()}>
+                开始 <kbd>空格</kbd>
+              </button>
+              {#each stashedDrafts as stashed (stashed.runId)}
+                <button class="cap btn" onclick={() => void resumeStashed(stashed)}>
+                  接着玩未完成的 {formatActivityParamsLabel(activity.id, stashed.params)}
+                </button>
+              {/each}
             {:else}
               <button class="cap btn primary big" onclick={() => start()}>
                 开始 <kbd>空格</kbd>
@@ -580,6 +867,28 @@
         {#if pending === 'pending'}<p class="muted">
             本局待同步
           </p>{:else if pending === 'rejected'}<p class="muted">本局成绩未获确认</p>{/if}
+        {#if summary?.newBadgeIds?.length}
+          {@const firstNewId = summary.newBadgeIds[0]!}
+          {@const alreadyPinned = (app.profile?.showcase ?? []).includes(firstNewId)}
+          {@const fullShowcase = (app.profile?.showcase ?? []).length >= 3}
+          <div class="new-badge-tip" role="status">
+            <span>你得到了一枚新章</span>
+            {#if showcaseAdded || alreadyPinned}
+              <span class="badge-tip-done">已放到展示板</span>
+            {:else if fullShowcase}
+              <span class="badge-tip-note">展示板已放满 3 枚，可在勋章墙更换</span>
+            {:else}
+              <button
+                type="button"
+                class="cap btn small"
+                disabled={showcaseBusy}
+                onclick={() => void pinToShowcase(firstNewId)}
+              >
+                {showcaseBusy ? '正在放置…' : '放到展示板'}
+              </button>
+            {/if}
+          </div>
+        {/if}
         <div class="launch-actions">
           {#if entry.back?.next}
             {@const next = entry.back.next}
@@ -599,7 +908,7 @@
       </div>
     {:else}
       {#key run?.runId}
-        <div class="activity-view playfield" inert={phase !== 'run' || !!app.rest}>
+        <div class="activity-view playfield" inert={phase !== 'run' || !!app.rest || restartOpen}>
           <View
             {task}
             runId={run?.runId ?? ''}
@@ -617,10 +926,15 @@
             checkpoint={run?.payload ?? null}
             {update}
             {finish}
+            readingMode={app.profile?.settings.readingMode ?? 'short'}
+            onForkDraft={restartMode === 'creative' ? forkCreativeDraft : undefined}
+            recordExposure={handleRecordExposure}
+            getExposure={handleGetExposure}
+            onMeaningfulAction={() => (viewMeaningfulAction = true)}
           />
         </div>
       {/key}
-      {#if phase === 'paused' && !app.rest}
+      {#if phase === 'paused' && !app.rest && !restartOpen}
         <div class="paused" role="dialog" aria-label="已暂停">
           <div class="paused-card">
             <ActivityEmblem id={activity.id} size={56} />
@@ -629,6 +943,11 @@
             <button class="cap btn primary big" onclick={resume}>
               {timeUp ? '接着下一段' : '继续'}
             </button>
+            {#if restartMode !== 'none'}
+              <button type="button" class="cap btn" onclick={() => requestRestart('pause')}>
+                {restartMode === 'creative' ? '保留草稿，另开一份' : '这局重来'}
+              </button>
+            {/if}
             {#if error && retryEvidence !== undefined}
               <button class="cap btn" onclick={() => finish(retryEvidence ?? null)}>
                 重新结算
@@ -647,6 +966,19 @@
     {#if error}<p role="alert">{error}</p>{/if}
   </main>
 </section>
+
+<RestartDialog
+  open={restartOpen && !app.rest && phase !== 'saving' && phase !== 'result'}
+  title={restartMode === 'creative' ? '要保留草稿，另开一份吗？' : '想从头再试一次吗？'}
+  message={restartMode === 'creative'
+    ? '刚才写的草稿会先存到历史草稿里，不会丢掉，也不会删掉已保存的作品。'
+    : '题目还是这份。刚才这一段不算成绩，也不会扣星星。'}
+  cancelLabel={restartFromPause ? '回到暂停' : '接着练'}
+  confirmLabel={restartMode === 'creative' ? '保留草稿，另开一份' : '从头再来'}
+  error={restartError}
+  onCancel={cancelRestart}
+  onConfirm={confirmRestart}
+/>
 
 <style>
   .activity-screen {
@@ -670,7 +1002,37 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    margin-right: 8px;
+  }
+  .activity-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .desktop-restart {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+  }
+  .new-badge-tip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border: 2px solid var(--ink);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--ring) 26%, var(--card));
+    font-weight: 700;
+  }
+  .badge-tip-done {
+    color: var(--good);
+  }
+  .badge-tip-note {
+    font-size: 14px;
+    color: var(--ink-soft);
   }
   .pause svg {
     width: 14px;
@@ -998,6 +1360,11 @@
     .halo {
       width: 136px;
       height: 136px;
+    }
+  }
+  @media (max-width: 700px) {
+    .desktop-restart {
+      display: none;
     }
   }
   @media (max-width: 560px) {
