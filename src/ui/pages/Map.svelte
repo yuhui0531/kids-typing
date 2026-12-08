@@ -8,6 +8,7 @@
   import { weekStart, DAY } from '../../engine/time';
   import { isCleared } from '../../engine/progress';
   import { CHALLENGE_UNIT, ISLES, LESSONS, materialFor } from '../../content/lessons';
+  import { ACTIVITIES } from '../../activities/index';
   import { GAMES } from '../../content/games';
   import { BADGES } from '../../content/badges';
   import { coinsFor, SHOP, shopItemAvailable } from '../../engine/combo';
@@ -56,7 +57,11 @@
         shopItemAvailable(item, now),
     ),
   );
-  const harborOpen = $derived(app.activityContext.cleared('3-6'));
+  const postOpen = $derived(app.activityContext.cleared('3-6'));
+  const unlockedActivities = $derived(
+    [...ACTIVITIES.values()].filter((a) => a.unlock(app.activityContext)).length,
+  );
+  const harborOpen = $derived(unlockedActivities > 0);
   const badgeCount = $derived(
     BADGES.filter((b) => Object.hasOwn(app.profile?.badges ?? {}, b.id)).length,
   );
@@ -298,19 +303,21 @@
             <span class="dock-ico c-sea"><Icon name="sail" size={18} /></span>
             <span class="dock-copy">
               <strong>出海码头</strong>
-              <span class="hint">自由探险与创作</span>
+              <span class="hint">
+                {postOpen ? '自由探险与创作' : `已开放 ${unlockedActivities} 个玩法`}
+              </span>
             </span>
           </button>
         {/if}
         <button
           class="cap btn dock-tile post-entry"
-          disabled={!harborOpen}
+          disabled={!postOpen}
           onclick={() => (app.route = { name: 'postoffice' })}
         >
           <span class="dock-ico c-mint"><Icon name="mail" size={18} /></span>
           <span class="dock-copy">
             <strong>漂流瓶邮局</strong>
-            <span class="hint">{harborOpen ? '帮小八送一封信' : '完成 3-6 开放'}</span>
+            <span class="hint">{postOpen ? '帮小八送一封信' : '完成 3-6 开放'}</span>
           </span>
         </button>
         <button class="cap btn dock-tile" onclick={() => (app.route = { name: 'wardrobe' })}>

@@ -3,6 +3,7 @@ import type { KeyStat } from './adaptive';
 import { fingerFor, keyFor, type FingerKind, type Hand } from './fingers';
 import { handOf } from './hand-balance';
 import { weekMinutes, type SessionLite } from './goal';
+import { hintLevel } from './mastery';
 import { accuracy, inRange, isEffective as played, wpm, type RecLite } from './metrics';
 import { DAY, dayStart, weekStart } from './time';
 
@@ -106,6 +107,108 @@ export function detectWeakHand(
   if (Math.max(l, r) / Math.min(l, r) >= 1.15) return { hand: l > r ? 'L' : 'R', reason: 'speed' };
 }
 
+export interface ProgressHighlight {
+  icon: 'sprout' | 'check' | 'sparkle' | 'target';
+  tone: 'green' | 'sea' | 'sun';
+  text: string;
+}
+
+const keyLabel = (k: string) => (k === ' ' ? '空格' : k.toUpperCase());
+
+function blindKeys(keyStats: Readonly<Record<string, KeyStat>>) {
+  return Object.entries(keyStats)
+    .filter(([k, s]) => k !== ' ' && hintLevel(s) === 'weak')
+    .sort((a, b) => a[1].emaErr - b[1].emaErr || a[1].emaMs - b[1].emaMs)
+    .map(([k]) => k);
+}
+
+function findConqueredPair(keyStats: Readonly<Record<string, KeyStat>>) {
+  let best: { key: string; other: string; count: number } | undefined;
+  for (const [key, s] of Object.entries(keyStats)) {
+    if (key === ' ' || s.n < 30 || s.emaErr > 0.06) continue;
+    for (const [other, count] of Object.entries(s.confusions)) {
+      if (other === ' ' || other === key || count < 2) continue;
+      if (!best || count > best.count) best = { key, other, count };
+    }
+  }
+  return best ? { key: best.key, other: best.other } : null;
+}
+
+/** 提炼 1–3 条真实能力变化；样本不足时留空，不给孩子贴薄弱标签。 */
+export function progressHighlights(
+  keyStats: Readonly<Record<string, KeyStat>>,
+  sessions: readonly Pick<RecLite, 'kind' | 'complete'>[],
+): ProgressHighlight[] {
+  const out: ProgressHighlight[] = [];
+  const blind = blindKeys(keyStats);
+  if (blind.length >= 1) {
+    const top = blind
+      .slice(0, blind.length <= 6 ? 6 : 4)
+      .map(keyLabel)
+      .join('、');
+    out.push({
+      icon: 'sprout',
+      tone: 'green',
+      text:
+        blind.length <= 6
+          ? `不用提示也能稳稳盲打：${top}`
+          : `已有 ${blind.length} 个键不用提示就能盲打（如 ${top} 等）`,
+    });
+  } else {
+    const medium = Object.entries(keyStats)
+      .filter(([k, s]) => k !== ' ' && hintLevel(s) === 'medium')
+      .sort((a, b) => a[1].emaErr - b[1].emaErr)
+      .map(([k]) => k);
+    if (medium.length >= 2) {
+      const top = medium.slice(0, 4).map(keyLabel).join('、');
+      out.push({
+        icon: 'sprout',
+        tone: 'sea',
+        text: `${top} 等 ${medium.length} 个键快不用提示啦，再练几局就更稳`,
+      });
+    }
+  }
+
+  const conquered = findConqueredPair(keyStats);
+  if (conquered) {
+    out.push({
+      icon: 'check',
+      tone: 'green',
+      text: `以前常把 ${keyLabel(conquered.key)} 按成 ${keyLabel(conquered.other)}，现在已经能稳稳分清啦`,
+    });
+  }
+
+  const activityRuns = sessions.filter((s) => s.kind === 'activity' && s.complete).length;
+  if (activityRuns >= 1) {
+    out.push({
+      icon: 'sparkle',
+      tone: 'sun',
+      text: `已在出海任务里实战练习 ${activityRuns} 局，把学过的键真正用起来啦`,
+    });
+  }
+
+  if (out.length < 3) {
+    const focus = Object.entries(keyStats)
+      .filter(([k, s]) => k !== ' ' && s.n >= 10 && s.emaErr > 0.08)
+      .sort((a, b) => b[1].emaErr - a[1].emaErr)[0];
+    if (focus) {
+      const [key, stat] = focus;
+      const conf = Object.entries(stat.confusions)
+        .filter(([other, count]) => other !== ' ' && other !== key && count >= 3)
+        .sort((a, b) => b[1] - a[1])[0];
+      out.push({
+        icon: 'target',
+        tone: 'sun',
+        text: conf
+          ? `下次可以重点分清 ${keyLabel(key)} 和 ${keyLabel(conf[0])}`
+          : `下次可以顺手把 ${keyLabel(key)} 再练稳一点`,
+      });
+    }
+  }
+
+  return out.slice(0, 3);
+}
+
 /** 家长区「这周练得怎样」：一个孩子一份周报 */
 export function weekReport(
   sessions: readonly RecLite[],
@@ -134,5 +237,7 @@ export function weekReport(
     wpm: wpm(inRange(sessions, w0, w0 + 7 * DAY)),
     opened,
     weak,
+    blindCount: blindKeys(keyStats).length,
+    conqueredPair: findConqueredPair(keyStats),
   };
 }

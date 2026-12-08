@@ -33,6 +33,9 @@
   // svelte-ignore state_referenced_locally
   const entry = route;
   const activity = ACTIVITIES.get(entry.id);
+  const backRoute = $derived<Route>(entry.back?.route ?? { name: 'harbor' });
+  const backShortLabel = $derived(entry.back?.label ?? '码头');
+  const backButtonLabel = $derived(entry.back ? `回${entry.back.label}` : '回出海码头');
   const repo = app.repo!;
   const profile = app.profile!;
   const key = `activity:${profile.id}:${entry.id}` as const;
@@ -274,7 +277,8 @@
 
   async function restart(params: Json) {
     await discard();
-    if (app.route === entry) app.route = { name: 'activity', id: entry.id, params, fresh: true };
+    if (app.route === entry)
+      app.route = { name: 'activity', id: entry.id, params, fresh: true, back: entry.back };
   }
 
   /** 由玩法提供安全点，护眼无需了解具体游戏过程。 */
@@ -366,8 +370,8 @@
     }
   }
 
-  /** 返回码头前先等待当前存档写完。 */
-  async function leave() {
+  /** 返回前先等待当前存档写完，可指定返回后的下一步路由。 */
+  async function leave(target: Route = backRoute) {
     if (app.rest || phase === 'saving') return;
     if (!redirect) {
       if (!hasDraft()) await discard();
@@ -375,7 +379,7 @@
       if (phase === 'paused' && hasDraft() && !(await checkpoint())) return;
     }
     redirect = true;
-    app.route = { name: 'harbor' };
+    app.route = target;
   }
 
   onMount(() => {
@@ -491,8 +495,8 @@
 >
   <PageHeader
     title={activity?.title ?? '出海玩法'}
-    backLabel="码头"
-    onBack={leave}
+    backLabel={backShortLabel}
+    onBack={() => void leave()}
     busy={phase === 'saving' || !!app.rest}
   >
     {#if phase === 'run'}
@@ -577,10 +581,20 @@
             本局待同步
           </p>{:else if pending === 'rejected'}<p class="muted">本局成绩未获确认</p>{/if}
         <div class="launch-actions">
-          <button class="cap btn primary big" onclick={() => start()}>
-            {activity.scoring === 'none' ? '再看一眼' : '再玩一局'}
-          </button>
-          <button class="cap btn" onclick={leave}>回出海码头</button>
+          {#if entry.back?.next}
+            {@const next = entry.back.next}
+            <button class="cap btn primary big" onclick={() => void leave(next.route)}>
+              {next.label}
+            </button>
+            <button class="cap btn" onclick={() => start()}>
+              {activity.scoring === 'none' ? '再看一眼' : '再玩一局'}
+            </button>
+          {:else}
+            <button class="cap btn primary big" onclick={() => start()}>
+              {activity.scoring === 'none' ? '再看一眼' : '再玩一局'}
+            </button>
+          {/if}
+          <button class="cap btn" onclick={() => void leave()}>{backButtonLabel}</button>
         </div>
       </div>
     {:else}
@@ -596,7 +610,7 @@
             {hold}
             {compose}
             {print}
-            {leave}
+            leave={() => void leave()}
             {discard}
             {restart}
             paused={phase !== 'run' || !!app.rest}
@@ -620,7 +634,7 @@
                 重新结算
               </button>
             {/if}
-            <button class="cap btn" onclick={leave}>回出海码头</button>
+            <button class="cap btn" onclick={() => void leave()}>{backButtonLabel}</button>
           </div>
         </div>
       {/if}

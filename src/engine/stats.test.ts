@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { calendar, detectWeakHand, fingerStats, minutesByKind, streak, weekReport } from './stats';
+import {
+  calendar,
+  detectWeakHand,
+  fingerStats,
+  minutesByKind,
+  progressHighlights,
+  streak,
+  weekReport,
+} from './stats';
 import { weekday } from './time';
 
 const at = (y: number, m: number, d: number, h = 10) => Date.UTC(y, m - 1, d, h - 8); // UTC+8;
@@ -117,4 +125,64 @@ it('弱手只比较满 30 次的双手样本，达到准确率或速度阈值时
   });
   expect(detectWeakHand({ f: k(30, 0.05, 500), j: k(30, 0.03, 574) })).toBeUndefined();
   expect(detectWeakHand({ f: k(30, 0, 500), j: k(29, 0, 650), k: k(1, 0, 0) })).toBeUndefined();
+});
+
+it('具体能力进步叙事：样本不足留空，有盲打/易混突破/出海实战时生成摘要', () => {
+  const k = (
+    n: number,
+    emaErr: number,
+    emaMs: number,
+    confusions: Record<string, number> = {},
+  ) => ({
+    n,
+    emaErr,
+    emaMs,
+    confusions,
+    updatedAt: 0,
+  });
+
+  expect(progressHighlights({ f: k(5, 0, 400) }, [])).toEqual([]);
+
+  const highlights = progressHighlights(
+    {
+      f: k(60, 0.02, 420),
+      j: k(55, 0.03, 450),
+      d: k(40, 0.04, 520, { s: 4 }),
+      ' ': k(80, 0, 300),
+    },
+    [{ kind: 'activity', complete: true }],
+  );
+  expect(highlights.map((h) => h.text)).toEqual([
+    '不用提示也能稳稳盲打：F、J',
+    '以前常把 D 按成 S，现在已经能稳稳分清啦',
+    '已在出海任务里实战练习 1 局，把学过的键真正用起来啦',
+  ]);
+});
+
+it('周报同步返回盲打键数与已克服的混淆键对', () => {
+  const k = (
+    n: number,
+    emaErr: number,
+    emaMs: number,
+    confusions: Record<string, number> = {},
+  ) => ({
+    n,
+    emaErr,
+    emaMs,
+    confusions,
+    updatedAt: 0,
+  });
+  const now = at(2026, 11, 26, 18);
+  const report = weekReport(
+    [s(now, 5)],
+    {
+      f: k(60, 0.02, 400),
+      j: k(50, 0.03, 450),
+      d: k(35, 0.04, 600, { s: 3 }),
+    },
+    4,
+    now,
+  );
+  expect(report.blindCount).toBe(2);
+  expect(report.conqueredPair).toEqual({ key: 'd', other: 's' });
 });

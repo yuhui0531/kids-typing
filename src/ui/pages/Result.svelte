@@ -1,7 +1,10 @@
 <!-- 结算页：星星、成绩、新解锁；空格 = 主按钮，R = 再练一次 -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { nextPractice } from '../next-practice';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { milestoneErrand, nextPractice, type PracticeInvite } from '../next-practice';
+  import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
+  import { lookStyle } from '../../activities/look';
   import { prefersReducedMotion } from 'svelte/motion';
   import { inRange, lessonBests, lessonBoard, lessonTopRuns } from '../../engine/metrics';
   import { dayStart, DAY, monthDay } from '../../engine/time';
@@ -39,6 +42,49 @@
   const suggestion = $derived(
     nextPractice(res.confusions ?? [], app.activityContext, app.keyStats),
   );
+  const playedActivities = $derived(
+    new SvelteSet(
+      app.sessions.filter((entry) => entry.kind === 'activity').map((entry) => entry.refId),
+    ),
+  );
+  const hasMailSent = $derived(app.sessions.some((entry) => entry.postcard && entry.complete));
+  const invite = $derived.by<PracticeInvite | undefined>(() => {
+    if (suggestion) {
+      return {
+        kicker: '小八建议',
+        text: suggestion.text,
+        label: suggestion.label,
+        activityId: suggestion.route.name === 'activity' ? suggestion.route.id : undefined,
+        route: suggestion.route,
+      };
+    }
+    if (res.kind === 'lesson' && res.passed && !res.needRescue) {
+      return milestoneErrand(res.lessonId, app.activityContext, playedActivities, hasMailSent);
+    }
+    return undefined;
+  });
+
+  function goInvite(target: Route) {
+    if (target.name === 'activity') {
+      app.route = {
+        ...target,
+        back: {
+          label: '地图',
+          route: { name: 'map' },
+          ...(nextLessonId
+            ? {
+                next: {
+                  label: `继续下一课 ${nextLessonId} →`,
+                  route: { name: 'lesson', lessonId: nextLessonId },
+                },
+              }
+            : {}),
+        },
+      };
+      return;
+    }
+    app.route = target;
+  }
   const s = res.summary;
   const secs = Math.round(s.activeMs / 1000);
   const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
@@ -298,6 +344,27 @@
           </span>
         </div>
       {/if}
+      {#if invite}
+        <div
+          class="cap practice-invite"
+          style={invite.activityId ? lookStyle(invite.activityId) : undefined}
+        >
+          <div class="invite-icon">
+            {#if invite.activityId}
+              <ActivityEmblem id={invite.activityId} size={44} />
+            {:else}
+              <span class="pbadge c-sea"><Icon name="target" size={20} /></span>
+            {/if}
+          </div>
+          <div class="invite-body">
+            <span class="invite-kicker">{invite.kicker}</span>
+            <p>{invite.text}</p>
+          </div>
+          <button class="cap btn small invite-go" onclick={() => goInvite(invite.route)}>
+            {invite.label} →
+          </button>
+        </div>
+      {/if}
       <div class="actions">
         {#if res.fingerDrill}
           <FingerDrillButton finger={res.fingerDrill} sessions={app.sessions} />
@@ -305,14 +372,6 @@
         {#if canRepair && res.coralDrill}
           {@const drill = res.coralDrill}
           <button class="cap btn" onclick={() => (app.route = drill)}>修补珊瑚</button>
-        {/if}
-        {#if suggestion}
-          <div class="cap next-practice">
-            <p>{suggestion.text}</p>
-            <button class="cap btn small" onclick={() => (app.route = suggestion.route)}>
-              {suggestion.label}
-            </button>
-          </div>
         {/if}
         {#if primary.label !== '回地图'}
           <button class="cap btn" onclick={() => (app.route = { name: 'map' })}>回地图</button>
@@ -439,15 +498,59 @@
 </section>
 
 <style>
-  .next-practice {
-    background: #e1f4ec;
-    padding: 12px;
-    margin-block: 4px;
+  .practice-invite {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     width: 100%;
-    text-align: center;
+    padding: 12px 14px;
+    background: color-mix(in srgb, var(--act-tint, #bfe6f2) 48%, #fffdf8);
+    text-align: left;
   }
-  .next-practice p {
-    margin: 0 0 8px;
+  .invite-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    border: 2px solid var(--ink);
+    background: var(--card);
+  }
+  .invite-icon .pbadge {
+    width: 100%;
+    height: 100%;
+    border: none;
+  }
+  .invite-body {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+    flex: 1;
+  }
+  .invite-kicker {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 99px;
+    background: var(--act-deep, var(--index));
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1.3;
+  }
+  .practice-invite p {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.45;
+  }
+  .invite-go {
+    flex: none;
+    min-height: 40px;
+    background: var(--card);
+    white-space: nowrap;
   }
   .posture-tip {
     width: 100%;
@@ -652,6 +755,14 @@
     .actions .btn {
       font-size: 17px;
       padding: 10px 16px;
+    }
+    .practice-invite {
+      flex-wrap: wrap;
+      padding: 12px;
+    }
+    .invite-go {
+      width: 100%;
+      justify-content: center;
     }
   }
 </style>

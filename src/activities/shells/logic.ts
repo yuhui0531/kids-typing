@@ -105,6 +105,7 @@ export const shells: Activity<ShellTask> = {
   category: 'learn',
   unlock: (ctx) => ctx.cleared('1-3'),
   unlockHint: '通关 1-3 后开放',
+  harborPriority: (ctx) => (ctx.cleared('1-3') ? 10 : 0),
   scoring: 'replay',
   durationMs: SHELL_MS,
   replay: {

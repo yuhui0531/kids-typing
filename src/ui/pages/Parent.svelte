@@ -121,8 +121,23 @@
         ? '只玩过游戏，还没上过课，陪孩子从第一节课开始吧。'
         : '还没开始，陪孩子做完第一节引导课吧。';
     if (r.days === 0) return '这周还没练，每天 10 分钟就够，慢慢来。';
-    if (r.weak.length)
-      return `${r.weak.map((k) => k.toUpperCase()).join('、')} 常按错，可以让孩子去「加练」专门练一练。`;
+    if (r.conqueredPair && !r.weak.length) {
+      const pair = `${r.conqueredPair.key.toUpperCase()} 按成 ${r.conqueredPair.other.toUpperCase()}`;
+      return r.blindCount >= 1
+        ? `以前常把 ${pair}，现在已经能稳稳分清；已有 ${r.blindCount} 个键不用提示就能盲打。`
+        : `以前常把 ${pair}，现在已经能稳稳分清，继续保持就好。`;
+    }
+    if (r.weak.length) {
+      const weak = r.weak.map((k) => k.toUpperCase()).join('、');
+      return r.blindCount >= 3
+        ? `已有 ${r.blindCount} 个键能盲打；${weak} 常按错，可以让孩子去「加练」或「贝壳辨键」专门练一练。`
+        : `${weak} 常按错，可以让孩子去「加练」专门练一练。`;
+    }
+    if (r.blindCount >= 3) {
+      return `已有 ${r.blindCount} 个键不用提示就能盲打，${
+        r.days >= 5 ? '这周也很坚持，记得夸夸孩子！' : `这周练了 ${r.days} 天，保持节奏就好。`
+      }`;
+    }
     if (r.days >= 5) return '这周很坚持，记得夸夸孩子！';
     return `这周练了 ${r.days} 天，争取每天练一会儿，${GOAL_MINUTES} 分钟就够。`;
   }

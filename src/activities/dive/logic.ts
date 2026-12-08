@@ -171,6 +171,7 @@ export const activity: Activity<DiveTask> = {
   category: 'play',
   unlock: (ctx) => ctx.cleared('2-7'),
   unlockHint: '通关 2-7 后开放',
+  harborPriority: (ctx) => (ctx.cleared('2-7') ? 14 : 0),
   scoring: 'replay',
   durationMs: DIVE_MS,
   ranked: true,

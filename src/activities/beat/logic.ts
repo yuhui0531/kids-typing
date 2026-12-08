@@ -146,6 +146,7 @@ export const activity: Activity<BeatTask> = {
   category: 'play',
   unlock: (ctx) => ctx.cleared('1-7'),
   unlockHint: '通关 1-7 后开放',
+  harborPriority: (ctx) => (ctx.cleared('1-7') ? 12 : 0),
   scoring: 'replay',
   durationMs: BEAT_MS,
   ranked: true,

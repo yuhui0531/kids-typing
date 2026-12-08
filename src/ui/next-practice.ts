@@ -38,6 +38,84 @@ export function nextPractice(
   };
 }
 
+export interface PracticeInvite {
+  kicker: string;
+  text: string;
+  label: string;
+  activityId?: string;
+  route: Route;
+}
+
+export type MilestoneErrand = PracticeInvite;
+
+const HARBOR_FULL_OPEN_ACTIVITIES = ['cards', 'lighthouse', 'notes', 'seasons'] as const;
+
+/** 通关关键里程碑课时，给尚未试过对应玩法的新手一次轻量"差事"邀请。 */
+export function milestoneErrand(
+  lessonId: string | undefined,
+  ctx: UnlockCtx,
+  playedActivityIds: ReadonlySet<string>,
+  hasMailSent = false,
+): MilestoneErrand | undefined {
+  if (!lessonId) return;
+  if (
+    lessonId === '1-3' &&
+    ctx.cleared('1-3') &&
+    !playedActivityIds.has('shells') &&
+    ACTIVITIES.get('shells')?.unlock(ctx)
+  ) {
+    return {
+      kicker: '小八的新差事',
+      text: '刚学会 S 和 L！帮小八把两盒贝壳分一分吧（30 秒）。',
+      label: '去分贝壳',
+      activityId: 'shells',
+      route: { name: 'activity', id: 'shells' },
+    };
+  }
+  if (
+    lessonId === '1-7' &&
+    ctx.cleared('1-7') &&
+    !playedActivityIds.has('beat') &&
+    ACTIVITIES.get('beat')?.unlock(ctx)
+  ) {
+    return {
+      kicker: '小八的新差事',
+      text: '基准键全通关啦！来给潮汐节拍乐队敲一小段吧。',
+      label: '去敲节拍',
+      activityId: 'beat',
+      route: { name: 'activity', id: 'beat' },
+    };
+  }
+  if (
+    lessonId === '2-7' &&
+    ctx.cleared('2-7') &&
+    !playedActivityIds.has('dive') &&
+    ACTIVITIES.get('dive')?.unlock(ctx)
+  ) {
+    return {
+      kicker: '小八的新差事',
+      text: '上排键也学会啦！开潜艇打词充氧，去捞海底宝箱吧。',
+      label: '去海底寻宝',
+      activityId: 'dive',
+      route: { name: 'activity', id: 'dive' },
+    };
+  }
+  if (
+    lessonId === '3-6' &&
+    ctx.cleared('3-6') &&
+    !hasMailSent &&
+    !HARBOR_FULL_OPEN_ACTIVITIES.some((id) => playedActivityIds.has(id))
+  ) {
+    return {
+      kicker: '新海域开放',
+      text: '整座出海码头和漂流瓶邮局都开放啦，去挑一件新任务吧！',
+      label: '去出海码头',
+      activityId: 'postoffice',
+      route: { name: 'harbor' },
+    };
+  }
+}
+
 /** 建议需要至少十二个观测，以及同一个实际错键至少出现三次。 */
 export function summarizeConfusions(
   observations: readonly KeyObservation[],

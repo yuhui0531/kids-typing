@@ -112,7 +112,19 @@ export type Route =
     }
   | { name: 'postoffice'; from?: 'harbor' }
   | { name: 'harbor' }
-  | { name: 'activity'; id: string; params?: Json; resume?: boolean; fresh?: boolean }
+  | {
+      name: 'activity';
+      id: string;
+      params?: Json;
+      resume?: boolean;
+      fresh?: boolean;
+      /** 从课程结算页等非码头入口进入时指定返回目标与下一步主操作；省略则回出海码头。 */
+      back?: {
+        label: string;
+        route: Route;
+        next?: { label: string; route: Route };
+      };
+    }
   | { name: 'games' }
   | { name: 'badges' }
   | { name: 'wardrobe' }

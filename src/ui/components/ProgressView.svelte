@@ -9,7 +9,14 @@
   import type { KeyStat } from '../../engine/adaptive';
   import type { SessionRec } from '../../store/db';
   import { ISLES, LESSONS } from '../../content/lessons';
-  import { calendar, detectWeakHand, fingerStats, minutesByKind, streak } from '../../engine/stats';
+  import {
+    calendar,
+    detectWeakHand,
+    fingerStats,
+    minutesByKind,
+    progressHighlights,
+    streak,
+  } from '../../engine/stats';
   import { isMac } from '../state.svelte';
   import {
     PART_NAMES,
@@ -96,6 +103,7 @@
   const fmtMin = (m: number) =>
     m >= 60 ? `${Math.floor(m / 60)}<i> 小时 </i>${m % 60}<i> 分</i>` : `${m}<i> 分钟</i>`;
   const days = $derived(streak(sessions, now));
+  const highlights = $derived(progressHighlights(keyStats, sessions));
   const cal = $derived(calendar(sessions, now));
   const calLevel = (m: number | null) =>
     m === null ? 'future' : m <= 0 ? '' : m < 5 ? 'l1' : m < 10 ? 'l2' : m < 20 ? 'l3' : 'l4';
@@ -213,6 +221,24 @@
       <small>最高速度（词/分钟）</small>
     </div>
   </div>
+
+  {#if highlights.length}
+    <section class="cap pcard2 mastery-notes">
+      <header>
+        <span class="pbadge c-green"><Icon name="sprout" /></span>
+        <div class="ttl">小八看到的进步</div>
+        <span class="pill ok">真实能力变化</span>
+      </header>
+      <div class="notes-grid">
+        {#each highlights as item (item.text)}
+          <div class="note-item">
+            <span class="note-ico c-{item.tone}"><Icon name={item.icon} size={18} /></span>
+            <span>{item.text}</span>
+          </div>
+        {/each}
+      </div>
+    </section>
+  {/if}
 
   <div class="two">
     <section class="cap pcard2">
@@ -438,6 +464,42 @@
   }
   .stat-ico.c-violet {
     background: color-mix(in srgb, var(--thumb) 55%, white);
+  }
+  .notes-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 10px;
+  }
+  .note-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: var(--paper);
+    border: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.45;
+  }
+  .note-ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: 2px solid var(--ink);
+    display: grid;
+    place-items: center;
+    flex: none;
+    color: var(--ink);
+  }
+  .note-ico.c-green {
+    background: color-mix(in srgb, var(--middle) 55%, white);
+  }
+  .note-ico.c-sea {
+    background: var(--sea);
+  }
+  .note-ico.c-sun {
+    background: var(--ring);
   }
   .mail-report {
     padding: 14px 18px;

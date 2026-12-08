@@ -10,6 +10,7 @@
   import type { ActivityCategory, ActivityRun } from '../../activities/types';
   import { app } from '../state.svelte';
   import PageHeader from '../components/PageHeader.svelte';
+  import Icon from '../components/Icon.svelte';
   import SyncChip from '../components/SyncChip.svelte';
   import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
   import { lookStyle } from '../../activities/look';
@@ -25,6 +26,39 @@
   const date = $derived(ymd(now));
   const poster = $derived(currentPoster(now));
   const unlocked = $derived(activities.filter((a) => a.unlock(app.activityContext)));
+  const fullHarbor = $derived(app.activityContext.cleared('3-6'));
+  let showAllLocked = $state(false);
+  const previewPool = $derived.by(() => {
+    const items: { id: string; title: string; unlockHint: string; open: boolean }[] = [];
+    for (const id of ['beat', 'dive'] as const) {
+      const a = ACTIVITIES.get(id);
+      if (a)
+        items.push({
+          id: a.id,
+          title: a.title,
+          unlockHint: a.unlockHint,
+          open: a.unlock(app.activityContext),
+        });
+    }
+    items.push({
+      id: 'postoffice',
+      title: '漂流瓶邮局',
+      unlockHint: '通关 3-6 后开放',
+      open: fullHarbor,
+    });
+    for (const id of ['cards', 'lighthouse'] as const) {
+      const a = ACTIVITIES.get(id);
+      if (a)
+        items.push({
+          id: a.id,
+          title: a.title,
+          unlockHint: a.unlockHint,
+          open: a.unlock(app.activityContext),
+        });
+    }
+    return items.filter((item) => !item.open).slice(0, 2);
+  });
+  const totalLocked = $derived(activities.length - unlocked.length + (fullHarbor ? 0 : 1));
   let saves = $state.raw<ActivityRun[]>([]);
   let mailSaved = $state(false);
   const featured = $derived(
@@ -189,56 +223,110 @@
       </svg>
     </div>
 
-    {#each groups as [category, label, hint] (category)}
-      {@const list = activities.filter((a) => a.category === category)}
-      {#if list.length || category === 'play'}
+    {#if !fullHarbor}
+      <header class="sign">
+        <h2>现在就能玩</h2>
+        <span>用刚学会的键就能出发</span>
+      </header>
+      <div class="tiles cards">
+        {#each unlocked as a, i (a.id)}
+          {@const saved = saves.some((d) => d.id === a.id)}
+          <button
+            class="card"
+            style={lookStyle(a.id)}
+            style:--i={i}
+            onclick={() => (app.route = { name: 'activity', id: a.id, resume: saved })}
+          >
+            <span class="art"><ActivityEmblem id={a.id} size={58} /></span>
+            <span class="body">
+              <strong>{a.title}</strong>
+              <small>{a.desc}</small>
+            </span>
+            {#if saved}<span class="chip">有存档</span>{/if}
+          </button>
+        {/each}
+      </div>
+
+      {#if previewPool.length}
         <header class="sign">
-          <h2>{label}</h2>
-          <span>{hint}</span>
+          <h2>下一站预告</h2>
+          <span>再打通几课就能解锁</span>
         </header>
         <div class="tiles cards">
-          {#each list as a, i (a.id)}
-            {@const open = a.unlock(app.activityContext)}
-            {@const saved = saves.some((d) => d.id === a.id)}
-            <button
-              class="card"
-              class:locked={!open}
-              style={lookStyle(a.id)}
-              style:--i={i}
-              disabled={!open}
-              onclick={() => (app.route = { name: 'activity', id: a.id, resume: saved })}
-            >
-              <span class="art"><ActivityEmblem id={a.id} size={58} /></span>
+          {#each previewPool as item, i (item.id)}
+            <button class="card locked" style={lookStyle(item.id)} style:--i={i} disabled>
+              <span class="art"><ActivityEmblem id={item.id} size={58} /></span>
               <span class="body">
-                <strong>{a.title}</strong>
-                <small>{open ? a.desc : a.unlockHint}</small>
+                <strong>{item.title}</strong>
+                <small>{item.unlockHint}</small>
               </span>
-              {#if !open}<span class="chip lock">🔒 未开放</span>
-              {:else if saved}<span class="chip">有存档</span>{/if}
+              <span class="chip lock"><Icon name="lock" size={12} /> 未开放</span>
             </button>
           {/each}
-          {#if category === 'play'}
-            {@const open = app.activityContext.cleared('3-6')}
-            <button
-              class="card"
-              class:locked={!open}
-              style={lookStyle('postoffice')}
-              style:--i={list.length}
-              disabled={!open}
-              onclick={() => (app.route = { name: 'postoffice', from: 'harbor' })}
-            >
-              <span class="art"><ActivityEmblem id="postoffice" size={58} /></span>
-              <span class="body">
-                <strong>漂流瓶邮局</strong>
-                <small>{open ? '帮小八送一封信。' : '通关 3-6 后开放'}</small>
-              </span>
-              {#if !open}<span class="chip lock">🔒 未开放</span>
-              {:else if mailSaved}<span class="chip">有存档</span>{/if}
-            </button>
-          {/if}
         </div>
       {/if}
-    {/each}
+
+      {#if totalLocked > previewPool.length}
+        <div class="catalog-toggle">
+          <button class="cap btn small" onclick={() => (showAllLocked = !showAllLocked)}>
+            {showAllLocked ? '收起未开放玩法' : `查看全部未开放玩法（还有 ${totalLocked} 个）`}
+          </button>
+        </div>
+      {/if}
+    {/if}
+
+    {#if fullHarbor || showAllLocked}
+      {#each groups as [category, label, hint] (category)}
+        {@const list = activities.filter((a) => a.category === category)}
+        {#if list.length || category === 'play'}
+          <header class="sign">
+            <h2>{label}</h2>
+            <span>{hint}</span>
+          </header>
+          <div class="tiles cards">
+            {#each list as a, i (a.id)}
+              {@const open = a.unlock(app.activityContext)}
+              {@const saved = saves.some((d) => d.id === a.id)}
+              <button
+                class="card"
+                class:locked={!open}
+                style={lookStyle(a.id)}
+                style:--i={i}
+                disabled={!open}
+                onclick={() => (app.route = { name: 'activity', id: a.id, resume: saved })}
+              >
+                <span class="art"><ActivityEmblem id={a.id} size={58} /></span>
+                <span class="body">
+                  <strong>{a.title}</strong>
+                  <small>{open ? a.desc : a.unlockHint}</small>
+                </span>
+                {#if !open}<span class="chip lock"><Icon name="lock" size={12} /> 未开放</span>
+                {:else if saved}<span class="chip">有存档</span>{/if}
+              </button>
+            {/each}
+            {#if category === 'play'}
+              {@const open = fullHarbor}
+              <button
+                class="card"
+                class:locked={!open}
+                style={lookStyle('postoffice')}
+                style:--i={list.length}
+                disabled={!open}
+                onclick={() => (app.route = { name: 'postoffice', from: 'harbor' })}
+              >
+                <span class="art"><ActivityEmblem id="postoffice" size={58} /></span>
+                <span class="body">
+                  <strong>漂流瓶邮局</strong>
+                  <small>{open ? '帮小八送一封信。' : '通关 3-6 后开放'}</small>
+                </span>
+                {#if !open}<span class="chip lock"><Icon name="lock" size={12} /> 未开放</span>
+                {:else if mailSaved}<span class="chip">有存档</span>{/if}
+              </button>
+            {/if}
+          </div>
+        {/if}
+      {/each}
+    {/if}
   </main>
 </section>
 
@@ -461,12 +549,20 @@
     position: absolute;
     top: 10px;
     right: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     padding: 2px 10px;
     border: 2px solid var(--ink);
     border-radius: 99px;
     background: #fff;
     font-size: 12px;
     font-weight: 800;
+  }
+  .catalog-toggle {
+    margin-top: 22px;
+    display: flex;
+    justify-content: flex-start;
   }
   .locked {
     cursor: not-allowed;
