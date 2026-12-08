@@ -4,6 +4,7 @@
   import { ISLAND_BADGE_SET } from '../../content/island-badges';
   import { app } from '../state.svelte';
   import IslandBadgeArt from './IslandBadgeArt.svelte';
+  import Icon from './Icon.svelte';
 
   let { badges }: { badges: readonly Badge[] } = $props();
 
@@ -24,9 +25,10 @@
 </script>
 
 {#if uniqueBadges.length}
-  <div class="cap newbadges-box" role="status" aria-live="polite">
+  <div class="newbadges-box" role="status" aria-live="polite">
     <div class="newbadges-head">
       <b>
+        <Icon name="medal" size={18} />
         {uniqueBadges.length === 1
           ? '你得到了一枚新章！'
           : `你得到了 ${uniqueBadges.length} 枚新章！`}
@@ -36,28 +38,31 @@
       </button>
     </div>
 
-    <div class="newbadges-list">
-      {#each uniqueBadges as b (b.id)}
+    <ul class="newbadges-list">
+      {#each uniqueBadges as b, i (b.id)}
         {@const pinned = showcase.includes(b.id)}
-        <div class="newbadge-row">
-          <div class="newbadge-info">
-            {#if ISLAND_BADGE_SET.has(b.id)}
-              <IslandBadgeArt id={b.id} size={42} />
-            {:else}
-              <span class="medal got sm-medal" aria-hidden="true">{b.icon}</span>
-            {/if}
-            <span>{b.title}</span>
-          </div>
-          {#if pinned}
-            <span class="pill ok">已在展示板</span>
+        <li class="newbadge" style:animation-delay="{0.35 + i * 0.08}s">
+          {#if ISLAND_BADGE_SET.has(b.id)}
+            <IslandBadgeArt id={b.id} size={52} />
           {:else}
-            <button type="button" class="cap btn small" onclick={() => void pinToShowcase(b.id)}>
+            <span class="medal got sm-medal" aria-hidden="true">{b.icon}</span>
+          {/if}
+          <span class="nb-title">{b.title}</span>
+          {#if pinned}
+            <span class="nb-pin on"><Icon name="check" size={14} />已在展示板</span>
+          {:else}
+            <button
+              type="button"
+              class="nb-pin"
+              aria-label="把{b.title}放到展示板"
+              onclick={() => void pinToShowcase(b.id)}
+            >
               放到展示板
             </button>
           {/if}
-        </div>
+        </li>
       {/each}
-    </div>
+    </ul>
 
     {#if fullTip}
       <p class="ptip warn newbadges-tip">{fullTip}</p>
@@ -69,12 +74,14 @@
   .newbadges-box {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 12px 16px;
-    background: #fff6cf;
+    gap: 12px;
+    padding: 14px 16px 16px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 16px;
+    background: radial-gradient(circle at 90% 0%, #fff9e2 0 30%, transparent 60%), #fff1bf;
+    box-shadow: 0 5px 0 var(--ink);
     text-align: left;
   }
-
   .newbadges-head {
     display: flex;
     align-items: center;
@@ -82,42 +89,80 @@
     gap: 10px;
     flex-wrap: wrap;
   }
-
   .newbadges-head b {
-    font-size: 16px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: 400 19px var(--f-head);
     color: var(--ink);
   }
-
   .newbadges-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .newbadge {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-  }
-
-  .newbadge-row {
-    display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 6px 8px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--card) 80%, transparent);
+    text-align: center;
+    animation: nb-in 0.45s cubic-bezier(0.3, 1.5, 0.5, 1) both;
   }
-
-  .newbadge-info {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-weight: 700;
-    color: var(--ink);
+  .nb-title {
+    font-size: 14px;
+    font-weight: 800;
+    line-height: 1.25;
   }
-
   .sm-medal {
-    width: 42px;
-    height: 42px;
-    font-size: 21px;
+    width: 52px;
+    height: 52px;
+    font-size: 26px;
   }
-
+  .nb-pin {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-height: 30px;
+    padding: 2px 10px;
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+    background: var(--card);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .nb-pin:hover {
+    background: var(--ring);
+  }
+  .nb-pin.on {
+    border-color: transparent;
+    background: color-mix(in srgb, var(--good) 16%, white);
+    color: var(--good);
+    cursor: default;
+  }
   .newbadges-tip {
     margin: 0;
     font-size: 13px;
+  }
+  @keyframes nb-in {
+    from {
+      opacity: 0;
+      transform: scale(0.6) translateY(8px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .newbadge {
+      animation: none;
+    }
   }
 </style>

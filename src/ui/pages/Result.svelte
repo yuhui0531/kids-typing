@@ -286,11 +286,30 @@
     : res.kind === 'lesson' && res.passed
       ? { name: 'lesson', lessonId: lesson!.id }
       : undefined;
-  const hasAside = $derived(
-    Boolean(
-      s.breakdown || boardRef || res.unlocked || res.postureTip || (res.badges?.length ?? 0) > 0,
-    ),
+  const hasAside = $derived(Boolean(s.breakdown || boardRef));
+  const animated = $derived(
+    app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
+  const kicker = challenge
+    ? '今日家庭挑战'
+    : res.coralCorrect !== undefined
+      ? '修补珊瑚'
+      : res.kind === 'drill'
+        ? '加练'
+        : lesson
+          ? `第 ${lesson.id} 课 · ${lesson.title}`
+          : '';
+  const statTiles = $derived([
+    { icon: 'target', tone: 'c-green', v: `${accuracyPercent(s.accuracy)}%`, l: '准确率' },
+    {
+      icon: 'bolt',
+      tone: 'c-sea',
+      v: String(Math.round(res.inputMode === 'ime' ? s.cpm : s.wpm)),
+      l: res.inputMode === 'ime' ? '每分钟字数' : '每分钟单词',
+    },
+    { icon: 'flame', tone: 'c-rose', v: String(s.maxCombo), l: '最多连对' },
+    { icon: 'clock', tone: 'c-violet', v: time, l: '用时' },
+  ] as const);
   const coralFor = res.kind === 'lesson' ? res.coralDrill?.coralFor : undefined;
   const canRepair = $derived(coralFor && app.profile?.badges?.[`coral:${coralFor}`] === undefined);
 
@@ -309,60 +328,60 @@
 <svelte:window {onkeydown} />
 
 <section class="screen on" id="result">
-  <div class="cap rcard" class:has-aside={hasAside}>
-    <div class="result-main">
-      <div class="result-hero">
-        <div class="rmascot">
-          <Mascot
-            cheer={res.passed ? 1 : 0}
-            animated={app.profile?.settings.animations !== false && !prefersReducedMotion.current}
-            size={hasAside ? 96 : 112}
-          />
+  <div class="cap rcard" class:has-aside={hasAside} class:won={res.passed}>
+    <header class="result-hero">
+      {#if res.passed && animated}
+        <div class="confetti" aria-hidden="true">
+          {#each { length: 16 } as _, i (i)}<i></i>{/each}
         </div>
-        <div class="result-title">
-          <div class="h1">{headline}</div>
-          {#if res.kind === 'lesson'}<Stars n={res.stars} />{/if}
-        </div>
+      {/if}
+      <div class="rmascot">
+        <Mascot cheer={res.passed ? 1 : 0} {animated} size={96} />
       </div>
+      <div class="result-title">
+        {#if kicker}<span class="hero-kicker">{kicker}</span>{/if}
+        <h1 class="h1">{headline}</h1>
+        {#if res.kind === 'lesson'}<Stars n={res.stars} size={54} />{/if}
+      </div>
+    </header>
+
+    <div class="tiles">
+      {#each statTiles as t (t.l)}
+        <div class="stat">
+          <span class="pbadge {t.tone}"><Icon name={t.icon} size={22} /></span>
+          <div>
+            <div class="v">{t.v}</div>
+            <div class="l">{t.l}</div>
+          </div>
+        </div>
+      {/each}
+    </div>
+
+    <div class="result-main">
       {#if res.coralCorrect !== undefined}
         <p class="result-note">
           首次答对了 {res.coralCorrect}/{CORAL_QUESTIONS} 题 · 答对 {CORAL_PASS} 题就能修好
         </p>
       {/if}
-      <div class="tiles">
-        <div class="cap tile">
-          <div class="v">{accuracyPercent(s.accuracy)}%</div>
-          <div class="l">准确率</div>
+      {#if res.unlocked}
+        <div class="unlock">
+          <div class="unlock-id">{res.unlocked.id}</div>
+          <div class="unlock-text">
+            <b>新关卡解锁！</b>
+            <span>{res.unlocked.title}</span>
+          </div>
+          <Icon name="sparkles" size={26} />
         </div>
-        <div class="cap tile">
-          <div class="v">{Math.round(res.inputMode === 'ime' ? s.cpm : s.wpm)}</div>
-          <div class="l">{res.inputMode === 'ime' ? '每分钟字数' : '每分钟单词'}</div>
-        </div>
-        <div class="cap tile">
-          <div class="v">{s.maxCombo}</div>
-          <div class="l">最多连对</div>
-        </div>
-        <div class="cap tile">
-          <div class="v">{time}</div>
-          <div class="l">用时</div>
-        </div>
-      </div>
-      {#if res.rescueFor}
-        <div class="muted">可以往后走了，以后记得回来重练 {res.rescueFor}</div>
       {/if}
-      {#if res.saveNotice}<p role="status">{res.saveNotice}</p>{/if}
-      {#if app.family && runSync}
-        <div role="status" class="cloud" class:ok={runSync === 'synced'}>
-          <Icon name={runSync === 'synced' ? 'check' : 'cloud'} size={16} />
-          <span>
-            {runSync === 'pending'
-              ? app.online
-                ? '待同步 · 成绩已保存在本机'
-                : '待同步 · 联网后自动上传'
-              : runSync === 'rejected'
-                ? '云端未接受这条成绩 · 记录已保存在本机'
-                : '成绩已存到云端'}
-          </span>
+      {#if res.postureTip}
+        <div class="posture-tip">
+          <Mascot cheer={0} size={44} dressed={false} />
+          <p>
+            <b>小八说</b>
+            {res.postureTip === 'hunt'
+              ? '小手指们也想上场！下一局先摸摸 F 和 J 的小凸点。'
+              : '眼睛看屏幕，小手自己找键～'}
+          </p>
         </div>
       {/if}
       {#if invite}
@@ -395,45 +414,51 @@
           </div>
         </div>
       {/if}
-      <div class="actions">
-        {#if res.fingerDrill}
-          <FingerDrillButton finger={res.fingerDrill} sessions={app.sessions} />
-        {/if}
-        {#if canRepair && res.coralDrill}
-          {@const drill = res.coralDrill}
-          <button class="cap btn" onclick={() => (app.route = drill)}>修补珊瑚</button>
-        {/if}
-        {#if primary.label !== '回地图'}
-          <button class="cap btn" onclick={() => (app.route = { name: 'map' })}>回地图</button>
-        {/if}
-        {#if retry}
-          <button class="cap btn" onclick={() => (app.route = retry)}>
-            ↻ 再练一次 <kbd class="shortcut">R</kbd>
-          </button>
-        {/if}
-        <button class="cap btn primary" onclick={() => (app.route = primary.go())}>
-          {primary.label} <kbd class="shortcut">空格</kbd>
-        </button>
-      </div>
+      <NewBadges badges={res.badges ?? []} />
+      {#if res.rescueFor}
+        <p class="result-note">可以往后走了，以后记得回来重练 {res.rescueFor}</p>
+      {/if}
+      {#if res.saveNotice}<p class="result-note" role="status">{res.saveNotice}</p>{/if}
+      {#if app.family && runSync}
+        <div role="status" class="cloud" class:ok={runSync === 'synced'}>
+          <Icon name={runSync === 'synced' ? 'check' : 'cloud'} size={16} />
+          <span>
+            {runSync === 'pending'
+              ? app.online
+                ? '待同步 · 成绩已保存在本机'
+                : '待同步 · 联网后自动上传'
+              : runSync === 'rejected'
+                ? '云端未接受这条成绩 · 记录已保存在本机'
+                : '成绩已存到云端'}
+          </span>
+        </div>
+      {/if}
     </div>
 
     {#if hasAside}
       <aside class="result-aside">
         {#if s.breakdown}
           <section class="result-panel" aria-label="分数明细">
-            <div class="score-total">总分 <strong>{s.breakdown.total}</strong></div>
-            {#if best}
-              <b class="record">
-                🏆 新纪录！{best.gain === undefined ? '' : `比上次多 ${best.gain} 分`}
-              </b>
+            <div class="score-total">
+              <span>总分</span>
+              <strong>{s.breakdown.total}</strong>
+              {#if best}
+                <b class="record">
+                  <Icon name="trophy" size={16} />
+                  新纪录！{best.gain === undefined ? '' : `比上次多 ${best.gain} 分`}
+                </b>
+              {/if}
+            </div>
+            {#if res.passed && !reading && !readFailed && coins > 0}
+              <div class="coins">
+                <Icon name="star" size={18} />
+                <b>本局获得 {coins} 海星币</b>
+              </div>
             {/if}
             {#if challenge && !res.passed}
               <p class="muted">准确率到 {challengePass}% 就能过关拿海星币！</p>
             {:else if boardRef && !res.passed}
               <p class="muted">过关后才记录成绩</p>
-            {/if}
-            {#if res.passed && !reading && !readFailed && coins > 0}
-              <b class="record">本局获得 {coins} 海星币</b>
             {/if}
             <dl class="score-parts">
               {#each scoreParts as [key, label] (key)}
@@ -448,24 +473,10 @@
             </dl>
           </section>
         {/if}
-        {#if res.unlocked}
-          <div class="cap unlock">
-            <div class="unlock-id">{res.unlocked.id}</div>
-            <div><b>新关卡解锁！</b><br />{res.unlocked.title}</div>
-          </div>
-        {/if}
-        {#if res.postureTip}
-          <div class="cap posture-tip">
-            <b>小八说</b>
-            {res.postureTip === 'hunt'
-              ? '小手指们也想上场！下一局先摸摸 F 和 J 的小凸点。'
-              : '眼睛看屏幕，小手自己找键～'}
-          </div>
-        {/if}
-        <NewBadges badges={res.badges ?? []} />
         {#if boardRef}
           <section class="result-panel ranks">
             <h2>
+              <Icon name="trophy" size={18} />
               {challenge
                 ? personal
                   ? '今日挑战 · 个人前三局'
@@ -508,7 +519,7 @@
                   </li>
                 {/each}
               </ol>
-              {#if gap !== undefined}<p>离上一名还差 {gap} 分</p>{/if}
+              {#if gap !== undefined}<p class="muted">离上一名还差 {gap} 分</p>{/if}
             {:else}
               <p class="muted">
                 {personal
@@ -524,10 +535,342 @@
         {/if}
       </aside>
     {/if}
+
+    <footer class="actions">
+      <div class="secondary">
+        {#if res.fingerDrill}
+          <FingerDrillButton finger={res.fingerDrill} sessions={app.sessions} />
+        {/if}
+        {#if canRepair && res.coralDrill}
+          {@const drill = res.coralDrill}
+          <button class="cap btn" onclick={() => (app.route = drill)}>修补珊瑚</button>
+        {/if}
+        {#if primary.label !== '回地图'}
+          <button class="cap btn" onclick={() => (app.route = { name: 'map' })}>回地图</button>
+        {/if}
+        {#if retry}
+          <button class="cap btn" onclick={() => (app.route = retry)}>
+            ↻ 再练一次 <kbd class="shortcut">R</kbd>
+          </button>
+        {/if}
+      </div>
+      <button class="cap btn primary go" onclick={() => (app.route = primary.go())}>
+        {primary.label} <kbd class="shortcut">空格</kbd>
+      </button>
+    </footer>
   </div>
 </section>
 
 <style>
+  #result {
+    justify-content: safe center;
+    overflow-y: auto;
+  }
+  .rcard {
+    flex: none;
+    position: relative;
+    width: min(720px, 100%);
+    padding: 0 0 22px;
+    overflow: clip;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+    background: var(--card);
+  }
+  .rcard.has-aside {
+    width: min(1080px, 100%);
+  }
+  .rcard > :not(.result-hero) {
+    margin-inline: 28px;
+  }
+
+  /* —— 头图：海天渐变 + 小八 + 标题与星星 —— */
+  .result-hero {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+    padding: 18px 28px 20px;
+    background:
+      radial-gradient(120% 140% at 50% 0%, #fffbe9 0 36%, transparent 60%),
+      linear-gradient(180deg, #ffe9a8 0%, #fff1cc 100%);
+    border-bottom: var(--bw) solid var(--ink);
+    overflow: hidden;
+  }
+  .rcard:not(.won) .result-hero {
+    background:
+      radial-gradient(120% 140% at 50% 0%, #f4fbff 0 36%, transparent 60%),
+      linear-gradient(180deg, #cfeefa 0%, #e8f7fc 100%);
+  }
+  .result-hero::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 -1px;
+    height: 18px;
+    background: radial-gradient(14px 10px at 14px 18px, var(--card) 98%, transparent) repeat-x;
+    background-size: 28px 18px;
+    opacity: 0.85;
+  }
+  .rmascot :global(.mascot) {
+    position: static;
+  }
+  .result-title {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+  }
+  .hero-kicker {
+    padding: 3px 12px;
+    border-radius: 99px;
+    border: 2px solid var(--ink);
+    background: var(--card);
+    font-size: 14px;
+    font-weight: 800;
+  }
+  .result-title .h1 {
+    margin: 0;
+    font-size: clamp(32px, 3.6vw, 44px);
+    line-height: 1.15;
+  }
+  .result-title :global(.stars) {
+    margin-top: 2px;
+    gap: 6px;
+  }
+  .result-title :global(.stars .s:nth-child(2)) {
+    margin-top: -10px;
+  }
+  .confetti {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .confetti i {
+    position: absolute;
+    top: -16px;
+    width: 10px;
+    height: 16px;
+    border: 2px solid var(--ink);
+    border-radius: 3px;
+    background: var(--pinky);
+    animation: confetti 1.8s cubic-bezier(0.3, 0.6, 0.5, 1) both;
+  }
+  .confetti i:nth-child(4n + 1) {
+    background: var(--index);
+  }
+  .confetti i:nth-child(4n + 2) {
+    background: var(--middle);
+    border-radius: 50%;
+    width: 12px;
+    height: 12px;
+  }
+  .confetti i:nth-child(4n + 3) {
+    background: var(--thumb);
+  }
+  .confetti i:nth-child(5n) {
+    background: var(--ring);
+  }
+  .confetti i:nth-child(1) {
+    left: 4%;
+    animation-delay: 0.05s;
+    --r: 200deg;
+  }
+  .confetti i:nth-child(2) {
+    left: 10%;
+    animation-delay: 0.3s;
+    --r: -160deg;
+  }
+  .confetti i:nth-child(3) {
+    left: 17%;
+    animation-delay: 0.15s;
+    --r: 260deg;
+  }
+  .confetti i:nth-child(4) {
+    left: 24%;
+    animation-delay: 0.45s;
+    --r: -220deg;
+  }
+  .confetti i:nth-child(5) {
+    left: 31%;
+    animation-delay: 0.1s;
+    --r: 180deg;
+  }
+  .confetti i:nth-child(6) {
+    left: 38%;
+    animation-delay: 0.55s;
+    --r: -140deg;
+  }
+  .confetti i:nth-child(7) {
+    left: 45%;
+    animation-delay: 0.25s;
+    --r: 240deg;
+  }
+  .confetti i:nth-child(8) {
+    left: 52%;
+    animation-delay: 0.4s;
+    --r: -260deg;
+  }
+  .confetti i:nth-child(9) {
+    left: 59%;
+    animation-delay: 0.05s;
+    --r: 160deg;
+  }
+  .confetti i:nth-child(10) {
+    left: 66%;
+    animation-delay: 0.35s;
+    --r: -200deg;
+  }
+  .confetti i:nth-child(11) {
+    left: 73%;
+    animation-delay: 0.2s;
+    --r: 220deg;
+  }
+  .confetti i:nth-child(12) {
+    left: 80%;
+    animation-delay: 0.5s;
+    --r: -180deg;
+  }
+  .confetti i:nth-child(13) {
+    left: 86%;
+    animation-delay: 0.12s;
+    --r: 280deg;
+  }
+  .confetti i:nth-child(14) {
+    left: 92%;
+    animation-delay: 0.42s;
+    --r: -240deg;
+  }
+  .confetti i:nth-child(15) {
+    left: 97%;
+    animation-delay: 0.22s;
+    --r: 200deg;
+  }
+  .confetti i:nth-child(16) {
+    left: 2%;
+    animation-delay: 0.6s;
+    --r: -150deg;
+  }
+  @keyframes confetti {
+    0% {
+      transform: translateY(0) rotate(0);
+      opacity: 1;
+    }
+    80% {
+      opacity: 1;
+    }
+    100% {
+      transform: translateY(260px) rotate(var(--r));
+      opacity: 0;
+    }
+  }
+
+  /* —— 成绩条 —— */
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .stat {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
+    border-radius: 16px;
+    background: var(--paper);
+  }
+  .stat .pbadge {
+    flex: none;
+  }
+  .stat .v {
+    font: 800 30px/1 var(--f-num);
+  }
+  .stat .l {
+    margin-top: 4px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink-soft);
+  }
+
+  /* —— 左栏：下一步 —— */
+  .result-main {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .result-main:empty {
+    display: none;
+  }
+  .result-note {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .unlock {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 18px;
+    border: var(--bw) solid var(--ink);
+    border-radius: var(--r);
+    background: repeating-linear-gradient(-45deg, #ffe39a 0 14px, #ffeab0 14px 28px);
+    box-shadow: 0 5px 0 var(--ink);
+  }
+  .unlock :global(.icon) {
+    margin-left: auto;
+    color: #c07a00;
+  }
+  .unlock-id {
+    display: grid;
+    place-items: center;
+    flex: none;
+    min-width: 64px;
+    height: 56px;
+    padding: 0 10px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 14px;
+    background: var(--ring);
+    box-shadow: 0 4px 0 var(--ink);
+    font: 800 24px var(--f-num);
+  }
+  .unlock-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .unlock-text b {
+    font: 400 22px var(--f-head);
+  }
+  .unlock-text span {
+    font-family: var(--f-type);
+    font-size: 18px;
+    font-weight: 700;
+  }
+  .posture-tip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 16px;
+    background: #e9f6fb;
+  }
+  .posture-tip :global(.mascot) {
+    position: static;
+    flex: none;
+  }
+  .posture-tip p {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .posture-tip b {
+    margin-right: 6px;
+  }
   .practice-invite {
     display: flex;
     align-items: center;
@@ -595,116 +938,21 @@
     background: var(--card);
     white-space: nowrap;
   }
-  .posture-tip {
-    width: 100%;
-    padding: 10px 14px;
-    text-align: left;
-  }
-  .posture-tip b {
-    margin-right: 6px;
-  }
-  #result {
-    justify-content: safe center;
-    overflow-y: auto;
-  }
-  .rcard {
-    flex: none;
-    width: min(700px, 100%);
-    padding: 24px 30px 26px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 16px;
-  }
-  .rcard.has-aside {
-    width: min(1040px, 100%);
-  }
-  .result-main {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 14px;
-    width: 100%;
-    min-width: 0;
-  }
-  .result-hero {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    text-align: center;
-  }
-  .result-title {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-  }
-  .result-title .h1 {
-    font-size: clamp(32px, 3.6vw, 42px);
-    line-height: 1.15;
-  }
-  .result-title :global(.stars) {
-    margin-top: 0;
-  }
-  .result-title :global(.stars svg) {
-    width: 72px;
-    height: 72px;
-  }
-  .result-title :global(.stars .s:nth-child(2)) {
-    margin-top: -14px;
-  }
-  .rmascot {
-    position: static;
-    display: grid;
-    place-items: center;
-  }
-  .rmascot :global(.mascot) {
-    position: static;
-    width: 96px;
-    height: 96px;
-  }
-  .result-note {
-    margin: 0;
-    color: var(--ink-soft);
-    font-size: 15px;
-    text-align: center;
-  }
-  .tiles {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-    width: 100%;
-  }
-  .tiles .tile {
-    width: auto;
-    padding: 10px 8px;
-  }
-  .tiles .tile .v {
-    font-size: 30px;
-  }
+
+  /* —— 右栏：得分、徽章、榜单 —— */
   .result-aside {
     display: flex;
     flex-direction: column;
     gap: 14px;
-    width: 100%;
     min-width: 0;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 12px;
-    width: 100%;
   }
   .result-panel {
     display: grid;
-    gap: 8px;
-    width: 100%;
+    gap: 10px;
     padding: 14px 16px;
     border-radius: 16px;
     background: var(--paper);
-    border: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
+    border: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
   }
   .result-panel p,
   .ranks h2,
@@ -714,27 +962,54 @@
   }
   .score-total {
     display: flex;
-    align-items: baseline;
-    justify-content: space-between;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
     font-weight: 800;
+    color: var(--ink-soft);
   }
   .score-total strong {
-    font: 800 30px var(--f-num);
+    font: 800 36px/1 var(--f-num);
+    color: var(--ink);
   }
   .record {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    padding: 3px 10px;
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--good) 15%, white);
     color: var(--good);
+    font-size: 14px;
+  }
+  .coins {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #b06f00;
+  }
+  .coins :global(.icon) {
+    fill: var(--ring);
   }
   .score-parts {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 16px;
-    font-size: 14px;
+    gap: 6px;
+    font-size: 13px;
   }
   .score-parts div {
     display: flex;
     align-items: baseline;
     gap: 4px;
+    padding: 3px 9px;
+    border-radius: 99px;
+    background: var(--card);
     white-space: nowrap;
+    color: var(--ink-soft);
+  }
+  .score-parts dd {
+    color: var(--ink);
   }
   .score-parts dd,
   .rank-score,
@@ -744,7 +1019,10 @@
     white-space: nowrap;
   }
   .ranks h2 {
-    font: 800 20px var(--f-head);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font: 400 20px var(--f-head);
   }
   .ranks ol {
     list-style: none;
@@ -755,8 +1033,8 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    min-height: 34px;
-    padding: 2px 8px;
+    min-height: 36px;
+    padding: 2px 10px;
     border-radius: 10px;
   }
   .ranks .current {
@@ -765,39 +1043,101 @@
   .rank-score {
     margin-left: auto;
   }
+
+  /* —— 底部操作栏 —— */
+  .actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: -22px;
+    padding: 14px 0 18px;
+    border-top: 2px dashed color-mix(in srgb, var(--ink) 18%, transparent);
+    background: var(--card);
+  }
+  .secondary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .secondary :global(.btn) {
+    min-height: 48px;
+    font-size: 17px;
+    padding: 8px 16px;
+  }
+  .go {
+    min-height: 58px;
+    padding-inline: 30px;
+    font-size: 22px;
+  }
+  .rcard:not(.has-aside) .actions {
+    justify-content: center;
+  }
+  h1:focus {
+    outline: none;
+  }
+
   @media (min-width: 900px) {
     .rcard.has-aside {
-      display: grid;
-      grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
-      gap: 22px 28px;
-      align-items: start;
+      grid-template-columns: minmax(0, 1fr) minmax(320px, 0.82fr);
+      column-gap: 0;
     }
-    .rcard.has-aside .tiles {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+    .rcard.has-aside > .result-hero,
+    .rcard.has-aside > .tiles,
+    .rcard.has-aside > .actions {
+      grid-column: 1 / -1;
     }
-    .rcard.has-aside .result-hero {
-      flex-direction: row;
-      text-align: left;
-      gap: 16px;
-      width: 100%;
+    .rcard.has-aside > .result-main {
+      margin-right: 12px;
     }
-    .rcard.has-aside .result-title {
-      align-items: flex-start;
-    }
-    .rcard.has-aside .actions {
-      justify-content: flex-start;
+    .rcard.has-aside > .result-aside {
+      margin-left: 12px;
     }
   }
   @media (max-width: 700px) {
-    .rcard {
-      padding: 20px 16px;
+    .rcard > :not(.result-hero) {
+      margin-inline: 16px;
+    }
+    .result-hero {
+      flex-direction: column;
+      gap: 6px;
+      padding: 18px 16px;
+      text-align: center;
+    }
+    .result-title {
+      align-items: center;
     }
     .tiles {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .actions .btn {
-      font-size: 17px;
-      padding: 10px 16px;
+    .stat {
+      padding: 10px;
+      gap: 8px;
+    }
+    .stat .v {
+      font-size: 24px;
+    }
+    .actions {
+      position: static;
+      flex-direction: column-reverse;
+      align-items: stretch;
+      margin-bottom: 0;
+      padding-bottom: 0;
+    }
+    .secondary :global(.btn) {
+      min-height: 44px;
+      font-size: 15px;
+      padding: 6px 12px;
+    }
+    .secondary {
+      justify-content: center;
+    }
+    .go {
+      justify-content: center;
     }
     .practice-invite {
       flex-wrap: wrap;
@@ -810,6 +1150,11 @@
     .invite-go {
       flex: 1 1 0;
       justify-content: center;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .confetti {
+      display: none;
     }
   }
 </style>

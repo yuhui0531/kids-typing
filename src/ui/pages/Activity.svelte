@@ -793,14 +793,53 @@
       <SyncChip />
     </div>
   </PageHeader>
-  <main class="pagecol stage">
+  <main class="pagecol stage" class:centered={phase !== 'run' && phase !== 'result'}>
     {#if phase === 'loading'}
-      <p role="status">正在准备…</p>
-    {:else if loadErr}
-      <p role="alert">暂时打不开，点这里再试一次。</p>
-      <button class="cap btn" onclick={load}>重新打开</button>
-    {:else if !canPlay || !activity || !View}
-      <p>{activity?.unlockHint ?? '这个玩法暂时打不开。'}</p>
+      <div class="launch loading" role="status">
+        <div class="launch-art" aria-hidden="true">
+          <span class="halo">
+            {#if activity}<ActivityEmblem id={activity.id} size={112} />{/if}
+          </span>
+        </div>
+        <div class="launch-copy">
+          <span class="skel w40"></span>
+          <span class="skel w70 tall"></span>
+          <span class="skel w90"></span>
+          <p class="desc">正在准备…</p>
+        </div>
+      </div>
+    {:else if loadErr || !canPlay || !activity || !View}
+      <div class="launch locked">
+        <div class="launch-art" aria-hidden="true">
+          <span class="halo">
+            {#if activity}<ActivityEmblem id={activity.id} size={112} />{/if}
+          </span>
+          <span class="lock-badge"><Icon name="lock" size={26} /></span>
+        </div>
+        <div class="launch-copy">
+          <p class="kind">{loadErr ? '出了点小状况' : '还没开放'}</p>
+          <h1>{activity?.title ?? '出海玩法'}</h1>
+          {#if loadErr}
+            <p class="desc" role="alert">暂时打不开，点下面再试一次。</p>
+          {:else}
+            <p class="desc">{activity?.unlockHint ?? '这个玩法暂时打不开。'}</p>
+            <p class="desc small">先回去上课，学会的键越多，开放的玩法越多。</p>
+          {/if}
+          <div class="launch-actions">
+            {#if loadErr}
+              <button class="cap btn primary big" onclick={load}>重新打开</button>
+            {/if}
+            <button
+              class="cap btn"
+              class:primary={!loadErr}
+              class:big={!loadErr}
+              onclick={() => void leave()}
+            >
+              <Icon name="back" size={18} />回{backShortLabel}
+            </button>
+          </div>
+        </div>
+      </div>
     {:else if phase === 'ready'}
       <div class="launch">
         <div class="launch-art" aria-hidden="true">
@@ -815,10 +854,16 @@
           <h1>{activity.title}</h1>
           <p class="desc">{activity.desc}</p>
           <ul class="facts">
-            {#if activity.durationMs}<li>⏱ 一局 {durationText(activity.durationMs)}</li>{/if}
-            {#if activity.ranked}<li>🏆 进家庭榜</li>{/if}
-            {#if activity.scoring === 'creative'}<li>📚 作品会留下来</li>{/if}
-            {#if activity.coins.dailyFullCap > 0}<li>⭐ 能赚海星币</li>{/if}
+            {#if activity.durationMs}
+              <li><Icon name="clock" size={15} />一局 {durationText(activity.durationMs)}</li>
+            {/if}
+            {#if activity.ranked}<li><Icon name="trophy" size={15} />进家庭榜</li>{/if}
+            {#if activity.scoring === 'creative'}
+              <li><Icon name="book" size={15} />作品会留下来</li>
+            {/if}
+            {#if activity.coins.dailyFullCap > 0}
+              <li><Icon name="star" size={15} />能赚海星币</li>
+            {/if}
           </ul>
           <div class="launch-actions">
             {#if entry.params !== undefined && stashedDrafts.length > 0}
@@ -1078,6 +1123,67 @@
     padding: 24px 16px 48px;
     text-align: center;
   }
+  .stage.centered {
+    flex: 1;
+    align-content: center;
+    padding-bottom: 8vh;
+  }
+  .stage.centered .launch {
+    margin-top: 0;
+  }
+  .launch.locked .halo {
+    filter: grayscale(1);
+    opacity: 0.6;
+    animation: none;
+  }
+  .launch.locked .launch-art {
+    background: repeating-linear-gradient(-45deg, #efe9dc 0 14px, #f6f1e6 14px 28px);
+  }
+  .lock-badge {
+    position: absolute;
+    top: calc(50% + 40px);
+    left: calc(50% + 40px);
+    display: grid;
+    place-items: center;
+    width: 54px;
+    height: 54px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 50%;
+    background: var(--ring);
+    box-shadow: 0 4px 0 var(--ink);
+  }
+  .desc.small {
+    margin-top: -6px;
+    font-size: 15px;
+  }
+  .launch.loading .halo {
+    animation-duration: 1.6s;
+  }
+  .skel {
+    display: block;
+    height: 14px;
+    border-radius: 99px;
+    background: linear-gradient(90deg, #efe7d6 0 40%, #faf5ea 50%, #efe7d6 60%) 0 0 / 300% 100%;
+    animation: shimmer 1.4s linear infinite;
+  }
+  .skel.tall {
+    height: 38px;
+    border-radius: 12px;
+  }
+  .w40 {
+    width: 40%;
+  }
+  .w70 {
+    width: 70%;
+  }
+  .w90 {
+    width: 90%;
+  }
+  @keyframes shimmer {
+    to {
+      background-position: -150% 0;
+    }
+  }
   .activity-view {
     display: grid;
     justify-items: center;
@@ -1216,6 +1322,9 @@
     list-style: none;
   }
   .facts li {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     padding: 4px 12px;
     border: 2px solid var(--ink);
     border-radius: 99px;

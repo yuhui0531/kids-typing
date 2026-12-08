@@ -172,9 +172,9 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await expect(page.getByText('准备好了按')).toBeVisible();
   await page.keyboard.press('Space');
   const hud = page.locator('.pbar');
-  await expect(hud).toContainText('❤️❤️❤️❤️❤️');
+  await expect(hud.getByRole('img', { name: '还剩 5 颗心' })).toBeVisible();
   await page.keyboard.press('x'); // 雨里没有 x
-  await expect(hud).toContainText('❤️❤️❤️❤️❤️');
+  await expect(hud.getByRole('img', { name: '还剩 5 颗心' })).toBeVisible();
   for (let hit = 0; hit < 10;) {
     const d = page.locator('.drop:not(.pop)').first();
     await d.waitFor();

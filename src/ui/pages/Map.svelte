@@ -244,7 +244,18 @@
               </button>
             {/each}
           </div>
-          {#if !locked}<div class="isle-count">{cleared} / {ls.length}</div>{/if}
+          {#if !locked}<div class="isle-count">{cleared} / {ls.length}</div>
+          {:else}
+            {@const gate = LESSONS.findLast((l) => l.unit === u - 1)}
+            <div class="isle-gate">
+              <Icon name="sail" size={14} />
+              {gate
+                ? gate.kind === 'quiz'
+                  ? `过了${ISLES[u - 1]?.name ?? ''}小考就起航`
+                  : `通关 ${gate.id} 就起航`
+                : '即将开放'}
+            </div>
+          {/if}
         </div>
       {/each}
     </div>
@@ -384,6 +395,61 @@
     vertical-align: -2px;
     margin-right: 4px;
     color: var(--ink-soft);
+  }
+  /* 还没到的岛：雾里的岛，保留岛形和颜色，只是淡、远、蒙一层雾 */
+  .isle.lock {
+    background: radial-gradient(ellipse 62% 66% at 50% 50%, #e3f1d6 0 70%, #f8eed6 72%);
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--ink) 50%, transparent);
+    box-shadow:
+      0 6px 0 color-mix(in srgb, var(--ink) 22%, var(--sea-2)),
+      0 0 0 10px color-mix(in srgb, #fff 30%, transparent);
+    filter: none;
+    opacity: 1;
+  }
+  .isle.lock::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background:
+      radial-gradient(38% 16% at 28% 40%, #ffffffc0, transparent 70%),
+      radial-gradient(42% 14% at 70% 62%, #ffffffb0, transparent 70%),
+      radial-gradient(34% 12% at 40% 80%, #ffffff90, transparent 70%),
+      linear-gradient(#ffffff40, #ffffff40);
+  }
+  .isle.lock .name {
+    position: relative;
+    z-index: 1;
+    color: var(--ink-soft);
+    border-color: color-mix(in srgb, var(--ink) 55%, transparent);
+    box-shadow: 0 4px 0 color-mix(in srgb, var(--ink) 40%, transparent);
+  }
+  .isle.lock .node {
+    background: #f6f2ea;
+    color: color-mix(in srgb, var(--ink-soft) 80%, transparent);
+    border-color: color-mix(in srgb, var(--ink) 40%, transparent);
+    box-shadow: 0 4px 0 color-mix(in srgb, var(--ink) 30%, transparent);
+  }
+  .isle.lock :global(.trail line) {
+    stroke: #cdb68a;
+    opacity: 0.7;
+  }
+  .isle-gate {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 10px;
+    border: 2px solid color-mix(in srgb, var(--ink) 55%, transparent);
+    border-radius: 12px;
+    background: var(--card);
+    color: var(--ink-soft);
+    font-size: 13px;
+    font-weight: 800;
+    white-space: nowrap;
   }
   .trophy {
     position: absolute;

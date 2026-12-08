@@ -17,6 +17,9 @@
   import { canOpenRestart, hasRainAction } from '../../engine/restart';
   import { app } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
+  import GameEmblem, { gameLookOf } from '../components/GameEmblem.svelte';
+  import MedalRow from '../components/MedalRow.svelte';
+  import Icon from '../components/Icon.svelte';
   import {
     RainRun,
     RAIN_STEP,
@@ -30,6 +33,7 @@
   let { mode }: { mode: string } = $props();
 
   const game = GAMES.find((g) => g.id === mode) ?? GAMES[0]!;
+  const look = gameLookOf(game.id);
   const best = app.profile?.games?.[game.id];
   const reduced = $derived(
     app.profile?.settings.animations === false || prefersReducedMotion.current,
@@ -72,7 +76,6 @@
   const runId = crypto.randomUUID();
   const saveKey = `rain:${app.profile!.id}:${game.id}` as const;
   const repo = app.repo!;
-  const medal = $derived([...MEDALS].reverse().find((m) => level >= m.level));
 
   function say(t: string, ms = 1400) {
     banner = t;
@@ -285,7 +288,11 @@
       if (level > before) {
         cheer++;
         const m = MEDALS.find((x) => x.level === level);
-        say(m ? `第 ${level} 关！拿到 ${m.icon}` : `第 ${level} 关！`);
+        say(
+          m
+            ? `第 ${level} 关！拿到${{ 3: '铜', 6: '银', 10: '金' }[m.level]}牌`
+            : `第 ${level} 关！`,
+        );
       }
       if (!run.ended) app.restAt(() => pause(''), start);
     }
@@ -400,9 +407,12 @@
         这局重来
       </button>
     </div>
-    <div class="title">{game.icon} {game.title}</div>
+    <div class="title rain-title">
+      <GameEmblem id={game.id} size={34} />
+      {game.title}
+    </div>
     <div class="spacer"></div>
-    <div class="acc">第 {level} 关 {medal?.icon ?? ''}</div>
+    <div class="acc level-chip">第 {level} 关</div>
     <div class="acc rain-score">
       得分 {score}
       {#if combo > 0}
@@ -414,17 +424,30 @@
         {/key}
       {/if}
     </div>
-    <div class="acc">
-      {'❤️'.repeat(Math.max(0, RAIN_LIVES - missed))}{'🤍'.repeat(Math.min(RAIN_LIVES, missed))}
+    <div class="acc hearts" role="img" aria-label="还剩 {Math.max(0, RAIN_LIVES - missed)} 颗心">
+      {#each { length: RAIN_LIVES } as _, i (i)}
+        <svg viewBox="0 0 24 24" width="22" height="22" class:lost={i >= RAIN_LIVES - missed}>
+          <path
+            d="M12 20.5s-8-4.9-8-10.6A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.9c0 5.7-8 10.6-8 10.6z"
+            stroke="#2a2838"
+            stroke-width="2.2"
+            stroke-linejoin="round"
+          />
+        </svg>
+      {/each}
     </div>
     <div class="acc timer">
-      ⏱{Math.floor(remaining / 60000)}:{String(Math.floor((remaining % 60000) / 1000)).padStart(
-        2,
-        '0',
-      )}
+      <Icon name="clock" size={18} />{Math.floor(remaining / 60000)}:{String(
+        Math.floor((remaining % 60000) / 1000),
+      ).padStart(2, '0')}
     </div>
   </div>
-  <div class="field cap pagecol" bind:clientHeight={height}>
+  <div
+    class="field cap pagecol"
+    bind:clientHeight={height}
+    style:--g-tint={look.tint}
+    style:--g-deep={look.deep}
+  >
     {#each drops as d (d.id)}
       <div
         class="drop"
@@ -461,12 +484,33 @@
 
 {#if phase === 'ready' && !restartOpen}
   <div class="veil on">
-    <button class="cap sheet" onclick={start} use:focusControl>
-      <div class="h2">{game.icon} {game.title}</div>
-      <div class="big">{game.desc}<br />前两关只有漏掉才扣心</div>
-      {#if pauseHint}<div role="status">{pauseHint}</div>{/if}
-      {#if best}<div class="muted">最好成绩：第 {best.level} 关，{best.score} 分</div>{/if}
-      <div class="big">准备好了按 <span class="kbd" style="padding:2px 40px">空格</span></div>
+    <button
+      class="cap sheet rain-intro"
+      onclick={start}
+      use:focusControl
+      style:--g-tint={look.tint}
+      style:--g-deep={look.deep}
+    >
+      <span class="intro-head">
+        <span class="intro-art"><GameEmblem id={game.id} size={84} /></span>
+        <span class="intro-title">
+          <span class="h2">{game.title}</span>
+          <span class="intro-desc">{game.desc}</span>
+        </span>
+      </span>
+      <span class="rules">
+        <span><b class="rule-ic heart">♥</b>前两关只有漏掉才扣心</span>
+        <span><b class="rule-ic"><Icon name="clock" size={18} /></b>一局最长 3 分钟</span>
+        <span><b class="rule-ic"><Icon name="medal" size={18} /></b>到第 3 / 6 / 10 关拿奖牌</span>
+      </span>
+      {#if pauseHint}<span class="pause-note" role="status">{pauseHint}</span>{/if}
+      {#if best}
+        <span class="intro-best">
+          <MedalRow level={best.level} size={24} />
+          最好成绩：第 {best.level} 关，{best.score} 分
+        </span>
+      {/if}
+      <span class="start-cta">准备好了按 <span class="kbd">空格</span></span>
     </button>
   </div>
 {:else if phase === 'paused' && !restartOpen}
@@ -477,8 +521,9 @@
       aria-modal="true"
       aria-labelledby="rain-pause-title"
     >
-      <div class="h2" id="rain-pause-title">{pauseHint || '休息一下 ☕'}</div>
-      <div class="big">先歇一会儿，随时可以接着玩</div>
+      <Mascot cheer={0} size={84} dressed={false} />
+      <div class="h2" id="rain-pause-title">{pauseHint || '休息一下'}</div>
+      <p class="pause-sub">先歇一会儿，随时可以接着玩</p>
       <div class="pause-actions">
         <button type="button" class="cap btn primary" onclick={start} use:focusControl>
           继续练习
@@ -525,15 +570,15 @@
   <div class="veil on">
     <div class="cap sheet score-sheet">
       <Mascot {cheer} size={100} />
-      <h2 class="h2" tabindex="-1" use:focusControl>
-        {record ? '🎉 新纪录！' : ''}到了第 {level} 关，得了 {score} 分
-      </h2>
-      <p>最高连击 {maxCombo}{earned ? ` · 海星币 +${earned}` : ''}</p>
-      <div class="medals big">
-        {#each MEDALS as m (m.level)}
-          <span class:got={level >= m.level}>{m.icon}</span>
-        {/each}
+      {#if record}<span class="record-chip"><Icon name="trophy" size={16} />新纪录！</span>{/if}
+      <h2 class="h2" tabindex="-1" use:focusControl>到了第 {level} 关，得了 {score} 分</h2>
+      <div class="over-stats">
+        <span><Icon name="flame" size={18} />最高连击 <b>{maxCombo}</b></span>
+        {#if earned}<span class="coin">
+            <Icon name="star" size={18} />海星币 <b>+{earned}</b>
+          </span>{/if}
       </div>
+      <MedalRow {level} size={46} />
       <NewBadges {badges} />
       {#if app.gamesInRow >= 2}
         <div class="big">玩得真开心，去上一节课吧？</div>
@@ -565,6 +610,201 @@
 />
 
 <style>
+  .rain-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .level-chip {
+    padding: 2px 12px;
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+    background: var(--ring);
+  }
+  .hearts {
+    display: inline-flex;
+    gap: 2px;
+  }
+  .hearts path {
+    fill: var(--pinky);
+  }
+  .hearts .lost path {
+    fill: var(--card);
+  }
+  .hearts .lost {
+    opacity: 0.45;
+  }
+  .timer {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .field {
+    background:
+      radial-gradient(60% 40% at 50% 0%, #ffffffb0, transparent 70%),
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--g-tint) 70%, white) 0%,
+        var(--sea) 72%,
+        var(--sea-2) 100%
+      );
+  }
+  .field::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 46px;
+    background:
+      radial-gradient(30px 16px at 30px 46px, #7fc4de 98%, transparent) repeat-x 0 0 / 60px 46px,
+      radial-gradient(30px 16px at 30px 46px, #9fd7ea 98%, transparent) repeat-x 30px -10px / 60px
+        46px;
+    pointer-events: none;
+  }
+  .rain-intro {
+    width: min(560px, calc(100vw - 24px));
+    max-width: none;
+    gap: 18px;
+    padding: 0 0 26px;
+    overflow: hidden;
+    cursor: pointer;
+    background: var(--card);
+  }
+  .intro-head {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    width: 100%;
+    padding: 22px 28px;
+    border-bottom: var(--bw) solid var(--ink);
+    background: linear-gradient(
+      160deg,
+      var(--g-tint),
+      color-mix(in srgb, var(--g-tint) 50%, white)
+    );
+    text-align: left;
+  }
+  .intro-art {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 112px;
+    height: 112px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 50%;
+    background: var(--card);
+    box-shadow: 0 5px 0 var(--ink);
+  }
+  .intro-title {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .intro-title .h2 {
+    font-size: 40px;
+    line-height: 1.1;
+  }
+  .intro-desc {
+    font-size: 18px;
+    font-weight: 700;
+  }
+  .rules {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    padding: 0 28px;
+    text-align: left;
+    font-size: 17px;
+    font-weight: 700;
+  }
+  .rules > span {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .rule-ic {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border: 2px solid var(--ink);
+    border-radius: 10px;
+    background: var(--paper-2);
+  }
+  .rule-ic.heart {
+    color: var(--bad);
+    font-size: 18px;
+  }
+  .pause-note,
+  .intro-best {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 14px 4px 8px;
+    border-radius: 99px;
+    background: var(--paper);
+    color: var(--ink-soft);
+    font-weight: 700;
+  }
+  .start-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 22px;
+    font-weight: 800;
+  }
+  .start-cta .kbd {
+    padding: 4px 44px;
+    background: var(--g-deep);
+    color: #fff;
+    animation: nudge 1.4s ease-in-out infinite;
+  }
+  @keyframes nudge {
+    50% {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 var(--ink);
+    }
+  }
+  .record-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 12px;
+    border: 2px solid var(--ink);
+    border-radius: 99px;
+    background: var(--ring);
+    font-weight: 800;
+  }
+  .over-stats {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+  }
+  .over-stats span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 14px;
+    border-radius: 99px;
+    background: var(--paper);
+    font-weight: 700;
+    color: var(--ink-soft);
+  }
+  .over-stats b {
+    font-family: var(--f-num);
+    font-size: 18px;
+    color: var(--ink);
+  }
+  .over-stats .coin {
+    color: #b06f00;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .start-cta .kbd {
+      animation: none;
+    }
+  }
   .field .drop.lock {
     outline: 3px solid var(--ink);
     background: #fff1a6;
@@ -629,16 +869,32 @@
   }
   .pause-sheet {
     width: min(440px, calc(100vw - 24px));
+    gap: 10px;
+  }
+  .pause-sheet .h2 {
+    font-size: 32px;
+  }
+  .pause-sub {
+    margin: 0 0 8px;
+    color: var(--ink-soft);
+    font-size: 17px;
+    font-weight: 700;
   }
   .pause-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 10px;
     width: 100%;
   }
   .pause-actions .btn {
-    min-height: 44px;
+    min-height: 46px;
+    justify-content: center;
+    font-size: 18px;
+  }
+  .pause-actions .primary {
+    grid-column: 1 / -1;
+    min-height: 54px;
+    font-size: 21px;
   }
   @media (max-width: 700px) {
     .desktop-restart {

@@ -791,18 +791,41 @@
   />
   {#if phase === 'warmup'}
     <div class="warmup">
-      <button class="cap btn small warmup-skip" onclick={() => setWarmup(false)}>跳过</button>
-      <div class="h2">跟小八手影做一遍</div>
-      {#if warmupTarget && warmupFinger}
-        <p>
-          {#if warmupTarget.shift}
-            按住 <span class="kbd">{warmupTarget.shift === 'ShiftLeft' ? '左' : '右'} Shift</span>，
+      <div class="cap warmup-card">
+        <Mascot wave={feedback.wave} animated={feedback.animated} size={96} />
+        <div class="warmup-body">
+          <span class="warmup-kicker">热身 · 新键手影</span>
+          <div class="h2">跟小八手影做一遍</div>
+          {#if warmupTarget && warmupFinger}
+            <p class="warmup-say">
+              {#if warmupTarget.shift}
+                按住 <span class="kbd">
+                  {warmupTarget.shift === 'ShiftLeft' ? '左' : '右'} Shift
+                </span>，
+              {/if}
+              用
+              <strong
+                class="finger-chip"
+                style:background="color-mix(in srgb,var(--{FINGER_COLOR[warmupFinger.kind]})
+                35%,#fff)"
+              >
+                {fingerLabel(warmupFinger)}
+              </strong>
+              按
+              <span class="kbd big-key">{warmupKey === ' ' ? '空格' : warmupKey}</span>
+            </p>
+            <div class="warmup-steps">
+              <span class="dots" aria-hidden="true">
+                {#each warmup as _, i (i)}
+                  <i class:done={i < warmupIndex} class:cur={i === warmupIndex}></i>
+                {/each}
+              </span>
+              <span class="muted">{warmupIndex + 1} / {warmup.length}</span>
+            </div>
           {/if}
-          用 <strong>{fingerLabel(warmupFinger)}</strong> 按
-          <span class="kbd">{warmupKey === ' ' ? '空格' : warmupKey}</span>
-          <span class="muted">{warmupIndex + 1} / {warmup.length}</span>
-        </p>
-      {/if}
+        </div>
+        <button class="cap btn small warmup-skip" onclick={() => setWarmup(false)}>跳过</button>
+      </div>
     </div>
   {:else}
     <div class="stage">
@@ -1046,17 +1069,96 @@
 
 <style>
   .warmup {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    min-height: 0;
+    padding: 8px 0 44px;
+  }
+  .warmup-card {
     position: relative;
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    width: min(640px, 100%);
+    padding: 20px 96px 20px 28px;
+    border-radius: 26px;
+    background:
+      radial-gradient(
+        80% 120% at 0% 50%,
+        color-mix(in srgb, var(--sea) 55%, white) 0 30%,
+        transparent 70%
+      ),
+      var(--card);
+  }
+  .warmup-card :global(.mascot) {
+    position: static;
+    flex: none;
+  }
+  .warmup-body {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+  }
+  .warmup-kicker {
+    padding: 2px 10px;
+    border-radius: 99px;
+    background: var(--index);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 800;
+  }
+  .warmup-say {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 4px 0 0;
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .finger-chip {
+    padding: 2px 10px;
+    border-radius: 10px;
+  }
+  .big-key {
+    min-width: 54px;
+    padding: 4px 14px;
+    font-size: 28px;
     text-align: center;
-    padding: 1rem 0.5rem;
+    background: var(--ring);
+  }
+  .warmup-steps {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .dots {
+    display: inline-flex;
+    gap: 6px;
+  }
+  .dots i {
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--ink);
+    border-radius: 50%;
+    background: var(--card);
+  }
+  .dots i.done {
+    background: var(--middle);
+  }
+  .dots i.cur {
+    background: var(--ring);
+    transform: scale(1.2);
   }
   .warmup-skip {
     position: absolute;
-    top: 0;
-    right: 0;
-  }
-  .warmup p {
-    margin: 0.75rem 0 0;
+    top: 14px;
+    right: 14px;
   }
   .shift-tip {
     display: block;
@@ -1199,10 +1301,26 @@
     }
   }
   @media (max-width: 520px) {
+    .warmup-card {
+      flex-direction: column;
+      gap: 4px;
+      text-align: center;
+      padding: 14px 16px 16px;
+    }
+    .warmup-card :global(.mascot) {
+      width: 64px !important;
+      height: 64px !important;
+    }
+    .warmup-body {
+      align-items: center;
+    }
+    .warmup-say {
+      justify-content: center;
+      font-size: 17px;
+    }
     .warmup-skip {
-      position: static;
-      display: block;
-      margin-left: auto;
+      top: 10px;
+      right: 10px;
     }
   }
   .challenge-keys {

@@ -81,6 +81,15 @@
       : undefined,
   );
   const ownsSomething = $derived(SHOP.some((item) => owns(item)));
+  const coinTip = $derived(
+    records && profile
+      ? earningTip(records, profile.id, app.activityContext, app.currentLesson.id)
+      : undefined,
+  );
+  const shelfItems = $derived(
+    SHOP.filter((item) => item.slot === slot && (owns(item) || forSale(item))),
+  );
+  const slotTitle = $derived(sections.find(([category]) => category === slot)?.[1] ?? '');
 
   onMount(() => {
     app.syncIfStale();
@@ -509,7 +518,17 @@
               </p>
             {/if}
           {:else}
-            <p class="earn-hint">点装扮就能免费让小八试穿哦！</p>
+            <div class="try-hint">
+              <span class="try-hint-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24">
+                  <path d="M12 3l2 5.5 5.5 2-5.5 2-2 5.5-2-5.5-5.5-2 5.5-2z" />
+                </svg>
+              </span>
+              <p>
+                <b>挑一件试试看</b>
+                <span class="earn-hint">点装扮就能免费让小八试穿哦！</span>
+              </p>
+            </div>
             {#if balance === 0 && !ownsSomething}
               <p class="earn-hint">通关课程、每日挑战就能拿海星币 {@render star(17)}</p>
             {/if}
@@ -521,7 +540,7 @@
       </div>
     </section>
 
-    <section class="shelf" aria-label="装扮货架">
+    <section class="cap shelf" aria-label="装扮货架">
       <div class="shelf-tabs" role="tablist" aria-label="装扮分类">
         {#each sections as [category, title, path], index (category)}
           <button
@@ -540,6 +559,14 @@
             {title}
           </button>
         {/each}
+      </div>
+
+      <div class="shelf-head">
+        <h2>{slotTitle}</h2>
+        <span class="shelf-count">
+          共 {shelfItems.length} 件 · 已拥有 {shelfItems.filter((item) => owns(item)).length} 件
+        </span>
+        <span class="shelf-tip">点一下就能试穿，不花海星币</span>
       </div>
 
       {#each sections as [category] (category)}
@@ -592,6 +619,19 @@
           {/if}
         </div>
       {/each}
+
+      <div class="coin-tips">
+        <span class="coin-badge" aria-hidden="true">{@render star(30)}</span>
+        <div>
+          <strong>怎么攒海星币？</strong>
+          <p>通关新课、每日挑战和出海玩法都能拿，练得越准拿得越多。</p>
+        </div>
+        {#if coinTip}
+          <button class="cap btn small" disabled={busy} onclick={() => (app.route = coinTip.route)}>
+            {coinTip.label} →
+          </button>
+        {/if}
+      </div>
     </section>
   </div>
 </section>
@@ -634,7 +674,7 @@
   .room-layout {
     display: grid;
     gap: 24px;
-    align-items: start;
+    align-items: stretch;
   }
   .fitting-room {
     min-width: 0;
@@ -993,6 +1033,44 @@
     color: var(--ink-soft);
     text-align: center;
   }
+  .try-hint {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 2px dashed color-mix(in srgb, var(--index) 45%, transparent);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--sea) 35%, var(--card));
+  }
+  .try-hint p {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+  }
+  .try-hint b {
+    font: 400 18px var(--f-head);
+  }
+  .try-hint .earn-hint {
+    text-align: left;
+  }
+  .try-hint-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border: 2px solid var(--ink);
+    border-radius: 12px;
+    background: var(--ring);
+  }
+  .try-hint-icon svg {
+    width: 22px;
+    height: 22px;
+    fill: #fff;
+    stroke: var(--ink);
+    stroke-width: 2;
+    stroke-linejoin: round;
+  }
   .coin-progress {
     display: flex;
     align-items: center;
@@ -1020,7 +1098,71 @@
   }
 
   .shelf {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
+    padding: 16px 18px 18px;
+    border-radius: 24px;
+    background: var(--card);
+  }
+  .shelf-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+    margin-bottom: 14px;
+  }
+  .shelf-head h2 {
+    margin: 0;
+    font: 400 26px/1.1 var(--f-head);
+  }
+  .shelf-count {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink-soft);
+  }
+  .shelf-tip {
+    margin-left: auto;
+    font-size: 14px;
+    color: var(--ink-soft);
+  }
+  .coin-tips {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: auto;
+    padding: 14px 16px;
+    border: 2px dashed color-mix(in srgb, #c49239 70%, transparent);
+    border-radius: 18px;
+    background: #fff5d6;
+  }
+  .shelf > :global([role='tabpanel']:not([hidden])) {
+    margin-bottom: 20px;
+  }
+  .coin-badge {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 52px;
+    height: 52px;
+    border: var(--bw) solid var(--ink);
+    border-radius: 50%;
+    background: var(--card);
+    box-shadow: 0 4px 0 var(--ink);
+  }
+  .coin-tips strong {
+    font: 400 19px var(--f-head);
+  }
+  .coin-tips p {
+    margin: 2px 0 0;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--ink-soft);
+  }
+  .coin-tips .btn {
+    flex: none;
+    margin-left: auto;
+    white-space: nowrap;
   }
   .shelf-tabs {
     display: flex;
@@ -1159,6 +1301,7 @@
     .fitting-room {
       position: sticky;
       top: 0;
+      align-self: start;
     }
     .items {
       gap: 18px 14px;
@@ -1185,6 +1328,19 @@
   @media (max-width: 480px) {
     #wardrobe {
       gap: 12px;
+    }
+    .shelf {
+      padding: 12px;
+    }
+    .shelf-tip {
+      display: none;
+    }
+    .coin-tips {
+      flex-wrap: wrap;
+    }
+    .coin-tips .btn {
+      width: 100%;
+      justify-content: center;
     }
     .mascot-stand :global(.mascot) {
       max-width: 208px;
