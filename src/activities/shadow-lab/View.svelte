@@ -532,23 +532,32 @@
       class:sl-step-active={activeStep === 'predict'}
       class:sl-step-done={activeStep !== 'predict' && draft.predict.resolved}
     >
-      1 猜一猜
+      <span class="sl-step-num">
+        {activeStep !== 'predict' && draft.predict.resolved ? '✓' : '1'}
+      </span>
+      猜一猜
     </span>
+    <span class="sl-step-link" aria-hidden="true"></span>
     <span
       role="listitem"
       class="sl-step-chip"
       class:sl-step-active={activeStep === 'explore'}
       class:sl-step-done={activeStep === 'challenge' && exploreState.observedBothDirections}
     >
-      2 动一动
+      <span class="sl-step-num">
+        {activeStep === 'challenge' && exploreState.observedBothDirections ? '✓' : '2'}
+      </span>
+      动一动
     </span>
+    <span class="sl-step-link" aria-hidden="true"></span>
     <span
       role="listitem"
       class="sl-step-chip"
       class:sl-step-active={activeStep === 'challenge'}
       class:sl-step-done={challengeMatched}
     >
-      3 调一调
+      <span class="sl-step-num">{challengeMatched ? '✓' : '3'}</span>
+      调一调
     </span>
     <span class="sl-step-chip sl-puppet-tag">
       纸偶：{SILHOUETTE_LABELS[currentSilhouette]}
@@ -920,11 +929,33 @@
             : `换成了${SILHOUETTE_LABELS[shadowTask.challengeVariant.silhouette]}！用 F 和 J 把影子调到与虚线框一样大。`}
         </p>
 
-        <div class="sl-meter" aria-label="影子大小对比">
-          <span class="sl-meter-pill">当前高度：{currentShadowH}</span>
-          <span class="sl-meter-pill">目标高度：{targetShadowH}</span>
+        <div class="sl-meter-card" aria-label="影子大小对比">
+          <div class="sl-gauge-row">
+            <div class="sl-gauge">
+              <span class="sl-gauge-label">当前影子</span>
+              <div class="sl-gauge-track">
+                <i
+                  class="sl-gauge-bar"
+                  class:sl-gauge-match={challengeMatched}
+                  style:width="{Math.min(100, currentShadowH)}%"
+                ></i>
+              </div>
+              <b class="sl-gauge-val">{currentShadowH}</b>
+            </div>
+            <div class="sl-gauge">
+              <span class="sl-gauge-label">目标虚线框</span>
+              <div class="sl-gauge-track sl-gauge-track-target">
+                <i
+                  class="sl-gauge-bar sl-gauge-target"
+                  class:sl-gauge-match={challengeMatched}
+                  style:width="{Math.min(100, targetShadowH)}%"
+                ></i>
+              </div>
+              <b class="sl-gauge-val">{targetShadowH}</b>
+            </div>
+          </div>
           {#if challengeMatched}
-            <span class="sl-meter-pill sl-checked">刚好重合</span>
+            <span class="sl-meter-pill sl-checked">刚好重合！点确认完成</span>
           {:else if hintOpen}
             <span class="sl-meter-pill">
               {currentShadowH > targetShadowH ? '还需变小（按 J）' : '还需变大（按 F）'}
@@ -1000,30 +1031,60 @@
   .sl-hud {
     display: flex;
     justify-content: center;
+    align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
   }
   .sl-step-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     background: var(--card);
     border: 2px solid var(--ink);
     border-radius: 99px;
-    padding: 4px 14px;
+    padding: 4px 12px 4px 6px;
     font-size: 14px;
     font-weight: 700;
     color: var(--ink-soft);
   }
+  .sl-step-num {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid var(--ink);
+    background: var(--paper-2);
+    color: var(--ink);
+    display: grid;
+    place-items: center;
+    font: 800 12px/1 var(--f-num);
+  }
+  .sl-step-link {
+    width: 14px;
+    height: 3px;
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--ink) 30%, transparent);
+  }
   .sl-step-active {
     background: var(--act-tint);
     color: var(--ink);
-    box-shadow: 0 2px 0 var(--ink);
+    box-shadow: 0 3px 0 var(--ink);
+  }
+  .sl-step-active .sl-step-num {
+    background: var(--ring);
   }
   .sl-step-done {
     background: color-mix(in srgb, var(--good) 24%, var(--card));
     color: var(--ink);
   }
+  .sl-step-done .sl-step-num {
+    background: var(--good);
+    color: #fff;
+  }
   .sl-puppet-tag {
     color: var(--ink);
     background: var(--paper-2);
+    padding-left: 12px;
+    margin-left: 4px;
   }
 
   .sl-stage {
@@ -1177,12 +1238,69 @@
     font-weight: 700;
   }
 
-  .sl-checklist,
-  .sl-meter {
+  .sl-checklist {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 8px;
+  }
+  .sl-meter-card {
+    width: min(100%, 480px);
+    justify-self: center;
+    display: grid;
+    gap: 8px;
+    justify-items: center;
+    padding: 10px 14px;
+    border-radius: 16px;
+    border: 2px solid color-mix(in srgb, var(--ink) 25%, transparent);
+    background: var(--paper);
+  }
+  .sl-gauge-row {
+    width: 100%;
+    display: grid;
+    gap: 6px;
+  }
+  .sl-gauge {
+    display: grid;
+    grid-template-columns: 74px minmax(0, 1fr) 34px;
+    align-items: center;
+    gap: 8px;
+  }
+  .sl-gauge-label {
+    font-size: 12.5px;
+    font-weight: 800;
+    color: var(--ink-soft);
+    text-align: right;
+  }
+  .sl-gauge-track {
+    height: 12px;
+    border-radius: 99px;
+    border: 2px solid var(--ink);
+    background: var(--card);
+    overflow: hidden;
+  }
+  .sl-gauge-track-target {
+    border-style: dashed;
+  }
+  .sl-gauge-bar {
+    display: block;
+    height: 100%;
+    border-radius: 99px;
+    background: var(--ink);
+    transition: width 0.2s ease;
+  }
+  .sl-gauge-bar.sl-gauge-target {
+    background: var(--act-deep);
+    opacity: 0.72;
+  }
+  .sl-gauge-bar.sl-gauge-match {
+    background: var(--good);
+    opacity: 1;
+  }
+  .sl-gauge-val {
+    font: 800 14px/1 var(--f-num);
+    color: var(--ink);
+    text-align: right;
   }
   .sl-check-pill,
   .sl-meter-pill {

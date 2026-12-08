@@ -1436,39 +1436,6 @@
           </button>
         </div>
 
-        <!-- 家庭成员或单人引导 -->
-        {#if otherMembers.length > 0}
-          <div class="rb-target-box">
-            <span class="rb-target-label">留给谁重走：</span>
-            <div class="rb-target-pills" role="group" aria-label="选择收件人">
-              <button
-                type="button"
-                class="cap btn small rb-member-pill"
-                class:is-selected={currentEditor.targetMemberId === ''}
-                disabled={paused || busy}
-                onclick={() => patchEditor({ targetMemberId: '' }, true)}
-              >
-                全家都能走
-              </button>
-              {#each otherMembers as p (p.id)}
-                <button
-                  type="button"
-                  class="cap btn small rb-member-pill"
-                  class:is-selected={currentEditor.targetMemberId === p.id}
-                  disabled={paused || busy}
-                  onclick={() => patchEditor({ targetMemberId: p.id }, true)}
-                >
-                  {memberName(p.id)}
-                </button>
-              {/each}
-            </div>
-          </div>
-        {:else}
-          <p class="rb-solo-hint" role="status">
-            现在只有你一位领航员，保存路书就能自己重走和集章；等家里人加入就能互留路书啦
-          </p>
-        {/if}
-
         {#if !titleValid}
           <p class="rb-save-hint err">先给路书起个 1 到 {ROUTE_MAX_TITLE_CHARS} 字的名字吧。</p>
         {:else if hasSyntaxError}
@@ -1504,26 +1471,60 @@
           </button>
         </div>
 
-        <div class="rb-draft-tools">
-          <button
-            type="button"
-            class="cap btn small rb-fork-btn"
-            disabled={paused || busy}
-            onclick={forkDraft}
-          >
-            <Icon name="copy" size={16} />
-            保留草稿，另开一份
-          </button>
-          {#if localDrafts.length > 0}
+        <div class="rb-secondary-panel">
+          {#if otherMembers.length > 0}
+            <div class="rb-target-box">
+              <span class="rb-target-label">留给谁重走：</span>
+              <div class="rb-target-pills" role="group" aria-label="选择收件人">
+                <button
+                  type="button"
+                  class="cap btn small rb-member-pill"
+                  class:is-selected={currentEditor.targetMemberId === ''}
+                  disabled={paused || busy}
+                  onclick={() => patchEditor({ targetMemberId: '' }, true)}
+                >
+                  全家都能走
+                </button>
+                {#each otherMembers as p (p.id)}
+                  <button
+                    type="button"
+                    class="cap btn small rb-member-pill"
+                    class:is-selected={currentEditor.targetMemberId === p.id}
+                    disabled={paused || busy}
+                    onclick={() => patchEditor({ targetMemberId: p.id }, true)}
+                  >
+                    {memberName(p.id)}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {:else}
+            <p class="rb-solo-hint" role="status">
+              现在只有你一位领航员，保存路书就能自己重走和集章；等家里人加入就能互留路书啦
+            </p>
+          {/if}
+
+          <div class="rb-draft-tools">
             <button
               type="button"
-              class="cap btn small"
+              class="cap btn small rb-fork-btn"
               disabled={paused || busy}
-              onclick={() => (showLocalDrafts = !showLocalDrafts)}
+              onclick={forkDraft}
             >
-              本地草稿箱 ({localDrafts.length})
+              <Icon name="copy" size={16} />
+              保留草稿，另开一份
             </button>
-          {/if}
+            {#if localDrafts.length > 0}
+              <button
+                type="button"
+                class="cap btn small"
+                disabled={paused || busy}
+                onclick={() => (showLocalDrafts = !showLocalDrafts)}
+              >
+                本地草稿箱 ({localDrafts.length})
+              </button>
+            {/if}
+          </div>
         </div>
 
         {#if showLocalDrafts && localDrafts.length > 0}
@@ -2261,14 +2262,21 @@
     opacity: 0.52;
     cursor: not-allowed;
   }
+  .rb-secondary-panel {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--paper) 82%, #fff);
+    border: 2px dashed color-mix(in srgb, var(--ink) 24%, transparent);
+  }
   .rb-draft-tools {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    padding-top: 12px;
-    margin-top: 2px;
-    border-top: 2px dashed color-mix(in srgb, var(--ink) 22%, transparent);
+    padding-top: 10px;
+    border-top: 2px dashed color-mix(in srgb, var(--ink) 18%, transparent);
   }
   .rb-fork-btn {
     min-height: 40px;

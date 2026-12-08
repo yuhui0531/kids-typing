@@ -31,6 +31,8 @@
   } from '../../engine/postcard';
   import Keyboard from './Keyboard.svelte';
   import Icon from './Icon.svelte';
+  import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
+  import { lookStyle } from '../../activities/look';
 
   let {
     progress,
@@ -271,6 +273,7 @@
       <header>
         <span class="pbadge c-sea"><Icon name="sparkle" /></span>
         <div class="ttl">出海本领成长</div>
+        <span class="pill">{triedNewActivities.length} 项体验过</span>
       </header>
       {#if growth.primaryNote}
         <div class="note-item growth-primary">
@@ -278,19 +281,40 @@
           <span>{growth.primaryNote}</span>
         </div>
       {/if}
-      <div class="stage-row">
+      <div class="stage-grid">
         {#each triedNewActivities as act (act.activityId)}
-          <div class="stage-chip stage-{act.stage}">
-            <strong>{act.title}</strong>
-            <span class="stage-pill">{act.stageLabel}</span>
-          </div>
+          {@const stageStep = act.stage === 'transfer' ? 3 : act.stage === 'independent' ? 2 : 1}
+          <article class="stage-card stage-{act.stage}" style={lookStyle(act.activityId)}>
+            <div class="stage-card-head">
+              <span class="stage-emblem"><ActivityEmblem id={act.activityId} size={40} /></span>
+              <div class="stage-card-title">
+                <strong>{act.title}</strong>
+                <span class="stage-pill">{act.stageLabel}</span>
+              </div>
+            </div>
+            {#if act.growthNote}
+              <p class="stage-note">{act.growthNote}</p>
+            {/if}
+            <div class="stage-ladder" aria-label="成长阶梯：第 {stageStep} 阶（共 3 阶）">
+              {#each ['跟着做过', '独立做过', '换个情境'] as stepLabel, idx (stepLabel)}
+                <span class="ladder-step" class:reached={idx + 1 <= stageStep}>
+                  <i class="ladder-dot"></i>
+                  <span>{stepLabel}</span>
+                </span>
+              {/each}
+            </div>
+          </article>
         {/each}
       </div>
       {#if nudge && !readonly && skippedNudgeId !== nudge.variantId}
-        <div class="nudge-bar">
-          <div class="nudge-copy">
-            <strong>{nudge.title} · 新尝试</strong>
-            <span>{nudge.reason}</span>
+        <div class="nudge-ticket" style={lookStyle(nudge.activityId)}>
+          <div class="nudge-left">
+            <span class="nudge-emblem"><ActivityEmblem id={nudge.activityId} size={42} /></span>
+            <div class="nudge-copy">
+              <span class="nudge-kicker">海岛船票 · 下一步试试</span>
+              <strong>{nudge.title}</strong>
+              <span>{nudge.reason}</span>
+            </div>
           </div>
           <div class="nudge-actions">
             <button
@@ -642,30 +666,65 @@
   .growth-notes {
     display: flex;
     flex-direction: column;
+    gap: 14px;
+  }
+  .stage-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
     gap: 12px;
   }
-  .stage-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+  .stage-card {
+    display: grid;
+    gap: 10px;
+    padding: 14px;
+    border-radius: 18px;
+    border: 2.5px solid var(--ink);
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--act-tint, var(--paper-2)) 55%, #fff) 0%,
+      var(--card) 58%
+    );
+    box-shadow: 0 4px 0 color-mix(in srgb, var(--ink) 85%, transparent);
   }
-  .stage-chip {
-    display: inline-flex;
+  .stage-card-head {
+    display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    border-radius: 99px;
-    background: var(--paper);
-    border: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
-    font-size: 14px;
+    gap: 10px;
+  }
+  .stage-emblem {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    border: 2px solid var(--ink);
+    background: var(--card);
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .stage-card-title {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+  }
+  .stage-card-title strong {
+    font-size: 16px;
+    line-height: 1.2;
+  }
+  .stage-note {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: var(--ink-soft);
   }
   .stage-pill {
-    padding: 2px 8px;
+    padding: 2px 10px;
     border-radius: 99px;
     font-size: 12px;
     font-weight: 800;
     background: var(--card);
-    border: 1.5px solid color-mix(in srgb, var(--ink) 20%, transparent);
+    border: 2px solid var(--ink);
   }
   .stage-transfer .stage-pill {
     background: #d6f2e2;
@@ -676,16 +735,64 @@
   .stage-guided .stage-pill {
     background: #fff3c4;
   }
-  .nudge-bar {
+  .stage-ladder {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 2px dashed color-mix(in srgb, var(--ink) 18%, transparent);
+  }
+  .ladder-step {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink-soft);
+    min-width: 0;
+  }
+  .ladder-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--ink) 40%, transparent);
+    background: var(--card);
+    flex: none;
+  }
+  .ladder-step.reached {
+    color: var(--ink);
+  }
+  .ladder-step.reached .ladder-dot {
+    border-color: var(--ink);
+    background: var(--good);
+  }
+  .nudge-ticket {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px 14px;
-    padding: 10px 14px;
+    gap: 12px 16px;
+    padding: 12px 16px;
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--act-tint, var(--sea)) 50%, var(--paper));
+    border: 2.5px dashed var(--ink);
+  }
+  .nudge-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    flex: 1 1 240px;
+  }
+  .nudge-emblem {
+    width: 48px;
+    height: 48px;
     border-radius: 14px;
-    background: color-mix(in srgb, var(--sea) 28%, var(--paper));
-    border: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
+    border: 2px solid var(--ink);
+    background: var(--card);
+    display: grid;
+    place-items: center;
+    flex: none;
   }
   .nudge-copy {
     display: flex;
@@ -693,9 +800,13 @@
     gap: 2px;
     font-size: 14px;
     min-width: 0;
-    flex: 1 1 220px;
   }
-  .nudge-copy span {
+  .nudge-kicker {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--ink-soft);
+  }
+  .nudge-copy span:last-child {
     color: var(--ink-soft);
   }
   .nudge-actions {

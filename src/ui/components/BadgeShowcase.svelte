@@ -121,19 +121,21 @@
     </div>
 
     <div class="showcase-cloth" data-count={visibleBadges.length}>
-      {#each visibleBadges as item (item.id)}
+      {#each visibleBadges as item, idx (item.id)}
         {@const flipped = flippedId === item.id}
         {@const artSize = visibleBadges.length === 1 ? 124 : visibleBadges.length === 2 ? 96 : 84}
         <button
           type="button"
           class="cap showcase-pin"
           class:flipped
+          style:--pin-delay="{idx * 0.06}s"
           aria-pressed={flipped}
           aria-label={flipped
             ? `${item.title}，点按返回正面`
             : `${item.title}，点按查看得到它的故事`}
           onclick={() => toggleCard(item.id)}
         >
+          <span class="pin-rivet" aria-hidden="true"></span>
           {#if flipped}
             <div class="pin-back">
               <span class="pin-back-kicker">我是怎么得到它的</span>
@@ -216,7 +218,7 @@
     flex-wrap: wrap;
   }
 
-  /* 一块暖纸布：按 1 / 2 / 3 枚自然排布，不留空槽 */
+  /* 一块暖纸布：按 1 / 2 / 3 枚自然排布，带海岛斜纹和柔和光晕 */
   .showcase-cloth {
     width: min(980px, 100%);
     flex: 1;
@@ -224,11 +226,23 @@
     padding: clamp(20px, 4vw, 44px);
     border-radius: 28px;
     border: var(--bw) solid var(--ink);
-    background: var(--paper-2);
+    background:
+      radial-gradient(
+        circle at 50% 25%,
+        color-mix(in srgb, #fff 55%, transparent),
+        transparent 65%
+      ),
+      repeating-linear-gradient(
+        -35deg,
+        transparent 0 24px,
+        color-mix(in srgb, #fff 20%, transparent) 24px 32px
+      ),
+      var(--paper-2);
     box-shadow: 0 8px 0 var(--ink);
     display: grid;
     place-items: center;
     align-content: center;
+    justify-content: center;
     gap: clamp(16px, 3vw, 28px);
   }
 
@@ -246,8 +260,8 @@
 
   .showcase-pin {
     width: 100%;
-    min-height: 270px;
-    padding: 24px 20px;
+    min-height: 278px;
+    padding: 28px 20px 22px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -255,6 +269,34 @@
     text-align: center;
     background: var(--card);
     position: relative;
+    animation: pin-in 0.32s cubic-bezier(0.2, 1.35, 0.4, 1) backwards;
+    animation-delay: var(--pin-delay, 0s);
+  }
+
+  .pin-rivet {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2.5px solid var(--ink);
+    background: var(--ring);
+    box-shadow: 0 2px 0 color-mix(in srgb, var(--ink) 25%, transparent);
+  }
+
+  @keyframes pin-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.96);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .showcase-pin {
+      animation: none;
+    }
   }
 
   .showcase-cloth[data-count='1'] .showcase-pin {

@@ -13,7 +13,6 @@
   import ReefScroll from '../../activities/reef/ReefScroll.svelte';
   import { app } from '../state.svelte';
   import Icon, { type IconName } from '../components/Icon.svelte';
-  import EmptyState from '../components/EmptyState.svelte';
   import IslandBadgeArt from '../components/IslandBadgeArt.svelte';
   import BadgeShowcase, { type ShowcaseItem } from '../components/BadgeShowcase.svelte';
   import BadgePostcard from '../components/BadgePostcard.svelte';
@@ -213,23 +212,53 @@
         </span>
       </header>
 
-      {#if selectedItems.length === 0}
-        <EmptyState
-          icon="medal"
-          title="还没有挑选得意章"
-          hint="在下面选 1 到 3 枚你最喜欢的徽章或图鉴藏品，就能给朋友看或印成明信片。"
-          compact
-        />
-      {:else}
-        <div class="showcase-selected-grid">
-          {#each selectedItems as item, index (item.id)}
+      <div class="showcase-selected-grid">
+        {#each [0, 1, 2] as slotIndex (slotIndex)}
+          {@const item = selectedItems[slotIndex]}
+          {#if item}
             <div class="showcase-slot-card">
+              <div class="slot-head">
+                <span class="slot-index">第 {slotIndex + 1} 枚</span>
+                <div class="slot-controls">
+                  <button
+                    type="button"
+                    class="cap btn small slot-icon-btn"
+                    disabled={slotIndex === 0}
+                    aria-label="把 {item.title} 向左移"
+                    title="左移"
+                    onclick={() => moveShowcase(slotIndex, -1)}
+                  >
+                    <Icon name="back" size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    class="cap btn small slot-icon-btn slot-next-icon"
+                    disabled={slotIndex === selectedItems.length - 1}
+                    aria-label="把 {item.title} 向右移"
+                    title="右移"
+                    onclick={() => moveShowcase(slotIndex, 1)}
+                  >
+                    <Icon name="back" size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    class="cap btn small slot-icon-btn slot-remove-btn"
+                    aria-label="从展示板取下 {item.title}"
+                    title="取下"
+                    onclick={() => removeShowcase(item.id)}
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+              </div>
               <div class="slot-main">
-                {#if item.isIslandBadge}
-                  <IslandBadgeArt id={item.id} size={56} />
-                {:else}
-                  <span class="medal got slot-medal" aria-hidden="true">{item.icon}</span>
-                {/if}
+                <div class="slot-art-wrap">
+                  {#if item.isIslandBadge}
+                    <IslandBadgeArt id={item.id} size={56} />
+                  {:else}
+                    <span class="medal got slot-medal" aria-hidden="true">{item.icon}</span>
+                  {/if}
+                </div>
                 <div class="slot-text">
                   <div class="slot-title-row">
                     <b>{item.title}</b>
@@ -240,49 +269,21 @@
                   <small>{item.story}</small>
                 </div>
               </div>
-              <div class="slot-controls">
-                <button
-                  type="button"
-                  class="cap btn small slot-btn"
-                  disabled={index === 0}
-                  aria-label="把 {item.title} 向左移"
-                  onclick={() => moveShowcase(index, -1)}
-                >
-                  左移
-                </button>
-                <button
-                  type="button"
-                  class="cap btn small slot-btn"
-                  disabled={index === selectedItems.length - 1}
-                  aria-label="把 {item.title} 向右移"
-                  onclick={() => moveShowcase(index, 1)}
-                >
-                  右移
-                </button>
-                <button
-                  type="button"
-                  class="cap btn small slot-btn"
-                  aria-label="从展示板取下 {item.title}"
-                  onclick={() => removeShowcase(item.id)}
-                >
-                  取下
-                </button>
-              </div>
             </div>
-          {/each}
-        </div>
+          {:else}
+            <div class="showcase-slot-empty">
+              <span class="slot-empty-circle" aria-hidden="true">
+                <Icon name="medal" size={24} />
+              </span>
+              <b>第 {slotIndex + 1} 个展位</b>
+              <small>点下方已得到的徽章或藏品别上来</small>
+            </div>
+          {/if}
+        {/each}
+      </div>
+
+      {#if selectedItems.length > 0}
         <div class="showcase-actions-row">
-          <button
-            type="button"
-            class="cap btn primary"
-            onclick={() => {
-              showcaseNotice = '';
-              showcaseOpen = true;
-            }}
-          >
-            <Icon name="eye" size={20} />
-            给朋友看
-          </button>
           <button
             type="button"
             class="cap btn"
@@ -291,8 +292,19 @@
               postcardOpen = true;
             }}
           >
-            <Icon name="download" size={20} />
+            <Icon name="download" size={18} />
             打印明信片
+          </button>
+          <button
+            type="button"
+            class="cap btn primary"
+            onclick={() => {
+              showcaseNotice = '';
+              showcaseOpen = true;
+            }}
+          >
+            <Icon name="eye" size={18} />
+            给朋友看
           </button>
         </div>
       {/if}
@@ -431,27 +443,96 @@
 />
 
 <style>
+  .showcase-editor {
+    background:
+      repeating-linear-gradient(
+        -35deg,
+        transparent 0 22px,
+        color-mix(in srgb, var(--paper-2) 45%, transparent) 22px 30px
+      ),
+      var(--card);
+  }
+
   .showcase-selected-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 14px;
   }
 
   .showcase-slot-card {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
     gap: 12px;
     padding: 14px;
-    border-radius: 16px;
-    background: color-mix(in srgb, var(--ring) 14%, white);
-    border: 2px solid color-mix(in srgb, var(--ring) 70%, var(--ink));
+    border-radius: 18px;
+    background: linear-gradient(180deg, #fffdf8 0%, color-mix(in srgb, var(--ring) 16%, #fff) 100%);
+    border: 2.5px solid var(--ink);
+    box-shadow: 0 5px 0 color-mix(in srgb, var(--ring) 55%, var(--ink));
+  }
+
+  .showcase-slot-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 6px;
+    min-height: 146px;
+    padding: 16px 14px;
+    border-radius: 18px;
+    border: 2.5px dashed color-mix(in srgb, var(--ink) 28%, transparent);
+    background: color-mix(in srgb, var(--paper) 82%, #fff);
+    color: var(--ink-soft);
+  }
+
+  .showcase-slot-empty b {
+    font-size: 14px;
+    color: var(--ink);
+  }
+
+  .showcase-slot-empty small {
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+
+  .slot-empty-circle {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: 2px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+    background: var(--card);
+    display: grid;
+    place-items: center;
+    color: var(--ink-soft);
+  }
+
+  .slot-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .slot-index {
+    padding: 2px 10px;
+    border-radius: 99px;
+    border: 2px solid var(--ink);
+    background: var(--ring);
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--ink);
   }
 
   .slot-main {
     display: flex;
     align-items: flex-start;
     gap: 12px;
+  }
+
+  .slot-art-wrap {
+    flex: none;
+    display: grid;
+    place-items: center;
   }
 
   .slot-medal {
@@ -484,19 +565,29 @@
   .slot-controls {
     display: flex;
     align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    gap: 6px;
   }
 
-  .slot-btn {
+  .slot-icon-btn {
+    min-width: 40px;
     min-height: 40px;
-    font-size: 14px;
-    padding: 6px 12px;
+    padding: 0 8px;
+    justify-content: center;
+  }
+
+  .slot-next-icon :global(svg) {
+    transform: rotate(180deg);
+  }
+
+  .slot-remove-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bad) 14%, #fff);
+    border-color: var(--bad);
   }
 
   .showcase-actions-row {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 12px;
     flex-wrap: wrap;
   }
@@ -512,5 +603,32 @@
 
   .tile-pin-btn[aria-pressed='true'] {
     background: var(--paper-2);
+    border-color: var(--ink);
+  }
+
+  @media (max-width: 860px) {
+    .showcase-selected-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .showcase-slot-empty {
+      min-height: 104px;
+    }
+    .showcase-actions-row {
+      justify-content: stretch;
+    }
+    .showcase-actions-row .btn {
+      flex: 1 1 160px;
+      justify-content: center;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .showcase-editor > header {
+      gap: 8px;
+    }
+    .showcase-editor > header .ttl {
+      font-size: 18px;
+      white-space: nowrap;
+    }
   }
 </style>

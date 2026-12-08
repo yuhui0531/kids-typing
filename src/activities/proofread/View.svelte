@@ -781,11 +781,21 @@
     </div>
 
     <div class="pf-chips" aria-label="校对进度">
-      <span class="pf-chip">
-        第 <b class="pf-num">{Math.min(activeIndex + 1, items.length)}/{items.length}</b> 份
-      </span>
+      <div class="pf-stamps" role="list" aria-label="单据进度">
+        {#each items as item, idx (item.id)}
+          {@const itemDone = evaluation?.items[idx]?.fixed ?? false}
+          <span
+            role="listitem"
+            class="pf-stamp"
+            class:done={itemDone}
+            class:current={idx === activeIndex && !itemDone}
+          >
+            {itemDone ? '✓' : idx + 1}
+          </span>
+        {/each}
+      </div>
       <span class="pf-chip pf-chip-good">
-        已改对 <b class="pf-num">{evaluation?.fixedCount ?? 0}</b>
+        已改对 <b class="pf-num">{evaluation?.fixedCount ?? 0}/{items.length}</b>
       </span>
     </div>
   </header>
@@ -1170,11 +1180,40 @@
     align-items: start;
   }
 
+  .pf-stamps {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .pf-stamp {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 2px solid var(--ink);
+    background: var(--card);
+    color: var(--ink-soft);
+    display: grid;
+    place-items: center;
+    font: 800 13px/1 var(--f-num);
+  }
+  .pf-stamp.current {
+    background: var(--ring);
+    color: var(--ink);
+    box-shadow: 0 2px 0 var(--ink);
+  }
+  .pf-stamp.done {
+    background: var(--good);
+    color: #fff;
+  }
   .pf-board {
     min-width: 0;
-    background: var(--card);
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--act-tint, #d8f0e4) 24%, #fff) 0,
+      var(--card) 74px
+    );
     border-radius: 22px;
-    padding: 14px;
+    padding: 16px;
     display: grid;
     gap: 12px;
   }
@@ -1293,6 +1332,14 @@
     background: var(--card);
     text-align: left;
     box-shadow: 0 4px 0 var(--ink);
+    transition:
+      transform 0.12s ease,
+      box-shadow 0.12s ease;
+  }
+  .pf-pick-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 5px 0 var(--ink);
+    background: color-mix(in srgb, var(--act-tint, #d8f0e4) 28%, #fff);
   }
   .pf-pick-btn.wrong {
     background: color-mix(in srgb, var(--bad) 14%, #fff);
@@ -1435,6 +1482,9 @@
   }
   .pf-scene-card.fixed {
     border-color: var(--good);
+    box-shadow:
+      0 6px 0 var(--good),
+      0 0 0 4px color-mix(in srgb, var(--good) 16%, transparent);
   }
   .pf-scene-head {
     display: flex;
