@@ -10,6 +10,7 @@ import {
   hasRainAction,
   paramsEqual,
   resolveActivityRestartMode,
+  resolvePauseDialogState,
 } from './restart';
 
 describe('局中重来共享决策与参数比较', () => {
@@ -120,5 +121,34 @@ describe('局中重来共享决策与参数比较', () => {
         writing: true,
       }),
     ).toBe('很久以前');
+  });
+
+  it('resolvePauseDialogState 区分普通暂停与结算失败重试弹窗', () => {
+    expect(resolvePauseDialogState({ error: '', hasRetryEvidence: false, timeUp: false })).toEqual({
+      isSettlementRetry: false,
+      showResume: true,
+      showRetry: false,
+      heading: '先歇一会儿',
+    });
+
+    expect(resolvePauseDialogState({ error: '', hasRetryEvidence: false, timeUp: true })).toEqual({
+      isSettlementRetry: false,
+      showResume: true,
+      showRetry: false,
+      heading: '这段时间到了',
+    });
+
+    expect(
+      resolvePauseDialogState({
+        error: '成绩没有存好，点这里重新结算。',
+        hasRetryEvidence: true,
+        timeUp: false,
+      }),
+    ).toEqual({
+      isSettlementRetry: true,
+      showResume: false,
+      showRetry: true,
+      heading: '成绩还没存好',
+    });
   });
 });

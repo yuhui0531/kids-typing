@@ -175,3 +175,32 @@ export function formatActivityParamsLabel(activityId: string, params: Json | und
   }
   return '新配置';
 }
+
+export interface PauseDialogState {
+  isSettlementRetry: boolean;
+  showResume: boolean;
+  showRetry: boolean;
+  heading: string;
+}
+
+/** 区分普通暂停与结算失败重试弹窗，防止已结束回合切回 run 造成原地死循环。 */
+export function resolvePauseDialogState(input: {
+  error: string;
+  hasRetryEvidence: boolean;
+  timeUp: boolean;
+}): PauseDialogState {
+  if (Boolean(input.error) && input.hasRetryEvidence) {
+    return {
+      isSettlementRetry: true,
+      showResume: false,
+      showRetry: true,
+      heading: '成绩还没存好',
+    };
+  }
+  return {
+    isSettlementRetry: false,
+    showResume: true,
+    showRetry: false,
+    heading: input.timeUp ? '这段时间到了' : '先歇一会儿',
+  };
+}

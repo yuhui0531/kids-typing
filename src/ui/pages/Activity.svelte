@@ -32,6 +32,7 @@
     hasActivityAction,
     paramsEqual,
     resolveActivityRestartMode,
+    resolvePauseDialogState,
   } from '../../engine/restart';
   import { unlockAudio } from '../../audio/sound';
   import { app, type Route } from '../state.svelte';
@@ -117,6 +118,13 @@
       activity.id !== 'maze-draw' &&
       activity.durationMs !== undefined);
   const timeUp = $derived(timedDraft && elapsed >= limit);
+  const pauseDialog = $derived(
+    resolvePauseDialogState({
+      error,
+      hasRetryEvidence: retryEvidence !== undefined,
+      timeUp,
+    }),
+  );
 
   /** 用活动版本和本机已同步内容打开玩法。 */
   async function load() {
@@ -324,6 +332,7 @@
     };
     run = undefined;
     task = undefined;
+    retryEvidence = undefined;
     viewMeaningfulAction = false;
     error = '';
     phase = 'ready';
@@ -357,6 +366,7 @@
       payload: null,
     };
     openWindow(nextRun);
+    retryEvidence = undefined;
     viewMeaningfulAction = false;
     error = '';
     sampledAt = performance.now();
@@ -438,9 +448,13 @@
     return checkpoint();
   }
 
-  /** 已暂停的界面原位继续，View 保持挂载。 */
+  /** 已暂停的界面原位继续，View 保持挂载；若处于结算重试态则直接重试结算。 */
   function resume() {
     if (app.rest || phase !== 'paused' || !run) return;
+    if (retryEvidence !== undefined) {
+      void finish(retryEvidence);
+      return;
+    }
     unlockAudio();
     error = '';
     openWindow(run);
@@ -543,10 +557,10 @@
     const myEpoch = restartEpoch;
     const existingBadges = new Set(Object.keys(app.profile?.badges ?? {}));
     const cleanPayload = plainJson(payload);
-    let submitted = {
+    let submitted = plainJson({
       ...(phase === 'run' ? withTiming({ ...run, elapsedMs: time() }) : run),
       payload: cleanPayload,
-    };
+    });
     if (activity.id === 'paper' && dayStart(submitted.startedAt) !== dayStart(Date.now())) {
       // 跨日续写的旧区间仍已计入护眼，今日奖励只使用今天的活跃区间。
       const midnight = dayStart(Date.now());
@@ -554,7 +568,7 @@
         ([start, end]): [number, number][] =>
           end > midnight ? [[Math.max(start, midnight), end]] : [],
       );
-      submitted = {
+      submitted = plainJson({
         ...submitted,
         startedAt: activeIntervals[0]?.[0] ?? Date.now(),
         elapsedMs: Math.min(
@@ -562,7 +576,7 @@
           activeIntervals.reduce((sum, [a, b]) => sum + b - a, 0),
         ),
         activeIntervals,
-      };
+      });
     }
     run = submitted;
     windowElapsed = submitted.elapsedMs;
@@ -624,13 +638,17 @@
     }
   }
 
-  /** 返回前先等待当前存档写完，可指定返回后的下一步路由。 */
+  /** 返回前尽量保存当前存档，任何存储异常都先写标签页保底但不阻断离开。 */
   async function leave(target: Route = backRoute) {
     if (app.rest || phase === 'saving') return;
     if (!redirect) {
-      if (!hasDraft()) await discard();
-      else if (phase === 'run') await pause();
-      if (phase === 'paused' && hasDraft() && !(await checkpoint())) return;
+      try {
+        if (!hasDraft()) await discard();
+        else if (phase === 'run') await pause();
+        if (phase === 'paused' && hasDraft() && !(await checkpoint())) journal();
+      } catch {
+        journal();
+      }
     }
     redirect = true;
     app.route = target;
@@ -938,19 +956,25 @@
         <div class="paused" role="dialog" aria-label="已暂停">
           <div class="paused-card">
             <ActivityEmblem id={activity.id} size={56} />
-            <h2>{timeUp ? '这段时间到了' : '先歇一会儿'}</h2>
-            <p>进度已经留好，随时可以回来。</p>
-            <button class="cap btn primary big" onclick={resume}>
-              {timeUp ? '接着下一段' : '继续'}
-            </button>
+            <h2>{pauseDialog.heading}</h2>
+            {#if pauseDialog.isSettlementRetry}
+              <p class="pause-error" role="alert">{error}</p>
+            {:else}
+              <p>进度已经留好，随时可以回来。</p>
+            {/if}
+            {#if pauseDialog.showResume}
+              <button class="cap btn primary big" onclick={resume}>
+                {timeUp ? '接着下一段' : '继续'}
+              </button>
+            {/if}
+            {#if pauseDialog.showRetry}
+              <button class="cap btn primary big" onclick={() => finish(retryEvidence ?? null)}>
+                重新结算
+              </button>
+            {/if}
             {#if restartMode !== 'none'}
               <button type="button" class="cap btn" onclick={() => requestRestart('pause')}>
                 {restartMode === 'creative' ? '保留草稿，另开一份' : '这局重来'}
-              </button>
-            {/if}
-            {#if error && retryEvidence !== undefined}
-              <button class="cap btn" onclick={() => finish(retryEvidence ?? null)}>
-                重新结算
               </button>
             {/if}
             <button class="cap btn" onclick={() => void leave()}>{backButtonLabel}</button>
@@ -963,7 +987,7 @@
       <p role="status">本局速度异常，成绩和奖励暂不计入。</p>
     {/if}
     {#if app.familyItemNotice}<p role="status">{app.familyItemNotice}</p>{/if}
-    {#if error}<p role="alert">{error}</p>{/if}
+    {#if error && !pauseDialog.isSettlementRetry}<p role="alert">{error}</p>{/if}
   </main>
 </section>
 
@@ -1317,6 +1341,11 @@
   }
   .paused-card p {
     color: var(--ink-soft);
+  }
+  .paused-card .pause-error {
+    color: var(--bad);
+    font-weight: 700;
+    text-align: center;
   }
   .paused-card .btn {
     width: 100%;

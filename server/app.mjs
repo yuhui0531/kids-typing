@@ -806,7 +806,11 @@ export function createApp({
         };
       }
     const settings = memberSettings(m);
-    if (s.variantExposure !== undefined && typeof s.variantExposure === 'object' && s.variantExposure !== null) {
+    if (
+      s.variantExposure !== undefined &&
+      typeof s.variantExposure === 'object' &&
+      s.variantExposure !== null
+    ) {
       const incomingExp = sanitizeVariantExposure(s.variantExposure, serverNow);
       const mergedExp = mergeVariantExposureMaps(settings.variantExposure, incomingExp);
       if (Object.keys(mergedExp).length > 0) settings.variantExposure = mergedExp;

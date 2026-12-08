@@ -399,9 +399,7 @@
     }
     try {
       const copies = await repo.listCreativeDraftCopies(memberId, 'route-book');
-      localDrafts = copies
-        .map(parseSavedDraftCopy)
-        .filter((d): d is SavedLocalDraft => d !== null);
+      localDrafts = copies.map(parseSavedDraftCopy).filter((d): d is SavedLocalDraft => d !== null);
     } catch {
       localDrafts = [];
     }
