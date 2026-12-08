@@ -160,8 +160,8 @@ button.cap:active,
 .veil {
   position: fixed;
   inset: 0;
-  background: color-mix(in srgb, var(--paper) 82%, transparent);
-  backdrop-filter: blur(3px);
+  /* 不用 backdrop-filter：全屏模糊在大窗口/高 DPI 下每帧重算，GPU 长时间满载 */
+  background: color-mix(in srgb, var(--paper) 90%, transparent);
   display: none;
   place-items: center;
   z-index: 20;
@@ -169,6 +169,10 @@ button.cap:active,
 .veil.on {
   display: grid;
   animation: in 0.25s both;
+}
+/* 遮罩期间暂停被遮住的循环装饰动画；遮罩自身及其祖先不受影响，关掉遮罩自动恢复 */
+body:has(.veil.on) :not(.veil, .veil *, :has(.veil.on)) {
+  animation-play-state: paused;
 }
 .sheet {
   padding: 32px 40px;

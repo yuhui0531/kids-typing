@@ -997,7 +997,7 @@
         </div>
       {/key}
       {#if phase === 'paused' && !app.rest && !restartOpen}
-        <div class="paused" role="dialog" aria-label="已暂停">
+        <div class="veil on paused" role="dialog" aria-label="已暂停">
           <div class="paused-card">
             <ActivityEmblem id={activity.id} size={56} />
             <h2>{pauseDialog.heading}</h2>
@@ -1447,8 +1447,7 @@
     display: grid;
     place-items: center;
     padding: 20px;
-    background: color-mix(in srgb, var(--paper) 72%, transparent);
-    backdrop-filter: blur(3px);
+    background: color-mix(in srgb, var(--paper) 88%, transparent);
   }
   .paused-card {
     display: grid;
