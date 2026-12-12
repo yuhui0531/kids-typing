@@ -20,6 +20,7 @@
   import Icon from '../components/Icon.svelte';
   import SyncChip from '../components/SyncChip.svelte';
   import CourseSea from '../components/CourseSea.svelte';
+  import CourseVoyage from '../components/CourseVoyage.svelte';
   import CourseShore from '../components/CourseShore.svelte';
   import Mascot from '../components/Mascot.svelte';
   import { islandAppearance } from '../island-appearance';
@@ -44,6 +45,11 @@
   const bests = $derived(lessonBestsById(app.scoredLessons, app.profile?.id ?? ''));
   let firstUnit = $state(app.mapUnit);
   const page = $derived(Math.floor(firstUnit / perPage));
+  const completed = $derived(LESSONS.filter((l) => isCleared(app.progress[l.id])).length);
+  function pageRange(index: number) {
+    const islands = ISLES.slice(index * perPage, (index + 1) * perPage);
+    return islands.length > 1 ? `${islands[0]!.name} — ${islands.at(-1)!.name}` : islands[0]?.name;
+  }
   // 弱项加练：U1 完成后开放
   const drillOpen = $derived(isCleared(app.progress['1-6']));
   const challengeOpen = $derived(unitCleared(CHALLENGE_UNIT, LESSONS, app.progress));
@@ -71,9 +77,7 @@
   const fittingHint = $derived.by(() => {
     if (balance === undefined) return '试穿搭配';
     if (!wish) return `海星币 ${balance}`;
-    return balance >= wish.price
-      ? `可以买${wish.name}啦`
-      : `${wish.name}还差 ${wish.price - balance} 币`;
+    return balance >= wish.price ? '可以兑换啦' : `还差 ${wish.price - balance} 币`;
   });
   const unlockedActivities = $derived(
     [...ACTIVITIES.values()].filter((a) => a.unlock(app.activityContext)).length,
@@ -146,47 +150,51 @@
 <section class="screen on" id="map">
   <header class="top pagecol">
     <button
-      class="cap me"
+      class="cap btn me"
+      title={app.profile?.name || '切换孩子'}
       onclick={() => {
         app.requestSync(0);
         app.route = { name: 'profiles' };
       }}
     >
-      <Avatar name={app.profile?.avatar ?? ''} size={46} />
-      {#if app.profile?.name}<span title={app.profile.name}>{app.profile.name}</span>{/if}
+      <Avatar name={app.profile?.avatar ?? ''} size={38} />
+      <span>{app.profile?.name || '切换孩子'}</span>
     </button>
-    <button
-      class="cap btn small style-room"
-      aria-label="试衣间"
-      title={wish && balance !== undefined ? `海星币 ${balance} · ${fittingHint}` : fittingHint}
-      onclick={() => (app.route = { name: 'fitting', from: 'map' })}
-    >
-      <span><Icon name="shirt" size={18} />试衣间</span>
-      <small>{fittingHint}</small>
-    </button>
-    <div class="cap goal">
+    <div class="goal">
       <GoalRing minutes={goal.minutes} goal={GOAL_MINUTES} met={goal.met} />
       <div class="t">
-        <b>{goal.met ? '今天的目标完成啦！' : `今天目标：上 1 节课或练 ${GOAL_MINUTES} 分钟`}</b><br
-        />本周练了
-        {daysPracticed(week)} 天
+        <b>{goal.met ? '今天的目标完成啦！' : `今日目标 · 1 节课或 ${GOAL_MINUTES} 分钟`}</b>
         <div class="week">
+          <span>本周练了 {daysPracticed(week)} 天</span>
           {#each week as m, i (i)}<i class:y={m > 0}></i>{/each}
         </div>
       </div>
     </div>
-    <div class="spacer"></div>
-    <button class="cap btn small" onclick={() => (app.route = { name: 'badges' })}>
-      <Icon name="medal" size={20} /> 勋章 {badgeCount}/{BADGES.length}
+    <button
+      class="cap btn style-room"
+      aria-label="试衣间"
+      title={wish && balance !== undefined
+        ? `海星币 ${balance} · ${wish.name}${fittingHint}`
+        : fittingHint}
+      onclick={() => (app.route = { name: 'fitting', from: 'map' })}
+    >
+      <span><Icon name="shirt" size={20} />试衣间</span>
+      <small>
+        {#if wish && balance !== undefined}<span>{wish.name}</span>{/if}{fittingHint}
+      </small>
     </button>
-    <button class="cap btn small" onclick={() => (app.route = { name: 'board' })}>
+    <button class="cap btn medals-key" onclick={() => (app.route = { name: 'badges' })}>
+      <span><Icon name="medal" size={20} />勋章</span>
+      <small>{badgeCount} / {BADGES.length}</small>
+    </button>
+    <button class="cap btn" onclick={() => (app.route = { name: 'board' })}>
       <Icon name="trophy" size={20} /> 本周排行
     </button>
-    <button class="cap btn small" onclick={() => (app.route = { name: 'progress' })}>
+    <button class="cap btn" onclick={() => (app.route = { name: 'progress' })}>
       <Icon name="chart" size={20} /> 我的进步
     </button>
-    <SyncChip />
-    <button class="cap btn small" title="家长区" onclick={() => (app.route = { name: 'parent' })}>
+    <SyncChip keycap />
+    <button class="cap btn" title="家长区" onclick={() => (app.route = { name: 'parent' })}>
       <Icon name="lock" size={20} /> 家长区
     </button>
   </header>
@@ -268,6 +276,7 @@
                 class:has-stars={Boolean(stars)}
                 style:left="{POS[j]![0]}%"
                 style:top="{POS[j]![1]}%"
+                aria-current={isCur ? 'step' : undefined}
                 disabled={!open}
                 title={l.title}
                 onclick={() => startLesson(l.id)}
@@ -312,127 +321,221 @@
       {/each}
     </div>
     {#if page > 0}
-      <button class="cap btn small turn prev" onclick={() => (firstUnit = (page - 1) * perPage)}>
-        ← 前面的岛
+      <button class="cap btn turn prev" onclick={() => (firstUnit = (page - 1) * perPage)}>
+        <Icon name="back" size={20} />
+        <span>前面的岛<small>{pageRange(page - 1)}</small></span>
       </button>
     {/if}
     {#if page < pages - 1}
-      <button class="cap btn small turn next" onclick={() => (firstUnit = (page + 1) * perPage)}>
-        后面的岛 →
+      <button class="cap btn turn next" onclick={() => (firstUnit = (page + 1) * perPage)}>
+        <span>后面的岛<small>{pageRange(page + 1)}</small></span>
+        <Icon name="back" size={20} />
       </button>
     {/if}
-    <div class="dock">
-      <div class="dock-main">
-        <button class="cap btn primary dock-primary" onclick={continueFromMap}>
-          <Icon name={app.graduated ? 'sail' : 'play'} size={22} />
+    <CourseVoyage {completed} total={LESSONS.length} />
+    <nav class="dock" aria-label="快捷入口">
+      <button class="cap btn primary dock-primary" onclick={continueFromMap}>
+        <span class="dock-ico"><Icon name={app.graduated ? 'sail' : 'play'} size={20} /></span>
+        <span class="dock-copy">
+          <strong>{app.graduated ? '出海码头' : '继续上课'} <kbd>空格</kbd></strong>
+          <span class="hint">
+            {app.graduated ? '用学到的本领去探险' : `${cur.id} · ${cur.title}`}
+          </span>
+        </span>
+      </button>
+      {#if challengeOpen}
+        <button class="cap btn" onclick={() => (app.route = { name: 'drill', challenge: true })}>
+          <span class="dock-ico c-sun"><Icon name="target" size={20} /></span>
           <span class="dock-copy">
-            <strong>{app.graduated ? '出海码头' : '继续上课'}</strong>
+            <strong>今日挑战</strong>
+            <span class="hint">专练你的弱键</span>
+          </span>
+        </button>
+      {/if}
+      {#if drillOpen && weak.length}
+        <button class="cap btn" onclick={startDrill}>
+          <span class="dock-ico c-lilac"><Icon name="bolt" size={20} /></span>
+          <span class="dock-copy">
+            <strong>今日加练</strong>
             <span class="hint">
-              {app.graduated ? '用学到的本领去探险' : `${cur.id} · ${cur.title} · 按空格`}
+              {weak.map((k) => k.toUpperCase()).join(' 和 ')} 有点调皮
             </span>
           </span>
         </button>
-        {#if challengeOpen || (drillOpen && weak.length)}
-          <div class="dock-nudges">
-            {#if challengeOpen}
-              <button
-                class="cap btn dock-nudge"
-                onclick={() => (app.route = { name: 'drill', challenge: true })}
-              >
-                <Icon name="target" size={18} />
-                <span class="dock-copy">
-                  <strong>今日挑战</strong>
-                  <span class="hint">专练你的弱键</span>
-                </span>
-              </button>
-            {/if}
-            {#if drillOpen && weak.length}
-              <button class="cap btn dock-nudge" onclick={startDrill}>
-                <Icon name="target" size={18} />
-                <span class="dock-copy">
-                  <strong>今日加练</strong>
-                  <span class="hint">
-                    {weak.map((k) => k.toUpperCase()).join(' 和 ')} 有点调皮
-                  </span>
-                </span>
-              </button>
-            {/if}
-          </div>
-        {/if}
-      </div>
-      <nav class="dock-nav" aria-label="快捷入口">
-        {#if harborOpen && !app.graduated}
-          <button class="cap btn dock-tile" onclick={() => (app.route = { name: 'harbor' })}>
-            <span class="dock-ico c-sea"><Icon name="sail" size={18} /></span>
-            <span class="dock-copy">
-              <strong>出海码头</strong>
-              <span class="hint">
-                {postOpen
-                  ? '自由探险与创作'
-                  : unlockedActivities > 0
-                    ? `已开放 ${unlockedActivities} 个玩法`
-                    : '出海看看'}
-              </span>
-            </span>
-          </button>
-        {/if}
-        <button
-          class="cap btn dock-tile post-entry"
-          disabled={!postOpen}
-          onclick={() => (app.route = { name: 'postoffice' })}
-        >
-          <span class="dock-ico c-mint"><Icon name="mail" size={18} /></span>
+      {/if}
+      {#if harborOpen && !app.graduated}
+        <button class="cap btn" onclick={() => (app.route = { name: 'harbor' })}>
+          <span class="dock-ico c-sea"><Icon name="sail" size={20} /></span>
           <span class="dock-copy">
-            <strong>漂流瓶邮局</strong>
-            <span class="hint">{postOpen ? '帮小八送一封信' : '完成 3-6 开放'}</span>
+            <strong>出海码头</strong>
+            <span class="hint">
+              {postOpen
+                ? '自由探险与创作'
+                : unlockedActivities > 0
+                  ? `已开放 ${unlockedActivities} 个玩法`
+                  : '出海看看'}
+            </span>
           </span>
         </button>
-        {#if app.learnedKeys.length > 1}
-          <button
-            class="cap btn dock-tile"
-            onclick={() => {
-              unlockAudio();
-              app.route = { name: 'games' };
-            }}
-          >
-            <span class="dock-ico c-coral"><Icon name="gamepad" size={18} /></span>
-            <span class="dock-copy">
-              <strong>游戏</strong>
-              <span class="hint">{unlockedGames} 种玩法，一局 3 分钟</span>
-            </span>
-          </button>
-        {/if}
-      </nav>
-    </div>
+      {/if}
+      <button
+        class="cap btn post-entry"
+        disabled={!postOpen}
+        onclick={() => (app.route = { name: 'postoffice' })}
+      >
+        <span class="dock-ico c-mint"><Icon name={postOpen ? 'mail' : 'lock'} size={20} /></span>
+        <span class="dock-copy">
+          <strong>漂流瓶邮局</strong>
+          <span class="hint">{postOpen ? '帮小八送一封信' : '完成 3-6 开放'}</span>
+        </span>
+      </button>
+      {#if app.learnedKeys.length > 1}
+        <button
+          class="cap btn"
+          onclick={() => {
+            unlockAudio();
+            app.route = { name: 'games' };
+          }}
+        >
+          <span class="dock-ico c-coral"><Icon name="gamepad" size={20} /></span>
+          <span class="dock-copy">
+            <strong>游戏</strong>
+            <span class="hint">{unlockedGames} 种 · 每局 3 分钟</span>
+          </span>
+        </button>
+      {/if}
+    </nav>
   </div>
 </section>
 
 <style>
   .sea {
-    --sky-height: clamp(80px, 12vh, 135px);
+    --sky-height: clamp(86px, 24vh - 88px, 212px);
+    --turn-width: clamp(196px, 14vw, 216px);
     isolation: isolate;
   }
-  .top .btn.style-room {
-    flex-direction: column;
-    gap: 3px;
+  #map {
+    --key-height: clamp(62px, 7.1vh, 70px);
+    --key-gap: clamp(8px, 0.85vw, 14px);
+    --key-font: clamp(14px, 1.22vw, 18px);
+  }
+  /* 目标栏是进度信息，其余入口共享等宽列，余额和同步状态变化时不挤动邻钮。 */
+  .top {
+    display: grid;
+    grid-template-columns:
+      minmax(0, 1fr) clamp(242px, 22vw, 332px)
+      repeat(6, minmax(0, 1fr));
+    grid-auto-rows: var(--key-height);
+    align-items: stretch;
+    flex: none;
+    gap: var(--key-gap);
+  }
+  .top .btn,
+  .sea .turn {
+    justify-content: center;
+    gap: clamp(4px, 0.5vw, 8px);
+    padding: 0 5px;
+    font-size: var(--key-font);
+    white-space: nowrap;
+  }
+  .top .btn {
+    min-width: 0;
+  }
+  .top .me :global(svg) {
+    flex: none;
+  }
+  .me span,
+  .style-room small span {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .top .style-room {
     background: #ffdf8a;
+  }
+  .style-room :global(.icon) {
+    fill: var(--card);
+  }
+  .medals-key :global(.icon) {
+    fill: var(--ring);
+  }
+  .top .btn:is(.style-room, .medals-key) {
+    flex-direction: column;
+    gap: 2px;
     line-height: 1.2;
   }
-  .style-room span {
+  .top .btn:is(.style-room, .medals-key) > span {
     display: flex;
     align-items: center;
     gap: 5px;
   }
-  .style-room small {
-    font-size: 12px;
+  .top small {
+    display: flex;
+    max-width: 100%;
+    font-size: clamp(12px, 0.92vw, 14px);
     font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    opacity: 1;
   }
-  @media (min-width: 701px) and (max-width: 1240px) {
-    .top .btn :global(svg) {
+  .goal {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: var(--key-gap);
+    border-radius: var(--r);
+    background: var(--paper-2);
+    border: 2px dashed #daa966;
+    white-space: nowrap;
+    line-height: 1.3;
+  }
+  .goal :global(.ring) {
+    width: clamp(38px, 3.4vw, 50px);
+    flex: none;
+    border-radius: 50%;
+    background: var(--card);
+  }
+  .goal b {
+    font-size: clamp(13px, 1.1vw, 17px);
+  }
+  .week {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 3px;
+    font-size: clamp(12px, 1vw, 14px);
+  }
+  .week span {
+    margin-right: 4px;
+  }
+  .week i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 2px solid var(--ink);
+    background: var(--card);
+  }
+  .week i.y {
+    background: var(--middle);
+  }
+  @media (max-width: 1150px) {
+    .top .btn {
+      padding-inline: 3px;
+      font-size: 14px;
+    }
+    .style-room small span {
       display: none;
     }
-    .top .btn.style-room :global(svg) {
-      display: block;
+    .top .btn :global(.icon) {
+      width: 17px;
+    }
+  }
+  @media (max-width: 979px) {
+    .top {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+    .goal {
+      grid-column: span 3;
     }
   }
   .sea.themed {
@@ -450,25 +553,34 @@
     position: relative;
     z-index: 1;
   }
+  .sea .turn,
+  .embark {
+    height: var(--key-height);
+    width: var(--turn-width);
+  }
+  .sea :global(.sky .boat) {
+    left: max(17%, var(--turn-width) + 28px);
+  }
   .embark {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 14px;
-    border-radius: 24px;
+    gap: 8px;
+    justify-content: center;
     background: #ffd25a;
-    padding: 5px 14px 6px 86px;
+    padding: 0 10px 0 28px;
+    white-space: nowrap;
     box-shadow:
       inset 0 4px #ffed9f,
       inset 0 -5px #ffab38,
-      0 5px var(--ink);
+      0 6px var(--ink);
   }
   .embark:hover {
     background: #ffe378;
   }
   .captain {
     position: absolute;
-    left: -16px;
+    right: calc(100% - 26px);
     width: min(92px, calc(var(--sky-height) - 10px));
     aspect-ratio: 1;
     display: grid;
@@ -479,6 +591,7 @@
     height: 100% !important;
   }
   .launch {
+    flex: none;
     display: grid;
     place-items: center;
     color: var(--card);
@@ -490,15 +603,38 @@
   .sail-copy {
     display: grid;
     text-align: left;
-    font-size: 13px;
+    font-size: 12px;
+    line-height: 1.2;
     font-weight: 700;
   }
   .sail-copy strong {
-    font: 28px/1.15 var(--f-head);
+    font: clamp(22px, 2.6vh, 25px) / 1.1 var(--f-head);
     letter-spacing: 2px;
   }
   .sea .turn {
-    top: calc(var(--sky-height) / 2 - 23px);
+    top: calc((var(--sky-height) - var(--key-height)) / 2);
+  }
+  .turn span {
+    display: grid;
+    gap: 2px;
+    line-height: 1.2;
+  }
+  .turn small {
+    font-weight: 600;
+    opacity: 1;
+    color: var(--ink-soft);
+  }
+  .turn.next :global(.icon) {
+    transform: rotate(180deg);
+  }
+  @media (max-width: 879px) {
+    .sea {
+      --turn-width: 148px;
+    }
+    .launch,
+    .sea :global(.sky .boat) {
+      display: none;
+    }
   }
   .sea .isles {
     padding-top: 26px;
@@ -537,114 +673,38 @@
   .themed .trail line.walked {
     stroke: #318264;
   }
-  .themed .node.cur {
-    box-shadow:
-      0 5px var(--ink),
-      0 0 0 6px #fff9db;
-  }
   .still .node.cur {
     animation: none;
   }
   @media (min-width: 701px) {
     #map {
       overflow-y: auto;
+      justify-content: safe center;
     }
     #map .sea {
-      min-height: 535px;
+      flex: 1 0 auto;
+      max-height: clamp(880px, 68vw, 1140px);
     }
     .isles {
+      /* 为最多七个关卡及其奖杯、星级留位，窄窗口底栏换行时可纵向滚动。 */
+      min-height: 450px;
       grid-template-columns: repeat(auto-fit, minmax(20%, 1fr));
     }
-    .me {
-      flex: none;
-      max-width: 16%;
+    .sea .isle {
+      max-height: clamp(470px, 36vw, 600px);
     }
-    .me span {
-      overflow: hidden;
-      white-space: nowrap;
-      text-overflow: ellipsis;
+    .sea .isle .name {
+      min-width: 5.2em;
+      text-align: center;
     }
-    .me :global(svg) {
-      flex: none;
-    }
-    .top {
-      gap: clamp(6px, 1vw, 16px);
-    }
-    .top .btn {
-      white-space: nowrap;
-    }
-  }
-  @media (min-width: 701px) and (max-width: 1160px) {
-    .top {
-      gap: 7px;
-    }
-    .top .me {
-      gap: 6px;
-      padding: 5px 10px 5px 4px;
-      font-size: 17px;
-    }
-    .top .goal :global(.ring) {
-      flex: none;
-      width: 40px;
-      height: 40px;
-    }
-    .top .goal .t {
-      font-size: 13px;
-    }
-    .top .goal .t b {
-      font-size: 14px;
-    }
-    .top :global(.sync) {
-      flex-wrap: nowrap;
-      padding: 7px;
-    }
-    .top :global(.sync.ok .txt) {
-      display: none;
-    }
-    .top :global(.sync:not(.ok)) {
-      white-space: normal;
-      max-width: 112px;
-      font-size: 13px;
-    }
-    .dock .dock-tile .dock-ico {
-      display: none;
-    }
-  }
-  @media (min-width: 701px) and (max-width: 1300px) {
-    .top .btn {
-      padding: 7px 9px;
-      gap: 5px;
-      font-size: 15px;
-    }
-    .top .goal {
-      gap: 7px;
-      padding: 5px 10px;
-    }
-    .goal .t b {
-      font-size: 15px;
-    }
-    .dock .btn {
-      padding-inline: 9px;
-      gap: 6px;
-    }
-    .dock .dock-tile,
-    .dock .dock-nudge {
-      font-size: 15px;
-    }
-    .dock .dock-primary {
-      font-size: 17px;
-    }
-    .dock .dock-nav,
-    .dock .dock-main,
-    .sea .dock {
-      gap: 8px;
-    }
-    .sea .dock {
-      padding-inline: 8px;
+    .sea .isle-count {
+      min-width: 4em;
+      text-align: center;
     }
   }
   @media (min-width: 701px) and (max-height: 810px) {
     .sea .isles {
+      min-height: 410px;
       padding-block: 18px 30px;
     }
     .sea .isle {
@@ -666,6 +726,21 @@
       font-size: 13px;
     }
   }
+  @media (min-width: 980px) and (max-height: 719px) {
+    #map {
+      --key-height: 56px;
+      padding-block: 8px;
+    }
+    #map .sea {
+      margin-top: 14px;
+    }
+    .sea .isles {
+      min-height: 380px;
+    }
+    .sea .dock {
+      padding-block: 9px 14px;
+    }
+  }
   @media (max-width: 700px) {
     .sea .turn {
       top: var(--sky-height);
@@ -682,12 +757,26 @@
     align-content: center;
     line-height: 1;
   }
+  /* 从路外指向当前关，避开上一关下方的星级。 */
+  .node.cur::before {
+    content: '';
+    position: absolute;
+    right: calc(100% + 12px);
+    top: calc(50% - 10px);
+    width: 13px;
+    height: 20px;
+    background: var(--ink);
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+  }
+  .node.cur:nth-of-type(even)::before {
+    right: auto;
+    left: calc(100% + 12px);
+    transform: scaleX(-1);
+  }
   .node.has-stars {
     padding-bottom: 6px;
   }
   .node.scored {
-    min-width: 56px;
-    min-height: 50px;
     padding: 1px 4px 8px;
     gap: 1px;
     grid-template-columns: minmax(0, 1fr);
@@ -801,81 +890,110 @@
     letter-spacing: 0;
     opacity: 0.96;
   }
+  /* 入口由学习进度决定，所有按钮平分可用宽度，入口少时居中。 */
   .dock {
     position: relative;
     z-index: 2;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
     justify-content: center;
-    gap: 10px 14px;
-    padding: 4px 18px 16px;
+    gap: var(--key-gap);
+    padding: 13px max(16px, 1.5vw) 18px;
+    border-top: var(--bw) solid var(--ink);
+    background-color: #ffe2ac;
+    background-image:
+      linear-gradient(#fff1c8 4px, transparent 4px),
+      repeating-linear-gradient(90deg, #be814e66 0 2px, #ffefc1 2px 4px, transparent 4px 84px);
+    box-shadow: inset 0 -6px #e8ab72;
   }
-  .dock-main {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
+  .dock::before,
+  .dock::after {
+    content: '';
+    position: absolute;
+    width: 11px;
+    inset-block: 17%;
+    --rivet: radial-gradient(circle, #c98753 3px, #714d3c 3.5px 4.5px, transparent 5px);
+    background:
+      var(--rivet) top / 100% 11px no-repeat,
+      var(--rivet) bottom / 100% 11px no-repeat;
   }
-  .dock-nudges {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+  .dock::before {
+    left: 5px;
   }
-  .dock-nav {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 10px;
+  .dock::after {
+    right: 5px;
   }
   .dock .btn {
-    flex-direction: row;
-    align-items: center;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 242px;
+    height: var(--key-height);
+    padding: 0 clamp(8px, 1vw, 18px);
+    gap: clamp(6px, 0.75vw, 12px);
     text-align: left;
-    gap: 10px;
+    font-size: clamp(15px, 1.28vw, 19px);
     white-space: nowrap;
   }
+  .dock .btn:disabled {
+    opacity: 1;
+    background: #fff4dd;
+    color: #72614e;
+    border-color: #80684f;
+    box-shadow: 0 6px #80684f;
+    cursor: not-allowed;
+  }
+  .dock .btn:disabled .dock-ico {
+    background: #eadac3;
+    color: inherit;
+    border-color: currentColor;
+  }
+  .dock .dock-primary {
+    background: #176ac4;
+  }
+  .primary .dock-ico :global(.icon) {
+    fill: #65bcfa;
+  }
+  .c-lilac :global(.icon) {
+    fill: #ffd669;
+  }
+  .c-sea :global(.icon),
+  .c-mint :global(.icon) {
+    fill: var(--card);
+  }
   .dock-copy {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
+    display: grid;
     min-width: 0;
+    gap: 3px;
     line-height: 1.25;
   }
   .dock-copy strong {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     font-weight: 800;
   }
-  .dock .dock-primary {
-    padding: 10px 22px;
-    font-size: 20px;
-  }
-  .dock .dock-nudge {
-    background: #fff4cc;
-    padding: 8px 14px;
-    font-size: 16px;
-    border-radius: 14px;
-    box-shadow: 0 4px 0 var(--ink);
-  }
-  .dock .dock-tile {
-    padding: 8px 14px 8px 10px;
-    font-size: 16px;
-    border-radius: 15px;
-    box-shadow: 0 4px 0 var(--ink);
-  }
-  .dock-tile:disabled {
-    opacity: 0.62;
-    cursor: not-allowed;
+  .dock kbd {
+    border: 1px solid;
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    padding: 0 4px;
+    font: 600 11px/1.35 var(--f-body);
   }
   .dock-ico {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
+    width: clamp(32px, 2.8vw, 42px);
+    aspect-ratio: 1;
+    border-radius: 11px;
     border: 2px solid var(--ink);
     display: grid;
     place-items: center;
     flex: none;
     color: var(--ink);
+    background: var(--card);
+  }
+  .dock-ico.c-sun {
+    background: #ffdf8a;
+  }
+  .dock-ico.c-lilac {
+    background: #e3d9ff;
   }
   .dock-ico.c-sea {
     background: #bfe6f2;
@@ -887,8 +1005,47 @@
     background: #ffdcd5;
   }
   .dock .hint {
-    font-size: 12px;
+    white-space: normal;
+    text-wrap: balance;
+    font-size: clamp(12px, 0.95vw, 14px);
     font-weight: 500;
+  }
+  @media (max-width: 1250px) {
+    .dock {
+      padding-inline: 10px;
+    }
+    .dock::before,
+    .dock::after {
+      display: none;
+    }
+    .dock .btn {
+      padding-inline: 6px;
+      gap: 6px;
+    }
+    .dock .hint {
+      letter-spacing: -0.3px;
+    }
+  }
+  @media (min-width: 980px) and (max-width: 1179px) {
+    .dock .btn {
+      font-size: 14px;
+      gap: 4px;
+    }
+    .dock-ico {
+      width: 28px;
+      border-radius: 9px;
+    }
+    .dock-copy strong {
+      gap: 4px;
+    }
+  }
+  @media (max-width: 979px) {
+    .dock {
+      flex-wrap: wrap;
+    }
+    .dock .btn {
+      flex: 0 1 calc((100% - 2 * var(--key-gap)) / 3);
+    }
   }
   @media (max-width: 700px) {
     .trophy {
@@ -908,42 +1065,8 @@
     .isle {
       min-height: 440px;
     }
-    .dock {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 8px;
-      padding: 4px 10px 12px;
-    }
-    .dock-main {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 8px;
-    }
-    .dock .dock-primary {
-      width: 100%;
-      justify-content: center;
-      padding: 10px 14px;
-      font-size: 18px;
-    }
-    .dock-nudges {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-      gap: 8px;
-    }
-    .dock-nav {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-    }
-    .dock .dock-tile,
-    .dock .dock-nudge {
-      white-space: normal;
-      padding: 8px 10px;
-      font-size: 15px;
-      gap: 8px;
-    }
-    .dock-copy strong {
-      overflow-wrap: anywhere;
+    .dock .btn {
+      flex-basis: 180px;
     }
   }
 </style>

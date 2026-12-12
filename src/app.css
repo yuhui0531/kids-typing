@@ -110,38 +110,6 @@
   width: 46px;
   height: 46px;
 }
-.goal {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 16px;
-}
-.goal .ring {
-  width: 52px;
-  height: 52px;
-}
-.goal .t {
-  font-size: 15px;
-  line-height: 1.35;
-}
-.goal .t b {
-  font-size: 18px;
-}
-.week {
-  display: flex;
-  gap: 5px;
-  margin-top: 4px;
-}
-.week i {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 2px solid var(--ink);
-  background: var(--card);
-}
-.week i.y {
-  background: var(--middle);
-}
 .spacer {
   flex: 1;
 }
@@ -298,8 +266,8 @@
 }
 .node {
   position: absolute;
-  width: clamp(40px, 13.5cqh, 62px);
-  height: clamp(40px, 13.5cqh, 62px);
+  width: clamp(50px, 13.5cqh, 62px);
+  aspect-ratio: 1;
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -320,14 +288,17 @@
 .node.cur {
   background: var(--ring);
   animation: beat 1.4s ease-in-out infinite;
-  width: clamp(50px, 16.5cqh, 76px);
-  height: clamp(50px, 16.5cqh, 76px);
+  box-shadow:
+    0 5px var(--ink),
+    0 0 0 5px #fff9db;
   font-size: clamp(16px, 4.8cqh, 22px);
   z-index: 2;
 }
 @keyframes beat {
   50% {
-    transform: translate(-50%, -50%) scale(1.08);
+    box-shadow:
+      0 5px var(--ink),
+      0 0 0 9px #fff9db;
   }
 }
 .node.lock {
@@ -2208,13 +2179,6 @@ input.pin:focus {
     order: 1;
     width: 100%;
     padding: 4px 12px;
-  }
-  #map .top .spacer {
-    display: none;
-  }
-  #map .top .small {
-    padding: 5px 8px;
-    font-size: 14px;
   }
   #map .sea {
     min-height: 550px;

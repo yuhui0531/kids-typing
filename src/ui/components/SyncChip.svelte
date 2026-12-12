@@ -3,6 +3,8 @@
   import { app } from '../state.svelte';
   import Icon from './Icon.svelte';
 
+  let { keycap = false }: { keycap?: boolean } = $props();
+
   // "3 分钟前"跟着时间走
   let now = $state(Date.now());
   $effect(() => {
@@ -44,6 +46,7 @@
 
 <button
   class="sync {view.cls}"
+  class:cap={keycap}
   title={tip}
   aria-label="同步状态：{view.text}"
   onclick={() => app.retrySync()}
@@ -57,9 +60,6 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 5px 12px;
-    border: 0;
-    border-radius: 99px;
     font: inherit;
     font-size: 14px;
     font-weight: 700;
@@ -67,6 +67,28 @@
     cursor: pointer;
     background: var(--paper-2);
     color: var(--ink-soft);
+  }
+  .sync:not(.cap) {
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 99px;
+  }
+  .sync.cap {
+    flex-wrap: nowrap;
+    justify-content: center;
+    min-width: 0;
+    padding: 0 5px;
+    white-space: normal;
+    text-wrap: balance;
+    line-height: 1.25;
+    font-size: clamp(12px, 1vw, 15px);
+    color: var(--ink);
+  }
+  .sync.cap.ok {
+    color: #116549;
+  }
+  .sync.cap :global(.icon) {
+    flex: none;
   }
   .ok {
     background: color-mix(in srgb, var(--good) 16%, white);
@@ -92,12 +114,17 @@
       transform: rotate(360deg);
     }
   }
-  /* 窄屏只留云朵图标，颜色还看得出状态 */
-  @media (max-width: 860px) {
-    .txt {
+  @media (max-width: 1240px) {
+    .sync.cap:not(.busy) :global(.icon) {
       display: none;
     }
-    .sync {
+  }
+  /* 窄屏只留云朵图标，颜色还看得出状态 */
+  @media (max-width: 860px) {
+    .sync:not(.cap) .txt {
+      display: none;
+    }
+    .sync:not(.cap) {
       padding: 7px;
     }
   }
