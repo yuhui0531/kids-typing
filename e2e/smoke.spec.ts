@@ -111,6 +111,7 @@ async function checkFitting(page: Page) {
   await expect(page.getByRole('button', { name: /小八衣橱/ })).toHaveCount(0);
   await enter.click();
   await expect(balance).toHaveText(/^\d+$/);
+  await expect(room.locator('.balance .shell-coin')).toBeVisible();
   const before = Number(await balance.textContent());
   await button('键盘').click();
   await tab('键盘皮肤').press('ArrowLeft');
@@ -199,7 +200,8 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await newProfileThrough11(page, HUMAN);
   await expect(page.locator('#result')).toContainText('100%');
   await expect(page.locator('#result')).toContainText('新关卡解锁');
-  await expect(page.locator('#result')).toContainText(/本局获得 [1-9]\d* 海星币/);
+  await expect(page.locator('#result .coins .shell-coin')).toBeVisible();
+  await expect(page.locator('#result')).toContainText(/本局获得 [1-9]\d* 枚贝壳币/);
   await page.getByRole('button', { name: '修补珊瑚' }).click();
   await startEnglish(page);
   expect((await typeExercise(page, HUMAN)).split(' ')).toHaveLength(6);

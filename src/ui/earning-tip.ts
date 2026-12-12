@@ -1,4 +1,4 @@
-// 心愿装扮的攒币建议，使用该成员最近实际得到的海星币。by AI.Coding
+// 心愿装扮的攒币建议，使用该成员最近实际得到的贝壳币。by AI.Coding
 import { ACTIVITIES } from '../activities/index';
 import type { UnlockCtx } from '../activities/types';
 import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS } from '../content/lessons';

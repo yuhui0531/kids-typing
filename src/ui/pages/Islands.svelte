@@ -2,6 +2,7 @@
 <script lang="ts">
   import { app } from '../state.svelte';
   import { unlockAudio } from '../../audio/sound';
+  import { REPLAY_DAILY_COINS } from '../../engine/combo';
   import { isCleared } from '../../engine/progress';
   import { readStashedList } from '../../engine/stash';
   import { islandNames } from '../../activities/islands/content';
@@ -390,7 +391,9 @@
           </select>
         {/if}
       {:else}
-        <span>每 4 关收一张贴纸 · 每天首过每关有奖励，玩法共享每日 60 币上限</span>
+        <span>
+          每 4 关收一张贴纸 · 每关每天首过可得贝壳币，计分玩法共享每日 {REPLAY_DAILY_COINS} 枚上限
+        </span>
       {/if}
     </div>
     <div class="route-grid">

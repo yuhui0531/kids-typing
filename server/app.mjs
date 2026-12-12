@@ -809,7 +809,7 @@ export function createApp({
     }
   }
 
-  /** 合并成员进度和偏好，衣橱商品和试衣间主题共用该成员的海星币。 */
+  /** 合并成员进度和偏好，衣橱商品和试衣间主题共用该成员的贝壳币。 */
   function mergeMemberState(m, s) {
     const serverNow = now();
     const games = JSON.parse(m.games_json);

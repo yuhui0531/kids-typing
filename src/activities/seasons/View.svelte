@@ -1,5 +1,6 @@
 <!-- 当季海报和本机可购买的限量装扮。by AI.Coding -->
 <script lang="ts">
+  import ShellCoin from '../../ui/components/ShellCoin.svelte';
   import { onMount } from 'svelte';
   import { SHOP, coinsFor } from '../../engine/combo';
   import { beep } from '../../audio/sound';
@@ -79,21 +80,9 @@
   }
 </script>
 
-{#snippet coin()}
-  <svg
-    viewBox="0 0 32 32"
-    aria-hidden="true"
-    stroke="var(--ink)"
-    stroke-width="2.5"
-    stroke-linejoin="round"
-  >
-    <path d="m16 2 4 9 10 1-7 7 2 10-9-5-9 5 2-10-7-7 10-1Z" fill="var(--ring)" />
-  </svg>
-{/snippet}
-
 <section class="season-board" aria-label="当季海报">
   {#if balance !== undefined && !failed}
-    <p class="season-wallet">{@render coin()} 我的海星币 <strong>{balance}</strong></p>
+    <p class="season-wallet"><ShellCoin size={22} /> 我的贝壳币 <strong>{balance}</strong></p>
   {/if}
   <div class="season-poster" style:--sky={poster.sky} style:--accent={poster.ink}>
     <div class="season-title">
@@ -168,11 +157,11 @@
         </button>
       {:else}
         <div class="season-offer">
-          <p class="season-price">{@render coin()} <strong>{item.price}</strong> 海星币</p>
+          <p class="season-price"><ShellCoin size={22} /> <strong>{item.price}</strong> 贝壳币</p>
           <p>卖到 {poster.lastDay.month} 月 {poster.lastDay.day} 日</p>
         </div>
         {#if failed}
-          <button class="cap btn small" onclick={() => revision++}>重读海星币</button>
+          <button class="cap btn small" onclick={() => revision++}>重读贝壳币</button>
         {/if}
         <div class="season-actions">
           <button
@@ -226,11 +215,6 @@
   }
   .season-price {
     background: color-mix(in srgb, var(--ring) 29%, var(--card));
-  }
-  .season-wallet svg,
-  .season-price svg {
-    width: 20px;
-    height: 20px;
   }
   .season-poster,
   .season-counter {

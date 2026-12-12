@@ -247,7 +247,7 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   // 未购买的付费套装可在试衣间预览，余额不足时退出不改变实际穿搭。
   await button(page, /^星灯礁$/).click();
   await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '3');
-  await expect(page.locator('.quote')).toContainText(/还差\s*\d+\s*个海星币/);
+  await expect(page.locator('.quote')).toContainText(/还差\s*\d+\s*枚贝壳币/);
   await expect(button(page, '去练习攒币')).toBeVisible();
   await expect(button(page, /^(购买并应用|应用搭配)$/)).toHaveCount(0);
   await button(page, /地图/).click();
@@ -290,7 +290,8 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await expect(page.locator('.island-game .kb')).toHaveAttribute('data-mechanical', '1');
   expect(await completeIsland(page, advanced)).toBe(ids[2]);
   await expect(page.getByRole('img', { name: '本局 3 星' })).toBeVisible();
-  await expect(page.locator('.logbook .coins')).toHaveText(/\+\d+ 海星币/);
+  await expect(page.locator('.logbook .coins .shell-coin')).toBeVisible();
+  await expect(page.locator('.logbook .coins')).toHaveText(/\+\d+ 贝壳币/);
   await button(page, '回海岛').click();
   await expect(button(page, /^第 1 关.*已完成/)).toBeVisible();
   await expectSecondLevel(page, true);

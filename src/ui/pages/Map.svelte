@@ -1,5 +1,6 @@
 <!-- 课程地图：每个单元一座岛，空格 / 回车继续上课。by AI.Coding -->
 <script lang="ts">
+  import ShellCoin from '../components/ShellCoin.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { buildDrill, drillWeakKeys } from '../../engine/adaptive';
   import { detectWeakHand } from '../../engine/stats';
@@ -76,8 +77,13 @@
   );
   const fittingHint = $derived.by(() => {
     if (balance === undefined) return '试穿搭配';
-    if (!wish) return `海星币 ${balance}`;
-    return balance >= wish.price ? '可以兑换啦' : `还差 ${wish.price - balance} 币`;
+    if (!wish) return String(balance);
+    return balance >= wish.price ? '可兑换啦' : `还差 ${wish.price - balance}`;
+  });
+  const fittingTitle = $derived.by(() => {
+    if (balance === undefined) return fittingHint;
+    if (!wish) return `贝壳币 ${balance}`;
+    return `贝壳币 ${balance} · ${wish.name}${fittingHint}${balance < wish.price ? ' 枚' : ''}`;
   });
   const unlockedActivities = $derived(
     [...ACTIVITIES.values()].filter((a) => a.unlock(app.activityContext)).length,
@@ -173,16 +179,20 @@
     <button
       class="cap btn style-room"
       aria-label="试衣间"
-      title={wish && balance !== undefined
-        ? `海星币 ${balance} · ${wish.name}${fittingHint}`
-        : fittingHint}
+      aria-describedby="fitting-hint"
+      title={fittingTitle}
       onclick={() => (app.route = { name: 'fitting', from: 'map' })}
     >
       <span><Icon name="shirt" size={20} />试衣间</span>
       <small>
-        {#if wish && balance !== undefined}<span>{wish.name}</span>{/if}{fittingHint}
+        {#if balance !== undefined}
+          <ShellCoin size={16} />
+          <span class:wish={!!wish}>{wish?.name ?? '贝壳币'}</span>
+        {/if}
+        {fittingHint}
       </small>
     </button>
+    <span hidden id="fitting-hint">{fittingTitle}</span>
     <button class="cap btn medals-key" onclick={() => (app.route = { name: 'badges' })}>
       <span><Icon name="medal" size={20} />勋章</span>
       <small>{badgeCount} / {BADGES.length}</small>
@@ -452,6 +462,7 @@
     text-overflow: ellipsis;
   }
   .top .style-room {
+    container-type: inline-size;
     background: #ffdf8a;
   }
   .style-room :global(.icon) {
@@ -472,11 +483,27 @@
   }
   .top small {
     display: flex;
+    align-items: center;
     max-width: 100%;
     font-size: clamp(12px, 0.92vw, 14px);
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     opacity: 1;
+  }
+  .style-room small {
+    gap: 3px;
+    font-size: clamp(12px, 9.2cqi, 14px);
+  }
+  /* 入口较窄时优先保留贝壳和金额，悬停和读屏仍有完整心愿信息。 */
+  @container (width < 124px) {
+    .style-room small .wish {
+      display: none;
+    }
+  }
+  @container (width < 106px) {
+    .style-room small span {
+      display: none;
+    }
   }
   .goal {
     display: flex;
@@ -522,9 +549,6 @@
     .top .btn {
       padding-inline: 3px;
       font-size: 14px;
-    }
-    .style-room small span {
-      display: none;
     }
     .top .btn :global(.icon) {
       width: 17px;

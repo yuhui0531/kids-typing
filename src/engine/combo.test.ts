@@ -202,7 +202,7 @@ describe('连击与分数', () => {
   });
 });
 
-describe('海星币', () => {
+describe('贝壳币', () => {
   const boundary = Date.UTC(2026, 11, 3, 16);
   const record = (startedAt: number, overrides = {}) => ({
     profileId: 'a',

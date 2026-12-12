@@ -781,7 +781,7 @@ describe('试衣间主题购买', () => {
       await expect(repo.setIslandStyle(child.id, mixed, purchase)).rejects.toThrow();
     }
     await expect(repo.setIslandStyle(child.id, { keyboard: 2, island: 4 }, [2, 4])).rejects.toThrow(
-      '海星币',
+      '贝壳币',
     );
     expect((await repo.listProfiles())[0]).toEqual(child);
     expect(await repo.listDirtyMembers()).toEqual([]);
@@ -967,7 +967,7 @@ describe('试衣间主题购买', () => {
       );
       await expect(other.setIslandStyle(sibling.id, { island: index })).rejects.toThrow('购买');
       await expect(other.setIslandStyle(sibling.id, { island: index }, [index])).rejects.toThrow(
-        '海星币',
+        '贝壳币',
       );
       expect((await repo.listProfiles()).find((p) => p.id === sibling.id)).toEqual(sibling);
     } finally {

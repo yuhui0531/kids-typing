@@ -1358,7 +1358,7 @@ export class Repo {
       const price =
         needed.reduce((total, i) => total + themePrices[i]!, 0) +
         items.reduce((total, item) => total + item.price, 0);
-      if (balance < price) throw new Error(`还差 ${price - balance} 个海星币，先去练习吧`);
+      if (balance < price) throw new Error(`还差 ${price - balance} 枚贝壳币，先去练习吧`);
       // 同一笔混搭中的主题共用时间，服务端据此整组确认。连续两笔即使同毫秒也分开。
       const at = Math.max(
         now,

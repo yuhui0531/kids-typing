@@ -277,7 +277,7 @@
       </div>
       <p id="draw-feedback" role="status">
         {feedback ||
-          (pattern && 'error' in pattern ? pattern.error : '每天第一幅图有 3 枚海星币。')}
+          (pattern && 'error' in pattern ? pattern.error : '每天第一幅图有 3 枚贝壳币。')}
       </p>
       {#if canLeave}<button class="cap btn primary" onclick={leave}>保存完成，回码头</button>
       {:else}<button class="cap btn primary" onclick={save} disabled={!points.size || saving}>

@@ -210,7 +210,7 @@ export const activity: Activity<IslandTask> = {
   version: 2,
   title: '海岛闯关',
   icon: '🏝️',
-  desc: '每关上百键，四段都练稳。挑战三星，攒海星币换主题！',
+  desc: '每关上百键，四段都练稳。挑战三星，攒贝壳币换主题！',
   category: 'play',
   unlock: (ctx) => ctx.cleared('1-1'),
   unlockHint: '通关 1-1 后开放',

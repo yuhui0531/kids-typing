@@ -1,5 +1,6 @@
 <!-- 家庭档案的全局试衣间。只在应用时写入当前孩子的搭配。by AI.Coding -->
 <script lang="ts">
+  import ShellCoin from '../components/ShellCoin.svelte';
   import { onMount, tick } from 'svelte';
   import { app, isMac, type FittingRoute } from '../state.svelte';
   import { islandAppearance } from '../island-appearance';
@@ -14,7 +15,6 @@
   import { memberLabel } from '../../activities/islands/history';
   import { islandIcon, islandPalette } from '../art/island-icons';
   import { landmarks, palm, skyline } from '../art/island-art';
-  import { STAR_PATH } from '../art';
   import FittingShelf from '../components/FittingShelf.svelte';
   import AccessoryArt from '../components/AccessoryArt.svelte';
   import {
@@ -309,7 +309,7 @@
         return;
       }
       undo();
-      note = `已为${member}应用搭配` + (pending ? `，花费 ${pending.total} 个海星币` : '');
+      note = `已为${member}应用搭配` + (pending ? `，花费 ${pending.total} 枚贝壳币` : '');
       cheer++;
     } catch (error) {
       note = error instanceof Error && error.message ? error.message : '搭配没有存好，请再试一次。';
@@ -356,13 +356,6 @@
   }
 </script>
 
-{#snippet coin(size: number)}
-  <svg width={size} height={size} viewBox="0 0 96 96" aria-hidden="true">
-    <!-- eslint-disable-next-line svelte/no-at-html-tags -- 沿用衣橱的内置海星币 -->
-    {@html STAR_PATH}
-  </svg>
-{/snippet}
-
 <svelte:window
   onkeydown={press}
   onkeyup={(e) => handGuide?.release(e.code)}
@@ -376,10 +369,10 @@
     </button>
     <h1>试衣间</h1>
     {#if readFailed}
-      <button class="cap btn" disabled={busy} onclick={retryBalance}>重新读取海星币</button>
+      <button class="cap btn" disabled={busy} onclick={retryBalance}>重新读取贝壳币</button>
     {:else}
       <div class="balance" aria-live="polite" aria-atomic="true">
-        {@render coin(25)} 海星币 <strong>{balance ?? '…'}</strong>
+        <ShellCoin size={28} /> 贝壳币 <strong>{balance ?? '…'}</strong>
       </div>
     {/if}
     <div class="member">
@@ -501,7 +494,6 @@
         {wear}
         {balance}
         {now}
-        {coin}
         {change}
         {toggle}
         {clear}
@@ -512,16 +504,16 @@
         class="quote"
         aria-live="polite"
         title={needed
-          .map((id) => `${islandNames[id]}套装 · ${themePrices[id]} 个海星币`)
-          .concat(cost.items.map((item) => item.name + ' · ' + item.price + ' 个海星币'))
+          .map((id) => `${islandNames[id]}套装 · ${themePrices[id]} 枚贝壳币`)
+          .concat(cost.items.map((item) => item.name + ' · ' + item.price + ' 枚贝壳币'))
           .join('，') || undefined}
       >
         {#if total}
-          <strong>{count} · {total} 海星币</strong>
+          <strong>{count} · {total} 枚贝壳币</strong>
           {#if shortfall}
-            <span class="short">还差 {shortfall} 个海星币</span>
+            <span class="short">还差 {shortfall} 枚贝壳币</span>
           {:else if balance !== undefined}
-            <span>买后剩 {balance - total} 个</span>
+            <span>买后剩 {balance - total} 枚</span>
           {:else}
             <span>{readFailed ? '未读到余额' : '正在读取余额'}</span>
           {/if}
@@ -556,7 +548,7 @@
             disabled={busy || balance === undefined || !!shortfall}
             onclick={review}
           >
-            {@render coin(20)}购买并应用
+            <ShellCoin size={22} />购买并应用
           </button>
         {/if}
       </div>
@@ -604,7 +596,7 @@
       <div class="buyer">
         <Avatar name={profile.avatar} size={34} />
         <strong>{order.member}</strong>
-        <span>余额 {order.balance} 个海星币</span>
+        <span>余额 {order.balance} 枚贝壳币</span>
       </div>
       <ul>
         {#each order.themes as id (id)}
@@ -617,20 +609,20 @@
               <strong>{islandNames[id]}套装</strong>
               <small>{keys[id]} · {islandNames[id]} · {mascots[id]}</small>
             </div>
-            <b>{@render coin(19)}{themePrices[id]}</b>
+            <b><ShellCoin />{themePrices[id]}</b>
           </li>
         {/each}
         {#each order.items as item (item.id)}
           <li>
             <div class="portrait"><AccessoryArt {item} /></div>
             <strong>{item.name}</strong>
-            <b>{@render coin(19)}{item.price}</b>
+            <b><ShellCoin />{item.price}</b>
           </li>
         {/each}
       </ul>
       <div class="bar totals">
-        <strong>共 {order.total} 个海星币</strong>
-        <span>买后剩 {order.balance - order.total} 个</span>
+        <strong>共 {order.total} 枚贝壳币</strong>
+        <span>买后剩 {order.balance - order.total} 枚</span>
       </div>
       <p>购买后会为当前孩子应用这套搭配，已拥有的装扮不重复扣币。</p>
       {#if replacing}<p>换下旧款后，穿回时需购买套装。</p>{/if}

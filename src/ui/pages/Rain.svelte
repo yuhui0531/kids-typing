@@ -1,6 +1,7 @@
 <!-- 各种"雨"（玩法见 content/games.ts）：掉下来的东西打对就消掉；多字的先打第一个字就锁定它。
      入门关只有漏掉扣心；每局最长 3 分钟。by AI.Coding -->
 <script lang="ts">
+  import ShellCoin from '../components/ShellCoin.svelte';
   import {
     initialActive,
     snapshotActive,
@@ -575,7 +576,7 @@
       <div class="over-stats">
         <span><Icon name="flame" size={18} />最高连击 <b>{maxCombo}</b></span>
         {#if earned}<span class="coin">
-            <Icon name="star" size={18} />海星币 <b>+{earned}</b>
+            <ShellCoin />贝壳币 <b>+{earned}</b>
           </span>{/if}
       </div>
       <MedalRow {level} size={46} />
@@ -798,7 +799,7 @@
     color: var(--ink);
   }
   .over-stats .coin {
-    color: #b06f00;
+    color: #815108;
   }
   @media (prefers-reduced-motion: reduce) {
     .start-cta .kbd {

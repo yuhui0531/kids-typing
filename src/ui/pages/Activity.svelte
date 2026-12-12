@@ -1,5 +1,6 @@
 <!-- 活动统一外壳，玩法界面只处理本局任务与观测。by AI.Coding -->
 <script lang="ts">
+  import ShellCoin from '../components/ShellCoin.svelte';
   import { onMount, type Component } from 'svelte';
   import {
     ACTIVITIES,
@@ -874,7 +875,7 @@
               <li><Icon name="book" size={15} />作品会留下来</li>
             {/if}
             {#if activity.coins.dailyFullCap > 0}
-              <li><Icon name="star" size={15} />能赚海星币</li>
+              <li><ShellCoin size={18} />能赚贝壳币</li>
             {/if}
           </ul>
           <div class="launch-actions">
@@ -934,7 +935,7 @@
             <div class="stat"><b>{result.chars}</b><span>个字符</span></div>
           {/if}
           {#if summary?.coins}<div class="stat coin">
-              <b>+{summary.coins}</b><span>海星币</span>
+              <b><ShellCoin size={24} />+{summary.coins}</b><span>贝壳币</span>
             </div>{/if}
         </div>
         {#each wonBadges as badge (badge)}
@@ -1443,6 +1444,12 @@
   }
   .coin {
     background: #fff1c2;
+  }
+  .coin b {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
   }
   .prize,
   .rank {

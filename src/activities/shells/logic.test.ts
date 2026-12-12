@@ -60,7 +60,7 @@ describe('贝壳辨键', () => {
   });
 });
 
-it('贝壳海星币按各自玩法和 UTC+8 自然日递减', async () => {
+it('贝壳辨键的奖励按各自玩法和 UTC+8 自然日递减', async () => {
   const { coinsFor, coinsForRun } = await import('../../engine/combo');
   const t = Date.UTC(2026, 11, 6, 15, 58);
   const rec = {

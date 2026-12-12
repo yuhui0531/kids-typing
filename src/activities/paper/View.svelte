@@ -523,7 +523,7 @@
           {/if}
         </div>
         {#if rewardedToday}
-          <p class="reward-note">今天的 {PAPER_COINS} 海星币已经领完啦。</p>
+          <p class="reward-note">今天的 {PAPER_COINS} 枚贝壳币已经领完啦。</p>
         {/if}
         {#if elapsedMs >= 150_000}
           <p class="reward-note">这一段快结束了，草稿会保留。</p>

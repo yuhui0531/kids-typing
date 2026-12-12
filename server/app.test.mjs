@@ -1608,7 +1608,7 @@ function clearLesson(memberId, lessonId, firstPassedAt = T - 4 * 3600000) {
   ).run(memberId, lessonId, JSON.stringify({ ...emptyProgress(), stars: 1, firstPassedAt }), T);
 }
 
-it('活动上传按版本和已学键重放，海星币与贝壳只能由有效记录产生', async () => {
+it('活动上传按版本和已学键重放，贝壳币与字母贝壳收藏只能由有效记录产生', async () => {
   const { c, member } = await family();
   const params = ['d', 's'];
   const task = buildShells(85, params, params);

@@ -1,6 +1,6 @@
 <!-- 主题、配饰和收藏共用一个试穿区，切换分类不丢掉正在搭配的单件。 -->
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import ShellCoin from './ShellCoin.svelte';
   import { SHOP, shopItemAvailable, type Wear } from '../../engine/combo';
   import { missingThemes, themePrices, themeSlots } from '../../engine/island-style';
   import { islandNames } from '../../activities/islands/content';
@@ -18,7 +18,6 @@
     wear,
     balance,
     now,
-    coin,
     change,
     toggle,
     clear,
@@ -30,7 +29,6 @@
     wear: Wear;
     balance?: number;
     now: number;
-    coin: Snippet<[number]>;
     change: (patch: Outfit) => void;
     toggle: (item: Item) => void;
     clear: () => void;
@@ -122,7 +120,7 @@
     aria-label={name}
     aria-describedby={uid + '-price-' + i}
     title={typeof price === 'number'
-      ? islandNames[i] + '套装 · ' + price + ' 个海星币，可免费试穿'
+      ? islandNames[i] + '套装 · ' + price + ' 枚贝壳币，可免费试穿'
       : price}
     aria-pressed={choice === i}
     onclick={() => change(selection(i))}
@@ -137,8 +135,8 @@
     </div>
     <b>{name}</b>
     <small id={uid + '-price-' + i} class="price" class:paid={typeof price === 'number'}>
-      {#if typeof price === 'number'}{@render coin(15)}{price}<span class="unit">
-          个海星币解锁整套，可免费试穿
+      {#if typeof price === 'number'}<ShellCoin size={17} />{price}<span class="unit">
+          枚贝壳币解锁整套，可免费试穿
         </span>
       {:else}{price}{/if}
     </small>
@@ -161,7 +159,7 @@
     <b>{item.name}</b>
     <small id={uid + '-' + item.id} class="price" class:paid={!mine}>
       {#if mine}{active ? '已搭配' : '已拥有'}
-      {:else}{@render coin(15)}{item.price}<span class="unit"> 个海星币</span>{/if}
+      {:else}<ShellCoin size={17} />{item.price}<span class="unit"> 枚贝壳币</span>{/if}
     </small>
     {#if active}{@render check()}{/if}
   </button>
@@ -206,7 +204,7 @@
             {balance === undefined
               ? '正在读取余额'
               : balance < wish.price
-                ? '还差 ' + (wish.price - balance) + ' 个海星币'
+                ? '还差 ' + (wish.price - balance) + ' 枚贝壳币'
                 : '攒够啦，来试试吧！'}
           </small>
         </div>
@@ -245,7 +243,7 @@
     {/if}
   </section>
   <div class="help">
-    <span>上课、闯关都能攒海星币</span><button
+    <span>上课、闯关都能攒贝壳币</span><button
       class="link"
       onclick={earn}
       disabled={balance === undefined}

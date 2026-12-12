@@ -374,7 +374,7 @@ describe('服务端校验：cards / repair / grocery', () => {
     expect(coinsFor(pull.records, f.member.id)).toBeGreaterThanOrEqual(6);
   });
 
-  it('grocery 潮汐杂货铺校验 4-1/9-1 解锁、口碑重放与每日海星币递减', async () => {
+  it('grocery 潮汐杂货铺校验 4-1/9-1 解锁、口碑重放与每日贝壳币递减', async () => {
     const f = await makeFamily();
     const prog41 = clearUpTo(f.member.id, '4-1');
     const ctx41 = activityContext(prog41);

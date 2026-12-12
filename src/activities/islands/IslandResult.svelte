@@ -1,5 +1,6 @@
 <!-- 每一棒先使用本人的活动结算，交棒时才切换到下一份家庭档案。by AI.Coding -->
 <script lang="ts">
+  import ShellCoin from '../../ui/components/ShellCoin.svelte';
   import { suspiciousActivity } from '../index';
   import { ACTIVITY_MAX_MS, type ActivityResult, type ActivityRun } from '../types';
   import { app, type Route } from '../../ui/state.svelte';
@@ -186,7 +187,7 @@
           </span>
         {/if}
         {#if success && !legacy && !params.review && coins > 0}
-          <strong class="coins">+{coins} 海星币</strong>
+          <strong class="coins"><ShellCoin size={22} />+{coins} 贝壳币</strong>
         {/if}
       </div>
     </div>
@@ -433,6 +434,9 @@
     }
   }
   .coins {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     padding: 4px 10px;
     border-radius: 20px;
     background: #ffe6a3;

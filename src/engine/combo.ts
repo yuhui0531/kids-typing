@@ -1,4 +1,4 @@
-// 连击、计分和海星币规则，由客户端与服务端共用。
+// 连击、计分和贝壳币规则，由客户端与服务端共用。
 import { ACTIVITIES } from '../activities/index';
 import { readParams as islandParams } from '../activities/islands/logic';
 import { season } from '../activities/calendar';
@@ -343,7 +343,7 @@ interface PassRecord {
 
 const lessons = new Map(LESSONS.map((lesson) => [lesson.id, lesson]));
 
-/** 游戏化榜单和海星币沿用课程星级口径；挑战沿用 U2 通过线。 */
+/** 游戏化榜单和贝壳币沿用课程星级口径；挑战沿用 U2 通过线。 */
 export function isGamificationPass(r: PassRecord): boolean {
   if (!r.complete || r.suspicious || r.targetChars <= 0) return false;
   const acc = accuracy(r.firstTryCorrect, r.targetChars);

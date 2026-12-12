@@ -1,5 +1,6 @@
 <!-- 邮局档位、分段存档与护眼安全点。by AI.Coding -->
 <script lang="ts">
+  import ShellCoin from '../components/ShellCoin.svelte';
   import Keyboard from '../components/Keyboard.svelte';
   import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
   import { fingerFor, keyFor } from '../../engine/fingers';
@@ -754,7 +755,7 @@
                   : ''}
               </p>
               <Stars n={t.stars} size={56} />
-              {#if earned}<p>海星币 +{earned}</p>{/if}
+              {#if earned}<p><ShellCoin size={22} /> 贝壳币 +{earned}</p>{/if}
               <p>首次正确 {t.first} / {t.chars} 字符 · 准确率 {mailAccuracyLabel(t.accuracy)}</p>
               <div class="tiles receipts">
                 {#each displayParts as k (k)}

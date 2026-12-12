@@ -1,5 +1,6 @@
 <!-- 结算页：星星、成绩、新解锁；空格 = 主按钮，R = 再练一次 -->
 <script lang="ts">
+  import ShellCoin from '../components/ShellCoin.svelte';
   import { onMount } from 'svelte';
   import { resolveResultInvite } from '../next-practice';
   import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
@@ -451,12 +452,12 @@
             </div>
             {#if res.passed && !reading && !readFailed && coins > 0}
               <div class="coins">
-                <Icon name="star" size={18} />
-                <b>本局获得 {coins} 海星币</b>
+                <ShellCoin size={22} />
+                <b>本局获得 {coins} 枚贝壳币</b>
               </div>
             {/if}
             {#if challenge && !res.passed}
-              <p class="muted">准确率到 {challengePass}% 就能过关拿海星币！</p>
+              <p class="muted">准确率到 {challengePass}% 就能过关拿贝壳币！</p>
             {:else if boardRef && !res.passed}
               <p class="muted">过关后才记录成绩</p>
             {/if}
@@ -987,10 +988,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    color: #b06f00;
-  }
-  .coins :global(.icon) {
-    fill: var(--ring);
+    color: #815108;
   }
   .score-parts {
     display: flex;
