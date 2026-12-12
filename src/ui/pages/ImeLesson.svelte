@@ -1,4 +1,4 @@
-<!-- 中文课：用输入法打汉字。聚焦一个输入框，按上屏的字逐字比对（整词上屏也行）；按错就停，选对才前进 -->
+<!-- 中文课用输入法打汉字，按上屏的字逐字比对，按错就停，选对才前进。by AI.Coding -->
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -11,6 +11,7 @@
   import type { Lesson } from '../../content/lessons';
   import { app, drillRef, type DrillRoute } from '../state.svelte';
   import StatsBar from '../components/StatsBar.svelte';
+  import PracticeSeascape from '../components/PracticeSeascape.svelte';
   import Mascot from '../components/Mascot.svelte';
   import ComboEffects from '../components/ComboEffects.svelte';
   import RestartDialog from '../components/RestartDialog.svelte';
@@ -342,6 +343,7 @@
     onSound={() => app.setSoundOn(!app.profile?.settings.sound)}
   />
   <div class="stage">
+    <PracticeSeascape />
     <Mascot
       wave={feedback.wave}
       starry={feedback.combo >= STAR_TRAIL}

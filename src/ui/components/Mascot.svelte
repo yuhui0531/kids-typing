@@ -4,6 +4,7 @@
   import type { Wear } from '../../engine/combo';
   import { DEFAULT_ARM, holdingArm, mascotArms, mascotFaceSvg, mascotPalettes } from '../art';
   import { islandCostumes } from '../art/island-mascots';
+  import { islandAppearance } from '../island-appearance';
   import { app } from '../state.svelte';
   import WearIcon from './WearIcon.svelte';
 
@@ -39,9 +40,11 @@
     animated && app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
   const wear = $derived(previewWear ?? (dressed ? app.profile?.settings.wear : undefined));
-  const costume = $derived(
-    islandCostumes[mascotPreview ?? (dressed ? app.profile?.islandStyle?.mascot : undefined) ?? -1],
-  );
+  const costume = $derived.by(() => {
+    if (mascotPreview !== undefined) return islandCostumes[mascotPreview];
+    if (!dressed || !app.profile) return undefined;
+    return islandCostumes[islandAppearance(app.profile.islandStyle).mascot ?? -1];
+  });
   const palette = $derived(wear?.color ? mascotPalettes[wear.color] : costume);
   // 头盔和眼镜使用同一块脸部区域。保留装扮店的单件，只补充空着的部位。
   const head = $derived(!wear?.head && !wear?.face && costume?.head);

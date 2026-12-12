@@ -1,9 +1,19 @@
 // PC 海岛闯关从家庭地图进入，同名成员按档案 ID 切换。by AI.Coding
 import { expect, test, type Page } from '@playwright/test';
 import { LESSONS } from '../src/content/lessons';
+import { islandCostumes } from '../src/ui/art/island-mascots';
+import { islandPalette } from '../src/ui/art/island-palette';
 
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name });
 const selector = (page: Page) => page.getByRole('combobox', { name: '切换孩子' });
+
+/** 检查地图实际采用的配色，单独恢复原装也应保留关卡和入口。 */
+async function expectMap(page: Page, island: number | null) {
+  await expect(page.locator('#map .node.cur')).toContainText('1-2');
+  await expect(button(page, '海岛闯关')).toBeVisible();
+  if (island === null) await expect(page.locator('#map .sea:not(.themed)')).toBeVisible();
+  else await expect(page.locator('#map .sea.themed')).toHaveCSS('--sea', islandPalette(island).sea);
+}
 
 /** 与主线冒烟用例一样完成引导和 1-1，让本机及服务端都能验证解锁条件。 */
 async function unlock(page: Page) {
@@ -27,6 +37,11 @@ async function unlock(page: Page) {
   await page.keyboard.up('KeyF');
   await page.keyboard.up('KeyJ');
   await expect(page.locator('#practice:not([inert])')).toBeVisible();
+  await expect(page.locator('#practice .kb')).toHaveAttribute('data-mechanical', '0');
+  await expect(page.locator('#practice .stage .mascot')).toHaveCSS(
+    '--mascot-body',
+    islandCostumes[0]!.body,
+  );
   for (;;) {
     const text = await page
       .locator('.line .ch')
@@ -40,7 +55,7 @@ async function unlock(page: Page) {
   }
   await expect(page.locator('#result')).toContainText('新关卡解锁');
   await page.keyboard.press('Escape');
-  await expect(page.locator('.node.cur')).toContainText('1-2');
+  await expectMap(page, 0);
 }
 
 /** 共用同一个测试家庭，先检查单人入口，再添加两名同名同头像的新成员。 */
@@ -131,6 +146,14 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await button(page, '进阶').click();
   await button(page, '目标键 · 薄荷青').click();
   await apply.click();
+  await button(page, /地图/).click();
+  await expectMap(page, 3);
+  await button(page, '海岛闯关').click();
+  await expect(child).toHaveValue(ids[2]!);
+  await expect(page.locator('.scene-box .mascot')).toHaveCSS(
+    '--mascot-body',
+    islandCostumes[3]!.body,
+  );
   await child.selectOption(ids[0]!);
   await expect(port).toHaveAttribute('aria-pressed', 'true');
   await aurora.click();
@@ -227,6 +250,13 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
     await other.locator('.kid:not(.add)').first().click();
     await button(other, '小八衣橱').click();
     await button(other, '海岛试装间').click();
+    // 第二位始终没有保存过搭配，既有档案在新设备上也应采用晴帆港。
+    await selector(other).selectOption(ids[1]!);
+    await expect(other.locator('.kb')).toHaveAttribute('data-mechanical', '0');
+    await expect(other.locator('.scene-box .mascot')).toHaveCSS(
+      '--mascot-body',
+      islandCostumes[0]!.body,
+    );
     await selector(other).selectOption(ids[2]!);
     await expect(button(other, '进阶')).toHaveAttribute('aria-pressed', 'true');
     await expect(other.locator('.kb')).toHaveAttribute('data-mechanical', '3');
@@ -240,4 +270,16 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   } finally {
     await device.close();
   }
+
+  await page.bringToFront();
+  await album.getByRole('button', { name: '关闭' }).click();
+  await button(page, '恢复原装').click();
+  await expect(page.locator('.fitting footer')).toContainText(/原装键盘.*经典小八/);
+  await expect(page.locator('.kb:not([data-mechanical])')).toBeVisible();
+  await button(page, /地图/).click();
+  await expectMap(page, null);
+  await button(page, '海岛闯关').click();
+  await expect(button(page, /第 1 关.*已完成/)).toBeVisible();
+  await child.selectOption(ids[2]!);
+  await expect(stars).toHaveAttribute('aria-pressed', 'true');
 });

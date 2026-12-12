@@ -1,6 +1,7 @@
 <!-- 当前家庭的海岛试装间。只保存主动应用的搭配，预览不写学习记录。by AI.Coding -->
 <script lang="ts">
   import { app, isMac } from '../state.svelte';
+  import { islandAppearance } from '../island-appearance';
   import { beep, previewSwitch, unlockAudio } from '../../audio/sound';
   import { fingerIdFor, fingerName, keyFor, type Platform } from '../../engine/fingers';
   import { rows } from '../../engine/layout';
@@ -67,12 +68,11 @@
   const sounds = ['原音', '奶油轴', '青轴', '红轴'];
   const labels = ['轻松', '进阶'];
   const options = [islandNames, keys, islandNames, mascots];
-  const initial = { keyboard: 0, island: 0, mascot: 0 };
   // 预览只记本页主动改过的部位。应用后继续跟随家庭同步和其他标签页的新搭配。
   let preview = $state.raw<IslandStyle>();
   let visiting = $derived(route.island);
   const style = $derived<IslandStyle>({
-    ...(profile.islandStyle ?? initial),
+    ...islandAppearance(profile.islandStyle),
     ...(visiting === undefined ? {} : { island: visiting }),
     ...preview,
   });

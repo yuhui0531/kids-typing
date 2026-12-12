@@ -1,4 +1,4 @@
-<!-- 课程地图：每个单元一座岛；空格 / 回车 = 继续上课 -->
+<!-- 课程地图：每个单元一座岛，空格 / 回车继续上课。by AI.Coding -->
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
   import { buildDrill, drillWeakKeys } from '../../engine/adaptive';
@@ -19,13 +19,15 @@
   import GoalRing from '../components/GoalRing.svelte';
   import Icon from '../components/Icon.svelte';
   import SyncChip from '../components/SyncChip.svelte';
+  import CourseSea from '../components/CourseSea.svelte';
+  import CourseShore from '../components/CourseShore.svelte';
+  import Mascot from '../components/Mascot.svelte';
+  import { islandAppearance } from '../island-appearance';
   import { islandPalette } from '../art/island-palette';
 
-  const palette = $derived(
-    app.profile?.islandStyle?.island === undefined
-      ? null
-      : islandPalette(app.profile.islandStyle.island),
-  );
+  // 旧档案无需写库即可看到新版，主动恢复原装的孩子保留经典配色。
+  const theme = $derived(islandAppearance(app.profile?.islandStyle).island);
+  const palette = $derived(theme === undefined ? null : islandPalette(theme));
 
   const narrow = new MediaQuery('(max-width: 700px)');
   const perPage = $derived(narrow.current ? 2 : 4);
@@ -142,7 +144,8 @@
         app.route = { name: 'profiles' };
       }}
     >
-      <Avatar name={app.profile?.avatar ?? ''} size={46} />{app.profile?.name ?? ''}
+      <Avatar name={app.profile?.avatar ?? ''} size={46} />
+      {#if app.profile?.name}<span title={app.profile.name}>{app.profile.name}</span>{/if}
     </button>
     <div class="cap goal">
       <GoalRing minutes={goal.minutes} goal={GOAL_MINUTES} met={goal.met} />
@@ -173,11 +176,26 @@
   <div
     class="sea pagecol"
     class:themed={!!palette}
+    class:still={app.profile?.settings.animations === false}
+    style:--sky={palette?.sky}
     style:--sea={palette?.sea}
     style:--sea-2={palette?.foam}
     style:--grass={palette?.grass}
     style:--sand={palette?.sand}
   >
+    {#if theme !== undefined}
+      <CourseSea {theme} />
+    {/if}
+    <div class="departure">
+      <button class="cap embark" onclick={() => (app.route = { name: 'islands', from: 'map' })}>
+        <span class="captain"><Mascot size={90} /></span>
+        <span class="sail-copy">
+          <strong>海岛闯关</strong>
+          <span>换装 · 探险 · 收集贴纸</span>
+        </span>
+        <span class="launch"><Icon name="play" size={20} /></span>
+      </button>
+    </div>
     <!-- 岛和岛之间的航线 -->
     <svg class="searoute" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       <path d="M2 52 C 14 34, 24 70, 37 50 S 60 32, 63 52 S 86 70, 98 48" />
@@ -195,6 +213,9 @@
           class:here={cur.unit === u}
           class:clear={cleared === ls.length}
         >
+          {#if theme !== undefined}
+            <CourseShore unit={u} {theme} current={cur.unit === u} {locked} />
+          {/if}
           <div class="name">
             {#if locked}<span class="isle-lock" aria-hidden="true">
                 <Icon name="lock" size={14} />
@@ -323,15 +344,6 @@
         {/if}
       </div>
       <nav class="dock-nav" aria-label="快捷入口">
-        <button
-          class="cap btn dock-tile"
-          onclick={() => (app.route = { name: 'islands', from: 'map' })}
-        >
-          <span class="dock-ico c-mint"><Icon name="island" size={20} /></span>
-          <span class="dock-copy">
-            <strong>海岛闯关</strong><span class="hint">试装 · 收集贴纸</span>
-          </span>
-        </button>
         {#if harborOpen && !app.graduated}
           <button class="cap btn dock-tile" onclick={() => (app.route = { name: 'harbor' })}>
             <span class="dock-ico c-sea"><Icon name="sail" size={18} /></span>
@@ -392,8 +404,248 @@
 </section>
 
 <style>
-  .sea.themed .isle:not(.lock) {
-    background: radial-gradient(ellipse 62% 66% at 50% 50%, var(--grass) 0 70%, var(--sand) 72%);
+  .sea {
+    --sky-height: clamp(80px, 12vh, 135px);
+    isolation: isolate;
+  }
+  .sea.themed {
+    background: linear-gradient(
+      var(--sea) var(--sky-height),
+      color-mix(in srgb, var(--sea) 82%, var(--sea-2))
+    );
+  }
+  /* 顶部集中放试装和闯关。保留主线练习的空格快捷键与底栏。 */
+  .departure {
+    height: var(--sky-height);
+    flex: none;
+    display: grid;
+    place-items: center;
+    position: relative;
+    z-index: 1;
+  }
+  .embark {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    border-radius: 24px;
+    background: #ffd25a;
+    padding: 5px 14px 6px 86px;
+    box-shadow:
+      inset 0 4px #ffed9f,
+      inset 0 -5px #ffab38,
+      0 5px var(--ink);
+  }
+  .embark:hover {
+    background: #ffe378;
+  }
+  .captain {
+    position: absolute;
+    left: -16px;
+    width: min(92px, calc(var(--sky-height) - 10px));
+    aspect-ratio: 1;
+    display: grid;
+    place-items: center;
+  }
+  .captain :global(.mascot) {
+    width: 100% !important;
+    height: 100% !important;
+  }
+  .launch {
+    display: grid;
+    place-items: center;
+    color: var(--card);
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--ink);
+  }
+  .sail-copy {
+    display: grid;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .sail-copy strong {
+    font: 28px/1.15 var(--f-head);
+    letter-spacing: 2px;
+  }
+  .sea .turn {
+    top: calc(var(--sky-height) / 2 - 23px);
+  }
+  .sea .isles {
+    padding-top: 26px;
+    padding-bottom: 38px;
+  }
+  .sea.themed .isle {
+    border: none;
+    box-shadow: none;
+    background: none;
+    border-radius: 0;
+  }
+  .themed .isle.lock::after {
+    content: none;
+  }
+  .themed .isle .name,
+  .themed .isle .sub,
+  .themed .isle-count {
+    position: relative;
+  }
+  .themed .isle .sub {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .themed .isle.here .name {
+    background: #ffde79;
+  }
+  .themed .node.done {
+    background: #117861;
+  }
+  .themed .node.lock {
+    background: var(--card);
+  }
+  .themed .trail line {
+    stroke: color-mix(in srgb, var(--ink) 56%, var(--grass));
+  }
+  .themed .trail line.walked {
+    stroke: #318264;
+  }
+  .themed .node.cur {
+    box-shadow:
+      0 5px var(--ink),
+      0 0 0 6px #fff9db;
+  }
+  .still .node.cur {
+    animation: none;
+  }
+  @media (min-width: 701px) {
+    #map {
+      overflow-y: auto;
+    }
+    #map .sea {
+      min-height: 535px;
+    }
+    .isles {
+      grid-template-columns: repeat(auto-fit, minmax(20%, 1fr));
+    }
+    .me {
+      flex: none;
+      max-width: 16%;
+    }
+    .me span {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .me :global(svg) {
+      flex: none;
+    }
+    .top {
+      gap: clamp(6px, 1vw, 16px);
+    }
+    .top .btn {
+      white-space: nowrap;
+    }
+  }
+  @media (min-width: 701px) and (max-width: 1160px) {
+    .top {
+      gap: 7px;
+    }
+    .top .me {
+      gap: 6px;
+      padding: 5px 10px 5px 4px;
+      font-size: 17px;
+    }
+    .top .goal :global(.ring) {
+      flex: none;
+      width: 40px;
+      height: 40px;
+    }
+    .top .goal .t {
+      font-size: 13px;
+    }
+    .top .goal .t b {
+      font-size: 14px;
+    }
+    .top :global(.sync) {
+      flex-wrap: nowrap;
+      padding: 7px;
+    }
+    .top :global(.sync.ok .txt) {
+      display: none;
+    }
+    .top :global(.sync:not(.ok)) {
+      white-space: normal;
+      max-width: 112px;
+      font-size: 13px;
+    }
+    .dock .dock-tile .dock-ico {
+      display: none;
+    }
+  }
+  @media (min-width: 701px) and (max-width: 1300px) {
+    .top .btn {
+      padding: 7px 9px;
+      gap: 5px;
+      font-size: 15px;
+    }
+    .top .goal {
+      gap: 7px;
+      padding: 5px 10px;
+    }
+    .goal .t b {
+      font-size: 15px;
+    }
+    .dock .btn {
+      padding-inline: 9px;
+      gap: 6px;
+    }
+    .dock .dock-tile,
+    .dock .dock-nudge {
+      font-size: 15px;
+    }
+    .dock .dock-primary {
+      font-size: 17px;
+    }
+    .dock .dock-nav,
+    .dock .dock-main,
+    .sea .dock {
+      gap: 8px;
+    }
+    .sea .dock {
+      padding-inline: 8px;
+    }
+  }
+  @media (min-width: 701px) and (max-height: 810px) {
+    .sea .isles {
+      padding-block: 18px 30px;
+    }
+    .sea .isle {
+      padding: 12px 0 9px;
+    }
+    .sea .isle:nth-child(2),
+    .sea .isle:nth-child(4) {
+      transform: translateY(11px);
+    }
+    .sea .isle:nth-child(3) {
+      transform: translateY(-6px);
+    }
+    .sea .isle .name {
+      font-size: 19px;
+      padding: 1px 10px;
+    }
+    .sea .isle .sub {
+      margin-block: 5px 0;
+      font-size: 13px;
+    }
+  }
+  @media (max-width: 700px) {
+    .sea .turn {
+      top: var(--sky-height);
+    }
+    .sea .isles {
+      padding-top: 65px;
+    }
   }
   /* 星星与本周新纪录奖杯挂在节点边缘，圆内仅留课号与最佳分。 */
   .nodes {
@@ -599,7 +851,7 @@
     color: var(--ink);
   }
   .dock-ico.c-sea {
-    background: var(--sea);
+    background: #bfe6f2;
   }
   .dock-ico.c-mint {
     background: #d3f2ea;

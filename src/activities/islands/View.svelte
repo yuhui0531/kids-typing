@@ -10,6 +10,7 @@
   import IslandScene from '../../ui/components/IslandScene.svelte';
   import Keyboard, { targetTones } from '../../ui/components/Keyboard.svelte';
   import { app, isMac } from '../../ui/state.svelte';
+  import { islandAppearance } from '../../ui/island-appearance';
   import type { ActivityViewProps } from '../types';
   import { islandNames, tracks } from './content';
   import { earned, memberLabel, readIslandHistory } from './history';
@@ -145,7 +146,7 @@
     <div class="sea-view">
       <IslandScene
         island={voyage.island}
-        mascot={profile?.islandStyle?.mascot ?? (profile?.islandStyle ? -1 : voyage.island)}
+        mascot={islandAppearance(profile?.islandStyle).mascot ?? -1}
         current={voyage.level}
         {mask}
         {levelNames}

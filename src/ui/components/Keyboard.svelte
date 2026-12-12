@@ -1,4 +1,4 @@
-<!-- 虚拟键盘：手指分色、F/J 凸点、目标高亮；传 heat 时兼作热力图 -->
+<!-- 虚拟键盘支持手指分色、F/J 凸点、目标高亮和热力图。by AI.Coding -->
 <script lang="ts" module>
   import { fingerFor, type Platform } from '../../engine/fingers';
   import { rows } from '../../engine/layout';
@@ -24,6 +24,7 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import { playSwitch } from '../../audio/sound';
   import type { IslandStyle } from '../../engine/island-style';
+  import { islandAppearance } from '../island-appearance';
   import { app } from '../state.svelte';
   import './mechanical-keyboard.css';
 
@@ -64,7 +65,11 @@
   const moving = $derived(
     animated && app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
-  const preference = $derived(heat ? undefined : (stylePreview ?? app.profile?.islandStyle));
+  const preference = $derived.by(() => {
+    if (heat) return undefined;
+    if (stylePreview !== undefined || !app.profile) return stylePreview;
+    return islandAppearance(app.profile.islandStyle);
+  });
   // 正式练习优先展示已穿戴的商店键帽。热力图只用熟练度着色。
   const theme = $derived(
     heat || stylePreview !== undefined ? undefined : app.profile?.settings.wear?.keycap,

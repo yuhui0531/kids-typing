@@ -44,6 +44,7 @@
     type LessonPhase,
   } from '../lesson-phase';
   import StatsBar from '../components/StatsBar.svelte';
+  import PracticeSeascape from '../components/PracticeSeascape.svelte';
   import Mascot from '../components/Mascot.svelte';
   import ComboEffects from '../components/ComboEffects.svelte';
   import RestartDialog from '../components/RestartDialog.svelte';
@@ -792,6 +793,7 @@
   />
   {#if phase === 'warmup'}
     <div class="warmup">
+      <PracticeSeascape />
       <div class="cap warmup-card">
         <Mascot wave={feedback.wave} animated={feedback.animated} size={96} />
         <div class="warmup-body">
@@ -830,6 +832,7 @@
     </div>
   {:else}
     <div class="stage">
+      <PracticeSeascape />
       <Mascot
         wave={feedback.wave}
         starry={feedback.combo >= STAR_TRAIL}

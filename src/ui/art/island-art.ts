@@ -1,4 +1,4 @@
-// 海岛插图均使用内置矢量，从小图标到整幅地图复用同一组地标。
+// 海岛插图均使用内置矢量，从小图标到整幅地图复用同一组地标。by AI.Coding
 import { islandPalette } from './island-palette';
 import { treasures } from './island-stickers';
 
@@ -37,7 +37,7 @@ const dome =
   '<g stroke="' +
   ink +
   '" stroke-width="3"><path d="M-34 0V-36H34V0" fill="#ffdfac"/><path d="M-40 -37A40 40 0 0 1 40 -37Z" fill="#9983cb"/><path d="M-15 -37Q-14 -72 1 -77M12 -37Q14 -72 1 -77" fill="none"/><rect x="-44" y="-40" width="88" height="10" rx="5" fill="#7067a6"/><path d="M-7 0v-14a7 7 0 0 1 14 0V0Z" fill="#585187"/><path d="M0 -56L39 -97L54 -79L11 -47Z" fill="#fde278"/><path d="M40 -97l14 18" stroke-width="9"/></g>';
-const palm =
+export const palm =
   '<g stroke="' +
   ink +
   '" stroke-width="3"><path d="M-4 0Q0 -33 -16 -57L-10 -61Q8 -44 6 0Z" fill="#d69662"/><path d="M-12 -54Q-38 -35 -49 -46Q-43 -58 -25 -60Q-48 -61 -50 -74Q-26 -82 -14 -65Q-6 -90 16 -82Q11 -69 -3 -63Q19 -70 25 -49Q8 -48 -8 -55Q4 -43 -4 -33Q-14 -36 -12 -54Z" fill="#51b98a"/></g>';
@@ -329,7 +329,8 @@ const strip =
   '<path d="M65 289h663" stroke="white" stroke-opacity=".55" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 10"/>' +
   group(739, 290, 0.9, strokeArt('<path d="M0 0V-29L21-21L0-12Z" fill="#ff7255"/>'));
 
-function skyline(i: number, sunsetId: string) {
+/** 课程地图和试装间共用地平线，渐变标识由各自的组件提供。 */
+export function skyline(i: number, sunsetId: string) {
   if (i >= 8) return duskSky(i, sunsetId);
   if (i >= 4) return themedSky(i);
   if (i === 1)

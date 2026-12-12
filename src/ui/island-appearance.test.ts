@@ -1,0 +1,81 @@
+// 按真实档案渲染共享组件，检查默认搭配和孩子各自的选择。by AI.Coding
+import { render } from 'svelte/server';
+import { afterEach, expect, it } from 'vitest';
+import type { Profile } from '../store/db';
+import { islandCostumes } from './art/island-mascots';
+import Keyboard from './components/Keyboard.svelte';
+import Mascot from './components/Mascot.svelte';
+import { islandAppearance } from './island-appearance';
+import { app } from './state.svelte';
+
+const child: Profile = {
+  id: 'child',
+  avatar: 'octopus',
+  createdAt: 1,
+  settings: { sound: true, voice: false, animations: true },
+};
+const keyboard = () => render(Keyboard, { props: { platform: 'win' } }).body;
+const captain = islandCostumes[0]!;
+
+afterEach(() => {
+  app.profile = null;
+});
+
+it('仅未设置时提供默认套装，已保存的零号、原装和部分选择都原样保留', () => {
+  expect(islandAppearance(undefined)).toEqual({ keyboard: 0, island: 0, mascot: 0 });
+  for (const style of [{}, { difficulty: 1 }, { keyboard: 0 }, { island: 9, sound: 2 }]) {
+    expect(islandAppearance(style)).toBe(style);
+  }
+});
+
+it('恢复原装后单独换一个部位，其他部位仍与试装间展示的原装一致', () => {
+  app.profile = { ...child, islandStyle: { mascot: 0 } };
+  expect(keyboard()).not.toContain('data-mechanical=');
+  expect(render(Mascot).body).toContain(captain.head);
+  app.profile = { ...child, islandStyle: { keyboard: 0 } };
+  expect(keyboard()).toContain('data-mechanical="0"');
+  expect(render(Mascot).body).not.toContain(captain.head);
+});
+
+it('没有搭配字段的档案直接显示风帆白与小船长，切换孩子不会沿用前一个人的选择', () => {
+  app.profile = { ...child, id: 'other', islandStyle: { keyboard: 8, mascot: 3 } };
+  expect(keyboard()).toContain('data-mechanical="8"');
+  expect(render(Mascot).body).toContain(islandCostumes[3]!.head);
+  app.profile = { ...child };
+  expect(keyboard()).toContain('data-mechanical="0"');
+  expect(render(Mascot).body).toContain(captain.head);
+  expect(app.profile).not.toHaveProperty('islandStyle');
+});
+
+it('恢复原装后保留经典键盘和小八，包含保留进阶难度的情况', () => {
+  for (const islandStyle of [{}, { difficulty: 1 }]) {
+    app.profile = { ...child, islandStyle };
+    expect(keyboard()).not.toContain('data-mechanical=');
+    expect(render(Mascot).body).not.toContain(captain.head);
+  }
+});
+
+it('热力图、原装试穿和不带装扮的小八不套用默认皮肤', () => {
+  app.profile = { ...child };
+  for (const props of [{ heat: { KeyF: 0 } }, { stylePreview: {} }]) {
+    expect(render(Keyboard, { props: { platform: 'mac', ...props } }).body).not.toContain(
+      'data-mechanical=',
+    );
+  }
+  expect(render(Mascot, { props: { dressed: false } }).body).not.toContain(captain.head);
+  expect(render(Mascot, { props: { mascotPreview: -1 } }).body).not.toContain(captain.head);
+});
+
+it('单件装扮只覆盖已穿戴的部位，试穿键盘仍优先显示', () => {
+  app.profile = {
+    ...child,
+    settings: { ...child.settings, wear: { keycap: 'coral-pink', head: 'pirate-hat' } },
+  };
+  expect(keyboard()).toContain('data-keycap="coral-pink"');
+  expect(keyboard()).not.toContain('data-mechanical=');
+  const preview = render(Keyboard, { props: { platform: 'win', stylePreview: { keyboard: 0 } } });
+  expect(preview.body).toContain('data-mechanical="0"');
+  const mascot = render(Mascot).body;
+  expect(mascot).not.toContain(captain.head);
+  expect(mascot).toContain(captain.neck);
+});
