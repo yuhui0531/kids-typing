@@ -1,7 +1,15 @@
 // 按家庭成员分离贴纸和接力记录。by AI.Coding
 import { describe, expect, it } from 'vitest';
 import type { SessionRec } from '../../store/db';
-import { soloMasks, familyStars, nextStop, earned, memberLabel } from './history';
+import {
+  soloMasks,
+  familyStars,
+  nextStop,
+  earned,
+  memberLabel,
+  lastSoloIsland,
+  islandHome,
+} from './history';
 
 const base = { island: 2, level: 1, difficulty: 0 };
 const relay = { id: '12345678-abcd-4321-a123-123456789012', members: ['a', 'b', 'c'], leg: 0 };
@@ -23,6 +31,31 @@ function record(
   } as SessionRec;
 }
 describe('海岛家庭记录', () => {
+  it('续玩后回到对应难度，接力返回不把最后一棒的难度带给首位成员', () => {
+    const resumed = { ...base, difficulty: 1 };
+    expect(islandHome(resumed, 'map')).toEqual({
+      name: 'islands',
+      from: 'map',
+      island: 2,
+      difficulty: 1,
+    });
+    expect(islandHome({ ...resumed, relay }, 'map').difficulty).toBeUndefined();
+  });
+  it('从个人通关时间恢复航线，不依赖皮肤，也不跟随队友、回练和无效记录', () => {
+    const rows = [
+      record('a', base, { startedAt: 300 }),
+      record('b', { ...base, island: 3 }, { startedAt: 400 }),
+      record('a', { ...base, island: 4, difficulty: 1 }, { startedAt: 410 }),
+      record('a', { ...base, island: 5 }, { startedAt: 405, suspicious: true }),
+      record('a', { ...base, island: 0, level: 0, review: 'f' }, { startedAt: 500 }),
+      record('a', { ...base, island: 6, relay }, { startedAt: 550 }),
+      record('a', { ...base, island: 1 }, { startedAt: 100 }),
+    ];
+    expect(lastSoloIsland(rows, 'a', 0)).toBe(2);
+    expect(lastSoloIsland(rows, 'a', 1)).toBe(4);
+    expect(lastSoloIsland(rows, 'b', 0)).toBe(3);
+    expect(lastSoloIsland(rows, 'c', 0)).toBe(0);
+  });
   it('个人按成员、难度去重，只计有效的单人通关', () => {
     const rows = [
       record('a'),

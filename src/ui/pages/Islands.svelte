@@ -1,30 +1,27 @@
-<!-- 当前家庭的海岛试装间。只保存主动应用的搭配，预览不写学习记录。by AI.Coding -->
+<!-- 选岛与选关只决定练习内容，皮肤由全局试衣间管理。by AI.Coding -->
 <script lang="ts">
-  import { app, isMac } from '../state.svelte';
-  import { islandAppearance } from '../island-appearance';
-  import { beep, previewSwitch, unlockAudio } from '../../audio/sound';
-  import { fingerIdFor, fingerName, keyFor, type Platform } from '../../engine/fingers';
-  import { rows } from '../../engine/layout';
+  import { app } from '../state.svelte';
+  import { unlockAudio } from '../../audio/sound';
   import { isCleared } from '../../engine/progress';
   import { readStashedList } from '../../engine/stash';
-  import type { IslandStyle } from '../../engine/island-style';
   import { islandNames, tracks } from '../../activities/islands/content';
   import { readParams, type IslandParams } from '../../activities/islands/logic';
   import {
     earned,
     familyStars,
     islandRoute,
+    lastSoloIsland,
     memberLabel,
     nextStop,
     soloMasks,
     type IslandRoute,
   } from '../../activities/islands/history';
-  import { islandIcon, keyIcon, mascotIcon } from '../art/island-icons';
+  import { islandIcon } from '../art/island-icons';
   import { treasureSvg, treasures } from '../art/island-stickers';
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
   import IslandScene from '../components/IslandScene.svelte';
-  import Keyboard, { targetTones } from '../components/Keyboard.svelte';
+  import { islandAppearance } from '../island-appearance';
 
   let { route }: { route: IslandRoute } = $props();
   const repo = app.repo!;
@@ -35,77 +32,27 @@
   );
   const from = $derived(route.from ?? 'map');
   const canPlay = $derived(isCleared(app.progress['1-1']));
-  const keys = [
-    '风帆白',
-    '冰晶蓝',
-    '榉木圆键',
-    '星轨靛',
-    '樱花瓷',
-    '恐龙蛋',
-    '奶油糖',
-    '月球银',
-    '深海墨',
-    '月光紫',
-    '竞速橙',
-    '炫光钛',
-  ];
-  const mascots = [
-    '小船长',
-    '雪地向导',
-    '果园小八',
-    '观星师',
-    '花信使',
-    '小角龙',
-    '甜点师',
-    '宇航员',
-    '听歌客',
-    '蝶语师',
-    '领航员',
-    '机械师',
-  ];
-  const modes = ['套装', '键盘', '小岛', '小八'];
-  const tones = ['蜂蜜黄', '蜜桃粉', '薄荷青', '葡萄紫'];
-  const sounds = ['原音', '奶油轴', '青轴', '红轴'];
+
   const labels = ['轻松', '进阶'];
-  const options = [islandNames, keys, islandNames, mascots];
-  // 预览只记本页主动改过的部位。应用后继续跟随家庭同步和其他标签页的新搭配。
-  let preview = $state.raw<IslandStyle>();
-  let visiting = $derived(route.island);
-  const style = $derived<IslandStyle>({
-    ...islandAppearance(profile.islandStyle),
-    ...(visiting === undefined ? {} : { island: visiting }),
-    ...preview,
-  });
-  const island = $derived(style.island ?? 0);
-  const difficulty = $derived(style.difficulty ?? 0);
-  const course = $derived(tracks[difficulty]![island]!);
-  let tab = $state(0);
-  const choice = $derived(
-    [
-      style.keyboard === island && style.mascot === island ? island : -1,
-      style.keyboard,
-      island,
-      style.mascot,
-    ][tab],
+  // 从试衣间回来保留未开局的选择；重新进入大厅时跟随本人的练习历史。
+  let selectedDifficulty = $state<number>();
+  const difficulty = $derived(
+    selectedDifficulty ?? route.difficulty ?? profile.islandStyle?.difficulty ?? 0,
   );
+  let visiting = $derived(route.island);
+  let recent = $state(0);
+  let chosen = $derived(route.level);
+  const island = $derived(visiting ?? recent);
+  const course = $derived(tracks[difficulty]![island]!);
+  let reading = $state(true);
   let masks = $state.raw<number[]>([]);
   const mask = $derived(masks[island] ?? 0);
   const completed = $derived((mask.toString(2).match(/1/g) ?? []).length);
   const stickerCount = $derived(
     masks.reduce((n, m) => n + [0, 1, 2].filter((i) => earned(m, i)).length, 0),
   );
-  let chosen = $state<number>();
   const level = $derived(chosen ?? nextStop(mask));
   const question = $derived(course.levels[level]!);
-  let platform = $state<Platform>(isMac ? 'mac' : 'win');
-  let flash = $state<{ code: string; ok: boolean; n: number }>();
-  const target = $derived(flash?.code ?? keyFor(question[1][0]!)?.code ?? 'KeyF');
-  const finger = $derived(fingerIdFor(target));
-  const keyLabel = $derived(
-    rows(platform)
-      .flat()
-      .find((k) => k.code === target)?.label,
-  );
   let busy = $state(false);
   let note = $state('');
   let modal: HTMLDialogElement;
@@ -124,6 +71,7 @@
           p.relay.members.every((id) => children.some((child) => child.id === id))),
     ),
   );
+  /** 按个人模式和棒次区分可续玩的存档。 */
   function draftTitle(p: IslandParams) {
     const mode = p.relay
       ? '接力 · 第 ' + (p.relay.leg + 1) + ' 棒'
@@ -152,6 +100,7 @@
   // 个人进度只读当前成员。打开家庭面板时才读取其他人的可玩条件或接力成绩。
   $effect(() => {
     const track = difficulty;
+    reading = true;
     void app.dataRev;
     let live = true;
     void Promise.all([
@@ -161,6 +110,7 @@
     ])
       .then(([rows, draft, stash]) => {
         if (!live) return;
+        recent = lastSoloIsland(rows, owner, track);
         masks = soloMasks(rows, owner, track);
         drafts = [draft, ...readStashedList(stash, 'islands')].flatMap((run) => {
           if (run?.profileId !== owner || run.id !== 'islands') return [];
@@ -171,12 +121,16 @@
       })
       .catch(() => {
         if (live) historyError = true;
+      })
+      .finally(() => {
+        if (live) reading = false;
       });
     return () => {
       live = false;
     };
   });
 
+  /** 只有打开接力或贴纸册时才需要读取其他成员的记录。 */
   async function openPanel(mode: 'album' | 'relay') {
     panel = mode;
     eligible = [];
@@ -203,82 +157,27 @@
       loading = false;
     }
   }
-  function change(patch: IslandStyle) {
-    if (busy) return;
-    if (patch.island !== undefined || patch.difficulty !== undefined) chosen = undefined;
-    preview = { ...preview, ...patch };
-    flash = undefined;
-    note = '';
+
+  /** 选岛重置单关选择，绝不更改当前孩子的主题。 */
+  function visit(i: number) {
+    visiting = i;
+    chosen = undefined;
   }
-  function pick(i: number) {
-    change(
-      [{ keyboard: i, mascot: i, island: i }, { keyboard: i }, { island: i }, { mascot: i }][tab]!,
-    );
+
+  /** 同一座岛的两条航线各自读取进度。 */
+  function setDifficulty(index: number) {
+    if (index === difficulty) return;
+    visiting = island;
+    chosen = undefined;
+    selectedDifficulty = index;
   }
-  function shuffle() {
-    const random = () => Math.floor(Math.random() * islandNames.length);
-    change({
-      keyboard: random(),
-      island: random(),
-      mascot: random(),
-      tone: Math.floor(Math.random() * tones.length),
-    });
+
+  /** 临时离开大厅时把当前关卡随路由带回，不写家庭存档。 */
+  function fit() {
+    app.route = { name: 'fitting', from: 'islands', islandFrom: from, island, level, difficulty };
   }
-  function chooseLevel(i: number) {
-    chosen = i;
-    flash = undefined;
-  }
-  function press(e: KeyboardEvent) {
-    if (
-      app.rest ||
-      busy ||
-      modal.open ||
-      e.isComposing ||
-      e.repeat ||
-      e.altKey ||
-      e.metaKey ||
-      e.ctrlKey
-    )
-      return;
-    if (e.key === 'Escape') {
-      app.route = { name: from };
-      return;
-    }
-    if (
-      e.target instanceof HTMLSelectElement ||
-      e.code === 'Tab' ||
-      e.code === 'Enter' ||
-      (e.code === 'Space' && e.target instanceof HTMLButtonElement)
-    )
-      return;
-    if (!fingerIdFor(e.code)) return;
-    e.preventDefault();
-    if (profile.settings.sound && !style.sound) beep('ok');
-    flash = { code: e.code, ok: true, n: (flash?.n ?? 0) + 1 };
-  }
-  async function save(reset = false) {
-    if (busy) return false;
-    busy = true;
-    note = '';
-    try {
-      const next: IslandStyle = reset ? (difficulty ? { difficulty } : {}) : style;
-      const ok = await app.updateIslandStyle(owner, next);
-      if (!ok) return false;
-      preview = undefined;
-      visiting = undefined;
-      if (reset) {
-        flash = undefined;
-        chosen = undefined;
-      }
-      note = reset ? '已恢复原装，保留练习进度' : '已应用到 ' + memberLabel(profile, children);
-      return true;
-    } catch {
-      note = '搭配没有存好，请再试一次。';
-      return false;
-    } finally {
-      busy = false;
-    }
-  }
+
+  /** 切换小伙伴后重新读本人的航线和存档。 */
   async function switchTo(id: string) {
     const child = children.find((p) => p.id === id);
     if (busy || !child || id === owner) return;
@@ -291,29 +190,73 @@
       busy = false;
     }
   }
+  /** 只有开局才记录难度，传入的岛和关卡始终属于这次练习。 */
   async function launch(relay = false) {
-    if (!canPlay || busy || app.rest || app.profile?.id !== owner || repo !== app.repo) return;
+    if (
+      !canPlay ||
+      busy ||
+      reading ||
+      historyError ||
+      app.rest ||
+      app.profile?.id !== owner ||
+      repo !== app.repo
+    )
+      return;
     unlockAudio();
     const params: IslandParams = { island, level, difficulty };
     if (relay) {
       if (team.length < 2 || !eligible.includes(owner)) return;
       params.relay = { id: crypto.randomUUID(), members: [...team], leg: 0 };
     }
+
     const entry = app.route;
-    if ((preview || !profile.islandStyle) && !(await save())) return;
-    if (app.route === entry && app.profile?.id === owner && app.repo === repo)
-      app.route = islandRoute(params, from);
+    busy = true;
+    try {
+      if (
+        difficulty !== (profile.islandStyle?.difficulty ?? 0) &&
+        !(await app.updateIslandStyle(owner, { difficulty }))
+      )
+        return;
+      if (app.route === entry && app.profile?.id === owner && app.repo === repo)
+        app.route = islandRoute(params, from);
+    } catch {
+      note = '难度没有存好，请再试一次。';
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** 弹窗、菜单和按钮保留自己的键盘操作。 */
+  function press(e: KeyboardEvent) {
+    if (
+      busy ||
+      app.rest ||
+      modal?.open ||
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.repeat ||
+      e.altKey ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.target instanceof HTMLSelectElement
+    )
+      return;
+    if (e.key === 'Escape') app.route = { name: from };
+    else if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault();
+      void launch();
+    }
   }
 </script>
 
 <svelte:window onkeydown={press} />
-<section class="screen on fitting" aria-label="海岛试装间">
+<section class="screen on lobby" aria-label="海岛闯关">
   <header class="is-top">
     <button class="cap btn small" disabled={busy} onclick={() => (app.route = { name: from })}>
       <Icon name="back" size={18} />{{ map: '地图', wardrobe: '衣橱', harbor: '码头' }[from]}
     </button>
     <div class="brand">
-      <h1>海岛试装间</h1>
+      <h1>海岛闯关</h1>
       <small>12 座小岛 · {labels[difficulty]}航线</small>
     </div>
     <div class="member">
@@ -333,48 +276,41 @@
     </div>
     <div class="segmented">
       {#each labels as label, i (label)}<button
+          disabled={busy}
           aria-pressed={difficulty === i}
-          onclick={() => change({ difficulty: i })}
+          onclick={() => setDifficulty(i)}
         >
           {label}
         </button>{/each}
     </div>
     {#if children.length > 1}
-      <button class="cap btn small relay" disabled={busy} onclick={() => openPanel('relay')}>
+      <button
+        class="cap btn small relay"
+        disabled={busy || reading || historyError}
+        onclick={() => openPanel('relay')}
+      >
         <Icon name="users" size={20} />家庭接力
       </button>
     {/if}
-    <button
-      class="cap btn small sound"
-      title={profile.settings.sound ? '切换轴音' : '本档案已关闭声音'}
-      disabled={!profile.settings.sound || busy}
-      onclick={() => {
-        const sound = ((style.sound ?? 0) + 1) % sounds.length;
-        change({ sound });
-        previewSwitch(sound);
-      }}
-    >
-      <Icon name={profile.settings.sound ? 'volume' : 'volumeOff'} size={18} />{profile.settings
-        .sound
-        ? sounds[style.sound ?? 0]
-        : '静音'}
-    </button>
+
     <button class="cap btn small album" disabled={busy} onclick={() => openPanel('album')}>
-      <Icon name="book" size={20} />贴纸册 {stickerCount}/36
+      <Icon name="book" size={19} />贴纸册 {stickerCount}/36
+    </button>
+    <button class="cap btn small fitting-link" disabled={busy || reading} onclick={fit}>
+      <Icon name="shirt" size={19} />试衣间
     </button>
   </header>
 
-  <main class="workspace" inert={busy}>
-    <div class="cap playground">
+  <main class="voyages" inert={busy}>
+    <div class="cap chart">
       <div class="scene-box">
         <IslandScene
           {island}
-          mascot={style.mascot ?? -1}
+          mascot={islandAppearance(profile.islandStyle).mascot ?? -1}
           current={level}
           {mask}
           levelNames={course.levels.map((q) => q[0])}
-          onselect={chooseLevel}
-          preview
+          onselect={(index) => (chosen = index)}
         />
         <div class="sign">
           <b>{islandNames[island]}</b><span>{course.skill}</span><strong>{completed} / 12</strong>
@@ -385,146 +321,81 @@
           <small>第 {level + 1} 关 · {question[1].length} 键</small>
           <h2>{question[0]}</h2>
         </div>
-        <div class="sample" title={question[1]}>
-          {#each question[1].slice(0, 11) as char, i (i)}
-            <b
-              class:space={char === ' '}
-              style:background={i === 0 ? targetTones[style.tone ?? 0] : undefined}
-            >
-              {char === ' ' ? '空格' : char}
-            </b>
+        <div class="sample" aria-label="本关练习">
+          {#each question[1].slice(0, 10) as char, i (i)}
+            <kbd class:space={char === ' '}>{char === ' ' ? '空格' : char}</kbd>
           {/each}
-          {#if question[1].length > 11}…{/if}
+          {#if question[1].length > 10}…{/if}
         </div>
         <button
-          class="cap btn sun small"
-          title={canPlay ? '应用当前搭配，进入练习' : '先在地图上通关 1-1'}
-          disabled={!canPlay || historyError}
+          class="cap btn sun"
+          disabled={!canPlay || historyError || reading}
           onclick={() => launch()}
         >
-          {canPlay ? '开始闯关' : '通关 1-1 开放'}<Icon
-            name={canPlay ? 'play' : 'lock'}
-            size={15}
-          />
+          <Icon name={canPlay ? 'play' : 'lock'} size={18} />{canPlay
+            ? '开始闯关'
+            : '通关 1-1 开放'}
         </button>
       </div>
-      <div class="keys">
-        <Keyboard {target} {platform} {flash} stylePreview={style} />
-      </div>
-      <div class="base">
-        <div class="finger">
-          <b style:background={targetTones[style.tone ?? 0]}>{keyLabel}</b>{finger
-            ? fingerName(finger)
-            : ''}
-        </div>
-        <div class="guide-colors">
-          {#each ['小指', '无名指', '中指', '食指', '拇指'] as name, i (name)}
-            <span>
-              <i
-                style:background={'var(--' + ['pinky', 'ring', 'middle', 'index', 'thumb'][i] + ')'}
-              ></i>{name}
-            </span>
-          {/each}
-        </div>
-        <div class="segmented">
-          <button aria-pressed={platform === 'win'} onclick={() => (platform = 'win')}>
-            Windows
-          </button>
-          <button aria-pressed={platform === 'mac'} onclick={() => (platform = 'mac')}>
-            macOS
-          </button>
-        </div>
-      </div>
     </div>
-    <aside class="cap closet">
-      <div class="bar">
-        <h2>换装小屋</h2>
-        <button class="mix" onclick={shuffle}><Icon name="sparkles" size={18} />随机搭配</button>
-      </div>
-      <div class="segmented">
-        {#each modes as mode, i (mode)}<button aria-pressed={tab === i} onclick={() => (tab = i)}>
-            {mode}
-          </button>{/each}
-      </div>
-      <div class="wardrobe-grid">
-        {#each options[tab]! as item, i (i)}
-          <button
-            class="outfit"
-            aria-label={item}
-            aria-pressed={choice === i}
-            onclick={() => pick(i)}
-          >
-            <!-- eslint-disable-next-line svelte/no-at-html-tags -- 仅按本地编号选择内置图案 -->
-            {@html (tab === 1 ? keyIcon : tab === 3 ? mascotIcon : islandIcon)(i)}
-            <b>{item}</b>
-            {#if choice === i}<span><Icon name="check" size={14} /></span>{/if}
-          </button>
-        {/each}
-      </div>
-      <div class="bar paints">
-        <div class="swatches">
-          {#each targetTones as color, i (color)}
-            <button
-              style:background={color}
-              title={'目标键 · ' + tones[i]}
-              aria-label={'目标键 · ' + tones[i]}
-              aria-pressed={(style.tone ?? 0) === i}
-              onclick={() => {
-                change({ tone: i });
-                flash = undefined;
-              }}
-            >
-              {#if (style.tone ?? 0) === i}<Icon name="check" size={15} />{/if}
-            </button>
-          {/each}
-        </div>
-        <button class="cap btn sun small" onclick={() => save()}>应用搭配</button>
-      </div>
-    </aside>
-  </main>
-  <footer>
-    <span>
-      当前搭配 {style.keyboard === undefined ? '原装键盘' : keys[style.keyboard]} / {islandNames[
-        island
-      ]} / {style.mascot === undefined ? '经典小八' : mascots[style.mascot]}
-    </span>
-    <button class="plain" disabled={busy} onclick={() => save(true)}>恢复原装</button>
-    {#if resumable[0] && canPlay}
-      {@const draft = resumable[0]}
-      <button
-        class="plain resume"
-        disabled={busy}
-        onclick={() => (app.route = islandRoute(draft, from))}
-      >
-        {draftTitle(draft)}
-      </button>
-      {#if resumable.length > 1}
-        <select
-          class="plain resume"
-          aria-label="其他存档"
-          disabled={busy}
-          onchange={(e) => {
-            const p = resumable[e.currentTarget.selectedIndex];
-            if (p && e.currentTarget.selectedIndex > 0) app.route = islandRoute(p, from);
-          }}
-        >
-          <option>其他存档（{resumable.length - 1}）</option>
-          {#each resumable.slice(1) as other, i (i)}
-            <option>{draftTitle(other)}</option>
-          {/each}
-        </select>
-      {/if}
-    {/if}
-    <span class="message" role="status">
-      {historyError
-        ? '进度读取失败，请重新进入'
-        : note ||
-          (Object.values(profile.settings.wear ?? {}).some(Boolean)
-            ? '正式练习优先显示衣橱中已穿戴的装扮'
-            : '按实体键看指法 · 闯关时自动应用搭配')}
-    </span>
-  </footer>
 
+    <div class="bar routes">
+      <h2>选择小岛</h2>
+      {#if historyError}<span role="alert">进度读取失败，请重新进入</span>
+      {:else if note && !panel}<span role="status">{note}</span>
+      {:else if !canPlay}<span>先在课程地图完成 1-1，就能出发啦</span>
+      {:else if resumable[0]}
+        {@const draft = resumable[0]}
+        <button
+          class="plain resume"
+          disabled={busy}
+          onclick={() => (app.route = islandRoute(draft, from))}
+        >
+          {draftTitle(draft)}
+        </button>
+        {#if resumable.length > 1}
+          <select
+            class="plain resume"
+            aria-label="其他存档"
+            disabled={busy}
+            onchange={(e) => {
+              const p = resumable[e.currentTarget.selectedIndex];
+              if (p && e.currentTarget.selectedIndex > 0) app.route = islandRoute(p, from);
+            }}
+          >
+            <option>其他存档（{resumable.length - 1}）</option>
+            {#each resumable.slice(1) as other, i (i)}
+              <option>{draftTitle(other)}</option>
+            {/each}
+          </select>
+        {/if}
+      {:else}
+        <span>每过 4 关，收集一张贴纸</span>
+      {/if}
+    </div>
+    <div class="route-grid">
+      {#each islandNames as name, i (name)}
+        {@const total = (masks[i] ?? 0).toString(2).split('1').length - 1}
+        <button
+          class="cap harbor"
+          aria-label={name}
+          aria-pressed={island === i}
+          title={name + ' · ' + tracks[difficulty]![i]!.skill + ' · ' + total + ' / 12'}
+          onclick={() => visit(i)}
+        >
+          <span class="stamp">
+            <!-- eslint-disable-next-line svelte/no-at-html-tags -- 使用项目内置的小岛插画 -->
+            {@html islandIcon(i)}
+          </span>
+          <span class="details">
+            <b>{name}</b><small>{total} / 12 关</small>
+            <span class="meter"><i style:width={(total / 12) * 100 + '%'}></i></span>
+          </span>
+          {#if island === i}<span class="check"><Icon name="check" size={13} /></span>{/if}
+        </button>
+      {/each}
+    </div>
+  </main>
   <dialog
     bind:this={modal}
     aria-label={panel === 'relay' ? '家庭接力' : '贴纸册'}
@@ -585,7 +456,7 @@
         {#each islandNames as name, i (name)}
           <button
             onclick={() => {
-              change({ island: i });
+              visit(i);
               modal.close();
             }}
           >
@@ -610,371 +481,6 @@
 </section>
 
 <style>
-  .fitting {
-    --edge: clamp(12px, 1.35vw, 22px);
-    --outline: 2px solid var(--ink);
-    padding: clamp(12px, 2vh, 24px) clamp(18px, 2.4vw, 42px);
-    gap: clamp(13px, 2vh, 22px);
-    overflow: auto;
-    align-items: center;
-    color: var(--ink);
-    font-size: clamp(13px, 1.08vw, 17px);
-    font-weight: 700;
-  }
-  .fitting > :is(header, main, footer) {
-    width: clamp(960px, 100%, 1460px);
-  }
-  .is-top,
-  .member,
-  .segmented,
-  .bar,
-  .mix,
-  .sign,
-  .mission,
-  .base,
-  .guide-colors,
-  .guide-colors span,
-  .finger,
-  .sample,
-  .swatches,
-  footer,
-  .roster label,
-  .collection span {
-    display: flex;
-    align-items: center;
-  }
-  .is-top {
-    gap: clamp(8px, 1vw, 16px);
-    white-space: nowrap;
-    flex: none;
-  }
-  .brand {
-    margin-right: auto;
-  }
-  h1 {
-    font: 400 clamp(25px, 2.25vw, 34px)/1.2 var(--f-head);
-  }
-  h2 {
-    font-size: 1.32em;
-    line-height: 1.4;
-  }
-  small {
-    color: var(--ink-soft);
-    display: block;
-    font-size: 0.93em;
-  }
-  .fitting .btn.small,
-  .member,
-  .segmented,
-  .mix {
-    border: var(--outline);
-    border-radius: 13px;
-    font-size: 1em;
-    line-height: 1.3;
-  }
-  .fitting .btn.small {
-    gap: 6px;
-    min-height: 42px;
-    padding: 6px clamp(9px, 1vw, 16px);
-  }
-  .fitting :is(button, select):disabled {
-    opacity: 0.7;
-    cursor: default;
-  }
-  .member,
-  .segmented {
-    background: var(--card);
-    gap: 3px;
-    padding: 3px;
-  }
-  .member {
-    padding-inline: 8px;
-    max-width: clamp(130px, 15vw, 205px);
-  }
-  .member strong {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .member select {
-    font: inherit;
-    color: inherit;
-    background: transparent;
-    border: 0;
-    cursor: pointer;
-    min-width: 65px;
-    max-width: calc(100% - 34px);
-  }
-  .segmented button {
-    border: 0;
-    border-radius: 9px;
-    background: transparent;
-    color: #514e65;
-    font-weight: 700;
-    flex: 1;
-    padding: 0.55em 0.85em;
-    white-space: nowrap;
-  }
-  .segmented button[aria-pressed='true'] {
-    background: var(--ink);
-    color: white;
-  }
-  .album {
-    background: #ffedb7;
-  }
-  .relay,
-  .mix {
-    background: #dcf7ee;
-  }
-  .workspace {
-    flex: 1;
-    max-height: 925px;
-    min-height: 570px;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 26.5%;
-    gap: var(--edge);
-  }
-  .playground,
-  .closet {
-    border-radius: clamp(20px, 1.9vw, 28px);
-    min-height: 0;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-  }
-  .playground {
-    padding: 0 var(--edge);
-  }
-  .scene-box {
-    flex: 1;
-    min-height: 0;
-    position: relative;
-    margin: 0 calc(-1 * var(--edge));
-    border-bottom: var(--outline);
-  }
-  .sign {
-    position: absolute;
-    top: 5%;
-    left: 2%;
-    font-size: 1em;
-    border: var(--outline);
-    border-radius: 99px;
-    background: #fffcf1;
-    gap: 0.8em;
-    padding: 0.55em 1em;
-    box-shadow: 0 3px var(--ink);
-    pointer-events: none;
-  }
-  .sign span {
-    border-left: 1px solid #bcb2a3;
-    color: #544f66;
-    padding-left: 0.8em;
-  }
-  .sign strong {
-    color: #007259;
-  }
-  .mission,
-  .base,
-  .bar {
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .mission {
-    padding: clamp(9px, 1.5vh, 17px) 0;
-    white-space: nowrap;
-  }
-  .sample {
-    min-width: 0;
-    gap: clamp(3px, 0.42vw, 7px);
-    font: 700 1.5em var(--f-type);
-  }
-  .sample b,
-  .finger b {
-    min-width: 0;
-    display: grid;
-    place-items: center;
-    width: clamp(27px, 2.9vw, 44px);
-    height: clamp(29px, 3.9vh, 45px);
-    border: 2px solid #e2dece;
-    box-shadow: 0 2px #d9d6ca;
-    border-radius: 8px;
-    color: #514e65;
-    background: #f9f7ef;
-    line-height: 1;
-  }
-  .sample b:first-child,
-  .finger b {
-    color: var(--ink);
-    border-color: var(--ink);
-    box-shadow: 0 2px var(--ink);
-  }
-  .sample b.space {
-    font: 700 0.6em var(--f-body);
-  }
-  .keys {
-    --kp: clamp(11px, 1.5vh, 17px);
-    margin-bottom: 7px;
-  }
-  .keys :global(.kb) {
-    padding: var(--kp);
-    width: 100%;
-    gap: clamp(7px, 1vh, 11px);
-  }
-  .keys :global(.row) {
-    gap: clamp(4px, 0.55vw, 9px);
-  }
-  .keys :global(.k) {
-    height: clamp(35px, 5.03vh, 58px);
-    font-size: clamp(16px, 1.6vw, 24px);
-  }
-  .keys :global(.k.mod) {
-    font-size: clamp(12px, 1vw, 15px);
-  }
-  .base {
-    padding: clamp(9px, 1.65vh, 19px) 0;
-    font-size: 0.95em;
-  }
-  .base .segmented {
-    font-size: 0.92em;
-    border: 1px solid #dcd7cb;
-    padding: 2px;
-    background: #f5f3eb;
-    border-radius: 9px;
-  }
-  .base .segmented button {
-    padding: 5px 8px;
-    border-radius: 7px;
-  }
-  .finger {
-    gap: 8px;
-  }
-  .finger b {
-    width: auto;
-    min-width: 31px;
-    height: 26px;
-    padding: 1px 6px;
-  }
-  .guide-colors {
-    gap: clamp(8px, 1vw, 16px);
-  }
-  .guide-colors span {
-    gap: 4px;
-  }
-  .guide-colors i {
-    height: 0.95em;
-    width: 0.95em;
-    border: 1.5px solid var(--ink);
-    border-radius: 50%;
-  }
-  .closet {
-    gap: clamp(9px, 1.65vh, 20px);
-    padding: var(--edge);
-  }
-  .closet .segmented {
-    background: #f7f4ec;
-  }
-  .closet .segmented button {
-    padding-inline: 2px;
-  }
-  .mix {
-    display: inline-flex;
-    gap: 5px;
-    padding: 6px 9px;
-    font-size: 0.95em;
-    box-shadow: 0 2px var(--ink);
-    border-radius: 10px;
-  }
-  .wardrobe-grid {
-    display: grid;
-    flex: 1;
-    min-height: 0;
-    grid-template-columns: repeat(3, 1fr);
-    grid-template-rows: repeat(4, 1fr);
-    gap: clamp(6px, 0.75vw, 13px);
-  }
-  .outfit,
-  .collection button {
-    border: 2px solid #e3ded5;
-    border-radius: 15px;
-    background: #fffefa;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 4px;
-    min-height: 0;
-    min-width: 0;
-    position: relative;
-    gap: 4px;
-  }
-  .outfit {
-    font-size: 0.96em;
-  }
-  .outfit :global(svg) {
-    width: 100%;
-    height: auto;
-    max-height: 68%;
-    pointer-events: none;
-  }
-  .outfit span {
-    display: grid;
-    place-items: center;
-    position: absolute;
-    right: 1px;
-    top: 1px;
-    width: 21px;
-    height: 21px;
-    border-radius: 50%;
-    border: 1.5px solid var(--ink);
-    background: #ffcf52;
-  }
-  .outfit[aria-pressed='true'] {
-    border-color: var(--ink);
-    background: #fff0c8;
-    box-shadow: 0 3px var(--ink);
-  }
-  .outfit:hover,
-  .collection button:hover {
-    border-color: var(--ink);
-  }
-  .paints {
-    border-top: 2px dashed #e1dcd0;
-    padding-top: clamp(9px, 1.55vh, 18px);
-  }
-  .swatches {
-    gap: clamp(5px, 0.6vw, 11px);
-  }
-  .swatches button {
-    width: clamp(20px, 1.8vw, 27px);
-    aspect-ratio: 1;
-    border-radius: 100%;
-    padding: 0;
-    display: grid;
-    place-items: center;
-    border: 1.5px solid var(--ink);
-  }
-  .swatches button[aria-pressed='true'] {
-    outline: 2px solid var(--ink);
-    outline-offset: 2px;
-  }
-  footer {
-    font-size: 0.95em;
-    color: #58556c;
-    gap: 1em;
-    flex-wrap: wrap;
-  }
-  .message {
-    margin-left: auto;
-  }
-  .plain {
-    border: none;
-    background: transparent;
-    text-decoration: underline;
-    font-weight: 700;
-  }
-  .plain.resume {
-    color: #096d5c;
-  }
   dialog {
     margin: auto;
     color: var(--ink);
@@ -1034,24 +540,289 @@
     filter: grayscale(1);
     opacity: 0.48;
   }
-  @media (max-height: 760px) {
-    .fitting {
-      padding-block: 10px;
-      gap: 12px;
+  .lobby {
+    --gap: clamp(10px, 1.8vh, 22px);
+    align-items: center;
+    overflow: auto;
+    padding: clamp(14px, 2.2vh, 28px) clamp(16px, 2.4vw, 44px);
+    gap: var(--gap);
+    font-weight: 700;
+    font-size: clamp(14px, 1.1vw, 18px);
+  }
+  .lobby > :is(header, main) {
+    width: clamp(950px, 100%, 1460px);
+  }
+  .is-top,
+  .member,
+  .segmented,
+  .bar,
+  .mix,
+  .sign,
+  .sample,
+  .roster label,
+  .collection span {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .is-top {
+    gap: clamp(8px, 1vw, 18px);
+  }
+  h1,
+  h2 {
+    font: normal clamp(23px, 2vw, 34px)/1.2 var(--f-head);
+  }
+  h2 {
+    font-size: clamp(21px, 1.7vw, 29px);
+  }
+  small {
+    display: block;
+    color: #55526a;
+    font-size: 0.89em;
+  }
+  .brand {
+    margin-right: auto;
+  }
+  .lobby .btn.small {
+    padding: 7px clamp(9px, 0.8vw, 15px);
+    font-size: 1em;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .member,
+  .segmented,
+  .mix,
+  .sign,
+  .resume {
+    background: var(--card);
+    border: 2.5px solid var(--ink);
+    border-radius: 15px;
+    padding: 4px 9px;
+  }
+  .member select,
+  .segmented button,
+  .resume {
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  .member select {
+    max-width: 10vw;
+    background: transparent;
+    border: 0;
+  }
+  .member strong {
+    max-width: 10vw;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .segmented {
+    padding: 3px;
+    gap: 1px;
+  }
+  .segmented button {
+    padding: 7px 13px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+  }
+  .segmented [aria-pressed='true'] {
+    background: var(--ink);
+    color: white;
+  }
+  .relay,
+  .resume {
+    background: #d0f4ed;
+  }
+  .album,
+  .fitting-link {
+    background: #ffe5a1;
+  }
+  .voyages {
+    flex: 1;
+    display: grid;
+    grid-template-rows: minmax(318px, 1fr) auto clamp(156px, 23vh, 250px);
+    gap: var(--gap);
+    max-height: 1050px;
+  }
+  .chart {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .scene-box {
+    position: relative;
+    flex: 1;
+  }
+  .sign {
+    position: absolute;
+    left: 1.7%;
+    top: 5%;
+    padding: 8px 14px;
+    gap: 14px;
+    box-shadow: 0 3px var(--ink);
+    pointer-events: none;
+  }
+  .sign b {
+    font: normal 1.28em var(--f-head);
+  }
+  .sign span {
+    color: #5e5970;
+  }
+  .sign strong {
+    color: #096653;
+  }
+  .mission {
+    display: grid;
+    align-items: center;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 12px;
+    padding: clamp(10px, 1.7vh, 19px) 2%;
+    border-top: 3px solid var(--ink);
+  }
+  .mission .btn {
+    justify-self: end;
+    padding: 10px 18px;
+    white-space: nowrap;
+    font-size: 1.15em;
+  }
+  .sample {
+    gap: 6px;
+  }
+  kbd {
+    display: grid;
+    place-items: center;
+    min-width: clamp(31px, 3.1vw, 50px);
+    height: clamp(39px, 5.1vh, 56px);
+    border: 2px solid var(--ink);
+    border-radius: 10px;
+    background: #fff8e8;
+    font: bold clamp(20px, 1.7vw, 29px) var(--f-type);
+    box-shadow:
+      0 3px var(--ink),
+      inset 0 -4px #eae2cb;
+  }
+  kbd.space {
+    font: inherit;
+    padding-inline: 5px;
+  }
+  kbd:first-child {
+    background: #ffce5a;
+    box-shadow:
+      0 3px var(--ink),
+      inset 0 -4px #eca538;
+  }
+  .bar {
+    justify-content: space-between;
+  }
+  .routes {
+    padding-top: 6px;
+  }
+  .routes h2 {
+    margin-right: auto;
+  }
+  .routes span {
+    color: #5d5870;
+  }
+  .route-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: clamp(10px, 1.5vh, 16px) clamp(8px, 1vw, 18px);
+  }
+  .harbor {
+    position: relative;
+    display: flex;
+    gap: 5%;
+    align-items: center;
+    padding: 5px 7%;
+    font-size: clamp(14px, 1.15vw, 19px);
+    box-shadow: 0 4px var(--ink);
+  }
+  .harbor[aria-pressed='true'] {
+    background: #ffe6a2;
+  }
+  .harbor:hover,
+  .collection button:hover {
+    border-color: #14755e;
+  }
+  .stamp {
+    width: 43%;
+    height: 100%;
+    display: grid;
+    place-items: center;
+  }
+  .stamp :global(svg) {
+    width: 100%;
+    height: 100%;
+    max-height: 84px;
+  }
+  .details {
+    flex: 1;
+    text-align: left;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  .details small {
+    font-size: 0.8em;
+    margin-block: 2px;
+  }
+  .meter {
+    display: block;
+    width: 100%;
+    height: 6px;
+    background: #dedacc;
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .meter i {
+    display: block;
+    height: 100%;
+    background: #0a8066;
+  }
+  .check {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    right: -5px;
+    top: -6px;
+    background: #15795f;
+    color: white;
+    border: 2px solid var(--ink);
+    border-radius: 50%;
+    width: 23px;
+    height: 23px;
+  }
+  .collection button {
+    border: 2px solid #ddd7c9;
+    border-radius: 14px;
+    background: #fffcf4;
+  }
+  .collection span {
+    justify-content: center;
+    gap: 0;
+  }
+  .collection i :global(svg) {
+    display: block;
+    width: 100%;
+  }
+  .mix {
+    padding: 7px;
+  }
+  @media (max-width: 1160px) {
+    .member select {
+      max-width: 95px;
     }
-    .keys :global(.k) {
-      height: clamp(34px, 4.95vh, 38px);
+    .segmented button {
+      padding: 7px 9px;
     }
-    .fitting .btn.small {
-      min-height: 37px;
+    .mission .btn {
+      font-size: 16px;
+      padding: 9px 14px;
     }
-    .closet {
-      padding: 13px;
-      gap: 10px;
-    }
-    .mission,
-    .base {
-      padding: 9px 0;
+    .harbor {
+      padding: 4px 7px;
     }
   }
 </style>

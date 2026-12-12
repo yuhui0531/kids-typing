@@ -5,12 +5,17 @@
   import { earningTip } from '../earning-tip';
   import type { CoinRow } from '../../store/db';
   import { STAR_PATH } from '../art';
-  import { app } from '../state.svelte';
+  import { app, type FittingRoute } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
   import Icon from '../components/Icon.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import WearIcon, { wearViewBoxes } from '../components/WearIcon.svelte';
 
+  let { back }: { back?: FittingRoute } = $props();
+  /** 从试衣间管理单件后原路返回，地图快捷入口仍可直接回地图。 */
+  function leaveWardrobe() {
+    app.route = back ?? { name: 'map' };
+  }
   type Item = (typeof SHOP)[number];
   const sections = [
     ['head', '头顶', 'M4 7l4 3 4-5 4 5 4-3-2 11H6Z'],
@@ -271,7 +276,7 @@
     if (event.key !== 'Escape' || busy) return;
     if (confirming) void cancelPurchase();
     else if (selectedItem) resetPreview();
-    else app.route = { name: 'map' };
+    else leaveWardrobe();
   }}
 />
 
@@ -309,13 +314,14 @@
   class:still={profile?.settings.animations === false}
   id="wardrobe"
 >
-  <PageHeader title="小八衣橱" {busy} onBack={() => (app.route = { name: 'map' })}>
+  <PageHeader title="小八衣橱" {busy} backLabel={back ? '试衣间' : '地图'} onBack={leaveWardrobe}>
     <button
       class="cap btn sun small"
       disabled={busy}
-      onclick={() => (app.route = { name: 'islands', from: 'wardrobe' })}
+      onclick={() => (app.route = back ? { name: 'map' } : { name: 'fitting', from: 'wardrobe' })}
     >
-      <Icon name="island" size={21} /> 海岛试装间
+      <Icon name={back ? 'island' : 'shirt'} size={21} />
+      {back ? '地图' : '试衣间'}
     </button>
   </PageHeader>
 
@@ -323,7 +329,7 @@
     <section class="cap fitting-room wardrobe-preview" aria-label="小八的装扮" bind:this={room}>
       <div class="stage-water">
         <div class="stage-top">
-          <h2 class="h2">海底试衣间</h2>
+          <h2 class="h2">单件搭配</h2>
           {#if readFailed}
             <button
               class="cap btn small"

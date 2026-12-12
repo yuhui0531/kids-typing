@@ -1,3 +1,4 @@
+<!-- 家庭应用路由，试衣间与海岛闯关各自按需加载。by AI.Coding -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { app } from './ui/state.svelte';
@@ -18,6 +19,7 @@
   const loadGames = () => import('./ui/pages/Games.svelte');
   const loadBadges = () => import('./ui/pages/Badges.svelte');
   const loadWardrobe = () => import('./ui/pages/Wardrobe.svelte');
+  const loadFitting = () => import('./ui/pages/Fitting.svelte');
   const loadIslands = () => import('./ui/pages/Islands.svelte');
   const loadAccount = () => import('./ui/pages/Account.svelte');
   const loadBoard = () => import('./ui/pages/Board.svelte');
@@ -89,7 +91,11 @@
           />{:catch}{@render loadFailed()}{/await}
       {:else if r.name === 'badges'}{#await loadBadges() then m}<m.default
           />{:catch}{@render loadFailed()}{/await}
+      {:else if r.name === 'fitting'}{#await loadFitting() then m}<m.default
+            route={r}
+          />{:catch}{@render loadFailed()}{/await}
       {:else if r.name === 'wardrobe'}{#await loadWardrobe() then m}<m.default
+            back={r.back}
           />{:catch}{@render loadFailed()}{/await}
       {:else if r.name === 'islands'}{#await loadIslands() then m}<m.default
             route={r}

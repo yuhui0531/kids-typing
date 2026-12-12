@@ -1,3 +1,4 @@
+// 家庭档案读写及并发合并回归。by AI.Coding
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -50,6 +51,24 @@ beforeEach(async () => {
 });
 
 describe('Repo', () => {
+  it('同一孩子在不同页面换装和切换难度，按事务读取最新偏好', async () => {
+    const p = await mk('bear');
+    const q = await mk('cat');
+    await repo.setIslandStyle(p.id, { keyboard: 7, island: 3 });
+    await Promise.all([
+      repo.setIslandStyle(p.id, (saved) => ({ ...saved, difficulty: 1 })),
+      repo.setIslandStyle(p.id, (saved) => ({ ...saved, mascot: 5 })),
+    ]);
+    const profiles = await repo.listProfiles();
+    expect(profiles.find((it) => it.id === p.id)?.islandStyle).toEqual({
+      keyboard: 7,
+      island: 3,
+      difficulty: 1,
+      mascot: 5,
+    });
+    expect(profiles.find((it) => it.id === q.id)?.islandStyle).toBeUndefined();
+    await expect(repo.setIslandStyle(p.id, () => ({ keyboard: 99 }))).rejects.toThrow('无效');
+  });
   it('档案、进度、会话、逐键统计读写', async () => {
     const p = await mk('octopus');
     const q = await mk('cat', '小明');

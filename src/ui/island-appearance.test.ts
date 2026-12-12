@@ -1,6 +1,7 @@
 // 按真实档案渲染共享组件，检查默认搭配和孩子各自的选择。by AI.Coding
 import { render } from 'svelte/server';
 import { afterEach, expect, it } from 'vitest';
+import { SHOP } from '../engine/combo';
 import type { Profile } from '../store/db';
 import { islandCostumes } from './art/island-mascots';
 import Keyboard from './components/Keyboard.svelte';
@@ -72,10 +73,37 @@ it('单件装扮只覆盖已穿戴的部位，试穿键盘仍优先显示', () =
     settings: { ...child.settings, wear: { keycap: 'coral-pink', head: 'pirate-hat' } },
   };
   expect(keyboard()).toContain('data-keycap="coral-pink"');
-  expect(keyboard()).not.toContain('data-mechanical=');
+  expect(keyboard()).toContain('data-mechanical="0"');
   const preview = render(Keyboard, { props: { platform: 'win', stylePreview: { keyboard: 0 } } });
   expect(preview.body).toContain('data-mechanical="0"');
+  expect(preview.body).not.toContain('data-keycap=');
   const mascot = render(Mascot).body;
   expect(mascot).not.toContain(captain.head);
   expect(mascot).toContain(captain.neck);
 });
+
+it.each(SHOP.filter((item) => item.slot === 'keycap'))(
+  '$name 键帽保留机械键盘，试穿与正式练习显示相同的组合',
+  ({ id }) => {
+    const style = { keyboard: 11, tone: 2 };
+    app.profile = {
+      ...child,
+      islandStyle: style,
+      settings: { ...child.settings, wear: { keycap: id } },
+    };
+    const actual = keyboard();
+    expect(actual).toContain('data-mechanical="11"');
+    expect(actual).toContain(`data-keycap="${id}"`);
+    const props = { platform: 'win', stylePreview: style, previewKeycap: id } as const;
+    expect(render(Keyboard, { props }).body).toBe(actual);
+    const heat = render(Keyboard, { props: { ...props, heat: { KeyF: 0.5 } } }).body;
+    expect(heat).not.toContain('data-keycap=');
+    expect(heat).not.toContain('data-mechanical=');
+    app.profile.islandStyle = {};
+    expect(keyboard()).toContain(`data-keycap="${id}"`);
+    expect(keyboard()).not.toContain('data-mechanical=');
+    // 换到没有穿戴的档案，显式试穿的款式和颜色仍应保持一致。
+    app.profile = { ...child };
+    expect(render(Keyboard, { props }).body).toBe(actual);
+  },
+);

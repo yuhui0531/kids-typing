@@ -43,6 +43,20 @@ export function soloMasks(rows: readonly SessionRec[], profileId: string, diffic
   return masks;
 }
 
+/** 按练习时间恢复这位孩子在当前难度的航线。成绩索引的顺序不能代表先后。 */
+export function lastSoloIsland(rows: readonly SessionRec[], profileId: string, difficulty: number) {
+  let latest = -1;
+  let island = 0;
+  for (const row of rows) {
+    if (row.profileId !== profileId || row.startedAt <= latest) continue;
+    const params = passed(row);
+    if (!params || params.review || params.relay || params.difficulty !== difficulty) continue;
+    latest = row.startedAt;
+    island = params.island;
+  }
+  return island;
+}
+
 export async function readIslandHistory(repo: Repo, profileId: string, difficulty: number) {
   return soloMasks(await repo.listScoredActivities(profileId, 'islands'), profileId, difficulty);
 }
@@ -71,12 +85,25 @@ export function familyStars(rows: readonly SessionRec[], memberIds: readonly str
 }
 
 export type IslandRoute = Extract<Route, { name: 'islands' }>;
+/** 暂停与结算都返回当前航线。接力换回首位成员时跟随本人的难度。 */
+export function islandHome(params: IslandParams, from: IslandRoute['from']): IslandRoute {
+  return {
+    name: 'islands',
+    from,
+    island: params.island,
+    difficulty: params.relay ? undefined : params.difficulty,
+  };
+}
+
 export function islandRoute(params: IslandParams, from: IslandRoute['from']): Route {
   return {
     name: 'activity',
     id: 'islands',
     params,
     resume: true,
-    back: { label: '海岛', route: { name: 'islands', from, island: params.island } },
+    back: {
+      label: '海岛',
+      route: islandHome(params, from),
+    },
   };
 }

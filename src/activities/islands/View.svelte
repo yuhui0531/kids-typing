@@ -2,11 +2,13 @@
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
   import { beep } from '../../audio/sound';
+  import { DEMO_DELAY_MS, DEMO_REPEAT_MS } from '../../engine/fingerReach';
   import { fingerFor, fingerIdFor, fingerName, keyFor } from '../../engine/fingers';
   import { rows } from '../../engine/layout';
   import { classify, editableKey } from '../../input/keyboard';
   import { treasures, treasureSvg } from '../../ui/art/island-stickers';
   import Avatar from '../../ui/components/Avatar.svelte';
+  import Hands, { HAND_OPACITY } from '../../ui/components/Hands.svelte';
   import IslandScene from '../../ui/components/IslandScene.svelte';
   import Keyboard, { targetTones } from '../../ui/components/Keyboard.svelte';
   import { app, isMac } from '../../ui/state.svelte';
@@ -24,13 +26,6 @@
   const player = $derived(profile ? memberLabel(profile, app.profiles) : '家人');
   const platform = isMac ? 'mac' : 'win';
   const layout = rows(platform).flat();
-  const markers = [
-    ['pinky', '小指', 19, 56],
-    ['ring', '无名指', 41, 33],
-    ['middle', '中指', 63, 22],
-    ['index', '食指', 85, 33],
-    ['thumb', '拇指', 121, 81],
-  ] as const;
 
   const keys = $derived((Array.isArray(checkpoint) ? checkpoint : []) as [number, string][]);
   const run = $derived(replayKeys(voyage.text, checkpoint, keys.at(-1)?.[0] ?? 0));
@@ -42,15 +37,6 @@
   const label = $derived(target === ' ' ? '空格' : target?.toUpperCase());
   const hand = $derived(fingerId ? fingerName(fingerId) : '');
   const home = $derived([...'ASDFJKL;'].find((ch) => fingerIdFor(keyFor(ch)!.code) === fingerId));
-  const reminder = $derived(
-    !run
-      ? '这局的进度无法读取，请点“这局重来”。'
-      : target === ' '
-        ? '用右手拇指轻敲空格。'
-        : label === home
-          ? '手指轻轻弯曲，放在基准键上。'
-          : `从 ${home} 移到 ${label}，敲完回到 ${home}。`,
-  );
 
   // 长句保留已敲的三个键，接近句末时停住，避免最后几个键来回挪动。
   const windowSize = 12;
@@ -63,12 +49,52 @@
   let prompt = $state('');
   let combo = $state(0);
   let cheer = $state(0);
+  let handGuide: ReturnType<typeof Hands> | undefined;
+  let demoing = $state(false);
+  let lastInput = $state(0);
+  let returnHome = $state(false);
   let flash = $state<{ code: string; ok: boolean; n: number; spark: boolean }>();
-  const wrong = $derived(flash?.ok === false);
+  // 续玩时只恢复上次尚未改正的提示，不能补播按键动作和声音。
+  const wrong = $derived.by(() => {
+    if (flash) return !flash.ok;
+    if (!run?.errors) return false;
+    const before = replayKeys(voyage.text, keys.slice(0, -1), keys.at(-1)![0]);
+    return before?.pos === pos;
+  });
   const guided = $derived(hints || profile?.settings.alwaysHint || wrong);
   const animated = $derived(
     !paused && profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
+  const targetCode = $derived(guided && !paused ? code : undefined);
+  const handTargets = $derived(targetCode ? [targetCode] : []);
+
+  // 与主线共用停顿时长和演示速度。示范只驱动手影，不产生击键、音效或成绩。
+  $effect(() => {
+    void lastInput;
+    const next = targetCode;
+    if (!next || !animated || profile?.settings.handDemo === false) return;
+    const speed = profile?.settings.demoSpeed ?? 'slow';
+    const play = () => {
+      handGuide?.demo(next, undefined, speed);
+      timer = setTimeout(play, DEMO_REPEAT_MS);
+    };
+    let timer = setTimeout(play, DEMO_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      handGuide?.cancelDemo();
+    };
+  });
+
+  // 敲完单词的空格，提醒双手食指回到 F、J。
+  $effect(() => {
+    if (!animated || !flash?.ok || flash.code !== 'Space') return;
+    returnHome = true;
+    const timer = setTimeout(() => (returnHome = false), 450);
+    return () => {
+      clearTimeout(timer);
+      returnHome = false;
+    };
+  });
 
   // 进度只来自当前档案当前难度的单人通关记录。切换档案后丢弃尚未返回的查询。
   $effect(() => {
@@ -95,14 +121,17 @@
       flash = undefined;
       prompt = '';
       cheer = 0;
+      handGuide?.releaseAll();
     }
   });
 
   /** 沿用课程的输入法、自动重复和快捷键过滤。只记录有实体键位的题库字符。 */
   function press(event: KeyboardEvent) {
+    if (paused || app.rest) return;
+    // 长按、切输入法和快捷键也会结束演示，但不计作练习输入。
+    lastInput++;
+    handGuide?.cancelDemo();
     if (
-      paused ||
-      app.rest ||
       !run ||
       !target ||
       event.defaultPrevented ||
@@ -116,6 +145,17 @@
       prompt = '请切换到英文输入法';
       return;
     }
+    // Shift 只让手影跟随按下、松开，不计入题目的键序。
+    if (
+      event.key === 'Shift' &&
+      !event.repeat &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      animated
+    ) {
+      handGuide?.press(event.code);
+    }
     if (input?.type !== 'key' || input.shiftKey) return;
     const key =
       input.code === 'Space'
@@ -123,6 +163,7 @@
         : layout.find((item) => item.code === input.code)?.label.toLowerCase();
     if (!key || !ISLAND_KEY.test(key)) return;
     event.preventDefault();
+    if (animated) handGuide?.press(input.code);
     const ok = key === target;
     combo = ok ? combo + 1 : 0;
     const celebrate = combo === 3 || (combo > 0 && combo % 6 === 0);
@@ -139,10 +180,14 @@
   }
 </script>
 
-<svelte:window onkeydown={press} />
+<svelte:window onkeydown={press} onkeyup={(event) => handGuide?.release(event.code)} />
 
-<div class="island-game" style:--accent={targetTones[profile?.islandStyle?.tone ?? 0]}>
-  <section class="deck cap" aria-label="海岛练习">
+<section
+  class="island-game"
+  aria-label="海岛练习"
+  style:--accent={targetTones[profile?.islandStyle?.tone ?? 0]}
+>
+  <div class="voyage cap">
     <div class="sea-view">
       <IslandScene
         island={voyage.island}
@@ -159,60 +204,99 @@
         <span>{course.skill}</span>
         <strong>{voyage.difficulty ? '进阶' : '轻松'}</strong>
       </div>
-      {#if prompt}
-        <strong class="speech" role="status">{prompt}</strong>
+      {#if prompt}<strong class="speech" role="status">{prompt}</strong>{/if}
+    </div>
+
+    <div class="mission">
+      <div class="mission-top">
+        <h2>{voyage.review ? '错键回练' : `第 ${voyage.level + 1} 关`} · {voyage.title}</h2>
+        <span class="player" title={player}>
+          {#if profile}<Avatar name={profile.avatar} size={28} />{/if}
+          <b>{player}</b>
+        </span>
+      </div>
+      <p class="lesson-tip">
+        {#if !run}这局的进度无法读取，请点“这局重来”。
+        {:else if voyage.review}把刚才按错的目标键按顺序再练两遍。
+        {:else}{voyage.tip}{/if}
+      </p>
+      {#if voyage.relay}
+        <div class="reward">
+          <strong>家庭接力 · 第 {voyage.relay.leg + 1} / {voyage.relay.members.length} 棒</strong>
+          <div class="stops" aria-hidden="true">
+            {#each voyage.relay.members as member, i (member)}
+              <b class:collected={i < voyage.relay.leg} class:here={i === voyage.relay.leg}>
+                {i + 1}
+              </b>
+            {/each}
+          </div>
+        </div>
+      {:else if voyage.review}
+        <div class="reward">
+          <strong>错键回练</strong>
+          <span>第 {pos < voyage.review.length ? 1 : 2} / 2 轮</span>
+        </div>
+      {:else}
+        <div class="reward">
+          <div class="sticker">
+            <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置贴纸图案 -->
+            {@html treasureSvg(voyage.island, sticker)}
+          </div>
+          <div>
+            <small>{earned(mask, sticker) ? '已收集' : `完成 ${first + 1}–${first + 4} 关`}</small>
+            <strong>{treasures[voyage.island]![sticker]![0]}</strong>
+          </div>
+          <div class="stops">
+            {#each [first, first + 1, first + 2, first + 3] as level (level)}
+              <b class:collected={!!(mask & (1 << level))} class:here={level === voyage.level}>
+                {level + 1}
+              </b>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
+  </div>
+
+  <div class="lesson">
+    <div class="cue" aria-live="polite">
+      {#if !target}
+        <strong>到港啦！</strong>
+      {:else if guided}
+        <kbd>{label}</kbd>
+        <div>
+          <strong>{hand}</strong>
+          <small>
+            {#if demoing}看小手示范
+            {:else if wrong}慢慢来，再试一次
+            {:else if target === ' '}轻敲空格
+            {:else if home === label}轻放在基准键上
+            {:else}从 {home} 移到 {label}，再回 {home}{/if}
+          </small>
+        </div>
+      {:else}
+        <div><strong>自己找键</strong><small>按错时自动提示</small></div>
       {/if}
     </div>
 
-    <div class="lesson">
-      <div>
-        <small>
-          {voyage.review ? '错键回练' : `第 ${voyage.level + 1} 关`} · {pos} / {voyage.text.length}
-        </small>
-        <h2>{voyage.title}</h2>
-      </div>
-      <div class="sequence" aria-label="练习内容">
-        {#if start > 0}<span>…</span>{/if}
-        {#each sequence as char, i (start + i)}
-          <b
-            class:done={start + i < pos}
-            class:now={start + i === pos}
-            class:miss={start + i === pos && wrong}
-            class:space={char === ' '}
-            aria-current={start + i === pos ? 'step' : undefined}
-          >
-            {char === ' ' ? '空格' : char}
-          </b>
-        {/each}
-        {#if start + windowSize < voyage.text.length}<span>…</span>{/if}
-      </div>
+    <div class="sequence" aria-label="练习内容">
+      {#if start > 0}<span>…</span>{/if}
+      {#each sequence as char, i (start + i)}
+        <b
+          class:done={start + i < pos}
+          class:now={start + i === pos}
+          class:miss={start + i === pos && wrong}
+          class:space={char === ' '}
+          aria-current={start + i === pos ? 'step' : undefined}
+        >
+          {char === ' ' ? '空格' : char}
+        </b>
+      {/each}
+      {#if start + windowSize < voyage.text.length}<span>…</span>{/if}
     </div>
 
-    <div class="keyboard">
-      <Keyboard {platform} {flash} {animated} target={guided ? code : undefined} />
-    </div>
-
-    <div class="under-board">
-      <b>
-        {#if !target}到港啦！{:else if guided}<kbd>{label}</kbd> {hand}{:else}自己找键{/if}
-      </b>
-      <div class="key-colors">
-        {#each markers as [kind, name] (kind)}
-          <span style:--dot={`var(--${kind})`}>{name}</span>
-        {/each}
-      </div>
-      <span class="player">
-        {#if profile && !voyage.relay}
-          <Avatar name={profile.avatar} size={24} />
-          {player} ·
-        {/if}
-        {isMac ? 'macOS' : 'Windows'}
-      </span>
-    </div>
-  </section>
-  <aside class="coach cap" aria-label="练习向导">
-    <div class="coach-top">
-      <h2>指法提示</h2>
+    <div class="controls">
+      <span aria-label="已完成按键">{pos} / {voyage.text.length}</span>
       {#if !profile?.settings.alwaysHint}
         <button
           type="button"
@@ -226,111 +310,59 @@
         </button>
       {/if}
     </div>
-    <div class="guide" aria-live="polite">
-      {#if !target}
-        <h2>到港啦！</h2>
-      {:else if guided}
-        <div class="next"><kbd>{label}</kbd> {hand}</div>
-        {#if profile?.settings.handDemo !== false}
-          <svg
-            viewBox="-2 0 288 160"
-            stroke="var(--ink)"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="3.2"
-            aria-hidden="true"
-          >
-            {#each ['L', 'R'] as side (side)}
-              <g transform={side === 'L' ? 'translate(0 1)' : 'translate(284 1) scale(-1 1)'}>
-                <path
-                  d="M28 148Q8 130 8 92V52A11 11 0 0 1 30 52V28A11 11 0 0 1 52 28V17A11 11 0 0 1 74 17V28A11 11 0 0 1 96 28V89L117 67C131 56 142 72 132 86L103 131L91 148Q60 156 28 148Z"
-                  fill="#ffe0ba"
-                />
-                <path d="M30 50V79M52 28V74M74 28V73M96 84V96Q80 103 81 119" fill="none" />
-                {#each markers as [kind, , x, y] (kind)}
-                  {@const active = finger?.kind === kind && finger.hand === side}
-                  <circle
-                    cx={x}
-                    cy={y}
-                    r={active ? 13 : 6.3}
-                    fill={active ? `var(--${kind})` : '#fff5de'}
-                    stroke={active ? 'var(--ink)' : '#937467'}
-                    stroke-width={active ? 2.6 : 1.4}
-                  />
-                  {#if active}<circle cx={x} cy={y} r="4" fill="var(--ink)" />{/if}
-                {/each}
-              </g>
-            {/each}
-          </svg>
-        {/if}
-        <p>{wrong ? '慢慢来，再试一次。' : ''}{reminder}</p>
-      {:else}
-        <h2>试试自己找键</h2>
-        <p>食指摸到 F 和 J 的小凸条，把视线留在题目上。按错时会自动提示。</p>
-      {/if}
-    </div>
+  </div>
 
-    <p class="lesson-tip">{voyage.review ? '把刚才按错的目标键按顺序再练两遍。' : voyage.tip}</p>
-    {#if voyage.relay}
-      <div class="reward">
-        {#if profile}<Avatar name={profile.avatar} size={64} />{/if}
-        <div>
-          <small>家庭接力 · 第 {voyage.relay.leg + 1} / {voyage.relay.members.length} 棒</small>
-          <h3>{player} 在练习</h3>
-        </div>
-      </div>
-    {:else if !voyage.review}
-      <div class="reward">
-        <div class="sticker">
-          <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置贴纸图案 -->
-          {@html treasureSvg(voyage.island, sticker)}
-        </div>
-        <div>
-          <small>{earned(mask, sticker) ? '已收集' : `完成 ${first + 1}–${first + 4} 关`}</small>
-          <h3>{treasures[voyage.island]![sticker]![0]}</h3>
-          <div class="stops">
-            {#each [first, first + 1, first + 2, first + 3] as level (level)}
-              <b class:collected={!!(mask & (1 << level))} class:here={level === voyage.level}>
-                {level + 1}
-              </b>
-            {/each}
-          </div>
-        </div>
-      </div>
-    {/if}
-  </aside>
-</div>
+  <div class="kb-wrap" class:still={!animated}>
+    <Keyboard {platform} {flash} {animated} target={targetCode}>
+      {#snippet hands()}
+        <Hands
+          bind:this={handGuide}
+          bind:demoing
+          targets={handTargets}
+          opacity={profile?.settings.handOpacity ?? HAND_OPACITY}
+          finger={targetCode ? finger : undefined}
+          home={returnHome}
+        />
+      {/snippet}
+    </Keyboard>
+  </div>
+</section>
 
 <style>
-  /* 练习中的桌面尽量把海图、题目和五排键放进同一屏，保留外壳的暂停与重来。 */
+  /* 只收紧此玩法的外壳空隙，保留顶栏的暂停、重来、同步和返回。 */
   :global(.activity-screen):has(.island-game) {
-    gap: clamp(12px, 2vh, 20px);
-    padding-block: clamp(12px, 1.8vh, 21px);
+    gap: clamp(10px, 1.5vh, 18px);
+    padding-block: clamp(10px, 1.5vh, 18px) 0;
+  }
+  :global(.activity-screen):has(.island-game) :global(.ptop) {
+    max-width: 1240px;
   }
   :global(.activity-screen .stage):has(.island-game) {
-    padding: 0 0 8px;
+    flex: 1;
+    align-content: stretch;
+    padding: 0;
   }
   .island-game {
-    --pad: clamp(12px, 1.35vw, 22px);
+    width: min(100%, 1264px);
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(260px, 25.5vw, 382px);
-    gap: var(--pad);
-    width: min(100%, 1480px);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(166px, 1fr) clamp(68px, 10vh, 104px) auto;
+    overflow: clip;
+    padding: 0 12px;
     font-weight: 700;
     text-align: left;
   }
-  .cap {
-    border-radius: 24px;
+  .voyage {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(360px, 35%, 435px);
+    min-height: 0;
     overflow: hidden;
-    min-width: 0;
-  }
-  .deck {
-    container-type: inline-size;
+    border-radius: 22px;
+    box-shadow: 0 4px 0 var(--ink);
   }
   .sea-view {
     position: relative;
-    height: clamp(200px, min(34vh, 37.5cqw), 380px);
-    border-bottom: var(--bw) solid var(--ink);
+    border-right: var(--bw) solid var(--ink);
   }
   .sign,
   .speech {
@@ -338,86 +370,156 @@
     top: 5%;
     border: 2px solid var(--ink);
     border-radius: 24px;
-    padding: 5px 13px;
-    box-shadow: 0 3px var(--ink);
+    padding: 4px 11px;
+    box-shadow: 0 2px var(--ink);
     background: #fffdf1;
-    font-size: clamp(13px, 1.25vw, 18px);
+    font-size: clamp(13px, 1.75vh, 17px);
   }
   .sign {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
     left: 2%;
   }
   .sign span {
-    padding-left: 10px;
+    padding-left: 9px;
     border-left: 1px solid #bfb6a8;
     color: #504d64;
-    font-size: 0.86em;
+    font-size: 0.9em;
   }
   .sign strong {
     color: #126351;
-    font-size: 0.86em;
+    font-size: 0.9em;
   }
   .speech {
     right: 3%;
   }
-  .speech::after {
-    content: '';
-    position: absolute;
-    right: 45%;
-    bottom: -7px;
-    width: 10px;
-    height: 10px;
-    border: solid var(--ink);
-    border-width: 0 2px 2px 0;
-    background: inherit;
-    transform: rotate(45deg);
+  .mission {
+    padding: clamp(9px, 1.5vh, 17px) clamp(13px, 1.45vw, 23px);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 5px;
+    font-size: clamp(14px, 1.85vh, 18px);
   }
-  .lesson,
-  .under-board,
-  .coach-top {
+  .mission-top,
+  .reward,
+  .player,
+  .cue,
+  .controls,
+  .stops {
     display: flex;
     align-items: center;
+    gap: 8px;
+  }
+  .mission-top {
     justify-content: space-between;
-    gap: 10px;
   }
-  .lesson {
-    padding: clamp(8px, 1.45vh, 18px) var(--pad);
+  .mission-top h2,
+  .cue strong {
+    font-size: clamp(17px, 2.35vh, 23px);
+    white-space: nowrap;
   }
-  h2,
-  h3 {
-    font-size: clamp(16px, 1.42vw, 22px);
+  .player {
+    min-width: 0;
+    gap: 4px;
+    font-size: 0.94em;
+  }
+  .player b {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .lesson-tip {
+    font-weight: 600;
+    color: #46475f;
+    line-height: 1.45;
+    text-wrap: balance;
+  }
+  .reward {
+    padding: clamp(4px, 0.7vh, 8px) 10px;
+    background: #fff2d1;
+    border: 2px solid #f6c052;
+    border-radius: 14px;
+    font-size: clamp(13px, 1.7vh, 17px);
+  }
+  .reward > :last-child {
+    margin-left: auto;
+  }
+  .sticker {
+    width: clamp(34px, 5.1vh, 56px);
+  }
+  .sticker :global(svg) {
+    display: block;
+    width: 100%;
   }
   small {
-    font-size: clamp(12px, 1vw, 15px);
-    font-variant-numeric: tabular-nums;
+    display: block;
     color: #5a586c;
+    font-size: clamp(12px, 1.52vh, 15px);
+  }
+  .stops {
+    gap: 4px;
+  }
+  .stops b {
+    display: grid;
+    place-items: center;
+    width: 1.8em;
+    aspect-ratio: 1;
+    background: white;
+    border: 1.5px solid var(--ink);
+    border-radius: 50%;
+    font: 800 0.9em var(--f-num);
+  }
+  .stops .here {
+    background: var(--ring);
+  }
+  .stops .collected {
+    background: #107e65;
+    color: white;
+  }
+  .lesson {
+    display: grid;
+    grid-template-columns: 1fr minmax(0, 2.95fr) 1fr;
+    gap: 10px;
+    align-items: center;
+    padding-top: 4px;
+  }
+  .cue {
+    gap: 12px;
+  }
+  kbd {
+    display: inline-grid;
+    place-items: center;
+    font: 800 clamp(19px, 2.65vh, 26px) var(--f-body);
+    min-width: 2em;
+    padding: 5px 8px;
+    background: var(--accent);
+    border: 2px solid var(--ink);
+    border-radius: 10px;
+    box-shadow: 0 3px var(--ink);
   }
   .sequence {
-    flex: 1;
     display: flex;
-    min-width: 0;
     justify-content: center;
     align-items: center;
-    gap: clamp(3px, 0.37vw, 7px);
-    container-type: inline-size;
+    gap: clamp(3px, 0.4vw, 7px);
   }
   .sequence b {
-    flex: 0 1 clamp(31px, min(3.25vw, 5.25vh), 48px);
+    flex: 0 1 clamp(34px, min(3.65vw, 5.85vh), 52px);
     min-width: 0;
     aspect-ratio: 1;
     display: grid;
     place-items: center;
-    font: 800 clamp(17px, 1.75vw, 26px)/1 var(--f-type);
+    font: 800 clamp(19px, 2.75vh, 28px)/1 var(--f-type);
     color: #474459;
     background: #f9f6ed;
-    border: 2px solid #dfdbd0;
+    border: 2px solid #d7d2c5;
     border-radius: 9px;
-    box-shadow: 0 2px #dfdbd0;
+    box-shadow: 0 2px #d7d2c5;
   }
   .sequence .space {
-    font: 750 clamp(11px, 1vw, 15px)/1 var(--f-body);
+    font: 750 clamp(12px, 1.55vh, 16px)/1 var(--f-body);
     white-space: nowrap;
   }
   .sequence .done {
@@ -436,146 +538,30 @@
   .sequence .miss {
     background: #ffaca1;
   }
-  .keyboard {
-    padding-inline: var(--pad);
+  .controls {
+    justify-content: flex-end;
+    gap: 14px;
+    font-size: clamp(14px, 1.9vh, 18px);
+    font-variant-numeric: tabular-nums;
   }
-  .keyboard :global(.kb) {
-    width: 100%;
-  }
-  .keyboard :global(.k) {
-    height: clamp(35px, 5.05vh, 51px);
-  }
-  .under-board {
-    padding: clamp(14px, 2.2vh, 23px) var(--pad) clamp(10px, 1.5vh, 18px);
-    font-size: clamp(12px, 1vw, 15px);
-  }
-  .under-board b {
-    min-width: 9em;
-  }
-  .player {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-  kbd {
-    display: inline-grid;
-    place-items: center;
-    font: 800 1.1em var(--f-body);
-    min-width: 2.35em;
-    padding: 2px 6px;
-    background: var(--accent);
-    border: 2px solid var(--ink);
-    border-radius: 8px;
-  }
-  .key-colors {
-    display: flex;
-    gap: clamp(7px, 0.94vw, 18px);
-  }
-  .key-colors span::before {
-    content: '';
-    display: inline-block;
-    margin-right: 4px;
-    width: 10px;
-    height: 10px;
-    vertical-align: -1px;
-    border: 1px solid var(--ink);
-    border-radius: 50%;
-    background: var(--dot);
-  }
-  .coach,
-  .guide {
-    display: flex;
-    flex-direction: column;
-    gap: clamp(10px, 1.7vh, 21px);
-  }
-  .coach {
-    padding: var(--pad);
-    font-size: clamp(14px, 1.14vw, 18px);
-  }
-  .coach-top button {
-    padding: 5px 10px;
+  .controls button {
+    padding: 6px 10px;
     border: 2px solid var(--ink);
     border-radius: 10px;
     box-shadow: 0 2px var(--ink);
     background: #d5f5e9;
-    font-size: 0.92em;
+    font-size: 0.94em;
   }
-  .coach-top button:hover {
+  .controls button:hover {
     background: #95e8cb;
   }
-  .guide {
-    flex: 1;
-    align-items: center;
-    justify-content: space-evenly;
-    text-align: center;
-    text-wrap: balance;
+  /* 与主线相同的五排键距和基准行网格。视口下端只裁掉袖口延伸，不遮指尖和手掌。 */
+  .kb-wrap {
+    --kh: clamp(40px, min(6vh, 4.9vw), 68px);
+    padding-bottom: calc(2.45 * var(--row-step));
+    margin-top: 0;
   }
-  .next {
-    display: flex;
-    align-items: center;
-    gap: 13px;
-    font-size: clamp(18px, 1.65vw, 26px);
-  }
-  .next kbd {
-    min-width: 1.85em;
-    padding: 0.18em 0.38em;
-    border-radius: 14px;
-    font-size: 1.68em;
-    box-shadow: 0 4px var(--ink);
-  }
-  .guide svg {
-    width: 95%;
-    max-height: 17vh;
-  }
-  .coach p {
-    line-height: 1.6;
-    color: #46475f;
-  }
-  .lesson-tip {
-    padding-block: clamp(10px, 1.5vh, 18px);
-    text-align: center;
-    text-wrap: balance;
-    border-top: 2px dashed #dfdbd0;
-  }
-  .reward {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: clamp(9px, 1.55vh, 20px) 8px;
-    gap: clamp(12px, 1.4vw, 24px);
-    background: #fff2d1;
-    border: 2px solid #f6c052;
-    border-radius: 18px;
-    overflow-wrap: anywhere;
-  }
-  .sticker {
-    width: 34%;
-    max-width: 98px;
-  }
-  .sticker :global(svg) {
-    display: block;
-    width: 100%;
-  }
-  .stops {
-    display: flex;
-    gap: 5px;
-    margin-top: 7px;
-  }
-  .stops b {
-    display: grid;
-    place-items: center;
-    width: 1.85em;
-    aspect-ratio: 1;
-    background: white;
-    border: 1.5px solid var(--ink);
-    border-radius: 50%;
-    font-size: 0.86em;
-  }
-  .stops .here {
-    background: var(--ring);
-  }
-  .stops .collected {
-    background: #107e65;
-    color: white;
+  .kb-wrap.still :global(.hands *) {
+    animation: none;
   }
 </style>

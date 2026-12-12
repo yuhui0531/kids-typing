@@ -1,6 +1,7 @@
 // 应用路由、同步与全站护眼计时。by AI.Coding
 import type { ActiveInterval } from '../engine/active-intervals';
 import type { IslandStyle } from '../engine/island-style';
+import { islandAppearance } from './island-appearance';
 import { activityBadges, activityContext, suspiciousActivity } from '../activities/index';
 import type {
   Activity,
@@ -95,6 +96,16 @@ export function drillRef(route: DrillRoute) {
   return route.coralFor ?? route.rescueFor ?? 'daily';
 }
 
+/** 试衣间不管理关卡，往返时按原入口还原选择。 */
+export type FittingRoute = {
+  name: 'fitting';
+  from: 'map' | 'wardrobe' | 'islands';
+  islandFrom?: 'map' | 'harbor' | 'wardrobe';
+  island?: number;
+  level?: number;
+  difficulty?: number;
+};
+
 export type Route =
   | { name: 'profiles' }
   | { name: 'map' }
@@ -128,8 +139,15 @@ export type Route =
     }
   | { name: 'games' }
   | { name: 'badges' }
-  | { name: 'wardrobe' }
-  | { name: 'islands'; from?: 'map' | 'wardrobe' | 'harbor'; island?: number }
+  | FittingRoute
+  | { name: 'wardrobe'; from?: 'fitting'; back?: FittingRoute }
+  | {
+      name: 'islands';
+      from?: FittingRoute['islandFrom'];
+      island?: number;
+      level?: number;
+      difficulty?: number;
+    }
   | { name: 'rain'; mode: string };
 
 export interface LessonResult {
@@ -1262,11 +1280,15 @@ export class AppState {
     };
   }
 
-  /** 只更新打开试装间的成员，切换家庭或档案后不再沿用原页面的选择。 */
-  async updateIslandStyle(memberId: string, style: IslandStyle) {
+  /** 只更新当前孩子主动改动的部位，恢复原装仍保留闯关难度。 */
+  async updateIslandStyle(memberId: string, patch: IslandStyle, restore = false) {
     const repo = this.repo;
     if (!repo || this.profile?.id !== memberId) return false;
-    const updated = await repo.setIslandStyle(memberId, { ...style });
+    const changes = { ...patch };
+    const updated = await repo.setIslandStyle(memberId, (saved) => {
+      const original = saved?.difficulty ? { difficulty: saved.difficulty } : {};
+      return { ...(restore ? original : islandAppearance(saved)), ...changes };
+    });
     if (repo !== this.repo) return false;
     this.showProfile(updated);
     this.changes?.postMessage(true);

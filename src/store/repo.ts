@@ -1,3 +1,4 @@
+// 本地家庭档案、练习进度与待同步记录的事务。by AI.Coding
 import { COLLECTIONS } from '../activities/index';
 import { mergeVariantExposureMaps } from '../content/island-badges';
 import {
@@ -1237,15 +1238,18 @@ export class Repo {
     return profile;
   }
 
-  /** 一次保存选中孩子的整组试装偏好，保留其他标签页刚写入的设置和奖励。 */
-  async setIslandStyle(id: string, style: IslandStyle): Promise<Profile> {
-    if (!isIslandStyle(style)) throw new Error('试装选项无效，请重新选择');
-    const snapshot = { ...style };
+  /** 在同一读写事务中合并换装和航线难度，避免旧标签覆盖其他页面的新选择。 */
+  async setIslandStyle(
+    id: string,
+    style: IslandStyle | ((saved?: IslandStyle) => IslandStyle),
+  ): Promise<Profile> {
     const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
     const store = tx.objectStore('profiles');
     const profile = await store.get(id);
     if (!profile) throw new MissingProfileError();
-    profile.islandStyle = snapshot;
+    const next = typeof style === 'function' ? style(profile.islandStyle) : style;
+    if (!isIslandStyle(next)) throw new Error('试装选项无效，请重新选择');
+    profile.islandStyle = { ...next };
     profile.islandStyleAt = Math.max(Date.now(), (profile.islandStyleAt ?? 0) + 1);
     await store.put(normalizeProfileWear(profile));
     await markMember(tx.objectStore('meta'), id);

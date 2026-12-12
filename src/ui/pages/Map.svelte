@@ -147,6 +147,12 @@
       <Avatar name={app.profile?.avatar ?? ''} size={46} />
       {#if app.profile?.name}<span title={app.profile.name}>{app.profile.name}</span>{/if}
     </button>
+    <button
+      class="cap btn small style-room"
+      onclick={() => (app.route = { name: 'fitting', from: 'map' })}
+    >
+      <Icon name="shirt" size={21} />试衣间
+    </button>
     <div class="cap goal">
       <GoalRing minutes={goal.minutes} goal={GOAL_MINUTES} met={goal.met} />
       <div class="t">
@@ -191,7 +197,7 @@
         <span class="captain"><Mascot size={90} /></span>
         <span class="sail-copy">
           <strong>海岛闯关</strong>
-          <span>换装 · 探险 · 收集贴纸</span>
+          <span>12 座岛 · 收集贴纸</span>
         </span>
         <span class="launch"><Icon name="play" size={20} /></span>
       </button>
@@ -371,7 +377,7 @@
           </span>
         </button>
         <button class="cap btn dock-tile" onclick={() => (app.route = { name: 'wardrobe' })}>
-          <span class="dock-ico c-sun"><Icon name="shirt" size={18} /></span>
+          <span class="dock-ico c-sun"><Icon name="box" size={18} /></span>
           <span class="dock-copy">
             <strong>小八衣橱</strong>
             <span class="hint">
@@ -407,6 +413,17 @@
   .sea {
     --sky-height: clamp(80px, 12vh, 135px);
     isolation: isolate;
+  }
+  .style-room {
+    background: #ffdf8a;
+  }
+  @media (min-width: 701px) and (max-width: 1240px) {
+    .top .btn :global(svg) {
+      display: none;
+    }
+    .top .btn.style-room :global(svg) {
+      display: block;
+    }
   }
   .sea.themed {
     background: linear-gradient(

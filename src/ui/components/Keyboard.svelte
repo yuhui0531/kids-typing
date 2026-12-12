@@ -23,6 +23,7 @@
   import { untrack, type Snippet } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { playSwitch } from '../../audio/sound';
+  import type { Wear } from '../../engine/combo';
   import type { IslandStyle } from '../../engine/island-style';
   import { islandAppearance } from '../island-appearance';
   import { app } from '../state.svelte';
@@ -38,6 +39,7 @@
     animated = true,
     heat = undefined,
     stylePreview = undefined,
+    previewKeycap = undefined,
     silent = false,
     hands,
   }: {
@@ -52,6 +54,8 @@
     heat?: Record<string, number>;
     /** 试穿时整个替换当前档案的偏好，传 {} 即可预览原版。 */
     stylePreview?: IslandStyle;
+    /** 试穿时叠加指定商店键帽。只传 stylePreview 则展示套装本身。 */
+    previewKeycap?: Wear['keycap'];
     silent?: boolean;
     hands?: Snippet;
   } = $props();
@@ -70,11 +74,13 @@
     if (stylePreview !== undefined || !app.profile) return stylePreview;
     return islandAppearance(app.profile.islandStyle);
   });
-  // 正式练习优先展示已穿戴的商店键帽。热力图只用熟练度着色。
-  const theme = $derived(
-    heat || stylePreview !== undefined ? undefined : app.profile?.settings.wear?.keycap,
-  );
-  const mechanical = $derived(theme ? undefined : preference?.keyboard);
+  // 主题决定外壳和键型，商店键帽只换颜色。热力图只用熟练度着色。
+  const theme = $derived.by(() => {
+    if (heat) return undefined;
+    if (stylePreview !== undefined || previewKeycap !== undefined) return previewKeycap;
+    return app.profile?.settings.wear?.keycap;
+  });
+  const mechanical = $derived(preference?.keyboard);
   const tone = $derived(
     preference?.tone !== undefined || mechanical !== undefined
       ? targetTones[preference?.tone ?? 0]
@@ -195,12 +201,19 @@
       opacity: 0;
     }
   }
-  /* 保留手指分色与目标、击中和错键的高亮。 */
-  [data-keycap]:not([data-keycap='rainbow-candy']) .k:not(.target, .hit, .wrong) {
-    background: color-mix(in srgb, var(--c) 28%, var(--cap-tint));
+  /* 商店键帽沿用手指分色，机械键面和裙边共享底色。深色外壳配浅色键帽时同步换深色字。 */
+  [data-keycap='rainbow-candy'] {
+    --finger-share: 70%;
   }
-  [data-keycap='rainbow-candy'] .k[data-f]:not([data-f=''], .target, .hit, .wrong) {
-    background: color-mix(in srgb, var(--c) 70%, #fff);
+  [data-keycap='rainbow-candy'] .k[data-f=''] {
+    --finger-share: 20%;
+  }
+  .kb[data-keycap] .k:not(.target, .hit, .wrong) {
+    --key: color-mix(in srgb, var(--c) var(--finger-share, 28%), var(--cap-tint, #fff));
+    --lettering: #18253b;
+  }
+  .kb[data-keycap]:not([data-mechanical]) .k:not(.target, .hit, .wrong) {
+    background: var(--key);
   }
   .kb.frenzy {
     position: relative;

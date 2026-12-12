@@ -7,7 +7,7 @@
   import Avatar from '../../ui/components/Avatar.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import { islandNames, tracks } from './content';
-  import { earned, islandRoute, memberLabel, readIslandHistory, type IslandRoute } from './history';
+  import { earned, islandHome, islandRoute, memberLabel, readIslandHistory } from './history';
   import { readParams, replayKeys, type IslandParams } from './logic';
 
   let {
@@ -20,7 +20,7 @@
   const params = $derived(readParams(run.params)!);
   const relay = $derived(params.relay);
   const from = $derived(backRoute.name === 'islands' ? backRoute.from : 'harbor');
-  const home = $derived<IslandRoute>({ name: 'islands', from, island: params.island });
+  const home = $derived(islandHome(params, from));
   const stage = $derived(tracks[params.difficulty]![params.island]!.levels[params.level]!);
   const stats = $derived(
     replayKeys(params.review?.repeat(2) ?? stage[1], run.payload, run.elapsedMs),
