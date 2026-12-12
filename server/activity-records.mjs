@@ -34,6 +34,7 @@ export function checkActivityRecord(r, { progress, familyItem, now = Date.now() 
   const checked = checkActivityEvidence(activity, activityData, r.durationMs, ctx);
   if (!checked) return { reason: 'bad activity evidence' };
   const { result, evidence, suspicious } = checked;
+  const typing = activity.id === 'islands' ? result.typing : undefined;
   if (activity.uploadParams?.(evidence.params, ctx) === false)
     return { reason: 'bad activity params' };
   if (activity.id === 'maze-draw' && evidence.activityVer === 1)
@@ -48,9 +49,9 @@ export function checkActivityRecord(r, { progress, familyItem, now = Date.now() 
       durationMs: r.durationMs,
       complete: true,
       targetChars: result.chars,
-      firstTryCorrect: result.chars,
-      extraErrors: 0,
-      accuracy: result.chars ? 1 : 0,
+      firstTryCorrect: typing?.firstTryCorrect ?? result.chars,
+      extraErrors: typing?.extraErrors ?? 0,
+      accuracy: typing?.accuracy ?? (result.chars ? 1 : 0),
       cpm: Math.min(100000, cpm(result.chars, r.durationMs)),
       wpm: 0,
       maxCombo: 0,

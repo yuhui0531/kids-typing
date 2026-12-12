@@ -38,6 +38,7 @@ import { POSTCARD } from '../src/engine/postcard';
 import { dayStart, parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 import { FINGER_IDS } from '../src/engine/fingers';
+import { isIslandStyle } from '../src/engine/island-style';
 import { MAX_POSTURE_CHECKS } from '../src/engine/posture';
 import { BADGES } from '../src/content/badges';
 import {
@@ -197,9 +198,11 @@ function memberSettings(m) {
   return settings;
 }
 
-/** 装扮心愿、阅读偏好、差事与展示板内部与设置一起存储，对外独立于家长设置合并。 */
+/** 海岛主题、装扮心愿、阅读偏好、差事与展示板内部与设置一起存储，对外独立于家长设置合并。 */
 export const memberOut = (m) => {
   const {
+    islandStyle,
+    islandStyleAt,
     wish,
     wishAt,
     readingModeAt,
@@ -218,6 +221,7 @@ export const memberOut = (m) => {
     joinedAt: m.joined_at,
     editedAt: m.edited_at,
     settings,
+    ...(islandStyleAt !== undefined && { islandStyle, islandStyleAt }),
     ...(wishAt !== undefined && { wish, wishAt }),
     ...(readingModeAt !== undefined && { readingModeAt }),
     ...(errands !== undefined && { errands }),
@@ -898,6 +902,14 @@ export function createApp({
         wearAt = incomingWearAt;
       }
     }
+    // 海岛主题与已购装扮、家长设置分别合并，旧客户端不传偏好时不做覆盖。
+    if (Number.isSafeInteger(s.islandStyleAt) && isIslandStyle(s.islandStyle)) {
+      const incoming = Math.min(s.islandStyleAt, serverNow);
+      if (incoming > (settings.islandStyleAt ?? 0)) {
+        settings.islandStyle = s.islandStyle;
+        settings.islandStyleAt = incoming;
+      }
+    }
     if (
       (s.readingMode === 'visual' || s.readingMode === 'short') &&
       Number.isInteger(s.readingModeAt)
@@ -976,6 +988,10 @@ export function createApp({
         ...(settings.readingMode !== undefined && { readingMode: settings.readingMode }),
       },
       wearAt,
+      ...(settings.islandStyleAt !== undefined && {
+        islandStyle: settings.islandStyle,
+        islandStyleAt: settings.islandStyleAt,
+      }),
       ...(settings.wishAt !== undefined && { wish: settings.wish, wishAt: settings.wishAt }),
       ...(settings.readingModeAt !== undefined && { readingModeAt: settings.readingModeAt }),
       ...(settings.errands !== undefined && { errands: settings.errands }),
@@ -1293,6 +1309,10 @@ export function createApp({
           createdAt: mo.createdAt,
           editedAt: mo.editedAt,
           settings: mo.settings,
+          ...(mo.islandStyleAt !== undefined && {
+            islandStyle: mo.islandStyle,
+            islandStyleAt: mo.islandStyleAt,
+          }),
           games: mo.games,
           badges: mo.badges,
         },
@@ -1414,6 +1434,12 @@ export function createApp({
             reason: c.reason,
             ...(c.retryable && { retryable: true }),
           });
+          continue;
+        }
+        // 活动重放已校验接力顺序和当前棒的成员，此处再核对整队都在登录家庭内。
+        const relay = c.activity?.id === 'islands' && c.rec.activity.params.relay;
+        if (relay && relay.members.some((id) => !members.has(id))) {
+          dropped.push({ memberId: mid, clientId, reason: 'bad activity params' });
           continue;
         }
         // 保留重叠记录供同步和诊断，可疑成绩不计奖励与排名。

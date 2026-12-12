@@ -11,6 +11,7 @@ import type { ActiveInterval } from '../engine/active-intervals';
 import type { RainEvidence } from '../engine/rain';
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { KeyStat } from '../engine/adaptive';
+import type { IslandStyle } from '../engine/island-style';
 import type { LessonProgress } from '../engine/progress';
 import type { Posture, PostureCheck } from '../engine/posture';
 import { isCoinCandidate, type CoinRecord, type Wear } from '../engine/combo';
@@ -54,6 +55,9 @@ export interface Profile {
   soundAt?: number;
   /** 装扮独立合并，离线换装时保留家长设置。 */
   wearAt?: number;
+  /** 试装间与已购装扮分开保存，空对象代表主动还原。 */
+  islandStyle?: IslandStyle;
+  islandStyleAt?: number;
   wish?: string | null;
   wishAt?: number;
   readingModeAt?: number;

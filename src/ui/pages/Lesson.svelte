@@ -664,7 +664,8 @@
       n: res.index,
       spark: res.charScore > 0 && res.combo >= SPARK,
     };
-    beep('ok', res.charScore > 0 ? res.combo : 0);
+    // 已选机械轴时由键盘响应 flash，答对提示只保留连击和弦。
+    beep('ok', res.charScore > 0 ? res.combo : 0, !!app.profile?.islandStyle?.sound);
     feedback.checkShadow(session, t);
     if (text[res.index] === ' ') {
       home = true;

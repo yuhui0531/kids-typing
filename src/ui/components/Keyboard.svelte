@@ -3,6 +3,8 @@
   import { fingerFor, type Platform } from '../../engine/fingers';
   import { rows } from '../../engine/layout';
 
+  export const targetTones = ['#ffcb54', '#ffaaca', '#71e3d6', '#c4adff'] as const;
+
   export function fingerAttr(code: string): string {
     if (/^(Control|Alt|Meta)/.test(code)) return '';
     const f = fingerFor(code);
@@ -18,8 +20,12 @@
 </script>
 
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { playSwitch } from '../../audio/sound';
+  import type { IslandStyle } from '../../engine/island-style';
   import { app } from '../state.svelte';
+  import './mechanical-keyboard.css';
 
   let {
     platform,
@@ -30,6 +36,8 @@
     frenzy = false,
     animated = true,
     heat = undefined,
+    stylePreview = undefined,
+    silent = false,
     hands,
   }: {
     platform: Platform;
@@ -41,6 +49,9 @@
     frenzy?: boolean;
     animated?: boolean;
     heat?: Record<string, number>;
+    /** 试穿时整个替换当前档案的偏好，传 {} 即可预览原版。 */
+    stylePreview?: IslandStyle;
+    silent?: boolean;
     hands?: Snippet;
   } = $props();
 
@@ -50,12 +61,33 @@
   }
 
   const layout = $derived(rows(platform));
-  const theme = $derived(heat ? undefined : app.profile?.settings.wear?.keycap);
+  const moving = $derived(
+    animated && app.profile?.settings.animations !== false && !prefersReducedMotion.current,
+  );
+  const preference = $derived(heat ? undefined : (stylePreview ?? app.profile?.islandStyle));
+  // 正式练习优先展示已穿戴的商店键帽。热力图只用熟练度着色。
+  const theme = $derived(
+    heat || stylePreview !== undefined ? undefined : app.profile?.settings.wear?.keycap,
+  );
+  const mechanical = $derived(theme ? undefined : preference?.keyboard);
+  const tone = $derived(
+    preference?.tone !== undefined || mechanical !== undefined
+      ? targetTones[preference?.tone ?? 0]
+      : undefined,
+  );
   let shown = $state<{ code: string; ok: boolean } | null>(null);
   $effect(() => {
-    if (!flash) return;
-    shown = { code: flash.code, ok: flash.ok };
-    const t = setTimeout(() => (shown = null), flash.ok ? 90 : 300);
+    if (!flash || heat) {
+      shown = null;
+      return;
+    }
+    const { code, ok } = flash;
+    shown = { code, ok };
+    // 由练习页判定有效击键。切换皮肤、开关声音或关掉弹窗都不重播上一次按键。
+    untrack(() => {
+      if (!silent && app.profile?.settings.sound && !app.rest) playSwitch(preference?.sound, code);
+    });
+    const t = setTimeout(() => (shown = null), ok ? 90 : 300);
     return () => clearTimeout(t);
   });
   let shownShift = $state<string>();
@@ -73,8 +105,16 @@
 
 <svelte:window onkeydown={trackShift} onkeyup={trackShift} onblur={() => (shiftDown = false)} />
 
-<div class="kb" class:heat={!!heat} class:still={!animated} class:frenzy data-keycap={theme}>
-  {#if frenzy && animated}
+<div
+  class="kb"
+  class:heat={!!heat}
+  class:still={!moving}
+  class:frenzy
+  data-keycap={theme}
+  data-mechanical={mechanical}
+  style:--target-tone={tone}
+>
+  {#if frenzy && moving}
     <div class="glow" aria-hidden="true"><i></i><i></i></div>
   {/if}
   {#each layout as row, ri (ri)}
@@ -99,17 +139,19 @@
           style:--w={k.w}
           style:background={heat?.[k.code] !== undefined ? heatColor(heat[k.code]!) : undefined}
         >
-          {#if k.shifted}
-            {@const useShift = !heat && (shiftDown || (k.code === target && !!shift))}
-            <span class="legend upper" class:primary-legend={useShift}>{k.shifted}</span>
-            <span class="legend lower" class:primary-legend={!useShift}>{k.label}</span>
-          {:else}
-            {k.label}
-          {/if}
+          <span class="cap-face">
+            {#if k.shifted}
+              {@const useShift = !heat && (shiftDown || (k.code === target && !!shift))}
+              <span class="legend upper" class:primary-legend={useShift}>{k.shifted}</span>
+              <span class="legend lower" class:primary-legend={!useShift}>{k.label}</span>
+            {:else}
+              {k.label}
+            {/if}
+          </span>
           {#if shownShift === k.code && shiftCue}
             {#key shiftCue.n}<span class="shift-cue" aria-hidden="true"></span>{/key}
           {/if}
-          {#if animated && flash?.spark && flash.code === k.code}
+          {#if moving && flash?.spark && flash.code === k.code}
             {#key flash.n}
               <span class="sparks" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
             {/key}
@@ -124,6 +166,12 @@
 </div>
 
 <style>
+  .kb:not([data-mechanical]) .cap-face {
+    display: contents;
+  }
+  .kb:not([data-mechanical]) .k.target:not(.wrong, .hit) {
+    background: var(--target-tone, color-mix(in srgb, var(--c) 80%, #fff));
+  }
   .shift-cue {
     position: absolute;
     inset: 1px;

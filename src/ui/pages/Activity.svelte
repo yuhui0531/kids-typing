@@ -205,7 +205,8 @@
       exposures = exposureMap ?? {};
       View = module?.default;
       if (entry.fresh && View) start();
-      else if (entry.resume && draft && View) start(draft);
+      else if (entry.resume && View && (draft || (entry.id === 'islands' && entry.params)))
+        start(draft);
     } catch {
       loadErr = true;
     } finally {
@@ -336,6 +337,8 @@
     viewMeaningfulAction = false;
     error = '';
     phase = 'ready';
+    // 海岛已在选关页确认题目，再来一次时保留本人、难度和接力棒次。
+    if (activity.id === 'islands' && app.route === entry && app.profile?.id === profile.id) start();
   }
 
   async function forkCreativeDraft() {
@@ -897,6 +900,12 @@
           {/if}
         </div>
       </div>
+    {:else if phase === 'result' && result && run && activity.id === 'islands'}
+      {#await import('../../activities/islands/IslandResult.svelte') then m}
+        <m.default {run} {result} {pending} {backRoute} />
+      {:catch}
+        <button class="cap btn" onclick={() => leave()}>成绩已保存，回海岛</button>
+      {/await}
     {:else if phase === 'result' && result}
       <div class="finish" class:won={result.passed}>
         <div class="finish-head">

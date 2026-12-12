@@ -22,4 +22,5 @@ export const ACTIVITY_VIEWS: Readonly<
   'shadow-lab': () => import('./shadow-lab/View.svelte'),
   proofread: () => import('./proofread/View.svelte'),
   'route-book': () => import('./route-book/View.svelte'),
+  islands: () => import('./islands/View.svelte'),
 };

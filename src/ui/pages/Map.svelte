@@ -19,6 +19,13 @@
   import GoalRing from '../components/GoalRing.svelte';
   import Icon from '../components/Icon.svelte';
   import SyncChip from '../components/SyncChip.svelte';
+  import { islandPalette } from '../art/island-palette';
+
+  const palette = $derived(
+    app.profile?.islandStyle?.island === undefined
+      ? null
+      : islandPalette(app.profile.islandStyle.island),
+  );
 
   const narrow = new MediaQuery('(max-width: 700px)');
   const perPage = $derived(narrow.current ? 2 : 4);
@@ -163,7 +170,14 @@
       <Icon name="lock" size={20} /> 家长区
     </button>
   </header>
-  <div class="sea pagecol">
+  <div
+    class="sea pagecol"
+    class:themed={!!palette}
+    style:--sea={palette?.sea}
+    style:--sea-2={palette?.foam}
+    style:--grass={palette?.grass}
+    style:--sand={palette?.sand}
+  >
     <!-- 岛和岛之间的航线 -->
     <svg class="searoute" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       <path d="M2 52 C 14 34, 24 70, 37 50 S 60 32, 63 52 S 86 70, 98 48" />
@@ -309,6 +323,15 @@
         {/if}
       </div>
       <nav class="dock-nav" aria-label="快捷入口">
+        <button
+          class="cap btn dock-tile"
+          onclick={() => (app.route = { name: 'islands', from: 'map' })}
+        >
+          <span class="dock-ico c-mint"><Icon name="island" size={20} /></span>
+          <span class="dock-copy">
+            <strong>海岛闯关</strong><span class="hint">试装 · 收集贴纸</span>
+          </span>
+        </button>
         {#if harborOpen && !app.graduated}
           <button class="cap btn dock-tile" onclick={() => (app.route = { name: 'harbor' })}>
             <span class="dock-ico c-sea"><Icon name="sail" size={18} /></span>
@@ -369,6 +392,9 @@
 </section>
 
 <style>
+  .sea.themed .isle:not(.lock) {
+    background: radial-gradient(ellipse 62% 66% at 50% 50%, var(--grass) 0 70%, var(--sand) 72%);
+  }
   /* 星星与本周新纪录奖杯挂在节点边缘，圆内仅留课号与最佳分。 */
   .nodes {
     margin-bottom: 6px;

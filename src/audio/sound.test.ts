@@ -30,6 +30,8 @@ it('零连击不高于普通连击，五声音阶封顶，和弦限频并尊重�
     return audio;
   });
   unlockAudio();
+  beep('ok', 5, true);
+  expect(notes).toHaveLength(0);
   for (const [time, combo] of [
     [0, 0],
     [0.05, 9],
@@ -43,7 +45,7 @@ it('零连击不高于普通连击，五声音阶封顶，和弦限频并尊重�
   }
   expect(notes).toEqual([440, 440, 523.25, 587.33, 659.25]);
   audio.currentTime = 0.4;
-  beep('ok', 25);
+  beep('ok', 25, true);
   expect(notes.slice(5)).toEqual([783.99, 783.99 * 2 ** (4 / 12), 783.99 * 2 ** (7 / 12)]);
   audio.currentTime = 0.45;
   beep('ok', 30);

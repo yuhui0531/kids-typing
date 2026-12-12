@@ -22,6 +22,14 @@
     ['family', '全家一起', '和家人一起搭、一起写'],
   ];
   const activities = [...ACTIVITIES.values()];
+  function openActivity(id: string, resume: boolean) {
+    if (id !== 'islands') {
+      app.route = { name: 'activity', id, resume };
+      return;
+    }
+    const route = { name: 'islands', from: 'harbor' } as const;
+    app.route = resume ? { name: 'activity', id, resume, back: { label: '海岛', route } } : route;
+  }
   let now = $state(Date.now());
   const date = $derived(ymd(now));
   const poster = $derived(currentPoster(now));
@@ -139,10 +147,7 @@
             {mailSaved ? '接着送信' : '出发送信'} →
           </button>
         {:else if featured?.unlock(app.activityContext)}
-          <button
-            class="cap btn primary go"
-            onclick={() => (app.route = { name: 'activity', id: featured!.id, resume: !!saves[0] })}
-          >
+          <button class="cap btn primary go" onclick={() => openActivity(featured!.id, !!saves[0])}>
             {saves[0] ? '继续这一局' : '出发'} →
           </button>
         {/if}
@@ -236,7 +241,7 @@
               class="card"
               style={lookStyle(a.id)}
               style:--i={i}
-              onclick={() => (app.route = { name: 'activity', id: a.id, resume: saved })}
+              onclick={() => openActivity(a.id, saved)}
             >
               <span class="art"><ActivityEmblem id={a.id} size={58} /></span>
               <span class="body">
@@ -299,7 +304,7 @@
                 style={lookStyle(a.id)}
                 style:--i={i}
                 disabled={!open}
-                onclick={() => (app.route = { name: 'activity', id: a.id, resume: saved })}
+                onclick={() => openActivity(a.id, saved)}
               >
                 <span class="art"><ActivityEmblem id={a.id} size={58} /></span>
                 <span class="body">

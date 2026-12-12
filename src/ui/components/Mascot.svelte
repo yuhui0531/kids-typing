@@ -3,6 +3,7 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import type { Wear } from '../../engine/combo';
   import { DEFAULT_ARM, holdingArm, mascotArms, mascotFaceSvg, mascotPalettes } from '../art';
+  import { islandCostumes } from '../art/island-mascots';
   import { app } from '../state.svelte';
   import WearIcon from './WearIcon.svelte';
 
@@ -15,6 +16,7 @@
     size = 120,
     dressed = true,
     previewWear,
+    mascotPreview,
     portrait = false,
     roomy = false,
   }: {
@@ -26,6 +28,8 @@
     size?: number;
     dressed?: boolean;
     previewWear?: Wear;
+    /** 指定试穿款，-1 显示原始小八。未指定时跟随当前档案。 */
+    mascotPreview?: number;
     portrait?: boolean;
     roomy?: boolean;
   } = $props();
@@ -35,7 +39,15 @@
     animated && app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
   const wear = $derived(previewWear ?? (dressed ? app.profile?.settings.wear : undefined));
-  const palette = $derived(wear?.color && mascotPalettes[wear.color]);
+  const costume = $derived(
+    islandCostumes[mascotPreview ?? (dressed ? app.profile?.islandStyle?.mascot : undefined) ?? -1],
+  );
+  const palette = $derived(wear?.color ? mascotPalettes[wear.color] : costume);
+  // 头盔和眼镜使用同一块脸部区域。保留装扮店的单件，只补充空着的部位。
+  const head = $derived(!wear?.head && !wear?.face && costume?.head);
+  const extent = $derived(
+    mascotPreview !== undefined ? `var(--mascot-size, ${size}px)` : `${size}px`,
+  );
 
   // 单独重播庆祝和挥手，不销毁 SVG，也不停止触手平时的摆动。
   $effect(() => {
@@ -113,6 +125,18 @@
     {/each}
   {/if}
   {#if !portrait}
+    {#if costume}
+      <g stroke="var(--ink)" stroke-width="2.35" stroke-linejoin="round" stroke-linecap="round">
+        {#if head}
+          <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置小八头饰 -->
+          {@html head}
+        {/if}
+        {#if !wear?.neck}
+          <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置小八领饰 -->
+          {@html costume.neck}
+        {/if}
+      </g>
+    {/if}
     <WearIcon slot="neck" id={wear?.neck} />
     <WearIcon slot="face" id={wear?.face} />
     <WearIcon slot="head" id={wear?.head} />
@@ -124,16 +148,28 @@
   class="mascot"
   class:still={!moving}
   class:regular={!portrait && !roomy}
-  viewBox={portrait ? '15 12 90 80' : roomy ? '-12 -8 151 132' : '0 0 120 120'}
-  style:width="{size}px"
-  style:height="{size}px"
+  viewBox={portrait
+    ? '15 12 90 80'
+    : roomy
+      ? head
+        ? '-12 -14 151 138'
+        : '-12 -8 151 132'
+      : '0 0 120 120'}
+  style:width={extent}
+  style:height={extent}
   style:--mascot-body={palette?.body}
   aria-hidden="true"
 >
   {#if portrait || roomy}
     {@render artwork()}
+  {:else if head}
+    <!-- 试装头饰需要多留 8 个单位，原有装扮保持原绘制区域。 -->
+    <svg x="-12" y="-14" width="160" height="140" viewBox="0 0 160 140">
+      <g transform="translate(12 14)">
+        {@render artwork()}
+      </g>
+    </svg>
   {:else}
-    <!-- 扩大绘制区域，外层保留 120 单位比例与原来的布局尺寸。 -->
     <svg x="-12" y="-6" width="160" height="132" viewBox="0 0 160 132">
       <g transform="translate(12 6)">
         {@render artwork()}

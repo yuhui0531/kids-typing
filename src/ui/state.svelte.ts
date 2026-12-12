@@ -1,5 +1,6 @@
 // 应用路由、同步与全站护眼计时。by AI.Coding
 import type { ActiveInterval } from '../engine/active-intervals';
+import type { IslandStyle } from '../engine/island-style';
 import { activityBadges, activityContext, suspiciousActivity } from '../activities/index';
 import type {
   Activity,
@@ -128,6 +129,7 @@ export type Route =
   | { name: 'games' }
   | { name: 'badges' }
   | { name: 'wardrobe' }
+  | { name: 'islands'; from?: 'map' | 'wardrobe' | 'harbor'; island?: number }
   | { name: 'rain'; mode: string };
 
 export interface LessonResult {
@@ -1215,6 +1217,7 @@ export class AppState {
     const data = { activityVer, params, payload, seed };
     const suspicious = suspiciousActivity(activity.id, data, result);
     const badgeIds = suspicious ? [] : activityBadges(activity, data, result);
+    const typing = activity.id === 'islands' ? result.typing : undefined;
     const repo = this.repo!;
     const written = await this.commit({
       session: {
@@ -1232,9 +1235,9 @@ export class AppState {
         suspicious,
         activityRewardVer: 2,
         targetChars: result.chars,
-        firstTryCorrect: result.chars,
-        extraErrors: 0,
-        accuracy: result.chars ? 1 : 0,
+        firstTryCorrect: typing?.firstTryCorrect ?? result.chars,
+        extraErrors: typing?.extraErrors ?? 0,
+        accuracy: typing?.accuracy ?? (result.chars ? 1 : 0),
         wpm: 0,
         cpm: run.elapsedMs ? Math.min(100000, (result.chars * 60000) / run.elapsedMs) : 0,
         maxCombo: 0,
@@ -1257,6 +1260,18 @@ export class AppState {
       badgeIds: badgeIds.filter((id) => written.profile.badges?.[id] !== undefined),
       medals,
     };
+  }
+
+  /** 只更新打开试装间的成员，切换家庭或档案后不再沿用原页面的选择。 */
+  async updateIslandStyle(memberId: string, style: IslandStyle) {
+    const repo = this.repo;
+    if (!repo || this.profile?.id !== memberId) return false;
+    const updated = await repo.setIslandStyle(memberId, { ...style });
+    if (repo !== this.repo) return false;
+    this.showProfile(updated);
+    this.changes?.postMessage(true);
+    this.requestSync(0);
+    return this.profile?.id === memberId;
   }
 
   /** 更新单件心愿，使用已有成员状态同步。 */

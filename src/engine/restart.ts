@@ -160,6 +160,20 @@ export function formatActivityParamsLabel(activityId: string, params: Json | und
   }
   if (typeof params === 'string' && params.trim()) return params.trim();
   if (isPlainObject(params)) {
+    if (
+      activityId === 'islands' &&
+      typeof params.island === 'number' &&
+      typeof params.level === 'number'
+    ) {
+      const mode = params.relay
+        ? '接力'
+        : params.review
+          ? '回练'
+          : params.difficulty
+            ? '进阶'
+            : '轻松';
+      return mode + ' · 第 ' + (params.island + 1) + ' 岛第 ' + (params.level + 1) + ' 关';
+    }
     if (activityId === 'proofread' && typeof params.layer === 'string') {
       const labels: Record<string, string> = {
         quantity: '数量校对',

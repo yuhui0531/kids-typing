@@ -5,6 +5,7 @@ export interface ActivityLook {
 }
 
 const LOOKS: Readonly<Record<string, ActivityLook>> = {
+  islands: { tint: '#b9f1ec', deep: '#10877d' },
   cards: { tint: '#ffe6a8', deep: '#e79a0c' },
   repair: { tint: '#d3e5ff', deep: '#3a7bd5' },
   shells: { tint: '#ffdcd2', deep: '#ec6f50' },

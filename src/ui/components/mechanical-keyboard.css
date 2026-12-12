@@ -1,0 +1,328 @@
+/* 海岛键盘沿用练习的行、列、键距和手指颜色。外壳和沉板不占布局空间。by AI.Coding */
+.kb[data-mechanical] {
+  --case: #70a5b3;
+  --rim: #b6e2e6;
+  --base: #254356;
+  --plastic: #fffdf7;
+  --pigment: 23%;
+  --letter: #18253b;
+  --cap-radius: 9px;
+  position: relative;
+  isolation: isolate;
+  user-select: none;
+  border-color: #213046;
+  background:
+    var(--pattern, linear-gradient(100deg, transparent, #ffffff24 42%, transparent 46%)),
+    linear-gradient(var(--rim), var(--case) 62%, color-mix(in srgb, var(--base) 40%, var(--case)));
+  box-shadow:
+    inset 0 2px 1px #ffffffaf,
+    inset 0 -3px 1px #12223f50,
+    0 4px 0 var(--base),
+    0 6px 0 #192334,
+    0 10px 10px -6px #1f203ea3;
+}
+.kb[data-mechanical]::before {
+  content: '';
+  position: absolute;
+  inset: calc(var(--kp, 14px) * 0.6);
+  border-radius: 11px;
+  background: linear-gradient(color-mix(in srgb, var(--base) 70%, #091124), var(--base));
+  box-shadow:
+    inset 0 3px 4px #060c24c9,
+    0 1.5px 1px #fefbff9c;
+  z-index: -1;
+}
+.kb[data-mechanical]::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 5px 5px,
+    #1c203a 1px,
+    #678397 1.2px,
+    #d0dde1 2.1px,
+    #243658 2.3px,
+    transparent 3px
+  );
+  background-size: calc(100% - 10px) calc(100% - 10px);
+}
+.kb[data-mechanical='1'] {
+  --rim: #dcfaff;
+  --case: #539aca;
+  --base: #243d5a;
+  --plastic: #ddfaff;
+  --cap-radius: 7px;
+  --pigment: 18%;
+}
+.kb[data-mechanical='2'] {
+  --rim: #ffd696;
+  --case: #a9683b;
+  --base: #513125;
+  --plastic: #fff1d0;
+  --cap-radius: 30px;
+  --pattern: repeating-linear-gradient(2deg, #6e382932 0 1px, transparent 2px 6px);
+}
+.kb[data-mechanical='3'] {
+  --rim: #575eaf;
+  --case: #202845;
+  --base: #141836;
+  --plastic: #272f59;
+  --letter: #fcf8ff;
+  --cap-radius: 7px;
+  --pigment: 16%;
+}
+.kb[data-mechanical='4'] {
+  --rim: #ffe4ef;
+  --case: #d67fa2;
+  --base: #784760;
+  --plastic: #fff0f3;
+  --cap-radius: 12px;
+  --pigment: 15%;
+}
+.kb[data-mechanical='5'] {
+  --rim: #7aab79;
+  --case: #438464;
+  --base: #193c35;
+  --plastic: #fff6cf;
+  --cap-radius: 49% 49% 36% 36% / 55% 55% 35% 35%;
+  --pattern: radial-gradient(#07343535 1px, transparent 1.8px);
+  background-size:
+    9px 9px,
+    cover;
+}
+.kb[data-mechanical='5'] .k:where(.mod, :has(.upper), [data-code='Space']) {
+  --cap-radius: 13px;
+}
+.kb[data-mechanical='6'] {
+  --rim: #ffe5d7;
+  --case: #f2afbb;
+  --base: #7d4a54;
+  --plastic: #fff4ef;
+  --cap-radius: 14px;
+  --pigment: 29%;
+  --pattern: repeating-linear-gradient(50deg, #fff7 0 6px, transparent 7px 12px);
+}
+.kb[data-mechanical='7'] {
+  --rim: #c8d4ec;
+  --case: #6d7ba6;
+  --base: #232941;
+  --plastic: #f2f5ff;
+  --pigment: 13%;
+  --cap-radius: 6px;
+}
+.kb[data-mechanical='8'] {
+  --rim: #dcc291;
+  --case: #b48b5f;
+  --base: #0e2832;
+  --plastic: #20464c;
+  --letter: #fff2cf;
+  --pigment: 9%;
+  --cap-radius: 8px;
+}
+.kb[data-mechanical='9'] {
+  --rim: #fdf9ff;
+  --case: #b2a1d3;
+  --base: #4d4a72;
+  --plastic: #f2edff;
+  --pigment: 13%;
+  --letter: #2c2249;
+  --cap-radius: 11px;
+}
+.kb[data-mechanical='10'] {
+  --case: #ec6025;
+  --rim: #ffb34c;
+  --base: #233344;
+  --plastic: #f6f4e9;
+  --pigment: 15%;
+  --cap-radius: 7px;
+  --pattern: repeating-linear-gradient(113deg, #281b1817 0 3px, transparent 4px 9px);
+}
+.kb[data-mechanical='11'] {
+  --case: #307288;
+  --rim: #99e7f4;
+  --base: #0b172c;
+  --plastic: #283953;
+  --letter: #e8fbff;
+  --pigment: 12%;
+  --cap-radius: 5px;
+}
+
+/* 保留键位边界，压下时只压缩裙边，手指仍能按原尺寸测量键中心。 */
+.kb[data-mechanical] .k {
+  --key: color-mix(in srgb, var(--c) var(--pigment), var(--plastic));
+  --lettering: var(--letter);
+  --travel: calc(var(--press, 0) * 4px);
+  container-type: size;
+  min-width: 0;
+  border-color: transparent;
+  border-radius: var(--cap-radius);
+  background: none;
+  box-shadow: none;
+  color: var(--lettering);
+  transform: translateY(var(--travel));
+  -webkit-text-stroke: 0;
+}
+.kb[data-mechanical] .k[data-f=''] {
+  --key: var(--plastic);
+}
+.kb[data-mechanical='8'] .k:is(.mod, [data-code='Space']) {
+  --key: #e8cfa5;
+  --lettering: #21343d;
+}
+.kb[data-mechanical='9'] .k:is(.mod, [data-code='Space']) {
+  --key: #c5b4eb;
+}
+.kb[data-mechanical='10'] .k:is(.mod, [data-code='Space']) {
+  --key: #ff9852;
+}
+.kb[data-mechanical='11'] .k:is(.mod, [data-code='Space']) {
+  --key: #80dbe4;
+  --lettering: #15334d;
+}
+.kb[data-mechanical] .k::before {
+  content: '';
+  position: absolute;
+  inset: -2px -2px calc(-2px + var(--travel));
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, #ffffff1f, transparent 10% 86%, #16182d2a),
+    linear-gradient(
+      color-mix(in srgb, var(--key) 83%, white),
+      color-mix(in srgb, var(--key) 66%, #586078) 65%,
+      color-mix(in srgb, var(--key) 60%, var(--c)) 78%,
+      color-mix(in srgb, color-mix(in srgb, var(--key) 56%, var(--c)) 70%, #1c1d32)
+    );
+  box-shadow:
+    inset 0 1px 1px #fff9,
+    inset -1px -2px 1px #18152e40,
+    inset 1px 0 1px #fff7,
+    0 1.5px 1px #080f29c2,
+    0 2px 5px #0209187a;
+}
+.kb[data-mechanical] .cap-face {
+  position: absolute;
+  inset: 0 1px clamp(4px, 13%, 8px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: inherit;
+  background-color: var(--key);
+  background-image:
+    linear-gradient(158deg, #ffffff31, transparent 48%),
+    radial-gradient(ellipse at 53% 5%, #45405b12, transparent 70%),
+    linear-gradient(100deg, #ffffff12, transparent 70%, #ffffff19);
+  box-shadow:
+    inset 0 1.3px 1px #fffc,
+    inset 1px 0 1px #ffffff61,
+    inset 0 -1.5px 1.5px #ffffff52,
+    0 1px 1.5px #192a402f,
+    0 0 0 0.6px #20203326;
+  text-shadow: 0 0.6px 0 #ffffff2b;
+  line-height: 1;
+}
+.kb[data-mechanical] .cap-face .legend {
+  color: inherit;
+}
+/* 闯关画面会压低键高，双层符号和 F/J 的凸点仍需留出间距。 */
+.kb[data-mechanical] .k:not(.mod) .cap-face {
+  font-size: min(1em, 54cqh);
+}
+.kb[data-mechanical] .k.bump::after {
+  width: 36%;
+  bottom: calc(6% + clamp(4px, 13%, 8px));
+  height: clamp(2px, 0.32vh, 4px);
+  background: currentColor;
+  box-shadow:
+    0 1px 1px #fff9,
+    0 -1px 0 #16193542;
+  opacity: 1;
+}
+.kb[data-mechanical] .k[data-code='Space']:not(.hit, .wrong, .target) .cap-face::before,
+.kb[data-mechanical] .k[data-code='Space']:not(.hit, .wrong, .target) .cap-face::after {
+  content: '';
+  background: currentColor;
+  opacity: 0.52;
+  width: 13%;
+  height: 2px;
+  margin-inline: 6%;
+  border-radius: 3px;
+}
+
+/* 保留手指色的裙边，用符号辅助区分按对和按错。 */
+.kb[data-mechanical] .k.target {
+  --key: var(--target-tone);
+  --lettering: #1d2336;
+}
+.kb[data-mechanical]:has(.hands) .k.target:not(.hit, .wrong) .cap-face {
+  -webkit-text-stroke: 3px white;
+  paint-order: stroke fill;
+}
+.kb[data-mechanical] .k.target::before {
+  outline: 2px solid #fffcdf;
+  box-shadow:
+    0 0 10px color-mix(in srgb, var(--key) 88%, #fff),
+    inset 0 -2px 0 #2725364a;
+}
+.kb[data-mechanical] .k.target:not(.hit, .wrong) .cap-face::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  width: 10px;
+  height: 5px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  opacity: 1;
+}
+.kb[data-mechanical] .k.hit {
+  --key: #80e7b7;
+  --lettering: #103b37;
+}
+.kb[data-mechanical] .k.wrong {
+  --key: #ff9d94;
+  --lettering: #482339;
+}
+.kb[data-mechanical] .k:is(.hit, .wrong) .cap-face::after {
+  content: '✓';
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid #fffdf4;
+  border-radius: 50%;
+  background: #146350;
+  color: white;
+  font:
+    bold 12px/14px system-ui,
+    sans-serif;
+  text-align: center;
+  opacity: 1;
+}
+.kb[data-mechanical] .k.wrong .cap-face::after {
+  content: '×';
+  background: #8c3546;
+}
+
+/* 有手影时由手影同步逐帧下压。独立预览与闯关只响应有效输入的反馈。 */
+.kb[data-mechanical]:not(:has(.hands)) .k.hit {
+  transform: translateY(var(--travel));
+  box-shadow: none;
+}
+.kb[data-mechanical]:not(:has(.hands), .still) .k,
+.kb[data-mechanical]:not(:has(.hands), .still) .k::before {
+  transition:
+    transform 95ms ease-out,
+    bottom 95ms ease-out;
+}
+.kb[data-mechanical]:not(:has(.hands), .still) .k:is(.hit, .wrong) {
+  --travel: 4px;
+  transition-duration: 28ms;
+}
+.kb[data-mechanical]:not(:has(.hands), .still) .k:is(.hit, .wrong)::before {
+  transition-duration: 28ms;
+}
+.kb[data-mechanical].still .k {
+  --travel: 0px;
+}

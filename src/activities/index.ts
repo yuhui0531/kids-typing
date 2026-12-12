@@ -33,6 +33,7 @@ const registered = import.meta.glob<Activity>(
     './shadow-lab/logic.ts',
     './proofread/logic.ts',
     './route-book/logic.ts',
+    './islands/logic.ts',
     // 新玩法在这份名单增加自己的逻辑入口。
   ],
   { eager: true, import: 'activity' },

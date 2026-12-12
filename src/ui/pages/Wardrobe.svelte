@@ -7,6 +7,7 @@
   import { STAR_PATH } from '../art';
   import { app } from '../state.svelte';
   import Mascot from '../components/Mascot.svelte';
+  import Icon from '../components/Icon.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import WearIcon, { wearViewBoxes } from '../components/WearIcon.svelte';
 
@@ -308,7 +309,15 @@
   class:still={profile?.settings.animations === false}
   id="wardrobe"
 >
-  <PageHeader title="小八衣橱" {busy} onBack={() => (app.route = { name: 'map' })} />
+  <PageHeader title="小八衣橱" {busy} onBack={() => (app.route = { name: 'map' })}>
+    <button
+      class="cap btn sun small"
+      disabled={busy}
+      onclick={() => (app.route = { name: 'islands', from: 'wardrobe' })}
+    >
+      <Icon name="island" size={21} /> 海岛试装间
+    </button>
+  </PageHeader>
 
   <div class="pagecol room-layout">
     <section class="cap fitting-room wardrobe-preview" aria-label="小八的装扮" bind:this={room}>

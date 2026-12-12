@@ -1,0 +1,243 @@
+// PC 海岛闯关从家庭地图进入，同名成员按档案 ID 切换。by AI.Coding
+import { expect, test, type Page } from '@playwright/test';
+import { LESSONS } from '../src/content/lessons';
+
+const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name });
+const selector = (page: Page) => page.getByRole('combobox', { name: '切换孩子' });
+
+/** 与主线冒烟用例一样完成引导和 1-1，让本机及服务端都能验证解锁条件。 */
+async function unlock(page: Page) {
+  await expect(page.getByText('先学坐姿和手型')).toBeVisible();
+  await page.keyboard.press('Space');
+  for (const id of ['0-2', '0-3']) {
+    await expect(page.locator('.pbar .title')).toContainText(id);
+    await page.keyboard.press('Space');
+    await page.keyboard.type(LESSONS.find((lesson) => lesson.id === id)!.text);
+  }
+  await expect(page.locator('.node.cur')).toContainText('1-1');
+  await page.keyboard.press('Space');
+  const skip = button(page, /^跳过$/);
+  const ready = page.getByText('两根食指按住 F 和 J', { exact: true });
+  await expect(skip.or(ready)).toBeVisible();
+  if (await skip.isVisible()) await skip.click();
+  await expect(ready).toBeVisible();
+  await page.keyboard.down('KeyF');
+  await page.keyboard.down('KeyJ');
+  await expect(page.getByText('松开就开始！')).toBeVisible();
+  await page.keyboard.up('KeyF');
+  await page.keyboard.up('KeyJ');
+  await expect(page.locator('#practice:not([inert])')).toBeVisible();
+  for (;;) {
+    const text = await page
+      .locator('.line .ch')
+      .evaluateAll((chars) =>
+        chars.map((cell) => (cell.classList.contains('sp') ? ' ' : cell.textContent)).join(''),
+      );
+    expect(text.length).toBeGreaterThan(0);
+    const more = await page.locator('.next-page').textContent();
+    await page.keyboard.type(text, { delay: 110 });
+    if (!more) break;
+  }
+  await expect(page.locator('#result')).toContainText('新关卡解锁');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.node.cur')).toContainText('1-2');
+}
+
+/** 共用同一个测试家庭，先检查单人入口，再添加两名同名同头像的新成员。 */
+async function family(page: Page) {
+  // 本机测试服务模拟一个独立家庭网络，与同库运行的主线用例分开计数。
+  await page.route(/^http:\/\/localhost:\d+\/api\//, (route) =>
+    route.continue({ headers: { ...route.request().headers(), 'x-real-ip': '192.0.2.17' } }),
+  );
+  await page.goto('./');
+  await page.getByRole('tab', { name: '注册新家庭' }).click();
+  await page.getByLabel('家庭名称').fill('海岛测试家庭');
+  const account = `isle${Date.now()}`;
+  await page.getByLabel(/账号/).fill(account);
+  await page.getByLabel(/新密码/).fill('e2e-password-1');
+  await page.getByLabel('再输一次').fill('e2e-password-1');
+  await button(page, /^注册$/).click();
+  await page.getByPlaceholder('4 位数字').fill('1234');
+  await button(page, '下一步').click();
+  await button(page, '我记好了').click();
+  const ids: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    if (i > 0) {
+      await page.locator('.me').click();
+      await button(page, '新的小伙伴').click();
+    }
+    await page.locator('.kid').first().click();
+    await page.getByLabel('名字（可不填）').fill('小海');
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/members') && response.request().method() === 'POST',
+    );
+    await button(page, '开始 →').click();
+    ids.push((await (await saved).json()).id);
+    await unlock(page);
+    if (i === 0) {
+      await button(page, '海岛闯关').click();
+      await expect(button(page, '开始闯关')).toBeEnabled();
+      await expect(button(page, '家庭接力')).toHaveCount(0);
+      await button(page, /地图/).click();
+      await expect(page.locator('#map')).toBeVisible();
+    }
+  }
+  expect(new Set(ids).size).toBe(3);
+  await button(page, '海岛闯关').click();
+  await expect(page.getByText('海岛试装间', { exact: true })).toBeVisible();
+  return { ids, account };
+}
+
+/** 每棒都检查真实同步回执，不能只看同名孩子的结算文字。 */
+async function completeIsland(page: Page, text: string) {
+  const upload = page.waitForResponse((response) => {
+    const req = response.request();
+    return (
+      req.method() === 'POST' &&
+      req.url().endsWith('/api/sync') &&
+      req.postDataJSON()?.records?.some((r: { refId: string }) => r.refId === 'islands')
+    );
+  });
+  await page.keyboard.type(text, { delay: 110 });
+  const response = await upload;
+  const record = response
+    .request()
+    .postDataJSON()
+    .records.find((r: { refId: string }) => r.refId === 'islands');
+  expect((await response.json()).accepted).toContainEqual({
+    memberId: record.memberId,
+    clientId: record.clientId,
+    ver: record.ver,
+  });
+  return record.memberId as string;
+}
+
+test('从单人海岛到同名三人独立换装、闯关和家庭接力', async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  const { ids, account } = await family(page);
+  await expect(page.locator('.wardrobe-grid button')).toHaveCount(12);
+  await expect(button(page, /^机甲坞$/)).toBeInViewport({ ratio: 0.98 });
+  const child = selector(page);
+  const options = child.locator('option');
+  await expect(options).toHaveCount(3);
+  expect(new Set(await options.allTextContents()).size).toBe(3);
+  await expect(child).toHaveValue(ids[2]!);
+  const stars = button(page, /^星灯礁$/);
+  const aurora = button(page, /^极光湾$/);
+  const port = button(page, /^晴帆港$/);
+  const apply = button(page, '应用搭配');
+  await stars.click();
+  await button(page, '进阶').click();
+  await button(page, '目标键 · 薄荷青').click();
+  await apply.click();
+  await child.selectOption(ids[0]!);
+  await expect(port).toHaveAttribute('aria-pressed', 'true');
+  await aurora.click();
+  await apply.click();
+  await child.selectOption(ids[1]!);
+  await expect(port).toHaveAttribute('aria-pressed', 'true');
+  await child.selectOption(ids[2]!);
+  await expect(stars).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(page, '进阶')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(page, '目标键 · 薄荷青')).toHaveAttribute('aria-pressed', 'true');
+  await child.selectOption(ids[0]!);
+  await expect(aurora).toHaveAttribute('aria-pressed', 'true');
+
+  await port.click();
+  await apply.click();
+  // 另一个标签页给同一位孩子换键盘，原页面开始练习时不能用旧搭配覆盖它。
+  const secondTab = await page.context().newPage();
+  await secondTab.goto('./');
+  await button(secondTab, '海岛闯关').click();
+  await button(secondTab, /^键盘$/).click();
+  await button(secondTab, /^月球银$/).click();
+  await button(secondTab, '应用搭配').click();
+  await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '7');
+  await secondTab.close();
+  await page.bringToFront();
+  await button(page, '轻松').click();
+  await button(page, '开始闯关').click();
+  await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '7');
+  const sequence = page.locator('[aria-label="练习内容"] b');
+  await expect(sequence).toHaveText(['f', 'j', 'f', 'j']);
+  await page.keyboard.type('f');
+  await button(page, '暂停并存档').click();
+  await button(page, '回海岛').click();
+  await expect(button(page, /继续上次练习/)).toBeVisible();
+  await child.selectOption(ids[1]!);
+  await expect(button(page, /继续上次练习/)).toHaveCount(0);
+  await child.selectOption(ids[0]!);
+  await button(page, /继续上次练习/).click();
+  await expect(sequence.nth(1)).toHaveAttribute('aria-current', 'step');
+  await button(page, '这局重来').click();
+  await button(page, '从头再来').click();
+  await expect(sequence.first()).toHaveAttribute('aria-current', 'step');
+  expect(await completeIsland(page, 'dfjfj')).toBe(ids[0]);
+  await expect(button(page, '下一关')).toBeVisible();
+  await button(page, /错键回练/).click();
+  await expect(sequence).toHaveText(['f', 'f']);
+  expect(await completeIsland(page, 'ff')).toBe(ids[0]);
+  await button(page, '回海岛').click();
+  await expect(button(page, /第 1 关.*已完成/)).toBeVisible();
+  await button(page, '家庭接力').click();
+  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(3);
+  await button(page, '开始接力').click();
+  // 接力中途先去完成另一局，仍能找回原队伍和按键位置。
+  await expect(sequence.first()).toHaveText('j');
+  await page.keyboard.type('j');
+  await button(page, '暂停并存档').click();
+  await button(page, '回海岛').click();
+  await expect(button(page, /继续接力/)).toBeVisible();
+  await button(page, /第 1 关.*已完成/).click();
+  await button(page, '开始闯关').click();
+  await expect(sequence.first()).toHaveText('f');
+  expect(await completeIsland(page, 'fjfj')).toBe(ids[0]);
+  await button(page, '回海岛').click();
+  await button(page, /继续接力/).click();
+  await expect(sequence.nth(1)).toHaveAttribute('aria-current', 'step');
+  const team: string[] = [];
+  for (let leg = 1; leg <= 3; leg++) {
+    await expect(page.getByText(`家庭接力 · 第 ${leg} / 3 棒`)).toBeVisible();
+    await expect(sequence.first()).toBeVisible();
+    const text = (await sequence.allTextContents())
+      .slice(leg === 1 ? 1 : 0)
+      .join('')
+      .replaceAll('空格', ' ');
+    team.push(await completeIsland(page, text));
+    await button(page, leg === 3 ? /回到.*小海/ : /交给.*小海/).click();
+  }
+  expect(team[0]).toBe(ids[0]);
+  expect(new Set(team)).toEqual(new Set(ids));
+  await expect(child).toHaveValue(ids[0]!);
+  await button(page, '贴纸册').click();
+  const album = page.getByRole('dialog', { name: '贴纸册' });
+  await expect(album).toContainText('家庭星 1 / 12');
+  await expect(album.getByRole('button', { name: /晴帆港.*★/ })).toBeVisible();
+
+  // 新设备登录，验证偏好、个人关卡、家庭星都来自真实同步结果。
+  const device = await browser.newContext();
+  try {
+    const other = await device.newPage();
+    await other.goto('./');
+    await other.getByLabel(/账号/).fill(account);
+    await other.getByLabel('登录密码').fill('e2e-password-1');
+    await button(other, /^登录$/).click();
+    await expect(other.locator('.kid:not(.add)')).toHaveCount(3);
+    await other.locator('.kid:not(.add)').first().click();
+    await button(other, '小八衣橱').click();
+    await button(other, '海岛试装间').click();
+    await selector(other).selectOption(ids[2]!);
+    await expect(button(other, '进阶')).toHaveAttribute('aria-pressed', 'true');
+    await expect(other.locator('.kb')).toHaveAttribute('data-mechanical', '3');
+    await button(other, /^晴帆港$/).click();
+    await button(other, '轻松').click();
+    await expect(button(other, /第 1 关.*已完成/)).toHaveCount(0);
+    await selector(other).selectOption(ids[0]!);
+    await expect(button(other, /第 1 关.*已完成/)).toBeVisible();
+    await button(other, '贴纸册').click();
+    await expect(other.getByRole('dialog')).toContainText('家庭星 1 / 12');
+  } finally {
+    await device.close();
+  }
+});

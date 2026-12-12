@@ -54,6 +54,8 @@ export interface ActivityResult {
   score: number;
   chars: number;
   passed: boolean;
+  /** 由按键证据重放得到的首次命中与重复错误，不读取上传的统计值。 */
+  typing?: { firstTryCorrect: number; extraErrors: number; accuracy: number };
 }
 
 export interface ActivityEvidence {

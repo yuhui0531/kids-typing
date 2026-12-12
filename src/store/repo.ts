@@ -37,6 +37,7 @@ import { CHALLENGE_ID } from '../content/lessons';
 import { coinsFor, normalizeWear, SHOP, shopItemAvailable } from '../engine/combo';
 import { coralCorrect, CORAL_PASS } from '../engine/coral';
 import { isIme } from '../engine/metrics';
+import { isIslandStyle, type IslandStyle } from '../engine/island-style';
 
 /** A checkpoint carries every observation so a failed write can be replayed without losing keys. */
 export interface PracticeWrite {
@@ -56,6 +57,8 @@ export type MemberStateAck = Pick<
   | 'id'
   | 'badges'
   | 'wearAt'
+  | 'islandStyle'
+  | 'islandStyleAt'
   | 'wish'
   | 'wishAt'
   | 'errands'
@@ -162,6 +165,10 @@ function normalizeProfileWear(profile: Profile): Profile {
   if (profile.settings.wear !== undefined) {
     profile.settings.wear = normalizeWear(profile.settings.wear);
   }
+  if (profile.islandStyle !== undefined && !isIslandStyle(profile.islandStyle)) {
+    delete profile.islandStyle;
+    delete profile.islandStyleAt;
+  }
   return profile;
 }
 
@@ -208,6 +215,9 @@ function mergeMember(local: Profile | undefined, remote: Profile): Profile {
   const localSound = local && (local.soundAt ?? 0) > (remote.soundAt ?? 0);
   const localWish = local && (local.wishAt ?? 0) > (remote.wishAt ?? 0);
   const localWear = local && (local.wearAt ?? 0) > (remote.wearAt ?? 0);
+  const localStyle =
+    local?.islandStyle !== undefined &&
+    (remote.islandStyle === undefined || (local.islandStyleAt ?? 0) > (remote.islandStyleAt ?? 0));
   const localShowcase = local && (local.showcaseAt ?? 0) > (remote.showcaseAt ?? 0);
   const localReadingMode =
     local &&
@@ -229,6 +239,7 @@ function mergeMember(local: Profile | undefined, remote: Profile): Profile {
     },
     ...(localSound && { soundAt: local.soundAt }),
     ...(localWear && { wearAt: local.wearAt }),
+    ...(localStyle && { islandStyle: local.islandStyle, islandStyleAt: local.islandStyleAt }),
     ...(localWish && { wish: local.wish, wishAt: local.wishAt }),
     ...(localReadingMode &&
       local.readingModeAt !== undefined && { readingModeAt: local.readingModeAt }),
@@ -322,6 +333,13 @@ export class Repo {
         local.settings.wear = remote.settings.wear;
         local.wearAt = remote.wearAt;
       }
+      // 迟到的首次上传回执不覆盖其间的重新选择。旧服务没有此字段，保留本机值等待再传。
+      const styleConfirmed =
+        Number.isSafeInteger(remote.islandStyleAt) && isIslandStyle(remote.islandStyle);
+      if (styleConfirmed && local.islandStyleAt === sent.islandStyleAt) {
+        local.islandStyle = remote.islandStyle;
+        local.islandStyleAt = remote.islandStyleAt;
+      }
       if (local.wishAt === sent.wishAt && remote.wishAt !== undefined) {
         local.wish = remote.wish;
         local.wishAt = remote.wishAt;
@@ -387,7 +405,8 @@ export class Repo {
         (local.badges ??= {})[key] = Math.min(local.badges[key] ?? at, at);
       }
       await profiles.put(normalizeProfileWear(local));
-      if (dirty[remote.id] === revision) delete dirty[remote.id];
+      if (dirty[remote.id] === revision && (sent.islandStyle === undefined || styleConfirmed))
+        delete dirty[remote.id];
     }
     await meta.put(dirty, 'dirtyMembers');
     await tx.done;
@@ -1215,6 +1234,22 @@ export class Repo {
     await markMember(tx.objectStore('meta'), id);
     await tx.done;
 
+    return profile;
+  }
+
+  /** 一次保存选中孩子的整组试装偏好，保留其他标签页刚写入的设置和奖励。 */
+  async setIslandStyle(id: string, style: IslandStyle): Promise<Profile> {
+    if (!isIslandStyle(style)) throw new Error('试装选项无效，请重新选择');
+    const snapshot = { ...style };
+    const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
+    const store = tx.objectStore('profiles');
+    const profile = await store.get(id);
+    if (!profile) throw new MissingProfileError();
+    profile.islandStyle = snapshot;
+    profile.islandStyleAt = Math.max(Date.now(), (profile.islandStyleAt ?? 0) + 1);
+    await store.put(normalizeProfileWear(profile));
+    await markMember(tx.objectStore('meta'), id);
+    await tx.done;
     return profile;
   }
 

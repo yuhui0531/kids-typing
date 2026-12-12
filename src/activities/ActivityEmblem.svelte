@@ -18,7 +18,16 @@
   stroke-linecap="round"
   stroke-linejoin="round"
 >
-  {#if id === 'cards'}
+  {#if id === 'islands'}
+    <circle cx="43" cy="20" r="10" fill="#ffce51" />
+    <ellipse cx="32" cy="49" rx="27" ry="8" fill={look.tint} />
+    <path d="M9 47Q26 24 55 47Q32 55 9 47Z" fill="#ffe29c" />
+    <path d="M22 42Q28 29 24 18L29 18Q34 33 28 42Z" fill="#da955f" />
+    <path
+      d="M26 17Q16 6 5 19L18 20Q7 24 10 33L26 22L40 29Q41 20 32 17L42 12Q31 4 26 17Z"
+      fill="#52ce9f"
+    />
+  {:else if id === 'cards'}
     <rect x="9" y="14" width="30" height="40" rx="5" fill="#fff" transform="rotate(-12 24 34)" />
     <rect
       x="24"

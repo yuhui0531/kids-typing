@@ -52,6 +52,7 @@ function hasRouteBookDraftEdits(data: Record<string, Json>): boolean {
 
 /** 空闲浏览退出时无需恢复；有正文的草稿允许续写。 */
 export function shouldSaveActivityDraft(id: string | undefined, payload: Json) {
+  if (id === 'islands') return Array.isArray(payload) && payload.length > 0;
   const data = isPlainObj(payload) ? payload : null;
   if (id === 'notes')
     return ['write', 'copy', 'reply'].includes(String(data?.mode)) && Boolean(data?.text);
