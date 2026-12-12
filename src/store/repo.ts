@@ -35,7 +35,7 @@ import type {
   KeyStatRec,
 } from './db';
 import { CHALLENGE_ID } from '../content/lessons';
-import { coinsFor, normalizeWear, SHOP, shopItemAvailable } from '../engine/combo';
+import { coinsFor, normalizeWear, SHOP, shopItemAvailable, type Wear } from '../engine/combo';
 import { coralCorrect, CORAL_PASS } from '../engine/coral';
 import { isIme } from '../engine/metrics';
 import {
@@ -84,6 +84,29 @@ export interface FamilyItemAck {
   ver: number;
   item?: FamilyItem;
   reason?: string;
+}
+
+/** 只提交在试衣间改过的单件。null 表示摘下，未提及的部位沿用最新档案。 */
+export interface FittingChanges {
+  wear: Partial<Record<keyof Wear, string | null>>;
+  purchase: readonly string[];
+}
+
+/** 在等待数据库期间，确认清单和孩子刚选中的部位都不能被界面继续改写。 */
+function fittingPicks(fitting: FittingChanges) {
+  if (
+    !fitting.wear ||
+    typeof fitting.wear !== 'object' ||
+    Array.isArray(fitting.wear) ||
+    !Array.isArray(fitting.purchase)
+  )
+    throw new Error('装扮清单无效，请重新选择');
+  const picks = Object.entries(fitting.wear).map(([slot, id]) => {
+    const item = SHOP.find((it) => it.slot === slot && (id === null || it.id === id));
+    if (!item) throw new Error('装扮部位无效，请重新选择');
+    return { slot: item.slot, item: id === null ? null : item };
+  });
+  return { picks, purchase: [...fitting.purchase] };
 }
 
 export class MissingProfileError extends Error {
@@ -340,6 +363,17 @@ export class Repo {
       if (local.wearAt === sent.wearAt) {
         local.settings.wear = remote.settings.wear;
         local.wearAt = remote.wearAt;
+      } else if (local.settings.wear) {
+        // 等回执时可能搭配了另一件物品。只还原被拒的单件，不覆盖后续选择。
+        const wear = normalizeWear(local.settings.wear);
+        const previous = normalizeWear(remote.settings.wear);
+        for (const slot of Object.keys(wear) as (keyof Wear)[]) {
+          const key = `own:${wear[slot]}`;
+          if (sent.badges?.[key] === undefined || local.badges?.[key] !== undefined) continue;
+          if (previous[slot]) Object.assign(wear, { [slot]: previous[slot] });
+          else delete wear[slot];
+        }
+        local.settings.wear = wear;
       }
       // 首次购买被拒时，服务端用时间 0 表示从未设置过。旧服务缺少此字段，继续等待同步。
       const styleConfirmed =
@@ -1261,24 +1295,27 @@ export class Repo {
     return profile;
   }
 
-  /** 在同一读写事务中合并换装和航线难度，避免旧标签覆盖其他页面的新选择。 */
+  /** 用同一读写事务核对套装和单件，任何一项失效都不写入本机。 */
   async setIslandStyle(
     id: string,
-    style: IslandStyle | ((saved?: IslandStyle) => IslandStyle),
+    style: IslandStyle | ((saved?: IslandStyle) => IslandStyle) | undefined,
     purchase?: readonly number[],
+    fitting?: FittingChanges,
   ): Promise<Profile> {
     if (purchase !== undefined && !Array.isArray(purchase))
       throw new Error('购买清单无效，请重新选择');
     const confirmed = purchase ? [...purchase] : undefined;
-    const tx = this.db.transaction(['profiles', 'coinRecords', 'meta'], 'readwrite');
+    const singles = fitting && fittingPicks(fitting);
+    const tx = this.db.transaction(['profiles', 'coinRecords', 'meta', 'progress'], 'readwrite');
     const store = tx.objectStore('profiles');
     const profile = await store.get(id);
     if (!profile) throw new MissingProfileError();
     const previous = profile.islandStyle;
     const next = typeof style === 'function' ? style(previous && { ...previous }) : style;
-    if (!isIslandStyle(next)) throw new Error('试装选项无效，请重新选择');
-    profile.islandStyle = { ...next };
-    const needed = missingThemes(profile.islandStyle, profile.badges, previous);
+    // 只换单件时跳过主题写入，未设置主题与主动还原为 {} 的档案应保持区别。
+    if (style === undefined ? !singles : !isIslandStyle(next))
+      throw new Error('试装选项无效，请重新选择');
+    const needed = next ? missingThemes(next, profile.badges, previous) : [];
     if (needed.length && !confirmed) throw new Error('请先确认购买所选主题');
     // 其他标签页可能已经买过或改穿了旧款。不要用过期确认单替孩子增减购买项目。
     if (
@@ -1286,19 +1323,55 @@ export class Repo {
       (confirmed.length !== needed.length || needed.some((i) => !confirmed.includes(i)))
     )
       throw new Error('购买清单已变化，请重新确认');
-    if (needed.length) {
+    const now = Date.now();
+    const items: (typeof SHOP)[number][] = [];
+    if (singles) {
+      const wear = normalizeWear(profile.settings.wear);
+      for (const { slot, item } of singles.picks) {
+        if (!item) {
+          delete wear[slot];
+          continue;
+        }
+        Object.assign(wear, { [slot]: item.id });
+        if (profile.badges?.[`own:${item.id}`] === undefined) items.push(item);
+      }
+      if (
+        items.length !== singles.purchase.length ||
+        items.some((item) => !singles.purchase.includes(item.id))
+      )
+        throw new Error('购买清单已变化，请重新确认');
+      if (items.some((item) => !shopItemAvailable(item, now)))
+        throw new Error('装扮已下架，请重新选择');
+      if (items.some((item) => 'season' in item)) {
+        const harbor = await tx.objectStore('progress').get([id, '3-6']);
+        if (harbor?.firstPassedAt === undefined || harbor.firstPassedAt > now)
+          throw new Error('通过 3-6 后才能购买季节装扮');
+      }
+      if (singles.picks.length) {
+        profile.settings.wear = wear;
+        profile.wearAt = Math.max(now, (profile.wearAt ?? 0) + 1);
+      }
+    }
+    if (needed.length || items.length) {
       const records = await tx.objectStore('coinRecords').index('byProfile').getAll(id);
       const balance = coinsFor(records, id, profile.badges);
-      const price = needed.reduce((total, i) => total + themePrices[i]!, 0);
+      const price =
+        needed.reduce((total, i) => total + themePrices[i]!, 0) +
+        items.reduce((total, item) => total + item.price, 0);
       if (balance < price) throw new Error(`还差 ${price - balance} 个海星币，先去练习吧`);
-      // 同一笔混搭使用相同时间，服务端据此整单确认。连续两笔即使同毫秒也分开。
+      // 同一笔混搭中的主题共用时间，服务端据此整组确认。连续两笔即使同毫秒也分开。
       const at = Math.max(
-        Date.now(),
+        now,
         ...themeItems.map((item) => (profile.badges?.[`own:${item.id}`] ?? 0) + 1),
       );
       for (const i of needed) (profile.badges ??= {})[`own:theme-${i}`] = at;
+      // 季节商品按实际购买时点校验。心愿沿用拥有标记隐藏，拒购后可自动恢复。
+      for (const item of items) (profile.badges ??= {})[`own:${item.id}`] = now;
     }
-    profile.islandStyleAt = Math.max(Date.now(), (profile.islandStyleAt ?? 0) + 1);
+    if (next) {
+      profile.islandStyle = { ...next };
+      profile.islandStyleAt = Math.max(now, (profile.islandStyleAt ?? 0) + 1);
+    }
     await store.put(normalizeProfileWear(profile));
     await markMember(tx.objectStore('meta'), id);
     await tx.done;

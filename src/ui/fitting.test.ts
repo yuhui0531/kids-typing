@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import type { Wear } from '../engine/combo';
+import { quote, tryOn, uncover } from './fitting';
+
+const outfit: Wear = {
+  head: 'straw-hat',
+  face: 'goggles',
+  neck: 'scarf',
+  color: 'mint-green',
+  hand: 'balloon',
+  keycap: 'coral-pink',
+};
+describe('试衣间预览与报价', () => {
+  it('换小八造型展示自带头饰、领饰和体色，保留键帽与手持，换岛和轴音不碰配饰', () => {
+    const original = { ...outfit };
+    const mascot = tryOn(original, uncover(original, { mascot: 1 }));
+    expect(mascot).toEqual({ hand: 'balloon', keycap: 'coral-pink' });
+    expect(tryOn(mascot, { head: 'crown' })).toEqual({ ...mascot, head: 'crown' });
+    expect(uncover(original, { island: 1, sound: 3, tone: 2 })).toEqual({});
+    expect(original).toEqual(outfit);
+  });
+  it('换键盘只移除键帽，换整套保留手持，恢复原装才摘下全部', () => {
+    const keyboard = tryOn(outfit, uncover(outfit, { keyboard: 0 }));
+    expect(keyboard.keycap).toBeUndefined();
+    expect(keyboard.head).toBe('straw-hat');
+    expect(tryOn(outfit, uncover(outfit, { keyboard: 2, mascot: 2, island: 2 }))).toEqual({
+      hand: 'balloon',
+    });
+    expect(tryOn(outfit, uncover(outfit, {}, true))).toEqual({});
+  });
+  it('混搭只收未拥有的套装和单件，同一部位改选后只收最后试穿的那件', () => {
+    const profile = { badges: { 'own:theme-3': 0, 'own:straw-hat': 0 } };
+    const style = { keyboard: 2, island: 2, mascot: 3 };
+    const wear = tryOn({ head: 'straw-hat', neck: 'scarf' }, { neck: 'swim-ring' });
+    const order = quote(profile, style, wear);
+    expect(order.themes).toEqual([2]);
+    expect(order.items.map((i) => i.id)).toEqual(['swim-ring']);
+    expect(order.total).toBe(240 + 70);
+    expect(quote(profile, style, tryOn(wear, { neck: null })).total).toBe(240);
+    expect(quote({ ...profile, islandStyle: style }, style, { head: 'straw-hat' }).total).toBe(0);
+  });
+});

@@ -5,21 +5,28 @@
   import { islandAppearance } from '../island-appearance';
   import { earningTip } from '../earning-tip';
   import { beep, previewSwitch, unlockAudio } from '../../audio/sound';
-  import { coinsFor } from '../../engine/combo';
+  import { SHOP, coinsFor } from '../../engine/combo';
   import { fingerFor, fingerIdFor, fingerName } from '../../engine/fingers';
   import { rows } from '../../engine/layout';
-  import {
-    missingThemes,
-    themePrices,
-    themeSlots,
-    type IslandStyle,
-  } from '../../engine/island-style';
+  import { missingThemes, themePrices, themeSlots } from '../../engine/island-style';
   import type { CoinRow } from '../../store/db';
   import { islandNames } from '../../activities/islands/content';
   import { memberLabel } from '../../activities/islands/history';
-  import { islandIcon, keyIcon, mascotIcon, islandPalette } from '../art/island-icons';
+  import { islandIcon, islandPalette } from '../art/island-icons';
   import { landmarks, palm, skyline } from '../art/island-art';
   import { STAR_PATH } from '../art';
+  import FittingShelf from '../components/FittingShelf.svelte';
+  import AccessoryArt from '../components/AccessoryArt.svelte';
+  import {
+    keys,
+    mascots,
+    quote,
+    tryOn,
+    uncover,
+    type Outfit,
+    type Item,
+    type AccessoryPatch,
+  } from '../fitting';
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
   import Mascot from '../components/Mascot.svelte';
@@ -34,59 +41,19 @@
     [...app.profiles].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
   );
   const member = $derived(memberLabel(profile, children));
-  const wear = $derived(profile.settings.wear);
-  const covered = $derived(
-    [
-      wear?.keycap && '键帽',
-      wear?.color && '体色',
-      (wear?.head || wear?.face) && '头饰',
-      wear?.neck && '领饰',
-    ]
-      .filter(Boolean)
-      .join('、'),
-  );
-
-  const keys = [
-    '风帆白',
-    '冰晶蓝',
-    '榉木圆键',
-    '星轨靛',
-    '樱花瓷',
-    '恐龙蛋',
-    '奶油糖',
-    '月球银',
-    '深海墨',
-    '月光紫',
-    '竞速橙',
-    '炫光钛',
-  ];
-  const mascots = [
-    '小船长',
-    '雪地向导',
-    '果园小八',
-    '观星师',
-    '花信使',
-    '小角龙',
-    '甜点师',
-    '宇航员',
-    '听歌客',
-    '蝶语师',
-    '领航员',
-    '机械师',
-  ];
-  const modes = ['套装', '键盘', '小岛', '小八'];
-  const tones = ['蜂蜜黄', '蜜桃粉', '薄荷青', '葡萄紫'];
+  let accessories = $state.raw<AccessoryPatch>({});
+  const wear = $derived(tryOn(profile.settings.wear, accessories));
+  const extras = $derived(SHOP.filter((i) => wear[i.slot] === i.id));
+  let now = $state(Date.now());
   const sounds = ['原音', '奶油轴', '青轴', '红轴'];
-  const options = [islandNames, keys, islandNames, mascots];
   const sunset = $props.id();
   const platform = isMac ? 'mac' : 'win';
   const layout = rows(platform).flat();
 
   // 只暂存改过的部位。闯关来源中的岛和难度只用于返回，不带进搭配。
-  type Outfit = Omit<IslandStyle, 'difficulty'>;
   let preview = $state.raw<Outfit>();
   let restore = $state(false);
-  let tab = $state(0);
+  const editing = $derived(restore || !!preview || Object.keys(accessories).length > 0);
   let busy = $state(false);
   let note = $state('');
   let cheer = $state(0);
@@ -96,16 +63,22 @@
   let readFailed = $state(false);
   let refresh = $state(0);
   let checkout: HTMLDialogElement;
-  type Order = { member: string; themes: number[]; total: number; balance: number };
+  type Order = ReturnType<typeof quote> & { member: string; balance: number; revision: string };
+  const revision = $derived([profile.wearAt, profile.islandStyleAt].join('/'));
   let order = $state.raw<Order>();
   const style = $derived<Outfit>({
     ...(restore ? {} : islandAppearance(profile.islandStyle)),
     ...preview,
   });
   const balance = $derived(records && coinsFor(records, owner, profile.badges));
-  // 同一套搭配的不同部位只计价一次，既有搭配可以继续用在原部位。
-  const needed = $derived(missingThemes(style, profile.badges, profile.islandStyle));
-  const total = $derived(needed.reduce((sum, id) => sum + themePrices[id]!, 0));
+  const cost = $derived(quote(profile, style, wear));
+  const needed = $derived(cost.themes);
+  const total = $derived(cost.total);
+  const count = $derived(
+    [needed.length && needed.length + ' 套', cost.items.length && cost.items.length + ' 件']
+      .filter(Boolean)
+      .join(' + '),
+  );
   const shortfall = $derived(balance === undefined ? 0 : Math.max(0, total - balance));
   const earning = $derived(
     records && earningTip(records, owner, app.activityContext, app.currentLesson.id),
@@ -131,14 +104,6 @@
           ? landmarks[2]
           : palm,
   );
-  const choice = $derived(
-    [
-      style.keyboard === island && style.mascot === island ? style.island : -1,
-      style.keyboard,
-      style.island,
-      style.mascot,
-    ][tab],
-  );
   const target = $derived(flash?.code ?? 'KeyF');
   const finger = $derived(fingerIdFor(target));
   const keyLabel = $derived(
@@ -154,9 +119,11 @@
 
   onMount(() => {
     app.syncIfStale();
+    const timer = setInterval(() => (now = Date.now()), 30000);
+    return () => clearInterval(timer);
   });
 
-  // 余额与小八衣橱共用个人练习记录，同步后重新读取。查询过期后不能覆盖新余额。
+  // 套装与单件共用当前孩子的余额，同步后重新读取。
   $effect(() => {
     void app.dataRev;
     void refresh;
@@ -207,21 +174,50 @@
 
   function change(patch: Outfit) {
     if (busy) return;
+    const removed = uncover(wear, patch);
+    accessories = { ...accessories, ...removed };
     preview = { ...preview, ...patch };
+    flash = undefined;
+    note = Object.keys(removed).length ? '正在试穿主题原配，已购单件仍可在「我的收藏」里找到' : '';
+  }
+
+  function toggle(item: Item) {
+    if (busy) return;
+    const remove = wear[item.slot] === item.id;
+    accessories = { ...accessories, [item.slot]: remove ? null : item.id };
+    note = remove ? '已摘下' + item.name + '，应用后生效' : '正在试穿' + item.name + '，应用后生效';
+    if (!remove) cheer++;
+  }
+
+  function clear() {
+    accessories = { ...accessories, ...uncover(wear, {}, true) };
+    note = '已摘下全部单件，应用后生效';
+  }
+
+  function undo() {
+    restore = false;
+    preview = undefined;
+    accessories = {};
     flash = undefined;
     note = '';
   }
 
-  function selection(i: number): Outfit {
-    if (tab === 0) return { keyboard: i, mascot: i, island: i };
-    return { [themeSlots[tab - 1]!]: i };
+  async function markWish(item: Item) {
+    if (busy || order || app.rest || app.profile?.id !== owner || app.repo !== repo) return;
+    busy = true;
+    const cancel = profile.wish === item.id;
+    try {
+      await app.setWish(cancel ? undefined : item.id);
+      note = cancel ? '已取消心愿' : '已把' + item.name + '设为心愿，可在「我的收藏」查看进度';
+    } catch {
+      note = '心愿没有存好，请再试一次。';
+    } finally {
+      busy = false;
+    }
   }
 
-  function priceLabel(i: number) {
-    if (!themePrices[i]) return '免费';
-    if (profile.badges?.[`own:theme-${i}`] !== undefined) return '已拥有';
-    if (!missingThemes(selection(i), profile.badges, profile.islandStyle).length) return '可沿用';
-    return themePrices[i]!;
+  function earn() {
+    if (earning) app.route = earning.route;
   }
 
   function shuffle() {
@@ -230,11 +226,12 @@
       keyboard: random(),
       island: random(),
       mascot: random(),
-      tone: Math.floor(Math.random() * tones.length),
+      tone: Math.floor(Math.random() * targetTones.length),
     });
   }
 
   function reset() {
+    clear();
     restore = true;
     preview = undefined;
     flash = undefined;
@@ -256,7 +253,7 @@
     if (
       busy ||
       order ||
-      !needed.length ||
+      !total ||
       balance === undefined ||
       shortfall ||
       app.rest ||
@@ -266,7 +263,7 @@
       return;
     handGuide?.releaseAll();
     note = '';
-    order = { member, themes: [...needed], total, balance };
+    order = { member, ...cost, balance, revision };
     await tick();
     if (order && checkout?.isConnected) checkout.showModal();
   }
@@ -280,6 +277,9 @@
       pending.member !== member ||
       pending.balance !== balance ||
       pending.total !== total ||
+      pending.revision !== revision ||
+      pending.items.length !== cost.items.length ||
+      pending.items.some((item, i) => item.id !== cost.items[i]?.id) ||
       pending.themes.length !== needed.length ||
       pending.themes.some((id) => !needed.includes(id))
     );
@@ -294,17 +294,21 @@
 
   async function save(pending?: Order) {
     if (busy || app.profile?.id !== owner || repo !== app.repo || app.rest) return;
-    if (pending ? pending !== order || stale(pending) : needed.length > 0) return;
+    if (pending ? pending !== order || stale(pending) : total > 0) return;
     busy = true;
     note = '';
     try {
-      // 只提交孩子确认过的套装编号，由档案事务复核余额、扣币并应用。
-      if (!(await app.updateIslandStyle(owner, preview ?? {}, restore, pending?.themes))) {
+      // 不提交未改动的部位。事务内从最新档案和拥有标记重新核价。
+      if (
+        !(await app.updateIslandStyle(owner, preview ?? {}, restore, pending?.themes, {
+          wear: accessories,
+          purchase: pending?.items.map((i) => i.id) ?? [],
+        }))
+      ) {
         note = '档案已切换，请重新进入试衣间。';
         return;
       }
-      restore = false;
-      preview = undefined;
+      undo();
       note = `已为${member}应用搭配` + (pending ? `，花费 ${pending.total} 个海星币` : '');
       cheer++;
     } catch (error) {
@@ -368,9 +372,7 @@
 <section class="screen on fitting" aria-label="试衣间">
   <header>
     <button class="cap btn" disabled={busy} onclick={back}>
-      <Icon name="back" size={18} />{{ map: '地图', wardrobe: '衣橱', islands: '海岛闯关' }[
-        route.from
-      ]}
+      <Icon name="back" size={18} />{{ map: '地图', islands: '海岛闯关' }[route.from]}
     </button>
     <h1>试衣间</h1>
     {#if readFailed}
@@ -396,14 +398,6 @@
         </select>
       {:else}<strong>{member}</strong>{/if}
     </div>
-    <button
-      class="cap btn wardrobe"
-      title="购买或穿戴单件装扮"
-      disabled={busy}
-      onclick={() => (app.route = { name: 'wardrobe', from: 'fitting', back: route })}
-    >
-      <Icon name="shirt" size={20} />小八衣橱
-    </button>
   </header>
 
   <main inert={busy}>
@@ -457,6 +451,9 @@
             {/each}
           </g>
         </svg>
+        {#if editing}
+          <button class="undo" onclick={undo}><Icon name="restart" size={16} />撤销试穿</button>
+        {/if}
         <div class="model">
           <Mascot mascotPreview={style.mascot ?? -1} previewWear={wear} {cheer} cheerRepeats={1} />
         </div>
@@ -498,67 +495,29 @@
         <h2>挑选搭配</h2>
         <button class="mix" onclick={shuffle}><Icon name="sparkles" size={18} />随机搭配</button>
       </div>
-      <div class="tabs" role="group" aria-label="换装分类">
-        {#each modes as mode, i (mode)}
-          <button aria-pressed={tab === i} onclick={() => (tab = i)}>{mode}</button>
-        {/each}
-      </div>
-      <div class="outfits">
-        {#each options[tab]! as item, i (i)}
-          {@const price = priceLabel(i)}
-          <button
-            class="outfit"
-            aria-label={item}
-            aria-describedby={sunset + '-price-' + i}
-            title={typeof price === 'number'
-              ? `${islandNames[i]}套装 · ${price} 个海星币，可免费试穿`
-              : price}
-            aria-pressed={choice === i}
-            onclick={() => change(selection(i))}
-          >
-            <div class="art" class:set={tab === 0}>
-              <!-- eslint-disable-next-line svelte/no-at-html-tags -- 仅按本地编号选择内置图标 -->
-              {@html (tab === 1 ? keyIcon : tab === 3 ? mascotIcon : islandIcon)(i)}
-              {#if tab === 0}
-                <!-- eslint-disable-next-line svelte/no-at-html-tags -- 仅按本地编号选择内置小八 -->
-                {@html mascotIcon(i)}
-              {/if}
-            </div>
-            <b>{item}</b>
-            <small id={sunset + '-price-' + i} class="price" class:paid={typeof price === 'number'}>
-              {#if typeof price === 'number'}
-                {@render coin(15)}{price}<span class="unit"> 个海星币解锁整套，可免费试穿</span>
-              {:else}{price}{/if}
-            </small>
-            {#if choice === i}<span class="selected"><Icon name="check" size={14} /></span>{/if}
-          </button>
-        {/each}
-      </div>
-      <div class="bar paints">
-        <span>目标键颜色</span>
-        <div class="swatches">
-          {#each targetTones as color, i (color)}
-            <button
-              style:background={color}
-              title={'目标键 · ' + tones[i]}
-              aria-label={'目标键 · ' + tones[i]}
-              aria-pressed={(style.tone ?? 0) === i}
-              onclick={() => change({ tone: i })}
-            >
-              {#if (style.tone ?? 0) === i}<Icon name="check" size={15} />{/if}
-            </button>
-          {/each}
-        </div>
-      </div>
+      <FittingShelf
+        {profile}
+        {style}
+        {wear}
+        {balance}
+        {now}
+        {coin}
+        {change}
+        {toggle}
+        {clear}
+        {markWish}
+        {earn}
+      />
       <div
         class="quote"
         aria-live="polite"
         title={needed
           .map((id) => `${islandNames[id]}套装 · ${themePrices[id]} 个海星币`)
+          .concat(cost.items.map((item) => item.name + ' · ' + item.price + ' 个海星币'))
           .join('，') || undefined}
       >
         {#if total}
-          <strong>{needed.length} 套 · {total} 海星币</strong>
+          <strong>{count} · {total} 海星币</strong>
           {#if shortfall}
             <span class="short">还差 {shortfall} 个海星币</span>
           {:else if balance !== undefined}
@@ -567,7 +526,11 @@
             <span>{readFailed ? '未读到余额' : '正在读取余额'}</span>
           {/if}
         {:else}
-          <span>免费试穿 · 买一套解锁键盘、小岛和小八</span>
+          <span>
+            {extras.length
+              ? '已搭配 ' + extras.length + ' 件单品 · 无需额外付费'
+              : '免费试穿 · 买一套解锁键盘、小岛和小八'}
+          </span>
         {/if}
       </div>
       <div class="actions">
@@ -581,7 +544,7 @@
             class="cap btn sun earn"
             aria-label="去练习攒币"
             title={earning.label}
-            onclick={() => earning && (app.route = earning.route)}
+            onclick={earn}
           >
             <Icon name="keyboard" size={18} />去练习攒币
           </button>
@@ -602,21 +565,27 @@
 
   <footer>
     <span class="summary">{summary}</span>
-    {#if covered}<button
-        class="conflict"
-        title="在小八衣橱中更换或脱下单件"
-        disabled={busy}
-        onclick={() => (app.route = { name: 'wardrobe', from: 'fitting', back: route })}
-      >
-        衣橱单件优先显示 · {covered}
-      </button>{/if}
+    {#if extras.length}
+      <div class="worn" role="group" aria-label="搭配中的单件">
+        {#each extras as item (item.id)}
+          <button
+            title={'摘下' + item.name}
+            aria-label={'摘下' + item.name}
+            disabled={busy}
+            onclick={() => toggle(item)}
+          >
+            <AccessoryArt {item} />
+          </button>
+        {/each}
+      </div>
+    {/if}
     <span role="status">
-      {note ||
-        (replacing
-          ? '换下旧款后，穿回时需购买套装'
-          : total
-            ? '免费试穿中，同一套的不同部位只需购买一次'
-            : preview
+      {replacing
+        ? '换下旧款后，穿回时需购买套装'
+        : note ||
+          (total
+            ? '试穿免费，确认购买后才扣币'
+            : editing
               ? '正在试穿，应用后仅对当前孩子生效'
               : '搭配在当前孩子的所有练习中生效')}
     </span>
@@ -624,14 +593,14 @@
 
   <dialog
     bind:this={checkout}
-    aria-label="确认购买套装"
+    aria-labelledby={sunset + '-order'}
     oncancel={(e) => {
       e.preventDefault();
       if (!busy) dismiss();
     }}
   >
     {#if order}
-      <h2>确认购买套装</h2>
+      <h2 id={sunset + '-order'}>确认购买{order.items.length ? '装扮' : '套装'}</h2>
       <div class="buyer">
         <Avatar name={profile.avatar} size={34} />
         <strong>{order.member}</strong>
@@ -651,13 +620,19 @@
             <b>{@render coin(19)}{themePrices[id]}</b>
           </li>
         {/each}
+        {#each order.items as item (item.id)}
+          <li>
+            <div class="portrait"><AccessoryArt {item} /></div>
+            <strong>{item.name}</strong>
+            <b>{@render coin(19)}{item.price}</b>
+          </li>
+        {/each}
       </ul>
       <div class="bar totals">
         <strong>共 {order.total} 个海星币</strong>
         <span>买后剩 {order.balance - order.total} 个</span>
       </div>
-      <p>只为当前孩子解锁整套，购买后应用试穿的搭配。</p>
-      {#if covered}<p>衣橱单件仍优先显示 · {covered}</p>{/if}
+      <p>购买后会为当前孩子应用这套搭配，已拥有的装扮不重复扣币。</p>
       {#if replacing}<p>换下旧款后，穿回时需购买套装。</p>{/if}
       <div class="bar decisions">
         <button class="cap btn" disabled={busy} onclick={dismiss}>取消</button>
@@ -686,7 +661,6 @@
   header,
   .member,
   .balance,
-  .price,
   .quote,
   .buyer,
   dialog li,
@@ -697,8 +671,6 @@
   .sound,
   .bar,
   .mix,
-  .tabs,
-  .swatches,
   .actions,
   footer {
     display: flex;
@@ -717,7 +689,6 @@
   }
   .fitting .btn,
   .member,
-  .tabs,
   .mix,
   .sound {
     border: var(--outline);
@@ -756,9 +727,6 @@
     min-width: 70px;
     max-width: calc(100% - 42px);
   }
-  .wardrobe {
-    background: #ffedb7;
-  }
   .balance {
     gap: 6px;
     padding: 5px 13px 5px 9px;
@@ -776,7 +744,7 @@
     max-height: 915px;
     min-height: 566px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 29%;
+    grid-template-columns: minmax(0, 1fr) max(336px, 31%);
     gap: var(--edge);
   }
   .fitting-preview,
@@ -892,129 +860,35 @@
     padding: var(--edge);
     gap: clamp(8px, 1.25vh, 16px);
   }
-  .tabs {
-    background: #f6f2eb;
-    padding: 3px;
-    gap: 2px;
-  }
-  .tabs button {
-    flex: 1;
-    padding: 0.55em 2px;
-    border: 0;
-    color: #514e65;
-    background: transparent;
-    border-radius: 9px;
-  }
-  .tabs button[aria-pressed='true'] {
-    background: var(--ink);
-    color: white;
-  }
-  .outfits {
-    flex: 1;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: repeat(4, minmax(0, 1fr));
-    gap: clamp(6px, 0.95vh, 12px);
-  }
-  .outfit {
-    position: relative;
-    min-width: 0;
-    min-height: 0;
-    background: #fffefa;
-    border: 2px solid #e3ded5;
-    border-radius: 14px;
+  .undo {
+    position: absolute;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 2px;
-    font-size: 0.97em;
-    line-height: 1.15;
-    padding: 4px;
-  }
-  .art {
-    width: 100%;
-    flex: 1;
-    min-height: 0;
-    position: relative;
-    pointer-events: none;
-  }
-  .art :global(svg) {
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-  .set :global(svg:first-child) {
-    width: 76%;
-  }
-  .set :global(svg:last-child) {
-    width: 51%;
-    height: 71%;
-    position: absolute;
-    bottom: 0;
-    right: 0;
-    filter: drop-shadow(0 1px #fff);
-  }
-  .price {
-    justify-content: center;
-    color: #156352;
-    font-size: max(12px, 0.88em);
-    gap: 2px;
-    height: 1.28em;
-    font-weight: 800;
-    font-variant-numeric: tabular-nums;
-  }
-  .price.paid {
-    color: #795016;
-  }
-  .price .unit {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
-    overflow: hidden;
-  }
-  .outfit .selected {
-    display: grid;
-    place-items: center;
-    position: absolute;
-    right: 2px;
-    top: 2px;
-    width: 21px;
-    height: 21px;
-    border-radius: 50%;
-    border: 1.5px solid var(--ink);
-    background: #ffcf52;
-  }
-  .outfit[aria-pressed='true'] {
-    border-color: var(--ink);
-    background: #fff0c8;
+    gap: 5px;
+    top: 6%;
+    right: 2.3%;
+    background: #fffaf0;
+    border: var(--outline);
     box-shadow: 0 3px var(--ink);
+    padding: 5px 10px;
+    border-radius: 99px;
+    font-size: 0.96em;
   }
-  .outfit:hover {
+  .worn {
+    display: flex;
+    gap: 6px;
+  }
+  .worn button {
+    width: 42px;
+    height: 30px;
+    padding: 1px;
+    border: 1.5px solid #c7bfac;
+    border-radius: 9px;
+    background: #fffefa;
+  }
+  .worn button:hover {
     border-color: var(--ink);
-  }
-  .paints {
-    border-top: 2px dashed #e1dcd0;
-    padding-top: clamp(9px, 1.45vh, 16px);
-    padding-right: 4px;
-  }
-  .swatches {
-    gap: clamp(9px, 0.8vw, 14px);
-  }
-  .swatches button {
-    width: clamp(22px, 1.85vw, 29px);
-    aspect-ratio: 1;
-    border-radius: 50%;
-    border: 1.5px solid var(--ink);
-    padding: 0;
-    display: grid;
-    place-items: center;
-  }
-  .swatches button[aria-pressed='true'] {
-    outline: 2px solid var(--ink);
-    outline-offset: 2px;
+    background: #ffefcf;
   }
   .actions {
     gap: var(--edge);
@@ -1037,8 +911,7 @@
     flex: 1;
     font-size: 1.12em;
   }
-  .reset,
-  .conflict {
+  .reset {
     background: transparent;
     border: 0;
     text-decoration: underline;
@@ -1054,10 +927,6 @@
   .summary {
     margin-right: auto;
     color: var(--ink);
-  }
-  .conflict {
-    color: #784425;
-    white-space: nowrap;
   }
   dialog {
     width: min(480px, 90vw);
@@ -1087,6 +956,8 @@
     font-size: 14px;
   }
   dialog ul {
+    max-height: 40vh;
+    overflow: auto;
     padding: 5px 0;
     margin: 14px 0;
     border-block: 2px dashed #e1dcd0;
@@ -1101,7 +972,13 @@
   }
   .portrait {
     width: 54px;
+    height: 41px;
+    display: grid;
+    align-items: center;
     line-height: 0;
+  }
+  .portrait :global(svg) {
+    max-height: 100%;
   }
   dialog small,
   dialog p {

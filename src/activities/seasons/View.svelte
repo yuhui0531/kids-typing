@@ -162,7 +162,7 @@
     <div class="season-info">
       <h2>{item.name}</h2>
       {#if owned}
-        <p>{wearing ? '小八正戴着呢。' : '已收入衣橱，换季也能戴。'}</p>
+        <p>{wearing ? '小八正戴着呢。' : '已收入「我的收藏」，换季也能戴。'}</p>
         <button class="cap btn small primary" disabled={paused || busy || wearing} onclick={choose}>
           戴上装扮
         </button>

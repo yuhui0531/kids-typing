@@ -58,15 +58,23 @@
       ? coinsFor(coinHistory, app.profile.id, app.profile.badges)
       : undefined,
   );
+  const postOpen = $derived(app.activityContext.cleared('3-6'));
   const wish = $derived(
     SHOP.find(
       (item) =>
         item.id === app.profile?.wish &&
-        !app.profile?.badges?.[`own:${item.id}`] &&
+        app.profile?.badges?.[`own:${item.id}`] === undefined &&
+        (!('season' in item) || postOpen) &&
         shopItemAvailable(item, now),
     ),
   );
-  const postOpen = $derived(app.activityContext.cleared('3-6'));
+  const fittingHint = $derived.by(() => {
+    if (balance === undefined) return '试穿搭配';
+    if (!wish) return `海星币 ${balance}`;
+    return balance >= wish.price
+      ? `可以买${wish.name}啦`
+      : `${wish.name}还差 ${wish.price - balance} 币`;
+  });
   const unlockedActivities = $derived(
     [...ACTIVITIES.values()].filter((a) => a.unlock(app.activityContext)).length,
   );
@@ -149,9 +157,12 @@
     </button>
     <button
       class="cap btn small style-room"
+      aria-label="试衣间"
+      title={wish && balance !== undefined ? `海星币 ${balance} · ${fittingHint}` : fittingHint}
       onclick={() => (app.route = { name: 'fitting', from: 'map' })}
     >
-      <Icon name="shirt" size={21} />试衣间
+      <span><Icon name="shirt" size={18} />试衣间</span>
+      <small>{fittingHint}</small>
     </button>
     <div class="cap goal">
       <GoalRing minutes={goal.minutes} goal={GOAL_MINUTES} met={goal.met} />
@@ -376,19 +387,6 @@
             <span class="hint">{postOpen ? '帮小八送一封信' : '完成 3-6 开放'}</span>
           </span>
         </button>
-        <button class="cap btn dock-tile" onclick={() => (app.route = { name: 'wardrobe' })}>
-          <span class="dock-ico c-sun"><Icon name="box" size={18} /></span>
-          <span class="dock-copy">
-            <strong>小八衣橱</strong>
-            <span class="hint">
-              {balance === undefined
-                ? '给小八换装'
-                : wish
-                  ? `${wish.name}还差 ${Math.max(0, wish.price - balance)} 币`
-                  : `海星币 ${balance}`}
-            </span>
-          </span>
-        </button>
         {#if app.learnedKeys.length > 1}
           <button
             class="cap btn dock-tile"
@@ -414,8 +412,20 @@
     --sky-height: clamp(80px, 12vh, 135px);
     isolation: isolate;
   }
-  .style-room {
+  .top .btn.style-room {
+    flex-direction: column;
+    gap: 3px;
     background: #ffdf8a;
+    line-height: 1.2;
+  }
+  .style-room span {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .style-room small {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
   }
   @media (min-width: 701px) and (max-width: 1240px) {
     .top .btn :global(svg) {
@@ -872,9 +882,6 @@
   }
   .dock-ico.c-mint {
     background: #d3f2ea;
-  }
-  .dock-ico.c-sun {
-    background: #ffe6a8;
   }
   .dock-ico.c-coral {
     background: #ffdcd5;

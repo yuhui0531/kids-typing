@@ -257,7 +257,7 @@
 <section class="screen on lobby" aria-label="海岛闯关">
   <header class="is-top">
     <button class="cap btn small" disabled={busy} onclick={() => (app.route = { name: from })}>
-      <Icon name="back" size={18} />{{ map: '地图', wardrobe: '衣橱', harbor: '码头' }[from]}
+      <Icon name="back" size={18} />{from === 'harbor' ? '码头' : '地图'}
     </button>
     <div class="brand">
       <h1>海岛闯关</h1>

@@ -63,7 +63,7 @@ import {
   pullFamily,
   type FamilyInfo,
 } from '../store/family';
-import { MissingProfileError, Repo, type PracticeWrite } from '../store/repo';
+import { MissingProfileError, Repo, type FittingChanges, type PracticeWrite } from '../store/repo';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
 import { CLOCK_TOO_FAR_AHEAD, dayStart, weekStart, ymd } from '../engine/time';
@@ -99,8 +99,8 @@ export function drillRef(route: DrillRoute) {
 /** 试衣间不管理关卡，往返时按原入口还原选择。 */
 export type FittingRoute = {
   name: 'fitting';
-  from: 'map' | 'wardrobe' | 'islands';
-  islandFrom?: 'map' | 'harbor' | 'wardrobe';
+  from: 'map' | 'islands';
+  islandFrom?: 'map' | 'harbor';
   island?: number;
   level?: number;
   difficulty?: number;
@@ -142,7 +142,6 @@ export type Route =
   | { name: 'games' }
   | { name: 'badges' }
   | FittingRoute
-  | { name: 'wardrobe'; from?: 'fitting'; back?: FittingRoute }
   | {
       name: 'islands';
       from?: FittingRoute['islandFrom'];
@@ -1288,17 +1287,21 @@ export class AppState {
     patch: IslandStyle,
     restore = false,
     purchase?: readonly number[],
+    fitting?: FittingChanges,
   ) {
     const repo = this.repo;
     if (!repo || this.profile?.id !== memberId) return false;
     const changes = { ...patch };
     const updated = await repo.setIslandStyle(
       memberId,
-      (saved) => {
-        const original = saved?.difficulty ? { difficulty: saved.difficulty } : {};
-        return { ...(restore ? original : islandAppearance(saved)), ...changes };
-      },
+      !restore && fitting && !Object.keys(changes).length
+        ? undefined
+        : (saved) => {
+            const original = saved?.difficulty ? { difficulty: saved.difficulty } : {};
+            return { ...(restore ? original : islandAppearance(saved)), ...changes };
+          },
       purchase,
+      fitting,
     );
     if (repo !== this.repo) return false;
     this.showProfile(updated);

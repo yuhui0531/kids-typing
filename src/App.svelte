@@ -18,7 +18,6 @@
   const loadActivity = () => import('./ui/pages/Activity.svelte');
   const loadGames = () => import('./ui/pages/Games.svelte');
   const loadBadges = () => import('./ui/pages/Badges.svelte');
-  const loadWardrobe = () => import('./ui/pages/Wardrobe.svelte');
   const loadFitting = () => import('./ui/pages/Fitting.svelte');
   const loadIslands = () => import('./ui/pages/Islands.svelte');
   const loadAccount = () => import('./ui/pages/Account.svelte');
@@ -93,9 +92,6 @@
           />{:catch}{@render loadFailed()}{/await}
       {:else if r.name === 'fitting'}{#await loadFitting() then m}<m.default
             route={r}
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'wardrobe'}{#await loadWardrobe() then m}<m.default
-            back={r.back}
           />{:catch}{@render loadFailed()}{/await}
       {:else if r.name === 'islands'}{#await loadIslands() then m}<m.default
             route={r}

@@ -799,6 +799,154 @@ describe('试衣间主题购买', () => {
     expect(await repo.buyItem(child.id, SHOP[0])).toBeUndefined();
   });
 
+  it('套装与单件按合计余额确认，一次购入并穿戴，摘下再穿不重复扣币', async () => {
+    const child = await fund(390);
+    const next = { keyboard: 2, mascot: 2, island: 2, difficulty: 1 };
+    const wear = { head: 'straw-hat', keycap: 'coral-pink' } as const;
+    const fitting = { wear, purchase: ['coral-pink', 'straw-hat'] };
+    const saved = await repo.setIslandStyle(child.id, next, [2], fitting);
+    expect(saved.settings.wear).toEqual(wear);
+    expect(saved.islandStyle).toEqual(next);
+    expect(saved.badges).toEqual({
+      'own:theme-2': expect.any(Number),
+      'own:straw-hat': expect.any(Number),
+      'own:coral-pink': expect.any(Number),
+    });
+    expect(coinsFor(await repo.listCoinRecords(child.id), child.id, saved.badges)).toBe(0);
+    const removed = await repo.setIslandStyle(child.id, undefined, undefined, {
+      wear: { head: null },
+      purchase: [],
+    });
+    expect(removed.settings.wear).toEqual({ keycap: 'coral-pink' });
+    expect(removed.wearAt).toBeGreaterThan(saved.wearAt!);
+    expect(removed.islandStyle).toEqual(next);
+    expect(removed.islandStyleAt).toBe(saved.islandStyleAt);
+    const again = await repo.setIslandStyle(child.id, undefined, undefined, {
+      wear,
+      purchase: [],
+    });
+    expect(again.settings.wear).toEqual(wear);
+    expect(again.badges).toEqual(saved.badges);
+    await expect(repo.setIslandStyle(child.id, undefined, undefined, fitting)).rejects.toThrow(
+      '重新确认',
+    );
+  });
+
+  it('套装够买但整单超支、部位不符、漏确认或重复确认都不写入任何变化', async () => {
+    const child = await fund(260);
+    const buy = (head: string, ...purchase: string[]) =>
+      repo.setIslandStyle(child.id, { island: 2 }, [2], { wear: { head }, purchase });
+    await expect(buy('straw-hat', 'straw-hat')).rejects.toThrow('还差 10');
+    await expect(buy('goggles', 'goggles')).rejects.toThrow('部位无效');
+    await expect(buy('unknown')).rejects.toThrow('部位无效');
+    await expect(buy('straw-hat')).rejects.toThrow('重新确认');
+    await expect(buy('straw-hat', 'bow')).rejects.toThrow('重新确认');
+    await expect(buy('straw-hat', 'straw-hat', 'straw-hat')).rejects.toThrow('重新确认');
+    expect((await repo.listProfiles())[0]).toEqual(child);
+    expect(await repo.listDirtyMembers()).toEqual([]);
+  });
+
+  it('只有单件时不创建主题偏好，在各标签页最新装扮上合并，未购买的其他成员不能借穿', async () => {
+    const child = await fund(70);
+    const sibling = await mk('bear');
+    const other = new Repo(await openDb());
+    try {
+      await Promise.all([
+        repo.setIslandStyle(child.id, undefined, undefined, {
+          wear: { head: 'straw-hat' },
+          purchase: ['straw-hat'],
+        }),
+        other.setIslandStyle(child.id, undefined, undefined, {
+          wear: { neck: 'scarf' },
+          purchase: ['scarf'],
+        }),
+      ]);
+      const [saved] = await repo.listDirtyMembers();
+      expect(saved!.profile.settings.wear).toEqual({ head: 'straw-hat', neck: 'scarf' });
+      expect(saved!.profile.islandStyleAt).toBeUndefined();
+      expect(saved!.profile.islandStyle).toBeUndefined();
+      const fitting = { wear: { head: 'straw-hat' }, purchase: [] };
+      await expect(other.setIslandStyle(sibling.id, undefined, undefined, fitting)).rejects.toThrow(
+        '重新确认',
+      );
+      expect((await repo.listProfiles()).find((p) => p.id === sibling.id)).toEqual(sibling);
+    } finally {
+      other.db.close();
+    }
+  });
+
+  it('季节单件校验上架时间及 3-6，入手后跨季仍可穿戴', async () => {
+    const child = await fund(100);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 15));
+    try {
+      const buy = (hand: string) =>
+        repo.setIslandStyle(child.id, undefined, undefined, { wear: { hand }, purchase: [hand] });
+      await expect(buy('winter-star')).rejects.toThrow('3-6');
+      await repo.saveResult(child.id, {
+        session: session(child.id, 2000),
+        lesson: { id: '3-6', progress },
+      });
+      await expect(buy('summer-shell')).rejects.toThrow('下架');
+      const saved = await buy('winter-star');
+      expect(saved.settings.wear).toEqual({ hand: 'winter-star' });
+      now.mockReturnValue(Date.UTC(2027, 6, 15));
+      await repo.setIslandStyle(child.id, undefined, undefined, {
+        wear: { hand: null },
+        purchase: [],
+      });
+      const again = await repo.setIslandStyle(child.id, undefined, undefined, {
+        wear: { hand: 'winter-star' },
+        purchase: [],
+      });
+      expect(again.settings.wear).toEqual(saved.settings.wear);
+      expect(again.badges).toEqual(saved.badges);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('迟到的拒购回执恢复旧单件和心愿资格，保留其间选中的其他部位和新难度', async () => {
+    const p = await fund(360);
+    await repo.updateProfile({
+      ...p,
+      badges: { 'own:bow': 1 },
+      settings: { ...p.settings, wear: { head: 'bow' } },
+      wearAt: 1,
+      wish: 'straw-hat',
+      wishAt: 1,
+    });
+    await repo.setIslandStyle(p.id, { keyboard: 2 }, [2], {
+      wear: { head: 'straw-hat' },
+      purchase: ['straw-hat'],
+    });
+    const sent = await repo.listDirtyMembers();
+    const newer = await repo.setIslandStyle(p.id, { keyboard: 2, difficulty: 1 }, undefined, {
+      wear: { neck: 'scarf' },
+      purchase: ['scarf'],
+    });
+    await repo.confirmMemberState(sent, [
+      {
+        id: p.id,
+        settings: { wear: { head: 'bow' } },
+        wearAt: 1,
+        badges: { 'own:bow': 1 },
+        islandStyleAt: 0,
+        islandStyle: {},
+        wish: 'straw-hat',
+        wishAt: 1,
+      },
+    ]);
+    const [retry] = await repo.listDirtyMembers();
+    expect(retry!.profile.settings.wear).toEqual({ head: 'bow', neck: 'scarf' });
+    expect(retry!.profile.wearAt).toBe(newer.wearAt);
+    expect(retry!.profile.islandStyle).toEqual({ keyboard: 0, difficulty: 1 });
+    expect(retry!.profile.wish).toBe('straw-hat');
+    expect(retry!.profile.badges).toEqual({
+      'own:bow': 1,
+      'own:scarf': newer.badges!['own:scarf'],
+    });
+  });
+
   it('两个标签页只花一次，同名成员不能借用余额或已购标记', async () => {
     const child = await fund(300);
     const sibling = await mk('bear');

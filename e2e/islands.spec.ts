@@ -8,6 +8,7 @@ import { islandPalette } from '../src/ui/art/island-palette';
 
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name });
 const selector = (page: Page) => page.getByRole('combobox', { name: '切换孩子' });
+const previewHat = (page: Page) => page.locator('.fitting-preview [data-head="straw-hat"]');
 const sequence = (page: Page) => page.locator('[aria-label="练习内容"] b');
 const firstIslandText = (difficulty: number, level: number) =>
   challengeTracks[difficulty]![0]!.levels[level]![1];
@@ -30,8 +31,9 @@ async function switchChild(page: Page, memberId: string) {
 }
 
 async function openFitting(page: Page) {
-  await button(page, '试衣间').click();
+  await button(page, /^试衣间$/).click();
   await expect(page.getByRole('heading', { name: '试衣间', exact: true })).toBeVisible();
+  await expect(button(page, /小八衣橱/)).toHaveCount(0);
   await expect(button(page, /^(轻松|进阶|开始闯关)$/)).toHaveCount(0);
 }
 
@@ -69,7 +71,8 @@ async function expectHands(page: Page, code: 'KeyF' | 'KeyJ') {
 /** 检查地图实际采用的配色，单独恢复原装也应保留关卡和入口。 */
 async function expectMap(page: Page, island: number | null) {
   await expect(page.locator('#map .node.cur')).toContainText('1-2');
-  await expect(button(page, '试衣间')).toBeVisible();
+  await expect(button(page, /^试衣间$/)).toBeVisible();
+  await expect(button(page, /小八衣橱/)).toHaveCount(0);
   await expect(button(page, '海岛闯关')).toBeVisible();
   if (island === null) await expect(page.locator('#map .sea:not(.themed)')).toBeVisible();
   else await expect(page.locator('#map .sea.themed')).toHaveCSS('--sea', islandPalette(island).sea);
@@ -317,15 +320,25 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
 
   await button(page, /^晴帆港$/).click();
   await applyOutfit(page);
-  // 另一个标签页给同一位孩子换键盘，原页面开始练习时不能用旧搭配覆盖它。
+  // 第一个孩子用 1-1 的奖励购买草帽，同一笔换上免费键盘。原标签页要同步两种穿戴。
   const secondTab = await page.context().newPage();
   await secondTab.goto('./');
   await openFitting(secondTab);
   await expect(selector(secondTab)).toHaveValue(ids[0]!);
   await button(secondTab, /^键盘$/).click();
   await button(secondTab, /^冰晶蓝$/).click();
-  await applyOutfit(secondTab);
+  await button(secondTab, /^小八$/).click();
+  await secondTab.getByRole('tab', { name: '头顶' }).click();
+  await button(secondTab, /^草帽$/).click();
+  await expect(previewHat(secondTab)).toBeVisible();
+  await expect(previewHat(page)).toHaveCount(0);
+  await button(secondTab, /^购买并应用$/).click();
+  const purchase = secondTab.getByRole('dialog');
+  await expect(purchase).toContainText('草帽');
+  await purchase.getByRole('button', { name: '确认购买', exact: true }).click();
+  await expect(purchase).toBeHidden();
   await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '1');
+  await expect(previewHat(page)).toBeVisible();
   await secondTab.close();
   await page.bringToFront();
   await button(page, /地图/).click();
@@ -418,10 +431,17 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
     await button(other, /^登录$/).click();
     await expect(other.locator('.kid:not(.add)')).toHaveCount(3);
     await other.locator('.kid:not(.add)').first().click();
-    await button(other, '小八衣橱').click();
     await openFitting(other);
+    // 同名档案中只有第一位买过草帽，跨设备也按成员保留穿戴和收藏。
+    await switchChild(other, ids[0]!);
+    await expect(previewHat(other)).toBeVisible();
+    await button(other, /^我的收藏$/).click();
+    await expect(button(other, /^草帽$/)).toBeVisible();
     // 第二位始终没有保存过搭配，既有档案在新设备上也应采用晴帆港。
     await switchChild(other, ids[1]!);
+    await expect(previewHat(other)).toHaveCount(0);
+    await button(other, /^我的收藏$/).click();
+    await expect(button(other, /^草帽$/)).toHaveCount(0);
     await expect(other.locator('.kb')).toHaveAttribute('data-mechanical', '0');
     await expect(other.locator('.model .mascot')).toHaveCSS(
       '--mascot-body',
@@ -455,7 +475,9 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await page.bringToFront();
   await album.getByRole('button', { name: '关闭' }).click();
   await openFitting(page);
+  await expect(previewHat(page)).toBeVisible();
   await button(page, '恢复原装').click();
+  await expect(previewHat(page)).toHaveCount(0);
   await expect(page.locator('.fitting footer [role="status"]')).toContainText('正在试穿原装');
   await expect(page.locator('.fitting footer .summary')).toHaveText(/原装键盘.*经典小八/);
   await expect(page.locator('.kb:not([data-mechanical])')).toBeVisible();
@@ -463,6 +485,7 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await openLobby(page);
   await openFitting(page);
   await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '1');
+  await expect(previewHat(page)).toBeVisible();
   await button(page, '恢复原装').click();
   await applyOutfit(page);
   await openLobby(page);
@@ -471,6 +494,9 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await expectMap(page, null);
   await openFitting(page);
   await expect(page.locator('.kb:not([data-mechanical])')).toBeVisible();
+  await expect(previewHat(page)).toHaveCount(0);
+  await button(page, /^我的收藏$/).click();
+  await expect(button(page, /^草帽$/)).toBeVisible();
   await switchChild(page, ids[2]!);
   await pressed(page, '极光湾');
 });

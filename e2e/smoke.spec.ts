@@ -93,6 +93,107 @@ async function finishOrientation(page: Page) {
   await press(page, text('0-3'));
 }
 
+// 同一个预览区试穿键帽与头饰。只有确认购买或应用搭配后才写入当前孩子的档案。
+async function checkFitting(page: Page) {
+  const room = page.locator('.fitting');
+  const enter = page.getByRole('button', { name: '试衣间', exact: true });
+  const button = (name: string) => room.getByRole('button', { name, exact: true });
+  const tab = (name: string) => room.getByRole('tab', { name, exact: true });
+  const stage = room.locator('.fitting-preview');
+  const stageHat = stage.locator('[data-head="straw-hat"]');
+  const pink = stage.locator('[data-keycap="coral-pink"]');
+  const hat = button('草帽');
+  const balance = room.locator('.balance strong');
+  const checkout = button('购买并应用');
+  const dialog = room.getByRole('dialog');
+
+  await expect(enter).toBeVisible();
+  await expect(page.getByRole('button', { name: /小八衣橱/ })).toHaveCount(0);
+  await enter.click();
+  await expect(balance).toHaveText(/^\d+$/);
+  const before = Number(await balance.textContent());
+  await button('键盘').click();
+  await tab('键盘皮肤').press('ArrowLeft');
+  await expect(tab('键帽')).toBeFocused();
+  await button('珊瑚粉').click();
+  await expect(pink).toBeVisible();
+  await button('小八').click();
+  await tab('头顶').click();
+  await hat.press('Enter');
+  await expect(hat).toBeFocused();
+  await expect(hat).toHaveAttribute('aria-pressed', 'true');
+  await expect(stageHat).toBeVisible();
+  await expect(pink).toBeVisible();
+  await hat.press('Space');
+  await expect(hat).toHaveAttribute('aria-pressed', 'false');
+  await expect(stageHat).toHaveCount(0);
+  await expect(pink).toBeVisible();
+
+  // 再点同一件可撤销试穿，取消心愿后也不扣币。
+  await button('键盘').click();
+  await tab('键帽').click();
+  await button('珊瑚粉').click();
+  await expect(pink).toHaveCount(0);
+  await button('小八').click();
+  await tab('头顶').click();
+  await hat.click();
+  await button('设为心愿').click();
+  await button('取消心愿').click();
+  await button('设为心愿').click();
+  await expect(button('取消心愿')).toBeVisible();
+  await button('我的收藏').click();
+  const wish = room.getByRole('region', { name: '心愿装扮' });
+  await expect(wish).toContainText('草帽');
+  await expect(wish.getByRole('progressbar', { name: '心愿进度' })).toBeVisible();
+  await expect(hat).toHaveCount(0);
+  await expect(balance).toHaveText(String(before));
+
+  await checkout.click();
+  await expect(dialog).toContainText('草帽');
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(checkout).toBeFocused();
+  await checkout.press('Enter');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(checkout).toBeFocused();
+  await expect(balance).toHaveText(String(before));
+  await checkout.click();
+  await dialog.getByRole('button', { name: '确认购买', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(balance).toHaveText(String(before - 30));
+  await expect(stageHat).toBeVisible();
+  await expect(wish).toHaveCount(0);
+  await expect(hat).toBeVisible();
+
+  // 试穿新套装时先展示它自带的头饰，撤销后恢复已购草帽。
+  await page.reload();
+  await enter.click();
+  await expect(stageHat).toBeVisible();
+  await button('极光湾').click();
+  await expect(stageHat).toHaveCount(0);
+  await button('撤销试穿').click();
+  await expect(stageHat).toBeVisible();
+
+  // 摘下要应用才会保存，单件仍在收藏，再穿不扣币。
+  await button('小八').click();
+  await tab('头顶').click();
+  await expect(hat).toHaveAttribute('aria-pressed', 'true');
+  await hat.click();
+  await expect(stageHat).toHaveCount(0);
+  await button('应用搭配').click();
+  await expect(room.locator('footer [role="status"]')).toHaveText(/已为.*应用搭配/);
+  await button('地图').click();
+  await enter.click();
+  await button('我的收藏').click();
+  await expect(hat).toBeVisible();
+  await expect(stageHat).toHaveCount(0);
+  await hat.click();
+  await expect(stageHat).toBeVisible();
+  await button('应用搭配').click();
+  await expect(room.locator('footer [role="status"]')).toHaveText(/已为.*应用搭配/);
+  await expect(balance).toHaveText(String(before - 30));
+}
+
 test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', async ({ page }) => {
   test.setTimeout(90_000);
   await newProfileThrough11(page, HUMAN);
@@ -114,56 +215,7 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await page.getByRole('button', { name: /勋章/ }).click();
   await expect(page.getByRole('region', { name: '珊瑚礁画卷' })).toContainText('1-1');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '小八衣橱' }).click();
-  const wardrobe = page.locator('#wardrobe');
-  const hat = wardrobe.getByRole('button', { name: '草帽', exact: true });
-  const stageHat = wardrobe.locator('.wardrobe-preview [data-head="straw-hat"]');
-  const buyHat = wardrobe.getByRole('button', { name: '购买草帽', exact: true });
-  const wearHat = wardrobe.getByRole('button', { name: '穿戴草帽' });
-  await expect(hat.locator('[data-head="straw-hat"]')).toBeVisible();
-  await wardrobe.getByRole('tab', { name: '头顶' }).press('ArrowLeft');
-  await expect(wardrobe.getByRole('tab', { name: '键帽' })).toBeFocused();
-  await expect(wardrobe.locator('.item [data-keycap="coral-pink"]')).toBeVisible();
-  await wardrobe.getByRole('button', { name: '珊瑚粉' }).click();
-  await expect(wardrobe.locator('.wardrobe-preview [data-keycap="coral-pink"]')).toBeVisible();
-  await wardrobe.getByRole('button', { name: '换回原样' }).click();
-  await expect(wardrobe.locator('.wardrobe-preview [data-keycap="coral-pink"]')).toHaveCount(0);
-  await wardrobe.getByRole('tab', { name: '头顶' }).click();
-  await hat.press('Enter');
-  await expect(hat).toBeFocused();
-  await expect(hat).toHaveAttribute('aria-pressed', 'true');
-  await expect(stageHat).toBeVisible();
-  await hat.press('Space');
-  await expect(hat).toHaveAttribute('aria-pressed', 'false');
-  await expect(stageHat).toHaveCount(0);
-  await hat.click();
-  await wardrobe.getByRole('button', { name: '换回原样' }).click();
-  await expect(stageHat).toHaveCount(0);
-  await hat.click();
-  await buyHat.click();
-  await expect(wearHat).toHaveCount(0);
-  await wardrobe.getByRole('button', { name: '取消' }).click();
-  await expect(buyHat).toBeFocused();
-  await buyHat.press('Enter');
-  await page.keyboard.press('Escape');
-  await expect(buyHat).toBeFocused();
-  await buyHat.click();
-  await wardrobe.getByRole('button', { name: '确定购买草帽' }).click();
-  await expect(wearHat).toHaveText('马上穿上！');
-  await expect(wardrobe.getByText('已买到 · 还没穿上')).toBeVisible();
-  await expect(wardrobe.getByRole('button', { name: '换回原样' })).toHaveCount(0);
-  await expect(stageHat).toHaveCount(0);
-  await wearHat.click();
-  await hat.click();
-  await expect(hat).toHaveAttribute('aria-pressed', 'false');
-  await expect(wardrobe.getByRole('button', { name: '换回原样' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '摘下草帽' })).toBeEnabled();
-  await expect(stageHat).toBeVisible();
-  await page.reload();
-  await page.getByRole('button', { name: '小八衣橱' }).click();
-  await expect(page.getByRole('button', { name: '摘下草帽' })).toBeVisible();
-  await page.getByRole('button', { name: '摘下草帽' }).click();
-  await expect(stageHat).toHaveCount(0);
+  await checkFitting(page);
 
   // 字母雨：入门关按错不扣心（只有漏掉才扣），消 10 个升到第 2 关，连击加分
   await page.getByRole('button', { name: '地图', exact: true }).click();
