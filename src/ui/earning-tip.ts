@@ -31,8 +31,7 @@ export function earningTip(
     best = { label: '去辨贝壳攒币', route: { name: 'activity', id: activity.id }, rate: 0 };
   const durations = new Map<string, { coins: number; ms: number; label: string; route: Route }>();
   for (const { award, record: r } of coinAwards(records, id)) {
-    if (r.startedAt < now - 7 * DAY || !('durationMs' in r) || typeof r.durationMs !== 'number')
-      continue;
+    if (r.startedAt < now - 7 * DAY || typeof r.durationMs !== 'number') continue;
     let suggestion: { label: string; route: Route } | undefined;
     const a = ACTIVITIES.get(r.refId);
     if (r.kind === 'lesson') suggestion = { label: `重练 ${r.refId} 攒币`, route: course(r.refId) };
@@ -40,6 +39,8 @@ export function earningTip(
       suggestion = { label: '去今日挑战攒币', route: { name: 'drill', challenge: true } };
     else if (r.refId === POSTCARD && ctx.cleared('3-6'))
       suggestion = { label: '去漂流瓶邮局攒币', route: { name: 'postoffice' } };
+    else if (r.kind === 'activity' && a?.id === 'islands' && a.unlock(ctx))
+      suggestion = { label: '去海岛闯关攒币', route: { name: 'islands', from: 'map' } };
     else if (r.kind === 'activity' && a?.unlock(ctx))
       suggestion = { label: `去${a.title}攒币`, route: { name: 'activity', id: a.id } };
     if (!suggestion) continue;

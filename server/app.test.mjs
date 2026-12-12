@@ -1,4 +1,4 @@
-// 家庭平台 API 测试：认证、越权、PIN、上传下载、删除、管理员。需要 Node 24（node:sqlite）。
+// 家庭平台 API 测试：认证、越权、PIN、上传下载、主题购买、删除、管理员。需要 Node 24（node:sqlite）。by AI.Coding
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
@@ -1140,6 +1140,166 @@ describe('上传和下载', () => {
     } finally {
       T = now;
     }
+  });
+});
+
+describe('试衣间主题', () => {
+  /** 用真实按键记录凑够指定预算，上传后服务端还会独立重放计分。 */
+  function earn(id, minimum) {
+    const records = [];
+    for (const lesson of LESSONS.filter((l) => l.kind === 'lesson' && !l.ime)) {
+      records.push(
+        scoredRec(
+          id,
+          lesson.text,
+          { unit: lesson.unit },
+          {
+            refId: lesson.id,
+            startedAt: T - 7200000 + records.length * 120000,
+          },
+        ).upload,
+      );
+      if (coinsFor(records, id) >= minimum) return records;
+    }
+    throw new Error('测试课程不足');
+  }
+
+  it('首次拒购回执明确还原默认值，其他孩子的余额和家长设置不能解锁主题', async () => {
+    const { c, member } = await family();
+    const { id } = (await c.call('POST', '/api/members', { avatar: 'cat' })).body;
+    const path = '/api/members/' + id;
+    const islandStyle = { island: 2 };
+    const badges = { 'own:theme-2': T, 'own:theme-0': T, 'own:theme-12': T };
+    const ack = await c.call('POST', '/api/sync', {
+      records: earn(member.id, 280),
+      members: [{ id, islandStyle, islandStyleAt: T, badges, coins: 9999 }],
+    });
+    expect(ack.body.members[0].islandStyle).toEqual({});
+    expect(ack.body.members[0].islandStyleAt).toBe(0);
+    expect(ack.body.members[0].badges).toEqual({});
+    for (const settings of [{ islandStyle }, { badges }, { wear: { head: 'theme-2' } }])
+      expect((await c.call('PATCH', path, { settings })).status).toBe(400);
+    const stored = (await c.call('GET', '/api/pull')).body.members.find((m) => m.id === id);
+    expect(stored).not.toHaveProperty('islandStyle');
+    expect(stored.badges).toEqual({});
+  });
+
+  it('同次混搭整单拒购，单套解锁三个部位，跨设备和重试共用一次扣费', async () => {
+    const {
+      c,
+      member: { id },
+      account,
+    } = await family();
+    const other = client();
+    await other.call('POST', '/api/auth/login', { account, password: 'password1' });
+    const records = earn(id, 280);
+    const total = coinsFor(records, id);
+    expect(total).toBeLessThan(390);
+    const sync = async (device, islandStyle, at, badges, rows = []) =>
+      (
+        await device.call('POST', '/api/sync', {
+          records: rows,
+          members: [{ id, islandStyle, islandStyleAt: at, badges }],
+        })
+      ).body.members[0];
+    const mixed = await sync(
+      c,
+      { keyboard: 2, mascot: 3 },
+      T - 4,
+      {
+        'own:theme-2': T - 4,
+        'own:theme-3': T - 4,
+      },
+      records,
+    );
+    expect(mixed.badges).toEqual({});
+    expect(mixed).toMatchObject({ islandStyle: {}, islandStyleAt: 0 });
+    // 有余额也必须确认购买，不能只上传穿戴偏好。
+    expect((await sync(c, { island: 2 }, T - 3)).islandStyleAt).toBe(0);
+    const style = { keyboard: 2, mascot: 2, island: 2, difficulty: 1 };
+    const badges = { 'own:theme-2': T - 2 };
+    const bought = await sync(c, style, T - 2, badges);
+    expect(bought).toMatchObject({ badges, islandStyle: style, islandStyleAt: T - 2 });
+    expect(await sync(c, style, T - 2, badges)).toEqual(bought);
+    // 另一台设备还以为有足够余额，服务端须保留先到的订单。
+    expect(await sync(other, { keyboard: 3 }, T - 1, { 'own:theme-3': T - 1 })).toEqual(bought);
+    expect(await sync(other, style, T - 2, { 'own:crown': T })).toEqual(bought);
+    const pulled = (await c.call('GET', '/api/pull')).body;
+    expect(pulled.members[0].badges).toEqual(badges);
+    expect(coinsFor(pulled.records, id, badges)).toBe(total - 240);
+  });
+
+  it('离线先买衣橱商品会占用主题预算，后续订单按时间依次结算', async () => {
+    const {
+      c,
+      member: { id },
+    } = await family();
+    const records = earn(id, 520);
+    expect(coinsFor(records, id)).toBeLessThan(670);
+    const badges = { 'own:crown': T - 3, 'own:theme-2': T - 2 };
+    const result = await c.call('POST', '/api/sync', {
+      records,
+      members: [
+        {
+          id,
+          islandStyle: { keyboard: 2, island: 3 },
+          islandStyleAt: T,
+          badges: { 'own:theme-3': T, ...badges },
+        },
+      ],
+    });
+    expect(result.body.dropped).toEqual([]);
+    expect(result.body.members[0].badges).toEqual(badges);
+    expect(result.body.members[0]).toMatchObject({ islandStyle: {}, islandStyleAt: 0 });
+  });
+
+  it.each([false, true])('混搭整单解锁，已购主题不重复计费（预购一套 %s）', async (owned) => {
+    const {
+      c,
+      member: { id },
+    } = await family();
+    const order = { 'own:theme-2': T, 'own:theme-3': T };
+    const records = earn(id, 520);
+    const mixed = await c.call('POST', '/api/sync', {
+      records,
+      members: [
+        ...(owned ? [{ id, badges: { 'own:theme-2': T } }] : []),
+        { id, badges: order, islandStyle: { keyboard: 2, mascot: 3 }, islandStyleAt: T },
+      ],
+    });
+    expect(mixed.body.members.at(-1)).toMatchObject({
+      badges: order,
+      islandStyle: { keyboard: 2, mascot: 3 },
+    });
+    const pulled = (await c.call('GET', '/api/pull')).body;
+    expect(coinsFor(pulled.records, id, pulled.members[0].badges)).toBe(
+      coinsFor(records, id) - 520,
+    );
+  });
+
+  it('旧档案只保留原部位，改难度不收费，换掉后不能凭旧记录重新穿戴', async () => {
+    const {
+      c,
+      member: { id, settings },
+    } = await family();
+    const legacy = { keyboard: 11, island: 6, difficulty: 1 };
+    db.prepare('UPDATE members SET settings_json=? WHERE id=?').run(
+      JSON.stringify({ ...settings, islandStyle: legacy, islandStyleAt: T - 10 }),
+      id,
+    );
+    const sync = async (islandStyle, islandStyleAt) =>
+      (await c.call('POST', '/api/sync', { members: [{ id, islandStyle, islandStyleAt }] })).body
+        .members[0];
+    const changed = { ...legacy, difficulty: 0, sound: 3 };
+    const saved = await sync(changed, T - 5);
+    expect(saved).toMatchObject({ islandStyle: changed, islandStyleAt: T - 5 });
+    expect(saved.badges).toEqual({});
+    expect(await sync(legacy, T - 6)).toEqual(saved);
+    expect(await sync({ ...changed, mascot: 11 }, T - 4)).toEqual(saved);
+    const free = await sync({ keyboard: 1, island: 0, difficulty: 1 }, T - 2);
+    expect(free.islandStyleAt).toBe(T - 2);
+    expect(await sync(legacy, T - 1)).toEqual(free);
+    expect(await sync({}, T)).toMatchObject({ islandStyle: {}, islandStyleAt: T });
   });
 });
 

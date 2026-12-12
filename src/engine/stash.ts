@@ -29,7 +29,9 @@ export function upsertStashedDraft(
 ): ActivityStashMap {
   const prev = readStashedList(stashMap, activityId);
   const filtered = prev.filter(
-    (item) => item.runId !== run.runId && !paramsEqual(item.params, run.params),
+    (item) =>
+      item.runId !== run.runId &&
+      (item.activityVer !== run.activityVer || !paramsEqual(item.params, run.params)),
   );
   const nextList = [run, ...filtered].slice(0, MAX_STASHED_PER_ACTIVITY);
   return { ...(stashMap ?? {}), [activityId]: nextList };

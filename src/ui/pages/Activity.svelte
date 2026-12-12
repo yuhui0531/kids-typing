@@ -12,7 +12,7 @@
   import { activityTime, shouldSaveActivityDraft } from '../../activities/session-rules';
   import { ACTIVITY_VIEWS } from '../../activities/views';
   import {
-    ACTIVITY_MAX_MS,
+    activityLimit,
     type ActivityRun,
     type ActivityResult,
     type ActivityViewProps,
@@ -111,7 +111,7 @@
   let redirect = false;
   const canPlay = $derived(activity?.unlock(app.activityContext));
   const elapsed = $derived(run?.elapsedMs ?? 0);
-  const limit = Math.min(ACTIVITY_MAX_MS, activity?.durationMs ?? ACTIVITY_MAX_MS);
+  const limit = $derived(activityLimit(activity, run?.activityVer));
   const timedDraft =
     activity?.scoring === 'none' ||
     (activity?.scoring === 'creative' &&
@@ -160,8 +160,13 @@
       }
       let stashedList = readStashedList(stashMap, entry.id);
       if (entry.params !== undefined) {
-        if (draft && !paramsEqual(entry.params, draft.params)) {
-          const matched = stashedList.find((s) => paramsEqual(entry.params, s.params));
+        const matches = (s: ActivityRun) =>
+          paramsEqual(entry.params, s.params) &&
+          (entry.resumeRunId
+            ? entry.resumeRunId === s.runId
+            : entry.id !== 'islands' || s.activityVer === activity?.version);
+        if (draft && !matches(draft)) {
+          const matched = stashedList.find(matches);
           if (matched) {
             const swapped = await repo.activateStashedDraft(key, stashKey, entry.id, matched);
             clearJournal();
@@ -188,7 +193,7 @@
             draft = undefined;
           }
         } else if (!draft && stashedList.length) {
-          const matched = stashedList.find((s) => paramsEqual(entry.params, s.params));
+          const matched = stashedList.find(matches);
           if (matched) {
             const swapped = await repo.activateStashedDraft(key, stashKey, entry.id, matched);
             if (swapped.ok) draft = swapped.draft;
@@ -204,6 +209,10 @@
       stashedDrafts = stashedList;
       exposures = exposureMap ?? {};
       View = module?.default;
+      if (entry.resumeRunId && draft?.runId !== entry.resumeRunId) {
+        app.route = backRoute;
+        return;
+      }
       if (entry.fresh && View) start();
       else if (entry.resume && View && (draft || (entry.id === 'islands' && entry.params)))
         start(draft);
@@ -902,7 +911,7 @@
       </div>
     {:else if phase === 'result' && result && run && activity.id === 'islands'}
       {#await import('../../activities/islands/IslandResult.svelte') then m}
-        <m.default {run} {result} {pending} {backRoute} />
+        <m.default {run} {result} {pending} {backRoute} coins={summary?.coins ?? 0} />
       {:catch}
         <button class="cap btn" onclick={() => leave()}>成绩已保存，回海岛</button>
       {/await}

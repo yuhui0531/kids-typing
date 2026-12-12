@@ -1,4 +1,4 @@
-// 家庭平台 API（同源 /api/*）。接口与权限见 docs/family-design.md 第 3、4 节。
+// 家庭平台 API（同源 /api/*）。接口与权限见 docs/family-design.md 第 3、4 节。by AI.Coding
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -38,7 +38,7 @@ import { POSTCARD } from '../src/engine/postcard';
 import { dayStart, parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 import { FINGER_IDS } from '../src/engine/fingers';
-import { isIslandStyle } from '../src/engine/island-style';
+import { isIslandStyle, missingThemes, themeItems } from '../src/engine/island-style';
 import { MAX_POSTURE_CHECKS } from '../src/engine/posture';
 import { BADGES } from '../src/content/badges';
 import {
@@ -100,6 +100,7 @@ const okAvatar = (a) => typeof a === 'string' && /^[a-z0-9_-]{1,32}$/i.test(a);
 const okNick = (n) => n === undefined || n === null || str(n, 0, 20);
 const medalIds = new Set(BADGES.map((badge) => badge.id));
 const shopBadge = new Map(SHOP.map((item) => [`own:${item.id}`, item]));
+const themeBadge = new Map(themeItems.map((item) => [`own:${item.id}`, item]));
 const coralBadge = new Map(
   LESSONS.filter((lesson) => lesson.kind !== 'guide').map((lesson) => [
     `coral:${lesson.id}`,
@@ -117,6 +118,20 @@ function checkWear(raw) {
 /** 上传装扮之前确认同一档案已拥有这些物品。 */
 const hasWearItems = (wear, badges) =>
   Object.values(wear).every((id) => Object.hasOwn(badges, `own:${id}`));
+
+/** 同次确认的混搭主题共用购买时间，按服务端价格整单结算，重传时只计算未买的套装。 */
+function themeOrders(entries, badges) {
+  const orders = new Map();
+  for (const [key, at] of entries) {
+    const item = themeBadge.get(key);
+    if (!item || Object.hasOwn(badges, key)) continue;
+    const order = orders.get(at) ?? { keys: [], price: 0 };
+    order.keys.push(key);
+    order.price += item.price;
+    orders.set(at, order);
+  }
+  return orders;
+}
 
 const POSTURE_CHECK_CLOCK_SKEW_MS = 5 * 60_000;
 
@@ -794,7 +809,7 @@ export function createApp({
     }
   }
 
-  /** 成员上的游戏最好成绩、勋章、音效开关 */
+  /** 合并成员进度和偏好，衣橱商品和试衣间主题共用该成员的海星币。 */
   function mergeMemberState(m, s) {
     const serverNow = now();
     const games = JSON.parse(m.games_json);
@@ -827,8 +842,29 @@ export function createApp({
         .filter(([, t]) => Number.isInteger(t) && t >= 0 && t <= serverNow + 300000)
         .sort(([a, at], [b, bt]) => at - bt || a.localeCompare(b));
       const verifiedCollections = verifyCollections(m, entries, badges);
+      const orders = themeOrders(entries, badges);
       let balance;
+      /** 在本次同步事务内从已核实的练习和已购标记计算一次余额，拒购不扣费。 */
+      const spend = (price) => {
+        balance ??= coinsFor(
+          q('SELECT * FROM records WHERE member_id=? AND complete=1 AND suspicious=0')
+            .all(m.id)
+            .map(recordOut),
+          m.id,
+          badges,
+        );
+        if (balance < price) return false;
+        balance -= price;
+        return true;
+      };
       for (const [k, t] of entries) {
+        if (themeBadge.has(k)) {
+          // 只在订单的首个新主题处扣费，避免余额不足时仅解锁半套搭配。
+          const order = orders.get(t);
+          if (order?.keys[0] === k && spend(order.price))
+            for (const key of order.keys) badges[key] = t;
+          continue;
+        }
         if (ISLAND_BADGE_SET.has(k)) {
           if (Object.hasOwn(badges, k)) {
             badges[k] = Math.min(t, badges[k]);
@@ -858,15 +894,7 @@ export function createApp({
                 !(rewardProgress(m.id)['3-6']?.firstPassedAt <= t)))
           )
             continue;
-          balance ??= coinsFor(
-            q('SELECT * FROM records WHERE member_id=? AND complete=1 AND suspicious=0')
-              .all(m.id)
-              .map(recordOut),
-            m.id,
-            badges,
-          );
-          if (balance < item.price) continue;
-          balance -= item.price;
+          if (!spend(item.price)) continue;
         }
         if (lessonId) {
           const evidence = q(
@@ -902,10 +930,13 @@ export function createApp({
         wearAt = incomingWearAt;
       }
     }
-    // 海岛主题与已购装扮、家长设置分别合并，旧客户端不传偏好时不做覆盖。
+    // 只按本次结算后的拥有标记换装。老搭配沿用原部位，切走后再选也需要购买。
     if (Number.isSafeInteger(s.islandStyleAt) && isIslandStyle(s.islandStyle)) {
       const incoming = Math.min(s.islandStyleAt, serverNow);
-      if (incoming > (settings.islandStyleAt ?? 0)) {
+      if (
+        incoming > (settings.islandStyleAt ?? 0) &&
+        !missingThemes(s.islandStyle, badges, settings.islandStyle).length
+      ) {
         settings.islandStyle = s.islandStyle;
         settings.islandStyleAt = incoming;
       }
@@ -988,9 +1019,10 @@ export function createApp({
         ...(settings.readingMode !== undefined && { readingMode: settings.readingMode }),
       },
       wearAt,
-      ...(settings.islandStyleAt !== undefined && {
-        islandStyle: settings.islandStyle,
-        islandStyleAt: settings.islandStyleAt,
+      // 首次换装被拒时明确回执默认值，区别于尚不支持主题的旧服务，不改原档案。
+      ...((settings.islandStyleAt !== undefined || s.islandStyle !== undefined) && {
+        islandStyle: settings.islandStyle ?? {},
+        islandStyleAt: settings.islandStyleAt ?? 0,
       }),
       ...(settings.wishAt !== undefined && { wish: settings.wish, wishAt: settings.wishAt }),
       ...(settings.readingModeAt !== undefined && { readingModeAt: settings.readingModeAt }),

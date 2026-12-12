@@ -17,6 +17,15 @@ function mkRun(runId: string, params: unknown, startedAt = 1000): ActivityRun {
 }
 
 describe('activity-stash 多参数待续局', () => {
+  it('同一关的旧版短题与新版百键挑战可以分别恢复', () => {
+    const params = { island: 0, level: 0, difficulty: 0 };
+    const old = { ...mkRun('old', params), id: 'islands' };
+    const challenge = { ...old, runId: 'new', activityVer: 2 };
+    const both = upsertStashedDraft({ islands: old }, 'islands', challenge);
+    expect(readStashedList(both, 'islands')).toEqual([challenge, old]);
+    expect(removeStashedDraft(both, 'islands', 'new')).toEqual({ islands: [old] });
+  });
+
   it('连续两次换键对邀请不覆盖旧草稿，且支持按 runId 分别恢复', () => {
     const ds = mkRun('run-ds', ['d', 's'], 1000);
     const sl = mkRun('run-sl', ['s', 'l'], 2000);

@@ -38,7 +38,14 @@ import { CHALLENGE_ID } from '../content/lessons';
 import { coinsFor, normalizeWear, SHOP, shopItemAvailable } from '../engine/combo';
 import { coralCorrect, CORAL_PASS } from '../engine/coral';
 import { isIme } from '../engine/metrics';
-import { isIslandStyle, type IslandStyle } from '../engine/island-style';
+import {
+  isIslandStyle,
+  missingThemes,
+  themeItems,
+  themePrices,
+  themeSlots,
+  type IslandStyle,
+} from '../engine/island-style';
 
 /** A checkpoint carries every observation so a failed write can be replayed without losing keys. */
 export interface PracticeWrite {
@@ -334,12 +341,28 @@ export class Repo {
         local.settings.wear = remote.settings.wear;
         local.wearAt = remote.wearAt;
       }
-      // 迟到的首次上传回执不覆盖其间的重新选择。旧服务没有此字段，保留本机值等待再传。
+      // 首次购买被拒时，服务端用时间 0 表示从未设置过。旧服务缺少此字段，继续等待同步。
       const styleConfirmed =
         Number.isSafeInteger(remote.islandStyleAt) && isIslandStyle(remote.islandStyle);
       if (styleConfirmed && local.islandStyleAt === sent.islandStyleAt) {
-        local.islandStyle = remote.islandStyle;
-        local.islandStyleAt = remote.islandStyleAt;
+        if (remote.islandStyleAt === 0) {
+          delete local.islandStyle;
+          delete local.islandStyleAt;
+        } else {
+          local.islandStyle = remote.islandStyle;
+          local.islandStyleAt = remote.islandStyleAt;
+        }
+      } else if (styleConfirmed && local.islandStyle) {
+        // 回执迟到时只撤回被拒的主题。其间更换的部位、新购主题和新难度继续排队。
+        for (const slot of themeSlots) {
+          const index: number | undefined = local.islandStyle[slot];
+          if (index === undefined) continue;
+          const key = `own:theme-${index}`;
+          if (sent.badges?.[key] === undefined || local.badges?.[key] !== undefined) continue;
+          const previous = remote.islandStyleAt === 0 ? 0 : remote.islandStyle?.[slot];
+          if (previous === undefined) delete local.islandStyle[slot];
+          else local.islandStyle[slot] = previous;
+        }
       }
       if (local.wishAt === sent.wishAt && remote.wishAt !== undefined) {
         local.wish = remote.wish;
@@ -1242,14 +1265,39 @@ export class Repo {
   async setIslandStyle(
     id: string,
     style: IslandStyle | ((saved?: IslandStyle) => IslandStyle),
+    purchase?: readonly number[],
   ): Promise<Profile> {
-    const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
+    if (purchase !== undefined && !Array.isArray(purchase))
+      throw new Error('购买清单无效，请重新选择');
+    const confirmed = purchase ? [...purchase] : undefined;
+    const tx = this.db.transaction(['profiles', 'coinRecords', 'meta'], 'readwrite');
     const store = tx.objectStore('profiles');
     const profile = await store.get(id);
     if (!profile) throw new MissingProfileError();
-    const next = typeof style === 'function' ? style(profile.islandStyle) : style;
+    const previous = profile.islandStyle;
+    const next = typeof style === 'function' ? style(previous && { ...previous }) : style;
     if (!isIslandStyle(next)) throw new Error('试装选项无效，请重新选择');
     profile.islandStyle = { ...next };
+    const needed = missingThemes(profile.islandStyle, profile.badges, previous);
+    if (needed.length && !confirmed) throw new Error('请先确认购买所选主题');
+    // 其他标签页可能已经买过或改穿了旧款。不要用过期确认单替孩子增减购买项目。
+    if (
+      confirmed &&
+      (confirmed.length !== needed.length || needed.some((i) => !confirmed.includes(i)))
+    )
+      throw new Error('购买清单已变化，请重新确认');
+    if (needed.length) {
+      const records = await tx.objectStore('coinRecords').index('byProfile').getAll(id);
+      const balance = coinsFor(records, id, profile.badges);
+      const price = needed.reduce((total, i) => total + themePrices[i]!, 0);
+      if (balance < price) throw new Error(`还差 ${price - balance} 个海星币，先去练习吧`);
+      // 同一笔混搭使用相同时间，服务端据此整单确认。连续两笔即使同毫秒也分开。
+      const at = Math.max(
+        Date.now(),
+        ...themeItems.map((item) => (profile.badges?.[`own:${item.id}`] ?? 0) + 1),
+      );
+      for (const i of needed) (profile.badges ??= {})[`own:theme-${i}`] = at;
+    }
     profile.islandStyleAt = Math.max(Date.now(), (profile.islandStyleAt ?? 0) + 1);
     await store.put(normalizeProfileWear(profile));
     await markMember(tx.objectStore('meta'), id);

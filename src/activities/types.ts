@@ -3,7 +3,14 @@ import type { ActiveInterval } from '../engine/active-intervals';
 import type { KeyStat } from '../engine/adaptive';
 
 export const ACTIVITY_MAX_MS = 180_000;
+export const ISLAND_MAX_MS = 8 * 60_000;
 export const ACTIVITY_MAX_BYTES = 8192;
+
+/** 百键长关按实际练习时间计，老版短关和其他活动沿用原来的上限。 */
+export function activityLimit(activity?: Activity, version = activity?.version) {
+  if (activity?.id === 'islands' && version === 2) return ISLAND_MAX_MS;
+  return Math.min(ACTIVITY_MAX_MS, activity?.durationMs ?? ACTIVITY_MAX_MS);
+}
 
 export type ActivityCategory = 'learn' | 'play' | 'create' | 'family';
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };

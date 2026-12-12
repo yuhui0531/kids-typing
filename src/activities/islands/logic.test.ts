@@ -3,7 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { ACTIVITIES, checkActivityEvidence } from '../index';
 import { ACTIVITY_MAX_MS } from '../types';
 import { islandNames, tracks } from './content';
-import { activity, MAX_ISLAND_KEYS, readParams, replayKeys } from './logic';
+import { challengeTracks } from './challenges';
+import {
+  activity,
+  MAX_ISLAND_KEYS,
+  ISLAND_MAX_MS,
+  readParams,
+  replayKeys,
+  passTarget,
+  segmentTarget,
+  islandSegments,
+  starsFor,
+} from './logic';
 
 const ctx = {
   learnedKeys: ['f', 'j'],
@@ -16,7 +27,7 @@ const keys = (text: string) => [...text].map((key, i): [number, string] => [100 
 const evidence = { activityVer: 1, seed: 5, params: start, payload: keys('fjfj') };
 
 describe('海岛闯关', () => {
-  it('从 1-1 后开放，默认练习 F/J，不上榜也不发币', () => {
+  it('旧版从 1-1 后开放，默认练习 F/J，不上榜也不补发币', () => {
     expect(ACTIVITIES.get('islands')).toBe(activity);
     expect(activity).toMatchObject({ category: 'play', ranked: false, restartMode: 'round' });
     expect(activity.params?.(ctx, {})).toEqual(start);
@@ -33,7 +44,7 @@ describe('海岛闯关', () => {
     expect(activity.coins.perRun(result)).toBe(0);
   });
 
-  it('两条航线、十二座岛的每关都可以用实际键序完成', () => {
+  it('旧版两条航线的每关仍可以按原始题面重放', () => {
     expect(new Set(islandNames).size).toBe(12);
     expect(tracks).toHaveLength(2);
     tracks.forEach((track, difficulty) => {
@@ -43,7 +54,12 @@ describe('海岛闯关', () => {
         expect(levels).toHaveLength(12);
         levels.forEach(([title, text, tip], level) => {
           const params = { island, level, difficulty };
-          expect(activity.replay!.build(0, params, ctx)).toEqual({ ...params, title, text, tip });
+          expect(activity.versions![1]!.build(0, params, ctx)).toEqual({
+            ...params,
+            title,
+            text,
+            tip,
+          });
           expect(
             checkActivityEvidence(
               activity,
@@ -67,8 +83,10 @@ describe('海岛闯关', () => {
     const payload = keys('xxfffjfj');
     const draft = replayKeys('fjfj', payload.slice(0, 5), 500)!;
     expect(draft).toEqual({ pos: 1, missed: 'fj', errors: 4 });
-    expect(activity.replay!.build(42, { ...start, review: draft.missed }, ctx)?.text).toBe('fjfj');
-    expect(activity.replay!.build(42, { ...start, review: 'j' }, ctx)?.text).toBe('jj');
+    expect(activity.versions![1]!.build(42, { ...start, review: draft.missed }, ctx)?.text).toBe(
+      'fjfj',
+    );
+    expect(activity.versions![1]!.build(42, { ...start, review: 'j' }, ctx)?.text).toBe('jj');
     expect(checkActivityEvidence(activity, { ...evidence, payload }, 800, ctx)?.result).toEqual({
       passed: true,
       chars: 4,
@@ -148,7 +166,7 @@ describe('海岛闯关', () => {
       keys('fjfjf'),
     ])
       expect(replayKeys('fjfj', payload, 1000)).toBeNull();
-    for (const elapsed of [Infinity, NaN, -1, ACTIVITY_MAX_MS + 1])
+    for (const elapsed of [Infinity, NaN, -1, ISLAND_MAX_MS + 1])
       expect(replayKeys('fjfj', [], elapsed)).toBeNull();
   });
 
@@ -197,5 +215,78 @@ describe('海岛闯关', () => {
       { other: 'data' },
     ])
       expect(readParams({ ...start, relay: { ...relay, ...patch } })).toBeNull();
+  });
+});
+
+describe('百键挑战', () => {
+  const replay = (text: string, params = start, at = text.length * 100) =>
+    checkActivityEvidence(
+      activity,
+      { ...evidence, activityVer: 2, params, payload: keys(text) },
+      at,
+      ctx,
+    );
+  it('两条航线每一关都需正确输入至少一百个非空格键，全部证据都能被服务端重放', () => {
+    expect(activity.version).toBe(2);
+    for (const [difficulty, track] of challengeTracks.entries()) {
+      for (const [island, course] of track.entries()) {
+        for (const [level, [, text]] of course.levels.entries()) {
+          const params = { island, level, difficulty };
+          expect(text.replaceAll(' ', '').length).toBeGreaterThanOrEqual(100);
+          const checked = replay(text, params);
+          expect(checked?.result).toMatchObject({ passed: true, score: 100, chars: text.length });
+          expect(checked?.suspicious).toBe(false);
+          expect(replay(text.slice(0, 99), params)).toBeNull();
+          expect(replay(text.slice(0, 99), params, ISLAND_MAX_MS)?.result.passed).toBe(false);
+        }
+      }
+    }
+  });
+  it('一段反复出错不能靠其它段平摊，同样错误分散且各段达标则可过关', () => {
+    const text = challengeTracks[0]![0]!.levels[0]![1];
+    const concentrated = 'x'.repeat(8) + text;
+    const marked = replay(concentrated)!.result;
+    expect(marked.score).toBeGreaterThanOrEqual(passTarget(start));
+    expect(marked.passed).toBe(false);
+    const parts = islandSegments(text, keys(concentrated));
+    expect(parts[0]!.rate).toBeLessThan(segmentTarget(start));
+    expect(parts.reduce((s, p) => s + p.correct, 0)).toBe(text.length);
+    const scatter = (wrong: string) =>
+      parts
+        .map(
+          (_, i) =>
+            wrong +
+            text.slice(Math.ceil((i * text.length) / 4), Math.ceil(((i + 1) * text.length) / 4)),
+        )
+        .join('');
+    const balanced = scatter('xx');
+    expect(replay(balanced)?.result).toMatchObject({ score: marked.score, passed: true });
+    const belowTotal = scatter('xxx');
+    expect(
+      islandSegments(text, keys(belowTotal)).every((p) => p.rate >= segmentTarget(start)),
+    ).toBe(true);
+    expect(replay(belowTotal)?.result.passed).toBe(false);
+    expect(replay(text, start, ISLAND_MAX_MS)?.result.passed).toBe(true);
+    expect(replay(text, start, ISLAND_MAX_MS + 1)).toBeNull();
+    expect(replay('fjfj')).toBeNull();
+    expect(checkActivityEvidence(activity, evidence, ACTIVITY_MAX_MS + 1, ctx)).toBeNull();
+  });
+  it('正确率递进，综合关更严格，星级不计回练或接力，瞬发连击不记奖励', () => {
+    const final = { island: 11, level: 11, difficulty: 1 };
+    expect([passTarget(start), passTarget({ ...start, level: 3 }), passTarget(final)]).toEqual([
+      90, 91, 97,
+    ]);
+    expect([89, 90, 95, 100].map((s) => starsFor(s, start))).toEqual([0, 1, 2, 3]);
+    expect(starsFor(100, { ...start, relay })).toBe(0);
+    expect(starsFor(100, { ...start, review: 'f' })).toBe(0);
+    const text = challengeTracks[0]![0]!.levels[0]![1];
+    expect(
+      checkActivityEvidence(
+        activity,
+        { ...evidence, activityVer: 2, payload: [...text].map((k) => [200, k]) },
+        60000,
+        ctx,
+      )?.suspicious,
+    ).toBe(true);
   });
 });

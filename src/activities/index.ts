@@ -3,7 +3,7 @@ import { LESSONS } from '../content/lessons';
 import { isCleared, isClearedAt, type LessonProgress } from '../engine/progress';
 import { boundedJson, limitedJson } from '../engine/bounded-json';
 import { TEMPOS } from './beat/content';
-import { ACTIVITY_MAX_BYTES, ACTIVITY_MAX_MS } from './types';
+import { ACTIVITY_MAX_BYTES, activityLimit } from './types';
 import type {
   Activity,
   ActivityContext,
@@ -54,7 +54,7 @@ export function checkActivityEvidence(
       : activity.unlock(ctx)) ||
     !Number.isFinite(elapsedMs) ||
     elapsedMs < 0 ||
-    elapsedMs > Math.min(ACTIVITY_MAX_MS, activity.durationMs ?? ACTIVITY_MAX_MS) ||
+    elapsedMs > activityLimit(activity, data.activityVer) ||
     !Number.isSafeInteger(data.activityVer) ||
     !Number.isInteger(data.seed) ||
     data.seed < 0 ||
@@ -114,12 +114,16 @@ export function suspiciousActivity(id: string, evidence: ActivityEvidence, resul
     );
   }
   const events = id === 'story' ? payload?.steps : evidence.payload;
-  if (!['cards', 'story', 'dive', 'maze'].includes(id) || !Array.isArray(events)) return false;
+  const longVoyage =
+    id === 'islands' && evidence.activityVer === 2 && !dataObject(evidence.params)?.review;
+  if ((!longVoyage && !['cards', 'story', 'dive', 'maze'].includes(id)) || !Array.isArray(events))
+    return false;
   const last = events.at(-1);
   if (!Array.isArray(last) || typeof last[0] !== 'number') return false;
   const maxCpm = id === 'maze' ? 1200 : 900;
-  if (last[0] < Math.max(id === 'maze' ? 0 : 250, (result.chars * 60_000) / maxCpm)) return true;
-  if (id === 'dive') {
+  if (last[0] < Math.max(id === 'maze' || longVoyage ? 0 : 250, (result.chars * 60_000) / maxCpm))
+    return true;
+  if (id === 'dive' || longVoyage) {
     // 多次瞬发连打仍可检测，局末插入一笔慢事件不会冲淡速度。
     return events.some((entry, i) => {
       const before = events[i - 24];

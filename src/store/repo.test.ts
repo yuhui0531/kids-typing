@@ -4,7 +4,8 @@ import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DB_VERSION, openDb, type Profile, type SessionRec } from './db';
 import { Repo, SNAPSHOT_KEEP } from './repo';
-import { coinsFor } from '../engine/combo';
+import { coinsFor, SHOP } from '../engine/combo';
+import { missingThemes, themeItems, themePrices } from '../engine/island-style';
 
 const session = (profileId: string, startedAt: number): SessionRec => ({
   profileId,
@@ -54,17 +55,17 @@ describe('Repo', () => {
   it('同一孩子在不同页面换装和切换难度，按事务读取最新偏好', async () => {
     const p = await mk('bear');
     const q = await mk('cat');
-    await repo.setIslandStyle(p.id, { keyboard: 7, island: 3 });
+    await repo.updateProfile({ ...p, islandStyle: { keyboard: 7, island: 3 }, islandStyleAt: 1 });
     await Promise.all([
       repo.setIslandStyle(p.id, (saved) => ({ ...saved, difficulty: 1 })),
-      repo.setIslandStyle(p.id, (saved) => ({ ...saved, mascot: 5 })),
+      repo.setIslandStyle(p.id, (saved) => ({ ...saved, mascot: 1 })),
     ]);
     const profiles = await repo.listProfiles();
     expect(profiles.find((it) => it.id === p.id)?.islandStyle).toEqual({
       keyboard: 7,
       island: 3,
       difficulty: 1,
-      mascot: 5,
+      mascot: 1,
     });
     expect(profiles.find((it) => it.id === q.id)?.islandStyle).toBeUndefined();
     await expect(repo.setIslandStyle(p.id, () => ({ keyboard: 99 }))).rejects.toThrow('无效');
@@ -733,4 +734,141 @@ it('showcase 与 errands 按成员隔离，合并不串板且取最早 done/最�
   expect(merged?.errands?.done).toEqual({ shells: 900, beat: 3000 });
   expect(merged?.errands?.dismissedDay).toEqual({ 'milestone:dive': '2026-12-09' });
   expect(merged?.settings.readingMode).toBe('visual');
+});
+
+describe('试衣间主题购买', () => {
+  /** 用首次通关的真实计币规则建立余额，不写虚拟余额字段。 */
+  async function fund(balance: number) {
+    const child = await mk('bear');
+    await repo.saveResult(child.id, {
+      session: { ...session(child.id, 1000), score: balance * 50 },
+    });
+    expect(coinsFor(await repo.listCoinRecords(child.id), child.id)).toBe(balance);
+    return child;
+  }
+
+  it('前两套免费，主题按编号去重，旧版已穿部位可以保留但不能挪用', async () => {
+    expect(themeItems.map((item) => item.price)).toEqual(themePrices.slice(2));
+    expect(
+      missingThemes({ keyboard: 0, island: 1, mascot: 0, tone: 3, sound: 2 }, undefined),
+    ).toEqual([]);
+    const style = { keyboard: 2, island: 3, mascot: 2 };
+    expect(missingThemes(style, {})).toEqual([2, 3]);
+    expect(missingThemes(style, { 'own:theme-3': 0 }, { keyboard: 2 })).toEqual([2]);
+    const p = await mk('bear');
+    await repo.updateProfile({ ...p, islandStyle: { keyboard: 7 }, islandStyleAt: 1 });
+    await repo.setIslandStyle(p.id, { keyboard: 7, difficulty: 1 });
+    await expect(repo.setIslandStyle(p.id, { mascot: 7 })).rejects.toThrow('购买');
+    await repo.setIslandStyle(p.id, {});
+    await expect(repo.setIslandStyle(p.id, { keyboard: 7 })).rejects.toThrow('购买');
+    expect((await repo.listProfiles())[0]?.badges).toBeUndefined();
+  });
+
+  it('只接受与当前缺少的主题完全相同的购买清单，无效和余额不足都整单不落库', async () => {
+    const child = await fund(520);
+    const mixed = { keyboard: 2, island: 3, mascot: 2 };
+    for (const purchase of [
+      undefined,
+      [],
+      [2],
+      [3, 3],
+      [2, 3, 4],
+      [2, 1],
+      [3, -1],
+      [12, 3],
+      [2, 3.5],
+    ]) {
+      await expect(repo.setIslandStyle(child.id, mixed, purchase)).rejects.toThrow();
+    }
+    await expect(repo.setIslandStyle(child.id, { keyboard: 2, island: 4 }, [2, 4])).rejects.toThrow(
+      '海星币',
+    );
+    expect((await repo.listProfiles())[0]).toEqual(child);
+    expect(await repo.listDirtyMembers()).toEqual([]);
+    const updated = await repo.setIslandStyle(child.id, mixed, [3, 2]);
+    expect(updated.islandStyle).toEqual(mixed);
+    expect(updated.badges).toEqual({
+      'own:theme-2': expect.any(Number),
+      'own:theme-3': updated.badges!['own:theme-2'],
+    });
+    const rows = await repo.listCoinRecords(child.id);
+    expect(coinsFor(rows, child.id, updated.badges)).toBe(0);
+    await expect(repo.setIslandStyle(child.id, mixed, [2, 3])).rejects.toThrow();
+    const worn = await repo.setIslandStyle(child.id, { keyboard: 3, mascot: 3, island: 2 });
+    expect(worn.badges).toEqual(updated.badges);
+    expect(await repo.buyItem(child.id, SHOP[0])).toBeUndefined();
+  });
+
+  it('两个标签页只花一次，同名成员不能借用余额或已购标记', async () => {
+    const child = await fund(300);
+    const sibling = await mk('bear');
+    const other = new Repo(await openDb());
+    try {
+      const result = await Promise.allSettled([
+        repo.setIslandStyle(child.id, { island: 2 }, [2]),
+        other.setIslandStyle(child.id, { keyboard: 3 }, [3]),
+      ]);
+      expect(result.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const [submitted] = await repo.listDirtyMembers();
+      expect(submitted!.profile.id).toBe(child.id);
+      const badges = submitted!.profile.badges!;
+      expect(Object.keys(badges)).toHaveLength(1);
+      const index = badges['own:theme-2'] ? 2 : 3;
+      expect(coinsFor(await other.listCoinRecords(child.id), child.id, badges)).toBe(
+        300 - themePrices[index],
+      );
+      await expect(other.setIslandStyle(sibling.id, { island: index })).rejects.toThrow('购买');
+      await expect(other.setIslandStyle(sibling.id, { island: index }, [index])).rejects.toThrow(
+        '海星币',
+      );
+      expect((await repo.listProfiles()).find((p) => p.id === sibling.id)).toEqual(sibling);
+    } finally {
+      other.db.close();
+    }
+  });
+
+  it('首次购买被云端拒绝时退回默认外观和余额，并合并别处的已购单件', async () => {
+    const p = await fund(240);
+    await repo.setIslandStyle(p.id, { island: 2 }, [2]);
+    await repo.confirmMemberState(await repo.listDirtyMembers(), [
+      {
+        id: p.id,
+        settings: {},
+        badges: { 'own:straw-hat': 1 },
+        islandStyle: {},
+        islandStyleAt: 0,
+      },
+    ]);
+    const [saved] = await repo.listProfiles();
+    expect(saved).not.toHaveProperty('islandStyle');
+    expect(saved).not.toHaveProperty('islandStyleAt');
+    expect(saved?.badges).toEqual({ 'own:straw-hat': 1 });
+    expect(coinsFor(await repo.listCoinRecords(p.id), p.id, saved?.badges)).toBe(210);
+    expect(await repo.listDirtyMembers()).toEqual([]);
+  });
+
+  it('连续两笔购买时间不同，旧拒绝回执只撤回被拒部位，保留后续选择继续同步', async () => {
+    const p = await fund(520);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(8000);
+    try {
+      await repo.setIslandStyle(p.id, { keyboard: 2 }, [2]);
+      const pending = await repo.listDirtyMembers();
+      const next = await repo.setIslandStyle(p.id, { keyboard: 2, island: 3, difficulty: 1 }, [3]);
+      expect(next.badges!['own:theme-3']).toBeGreaterThan(next.badges!['own:theme-2']!);
+      await repo.confirmMemberState(pending, [
+        {
+          id: p.id,
+          settings: {},
+          badges: {},
+          islandStyle: { keyboard: 1 },
+          islandStyleAt: 7000,
+        },
+      ]);
+      const [retry] = await repo.listDirtyMembers();
+      expect(retry!.profile.islandStyle).toEqual({ keyboard: 1, island: 3, difficulty: 1 });
+      expect(retry!.profile.badges).toEqual({ 'own:theme-3': next.badges!['own:theme-3'] });
+    } finally {
+      now.mockRestore();
+    }
+  });
 });

@@ -1,5 +1,6 @@
 // PC 海岛闯关从家庭地图进入，同名成员按档案 ID 切换。by AI.Coding
 import { expect, test, type Page } from '@playwright/test';
+import { challengeTracks } from '../src/activities/islands/challenges';
 import { islandNames } from '../src/activities/islands/content';
 import { LESSONS } from '../src/content/lessons';
 import { islandCostumes } from '../src/ui/art/island-mascots';
@@ -8,6 +9,11 @@ import { islandPalette } from '../src/ui/art/island-palette';
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name });
 const selector = (page: Page) => page.getByRole('combobox', { name: '切换孩子' });
 const sequence = (page: Page) => page.locator('[aria-label="练习内容"] b');
+const firstIslandText = (difficulty: number, level: number) =>
+  challengeTracks[difficulty]![0]!.levels[level]![1];
+const activeKey = (page: Page) => page.locator('[aria-label="练习内容"] [aria-current="step"]');
+const label = (key: string) => (key === ' ' ? '空格' : key);
+const keyDelay = 90;
 const pressed = (page: Page, name: string) =>
   expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
 
@@ -34,10 +40,19 @@ async function applyOutfit(page: Page) {
   await expect(page.locator('.fitting footer [role="status"]')).toHaveText(/已为.*应用搭配/);
 }
 
-async function openLobby(page: Page) {
+async function openLobby(page: Page, locked = false) {
   await button(page, '海岛闯关').click();
   await expect(page.getByRole('heading', { name: '海岛闯关', exact: true })).toBeVisible();
+  await expect(button(page, '开始闯关')).toBeEnabled({ enabled: !locked });
+}
+
+/** 等待当前成员的通关历史加载，既检查可玩状态，也检查锁定提示。 */
+async function expectSecondLevel(page: Page, unlocked: boolean) {
   await expect(button(page, '开始闯关')).toBeEnabled();
+  const second = button(page, /^第 2 关/);
+  await expect(second).toBeEnabled({ enabled: unlocked });
+  if (!unlocked) await expect(second).toHaveAccessibleName(/未解锁/);
+  await expect(button(page, /^第 3 关.*未解锁/)).toBeDisabled();
 }
 
 /** 与正课一致，左右手都要显示，并由当前目标改变按键和食指的高亮。 */
@@ -95,7 +110,7 @@ async function unlock(page: Page) {
       );
     expect(text.length).toBeGreaterThan(0);
     const more = await page.locator('.next-page').textContent();
-    await page.keyboard.type(text, { delay: 110 });
+    await page.keyboard.type(text, { delay: keyDelay });
     if (!more) break;
   }
   await expect(page.locator('#result')).toContainText('新关卡解锁');
@@ -139,6 +154,7 @@ async function family(page: Page) {
       await openLobby(page);
       await expect(button(page, new RegExp(`^(${islandNames.join('|')})$`))).toHaveCount(12);
       await expect(button(page, /^第 \d+ 关/)).toHaveCount(12);
+      await expectSecondLevel(page, false);
       await expect(button(page, '家庭接力')).toHaveCount(0);
       await button(page, /地图/).click();
       await expect(page.locator('#map')).toBeVisible();
@@ -149,22 +165,52 @@ async function family(page: Page) {
   return { ids, account };
 }
 
-/** 每棒都检查真实同步回执，不能只看同名孩子的结算文字。 */
-async function completeIsland(page: Page, text: string) {
-  const upload = page.waitForResponse((response) => {
-    const req = response.request();
-    return (
-      req.method() === 'POST' &&
-      req.url().endsWith('/api/sync') &&
-      req.postDataJSON()?.records?.some((r: { refId: string }) => r.refId === 'islands')
-    );
+/** 题面只显示 12 键。对照当前目标分段敲入完整题目，错键不会推进目标。 */
+async function completeIsland(page: Page, text: string, { offset = 0, mistakes = 0 } = {}) {
+  const progress = page.getByRole('progressbar', { name: '已完成按键' });
+  await expect(progress).toHaveAttribute('aria-valuemax', String(text.length));
+  if (text.length >= 100)
+    await expect(page.locator('[aria-label="分段进度"] > span')).toHaveCount(4);
+  // 首次出错后再连错一次，验证重复敲错也会扣命中率。
+  const extraErrors = mistakes > 1 ? 1 : 0;
+  const input = [...text].map((key, i) => {
+    if (i >= mistakes) return key;
+    const wrong = key === 'd' ? 'j' : 'd';
+    return wrong.repeat(i === 0 ? 1 + extraErrors : 1) + key;
   });
-  await page.keyboard.type(text, { delay: 110 });
-  const response = await upload;
+  const checkPosition = async (index: number) => {
+    await expect(progress).toHaveAttribute('aria-valuenow', String(index));
+    await expect(activeKey(page)).toHaveText(label(text[index]!));
+  };
+  let index = offset;
+  for (; index + 10 < text.length; index += 10) {
+    await checkPosition(index);
+    await page.keyboard.type(input.slice(index, index + 10).join(''), { delay: keyDelay });
+  }
+  // 最后一组按键前才监听上传，避免长关卡把响应等待时间耗完。
+  await checkPosition(index);
+  const [response] = await Promise.all([
+    page.waitForResponse((response) => {
+      const req = response.request();
+      return (
+        req.method() === 'POST' &&
+        req.url().endsWith('/api/sync') &&
+        req.postDataJSON()?.records?.some((r: { refId: string }) => r.refId === 'islands')
+      );
+    }),
+    page.keyboard.type(input.slice(index).join(''), { delay: keyDelay }),
+  ]);
   const record = response
     .request()
     .postDataJSON()
     .records.find((r: { refId: string }) => r.refId === 'islands');
+  expect(record).toMatchObject({
+    activityVer: 2,
+    targetChars: text.length,
+    firstTryCorrect: text.length - mistakes,
+    extraErrors,
+    score: Math.floor((100 * text.length) / (text.length + mistakes + extraErrors)),
+  });
   expect((await response.json()).accepted).toContainEqual({
     memberId: record.memberId,
     clientId: record.clientId,
@@ -173,8 +219,20 @@ async function completeIsland(page: Page, text: string) {
   return record.memberId as string;
 }
 
+/** 回练只包含本局按错的目标键，每个练两遍，不会跳关或领到通关奖励。 */
+async function reviewMissed(page: Page, missed: string, memberId: string) {
+  await button(page, /错键回练/).click();
+  const text = missed.repeat(2);
+  await expect(sequence(page)).toHaveText([...text].map(label));
+  expect(await completeIsland(page, text)).toBe(memberId);
+  await expect(button(page, '重练原关')).toBeVisible();
+  await expect(button(page, '下一关')).toHaveCount(0);
+  await expect(page.locator('.logbook .awards .coins, .logbook .awards .stars')).toHaveCount(0);
+  await button(page, '回海岛').click();
+}
+
 test('从单人海岛到同名三人独立换装、闯关和家庭接力', async ({ page, browser }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(360_000);
   const { ids, account } = await family(page);
   await expect(page.locator('.outfits .outfit')).toHaveCount(12);
   await expect(button(page, /^机甲坞$/)).toBeInViewport({ ratio: 0.98 });
@@ -183,37 +241,62 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await expect(options).toHaveCount(3);
   expect(new Set(await options.allTextContents()).size).toBe(3);
   await expect(child).toHaveValue(ids[2]!);
+  // 未购买的付费套装可在试衣间预览，余额不足时退出不改变实际穿搭。
   await button(page, /^星灯礁$/).click();
+  await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '3');
+  await expect(page.locator('.quote')).toContainText(/还差\s*\d+\s*个海星币/);
+  await expect(button(page, '去练习攒币')).toBeVisible();
+  await expect(button(page, /^(购买并应用|应用搭配)$/)).toHaveCount(0);
+  await button(page, /地图/).click();
+  await expectMap(page, 0);
+  await openFitting(page);
+  await pressed(page, '晴帆港');
+  await expect(button(page, /^极光湾$/).locator('.price')).toContainText('免费');
+  await button(page, /^极光湾$/).click();
   await button(page, '目标键 · 薄荷青').click();
   await applyOutfit(page);
   await button(page, /地图/).click();
-  await expectMap(page, 3);
+  await expectMap(page, 1);
 
-  // 星灯礁是外观。初次进入关卡仍从晴帆港开始，往返试衣间也应保留当前选择。
+  // 已穿极光湾套装也要从晴帆港开始。锁岛只能预览，往返试衣间仍保留选择。
   await openLobby(page);
   await expect(child).toHaveValue(ids[2]!);
   await pressed(page, '晴帆港');
   await pressed(page, '轻松');
-  await button(page, /^极光湾$/).click();
   await button(page, /^进阶$/).click();
-  await button(page, /^第 2 关/).click();
+  await expectSecondLevel(page, false);
+  await button(page, /^极光湾$/).click();
+  await expect(button(page, /^第 1 关.*未解锁/)).toBeDisabled();
+  await expect(button(page, '开始闯关')).toBeDisabled();
+  await expect(button(page, '家庭接力')).toBeDisabled();
   await openFitting(page);
-  await pressed(page, '星灯礁');
-  await expect(page.locator('.model .mascot')).toHaveCSS('--mascot-body', islandCostumes[3]!.body);
-  await openLobby(page);
+  await pressed(page, '极光湾');
+  await expect(page.locator('.model .mascot')).toHaveCSS('--mascot-body', islandCostumes[1]!.body);
+  await openLobby(page, true);
   await pressed(page, '极光湾');
   await pressed(page, '进阶');
+  await button(page, /^晴帆港$/).click();
+  await expectSecondLevel(page, false);
   await button(page, '开始闯关').click();
   const keys = sequence(page);
-  await expect(keys).toHaveText([...'quiet poet'].map((c) => (c === ' ' ? '空格' : c)));
-  await expect(page.locator('.island-game .kb')).toHaveAttribute('data-mechanical', '3');
-  expect(await completeIsland(page, 'quiet poet')).toBe(ids[2]);
+  const easy = firstIslandText(0, 0);
+  const advanced = firstIslandText(1, 0);
+  expect(advanced.length).toBeGreaterThanOrEqual(140);
+  expect(easy.length).toBeGreaterThanOrEqual(100);
+  await expect(keys).toHaveText([...advanced.slice(0, 12)].map(label));
+  await expect(page.locator('.island-game .kb')).toHaveAttribute('data-mechanical', '1');
+  expect(await completeIsland(page, advanced)).toBe(ids[2]);
+  await expect(page.getByRole('img', { name: '本局 3 星' })).toBeVisible();
+  await expect(page.locator('.logbook .coins')).toHaveText(/\+\d+ 海星币/);
   await button(page, '回海岛').click();
-  await expect(button(page, /^第 2 关.*已完成/)).toBeVisible();
+  await expect(button(page, /^第 1 关.*已完成/)).toBeVisible();
+  await expectSecondLevel(page, true);
+  await button(page, /^轻松$/).click();
+  await expectSecondLevel(page, false);
   await button(page, /地图/).click();
-  await expectMap(page, 3);
+  await expectMap(page, 1);
   await openLobby(page);
-  await pressed(page, '极光湾');
+  await pressed(page, '晴帆港');
   await pressed(page, '进阶');
 
   // 从闯关打开试衣间后更换成员，返回地图，不带回上一个孩子的海岛和难度。
@@ -221,14 +304,16 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await switchChild(page, ids[0]!);
   await pressed(page, '晴帆港');
   await button(page, /^极光湾$/).click();
+  await button(page, '目标键 · 蜜桃粉').click();
   await applyOutfit(page);
   await switchChild(page, ids[1]!);
   await pressed(page, '晴帆港');
   await switchChild(page, ids[2]!);
-  await pressed(page, '星灯礁');
+  await pressed(page, '极光湾');
   await pressed(page, '目标键 · 薄荷青');
   await switchChild(page, ids[0]!);
   await pressed(page, '极光湾');
+  await pressed(page, '目标键 · 蜜桃粉');
 
   await button(page, /^晴帆港$/).click();
   await applyOutfit(page);
@@ -238,9 +323,9 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await openFitting(secondTab);
   await expect(selector(secondTab)).toHaveValue(ids[0]!);
   await button(secondTab, /^键盘$/).click();
-  await button(secondTab, /^月球银$/).click();
+  await button(secondTab, /^冰晶蓝$/).click();
   await applyOutfit(secondTab);
-  await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '7');
+  await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '1');
   await secondTab.close();
   await page.bringToFront();
   await button(page, /地图/).click();
@@ -248,11 +333,12 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await openLobby(page);
   await pressed(page, '晴帆港');
   await pressed(page, '轻松');
+  await expectSecondLevel(page, false);
   await button(page, '开始闯关').click();
-  await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '7');
-  await expect(keys).toHaveText(['f', 'j', 'f', 'j']);
+  await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '1');
+  await expect(keys).toHaveText([...easy.slice(0, 12)].map(label));
   await expectHands(page, 'KeyF');
-  await page.keyboard.type('f');
+  await page.keyboard.type(easy[0]!, { delay: keyDelay });
   await expectHands(page, 'KeyJ');
   await button(page, '暂停并存档').click();
   await button(page, '回海岛').click();
@@ -267,40 +353,50 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await button(page, '从头再来').click();
   await expect(keys.first()).toHaveAttribute('aria-current', 'step');
   await expectHands(page, 'KeyF');
-  expect(await completeIsland(page, 'dfjfj')).toBe(ids[0]);
+  // 八处错键集中在第一段，整关超过 90% 仍须重练。重复错键也要记入证据。
+  expect(await completeIsland(page, easy, { mistakes: 8 })).toBe(ids[0]);
+  await expect(button(page, '再试一次')).toBeVisible();
+  await expect(button(page, '下一关')).toHaveCount(0);
+  await expect(page.locator('.logbook .breakdown .low')).toContainText('第 1 段');
+  await expect(page.locator('.logbook .coins')).toHaveCount(0);
+  await reviewMissed(page, 'fj', ids[0]!);
+  await expectSecondLevel(page, false);
+  await expect(button(page, /^第 1 关.*已完成/)).toHaveCount(0);
+  await button(page, '开始闯关').click();
+  expect(await completeIsland(page, easy, { mistakes: 1 })).toBe(ids[0]);
   await expect(button(page, '下一关')).toBeVisible();
-  await button(page, /错键回练/).click();
-  await expect(keys).toHaveText(['f', 'f']);
-  expect(await completeIsland(page, 'ff')).toBe(ids[0]);
-  await button(page, '回海岛').click();
+  await expect(page.getByRole('img', { name: '本局 2 星' })).toBeVisible();
+  await reviewMissed(page, 'f', ids[0]!);
   await expect(button(page, /第 1 关.*已完成/)).toBeVisible();
+  await expectSecondLevel(page, true);
   await button(page, /^第 2 关/).click();
   await button(page, '家庭接力').click();
   await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(3);
   await button(page, '开始接力').click();
   // 接力中途先去完成另一局，仍能找回原队伍和按键位置。
-  await expect(keys.first()).toHaveText('j');
-  await page.keyboard.type('j');
+  const easyRelay = firstIslandText(0, 1);
+  const advancedRelay = firstIslandText(1, 1);
+  await expect(activeKey(page)).toHaveText(label(easyRelay[0]!));
+  await page.keyboard.type(easyRelay[0]!, { delay: keyDelay });
   await button(page, '暂停并存档').click();
   await button(page, '回海岛').click();
   await expect(button(page, /继续接力/)).toBeVisible();
   await button(page, /第 1 关.*已完成/).click();
   await button(page, '开始闯关').click();
   await expect(keys.first()).toHaveText('f');
-  expect(await completeIsland(page, 'fjfj')).toBe(ids[0]);
+  expect(await completeIsland(page, easy)).toBe(ids[0]);
+  await expect(page.getByRole('img', { name: '本局 3 星' })).toBeVisible();
   await button(page, '回海岛').click();
   await button(page, /继续接力/).click();
   await expect(keys.nth(1)).toHaveAttribute('aria-current', 'step');
   const team: string[] = [];
   for (let leg = 1; leg <= 3; leg++) {
     await expect(page.getByText(`家庭接力 · 第 ${leg} / 3 棒`)).toBeVisible();
-    await expect(keys.first()).toBeVisible();
-    const text = (await keys.allTextContents())
-      .slice(leg === 1 ? 1 : 0)
-      .join('')
-      .replaceAll('空格', ' ');
-    const member = await completeIsland(page, text);
-    expect(text).toBe(member === ids[2] ? 'dk kd fj jf' : leg === 1 ? 'fjfjf' : 'jfjfjf');
+    // 由出发成员解锁第二关，未独立通关的队员也能按自己的难度接棒。
+    const difficulty = await page.locator('.island-game .sign strong').innerText();
+    const text = difficulty === '进阶' ? advancedRelay : easyRelay;
+    const member = await completeIsland(page, text, { offset: leg === 1 ? 1 : 0 });
+    expect(difficulty).toBe(member === ids[2] ? '进阶' : '轻松');
     team.push(member);
     await button(page, leg === 3 ? /回到.*小海/ : /交给.*小海/).click();
   }
@@ -332,18 +428,24 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
       islandCostumes[0]!.body,
     );
     await switchChild(other, ids[2]!);
-    await expect(other.locator('.kb')).toHaveAttribute('data-mechanical', '3');
+    await expect(other.locator('.kb')).toHaveAttribute('data-mechanical', '1');
+    await pressed(other, '目标键 · 薄荷青');
     await button(other, /地图/).click();
-    await expectMap(other, 3);
+    await expectMap(other, 1);
     await openLobby(other);
     await pressed(other, '进阶');
-    await pressed(other, '极光湾');
-    await expect(button(other, /^第 2 关.*已完成/)).toBeVisible();
-    await button(other, /^晴帆港$/).click();
-    await button(other, '轻松').click();
+    await pressed(other, '晴帆港');
+    await expect(button(other, /^第 1 关.*已完成/)).toBeVisible();
+    await expectSecondLevel(other, true);
+    await expect(button(other, /^第 2 关.*已完成/)).toHaveCount(0);
+    await button(other, /^轻松$/).click();
+    await expectSecondLevel(other, false);
     await expect(button(other, /第 1 关.*已完成/)).toHaveCount(0);
+    await switchChild(other, ids[1]!);
+    await expectSecondLevel(other, false);
     await switchChild(other, ids[0]!);
-    await expect(button(other, /第 1 关.*已完成/)).toBeVisible();
+    await expect(button(other, /^第 1 关.*已完成.*3 星/)).toBeVisible();
+    await expectSecondLevel(other, true);
     await button(other, '贴纸册').click();
     await expect(other.getByRole('dialog')).toContainText('家庭星 1 / 12');
   } finally {
@@ -357,10 +459,10 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await expect(page.locator('.fitting footer [role="status"]')).toContainText('正在试穿原装');
   await expect(page.locator('.fitting footer .summary')).toHaveText(/原装键盘.*经典小八/);
   await expect(page.locator('.kb:not([data-mechanical])')).toBeVisible();
-  // 放弃预览后原档案仍穿着月球银。再次选择并应用才会真正还原。
+  // 放弃预览后原档案仍穿着冰晶蓝。再次选择并应用才会真正还原。
   await openLobby(page);
   await openFitting(page);
-  await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '7');
+  await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '1');
   await button(page, '恢复原装').click();
   await applyOutfit(page);
   await openLobby(page);
@@ -370,5 +472,5 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await openFitting(page);
   await expect(page.locator('.kb:not([data-mechanical])')).toBeVisible();
   await switchChild(page, ids[2]!);
-  await pressed(page, '星灯礁');
+  await pressed(page, '极光湾');
 });

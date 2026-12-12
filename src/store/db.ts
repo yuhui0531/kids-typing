@@ -14,7 +14,7 @@ import type { KeyStat } from '../engine/adaptive';
 import type { IslandStyle } from '../engine/island-style';
 import type { LessonProgress } from '../engine/progress';
 import type { Posture, PostureCheck } from '../engine/posture';
-import { isCoinCandidate, type CoinRecord, type Wear } from '../engine/combo';
+import { isCoinCandidate, islandCoinStage, type CoinRecord, type Wear } from '../engine/combo';
 
 export const DB_NAME = 'kids-typing';
 export const DB_VERSION = 6;
@@ -136,6 +136,7 @@ export function projectCoinRecord(r: SessionRec, id: number): CoinRow | undefine
     kind,
     refId,
     startedAt,
+    durationMs,
     complete,
     targetChars,
     firstTryCorrect,
@@ -157,6 +158,7 @@ export function projectCoinRecord(r: SessionRec, id: number): CoinRow | undefine
     kind,
     refId,
     startedAt,
+    durationMs,
     complete,
     targetChars,
     firstTryCorrect,
@@ -166,6 +168,7 @@ export function projectCoinRecord(r: SessionRec, id: number): CoinRow | undefine
     score,
     activityPassed,
     activityVer: r.activity?.activityVer,
+    ...(r.refId === 'islands' && { islandStage: islandCoinStage(r) }),
     activityRewardVer: r.activityRewardVer,
     postcard,
     postcardVerified,

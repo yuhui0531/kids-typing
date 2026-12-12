@@ -3,7 +3,7 @@ import type { Profile, SessionRec } from '../../store/db';
 import type { Repo } from '../../store/repo';
 import type { Route } from '../../ui/state.svelte';
 import { islandNames } from './content';
-import { readParams, type IslandParams } from './logic';
+import { readParams, starsFor, type IslandParams } from './logic';
 
 type Member = Pick<Profile, 'id' | 'name'> & Partial<Pick<Profile, 'createdAt'>>;
 export function memberLabel(profile: Member, members: readonly Member[]) {
@@ -29,7 +29,7 @@ function passed(row: SessionRec) {
     row.syncRejection
   )
     return null;
-  return readParams(row.activity?.params);
+  return readParams(row.activity?.params, row.activity?.activityVer);
 }
 
 export function soloMasks(rows: readonly SessionRec[], profileId: string, difficulty: number) {
@@ -43,18 +43,23 @@ export function soloMasks(rows: readonly SessionRec[], profileId: string, diffic
   return masks;
 }
 
-/** 按练习时间恢复这位孩子在当前难度的航线。成绩索引的顺序不能代表先后。 */
-export function lastSoloIsland(rows: readonly SessionRec[], profileId: string, difficulty: number) {
-  let latest = -1;
-  let island = 0;
+/** 旧版贴纸单独保留。百键航线按最高星数逐关开放，乱序同步到达时不能跳过缺口。 */
+export function voyageProgress(rows: readonly SessionRec[], profileId: string, difficulty: number) {
+  const best = Array<number>(islandNames.length * 12).fill(0);
   for (const row of rows) {
-    if (row.profileId !== profileId || row.startedAt <= latest) continue;
+    if (row.profileId !== profileId || row.activity?.activityVer !== 2 || row.score == null)
+      continue;
     const params = passed(row);
     if (!params || params.review || params.relay || params.difficulty !== difficulty) continue;
-    latest = row.startedAt;
-    island = params.island;
+    const index = params.island * 12 + params.level;
+    best[index] = Math.max(best[index]!, starsFor(row.score, params));
   }
-  return island;
+  const first = best.indexOf(0);
+  const completed = first < 0 ? best.length : first;
+  best.fill(0, completed);
+  const masks = islandNames.map((_, i) => (1 << Math.max(0, Math.min(12, completed - i * 12))) - 1);
+  const frontier = Math.min(completed, best.length - 1);
+  return { best, masks, completed, frontier, totalStars: best.reduce((a, b) => a + b, 0) };
 }
 
 export async function readIslandHistory(repo: Repo, profileId: string, difficulty: number) {
@@ -95,12 +100,17 @@ export function islandHome(params: IslandParams, from: IslandRoute['from']): Isl
   };
 }
 
-export function islandRoute(params: IslandParams, from: IslandRoute['from']): Route {
+export function islandRoute(
+  params: IslandParams,
+  from: IslandRoute['from'],
+  resumeRunId?: string,
+): Route {
   return {
     name: 'activity',
     id: 'islands',
     params,
     resume: true,
+    resumeRunId,
     back: {
       label: '海岛',
       route: islandHome(params, from),

@@ -1,9 +1,11 @@
 // 连击、计分和海星币规则，由客户端与服务端共用。
 import { ACTIVITIES } from '../activities/index';
+import { readParams as islandParams } from '../activities/islands/logic';
 import { season } from '../activities/calendar';
 import { MEDALS } from '../content/games';
 import { mailTier, POSTCARD, totals, type Postcard } from './postcard';
 import { CORAL_PASS } from './coral';
+import { themeItems } from './island-style';
 import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS } from '../content/lessons';
 import { accuracy, lessonStars, passLine } from './scoring';
 import type { KeyObservation } from './session';
@@ -352,13 +354,16 @@ export function isGamificationPass(r: PassRecord): boolean {
 
 export type CoinRecord = PassRecord & {
   startedAt: number;
+  /** 旧版奖励索引没有时长，仍可计算余额，但不参与每分钟收益推荐。 */
+  durationMs?: number;
   score?: number | null;
   clientId?: string;
   syncRejection?: string;
   activityPassed?: boolean;
   activityVer?: number;
   activityRewardVer?: number;
-  activity?: { activityVer: number };
+  activity?: { activityVer: number; params?: unknown };
+  islandStage?: number;
   postcard?: Postcard;
   postcardVerified?: boolean;
   rainLevel?: number;
@@ -382,6 +387,20 @@ export function isCoinCandidate(r: CoinRecord): boolean {
 }
 
 export const REPLAY_DAILY_COINS = 60;
+
+/** 轻松、进阶各 144 关。同关接力和单人共享一次奖励，回练与旧版不发币。 */
+export function islandCoinStage(record: CoinRecord) {
+  if (
+    record.kind !== 'activity' ||
+    record.refId !== 'islands' ||
+    !record.activityPassed ||
+    (record.activity?.activityVer ?? record.activityVer) !== 2
+  )
+    return;
+  if (!record.activity) return record.islandStage;
+  const params = islandParams(record.activity.params, 2);
+  if (params && !params.review) return (params.difficulty * 12 + params.island) * 12 + params.level;
+}
 
 /** 按 UTC+8 发放；课程、挑战沿用原有首通与递减规则。 */
 export function* coinAwards(records: readonly CoinRecord[], memberId: string) {
@@ -413,6 +432,10 @@ export function* coinAwards(records: readonly CoinRecord[], memberId: string) {
     if (r.kind === 'activity') {
       const activity = ACTIVITIES.get(r.refId);
       if (!activity || r.activityPassed === undefined) continue;
+      if (r.refId === 'islands') {
+        const stage = islandCoinStage(r);
+        if (stage === undefined || spend(`islands:${stage}`)) continue;
+      }
 
       const coins = Math.max(
         0,
@@ -483,6 +506,7 @@ export function coinsFor(
   let balance = 0;
   for (const { award } of coinAwards(records, memberId)) balance += award;
   for (const item of SHOP) if (badges[`own:${item.id}`] !== undefined) balance -= item.price;
+  for (const item of themeItems) if (badges[`own:${item.id}`] !== undefined) balance -= item.price;
   return Math.max(0, balance);
 }
 

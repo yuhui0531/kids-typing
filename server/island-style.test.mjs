@@ -112,8 +112,8 @@ it('家庭真实同步同名的三位孩子，旧客户端、家长设置和跨�
     setToken(child.token);
     await pullFamily(a);
     const styles = [
-      { keyboard: 0, island: 8, tone: 3 },
-      { mascot: 11, sound: 3, difficulty: 1 },
+      { keyboard: 0, island: 1, tone: 3 },
+      { mascot: 1, sound: 3, difficulty: 1 },
     ];
     for (let n = 0; n < 2; n++) await a.setIslandStyle(members[n].id, styles[n]);
     await pushOutbox(a);

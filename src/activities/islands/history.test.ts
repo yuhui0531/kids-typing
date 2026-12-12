@@ -7,7 +7,7 @@ import {
   nextStop,
   earned,
   memberLabel,
-  lastSoloIsland,
+  voyageProgress,
   islandHome,
 } from './history';
 
@@ -41,20 +41,56 @@ describe('海岛家庭记录', () => {
     });
     expect(islandHome({ ...resumed, relay }, 'map').difficulty).toBeUndefined();
   });
-  it('从个人通关时间恢复航线，不依赖皮肤，也不跟随队友、回练和无效记录', () => {
+  it('新版按成员、难度、最高星级逐关开放；老成绩保留贴纸，不能跳过百键练习', () => {
+    const clear = (level: number, score = 100, patch: Partial<SessionRec> = {}, params = {}) =>
+      record('a', null, {
+        activity: {
+          activityVer: 2,
+          seed: 1,
+          payload: [],
+          params: { ...base, island: 0, level, ...params },
+        },
+        score,
+        ...patch,
+      });
     const rows = [
-      record('a', base, { startedAt: 300 }),
-      record('b', { ...base, island: 3 }, { startedAt: 400 }),
-      record('a', { ...base, island: 4, difficulty: 1 }, { startedAt: 410 }),
-      record('a', { ...base, island: 5 }, { startedAt: 405, suspicious: true }),
-      record('a', { ...base, island: 0, level: 0, review: 'f' }, { startedAt: 500 }),
-      record('a', { ...base, island: 6, relay }, { startedAt: 550 }),
-      record('a', { ...base, island: 1 }, { startedAt: 100 }),
+      record('a', { ...base, island: 0, level: 1 }),
+      clear(0, 97),
+      clear(0, 90),
+      clear(1, 100, { suspicious: true }),
+      clear(1, 100, { syncRejection: 'rejected' }),
+      clear(1, 100, { activityPassed: false }),
+      clear(1, 100, { profileId: 'b' }),
+      clear(1, 100, {}, { relay }),
+      clear(1, 100, {}, { difficulty: 1 }),
+      clear(1, 100, {}, { review: 'f' }),
+      clear(2),
     ];
-    expect(lastSoloIsland(rows, 'a', 0)).toBe(2);
-    expect(lastSoloIsland(rows, 'a', 1)).toBe(4);
-    expect(lastSoloIsland(rows, 'b', 0)).toBe(3);
-    expect(lastSoloIsland(rows, 'c', 0)).toBe(0);
+    expect(soloMasks(rows, 'a', 0)[0]).toBe(7);
+    expect(voyageProgress(rows, 'a', 0)).toMatchObject({
+      frontier: 1,
+      totalStars: 2,
+      completed: 1,
+    });
+    expect(voyageProgress(rows, 'b', 0).completed).toBe(0);
+    expect(voyageProgress(rows, 'a', 1).completed).toBe(0);
+    expect(voyageProgress([...rows, clear(1)], 'a', 0)).toMatchObject({
+      frontier: 3,
+      totalStars: 8,
+      completed: 3,
+    });
+    const all = Array.from({ length: 144 }, (_, i) =>
+      clear(i % 12, 100, {}, { island: Math.floor(i / 12) }),
+    );
+    expect(voyageProgress(all.slice(0, 12), 'a', 0)).toMatchObject({
+      frontier: 12,
+      totalStars: 36,
+    });
+    expect(voyageProgress(all, 'a', 0)).toMatchObject({
+      frontier: 143,
+      totalStars: 432,
+      completed: 144,
+    });
   });
   it('个人按成员、难度去重，只计有效的单人通关', () => {
     const rows = [

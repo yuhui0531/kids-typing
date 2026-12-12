@@ -1,29 +1,69 @@
 <!-- 每一棒先使用本人的活动结算，交棒时才切换到下一份家庭档案。by AI.Coding -->
 <script lang="ts">
-  import type { ActivityResult, ActivityRun } from '../types';
+  import { suspiciousActivity } from '../index';
+  import { ACTIVITY_MAX_MS, type ActivityResult, type ActivityRun } from '../types';
   import { app, type Route } from '../../ui/state.svelte';
   import { treasures, treasureSvg } from '../../ui/art/island-stickers';
   import { islandIcon } from '../../ui/art/island-icons';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Icon from '../../ui/components/Icon.svelte';
+  import { challengeTracks } from './challenges';
   import { islandNames, tracks } from './content';
   import { earned, islandHome, islandRoute, memberLabel, readIslandHistory } from './history';
-  import { readParams, replayKeys, type IslandParams } from './logic';
+  import {
+    ISLAND_MAX_MS,
+    hitRate,
+    islandSegments,
+    passTarget,
+    readParams,
+    replayKeys,
+    segmentTarget,
+    starsFor,
+    type IslandParams,
+  } from './logic';
 
   let {
     run,
     result,
+    coins = 0,
     pending,
     backRoute,
-  }: { run: ActivityRun; result: ActivityResult; pending?: string; backRoute: Route } = $props();
+  }: {
+    run: ActivityRun;
+    result: ActivityResult;
+    coins?: number;
+    pending?: string;
+    backRoute: Route;
+  } = $props();
   const repo = app.repo!;
-  const params = $derived(readParams(run.params)!);
+  const legacy = $derived(run.activityVer === 1);
+  const params = $derived(readParams(run.params, run.activityVer)!);
   const relay = $derived(params.relay);
   const from = $derived(backRoute.name === 'islands' ? backRoute.from : 'harbor');
   const home = $derived(islandHome(params, from));
-  const stage = $derived(tracks[params.difficulty]![params.island]!.levels[params.level]!);
-  const stats = $derived(
-    replayKeys(params.review?.repeat(2) ?? stage[1], run.payload, run.elapsedMs),
+  // 只按开局版本恢复题面。旧短关和错键回练均不参与本轮星级。
+  const book = $derived(legacy ? tracks : challengeTracks);
+  const stage = $derived(book[params.difficulty]![params.island]!.levels[params.level]!);
+  const text = $derived(params.review?.repeat(2) ?? stage[1]);
+  const stats = $derived(replayKeys(text, run.payload, run.elapsedMs));
+  const complete = $derived(result.chars === text.length);
+  const timedOut = $derived(run.elapsedMs >= (legacy ? ACTIVITY_MAX_MS : ISLAND_MAX_MS));
+  const rate = $derived(
+    stats && stats.pos + stats.errors > 0 ? hitRate(stats.pos, stats.errors) : undefined,
+  );
+  const goal = $derived(legacy ? 0 : passTarget(params));
+  const segmentGoal = $derived(legacy ? 0 : segmentTarget(params));
+  const segments = $derived(goal ? islandSegments(text, run.payload) : []);
+  const lowParts = $derived(
+    segments.flatMap((s, i) =>
+      s.correct === s.size && s.rate < segmentGoal
+        ? [{ number: i + 1, gap: segmentGoal - s.rate }]
+        : [],
+    ),
+  );
+  const missed = $derived(stats?.missed ?? '');
+  const practiceKeys = $derived(
+    [...missed.slice(0, 5)].map((key) => (key === ' ' ? '空格' : key.toUpperCase())).join('、'),
   );
   const members = $derived(
     relay?.members.map((id) => app.profiles.find((person) => person.id === id)) ?? [],
@@ -34,10 +74,20 @@
   const valid = $derived(
     !relay || (members.every(Boolean) && members[relay.leg]?.id === run.profileId),
   );
-  const success = $derived(result.passed && pending !== 'rejected');
+  const accepted = $derived(pending !== 'rejected' && !suspiciousActivity('islands', run, result));
+  const success = $derived(result.passed && accepted);
+  const solo = $derived(!relay && !params.review);
+  const rated = $derived(!legacy && solo && accepted && complete);
+  const stars = $derived(rated && success ? starsFor(result.score, params) : 0);
+  const nextGoal = $derived.by(() => {
+    if (!stars || stars === 3) return;
+    for (let score = result.score + 1; score <= 100; score++)
+      if (starsFor(score, params) > stars) return score;
+  });
   const group = $derived(Math.floor(params.level / 4));
-  let mask = $state(0);
-  const sticker = $derived(!relay && !params.review && success && earned(mask, group));
+  const groupStart = $derived(group * 4);
+  let mask = $state<number>();
+  const sticker = $derived(solo && mask !== undefined && earned(mask, group));
   const original = $derived({
     island: params.island,
     level: params.level,
@@ -62,12 +112,13 @@
     };
   });
   function play(p: IslandParams) {
-    if (!switching && app.repo === repo && app.profile?.id === run.profileId)
+    if (!legacy && !switching && app.repo === repo && app.profile?.id === run.profileId)
       app.route = islandRoute(p, from);
   }
   async function handOff() {
     if (
       !relay ||
+      legacy ||
       !valid ||
       switching ||
       !success ||
@@ -99,33 +150,110 @@
 </script>
 
 <div class="cap logbook">
-  <div class="stamp">
-    <!-- eslint-disable-next-line svelte/no-at-html-tags -- 来自内置岛屿与贴纸图案 -->
-    {@html sticker ? treasureSvg(params.island, group) : islandIcon(params.island)}
-  </div>
   <div class="eyebrow">
-    {#if current}<Avatar name={current.avatar} size={30} />{memberLabel(current, app.profiles)} ·
+    {#if current}<Avatar name={current.avatar} size={29} />{memberLabel(current, app.profiles)} ·
     {/if}{islandNames[params.island]} · 第 {params.level + 1} 关 · {params.difficulty
       ? '进阶'
       : '轻松'}
+    {#if legacy}
+      · 旧版{/if}
   </div>
-  <h1>
-    {#if !success}{pending === 'rejected' ? '这次练习未获确认' : '歇一歇，再试一次'}
-    {:else if relay}{last ? '全队抵达！' : '第 ' + (relay.leg + 1) + ' 棒完成！'}
-    {:else if params.review}错键回练完成！
-    {:else if sticker}已收集「{treasures[params.island]![group]![0]}」
-    {:else}{stage[0]} · 过关啦！{/if}
-  </h1>
+
+  <div class="headline">
+    <div class="stamp">
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -- 来自内置岛屿与贴纸图案 -->
+      {@html sticker && success ? treasureSvg(params.island, group) : islandIcon(params.island)}
+    </div>
+    <div>
+      <h1>
+        {#if !accepted}这次练习未获确认
+        {:else if !complete}{timedOut ? '时间到啦' : '这轮按键已用完'}，还差 {text.length -
+            result.chars} 键
+        {:else if !success}全部打完了，再练稳一点！
+        {:else if relay}{last ? '全队抵达！' : '第 ' + (relay.leg + 1) + ' 棒完成！'}
+        {:else if params.review}错键回练完成！
+        {:else if params.island === islandNames.length - 1 && params.level === 11}
+          {params.difficulty ? '进阶' : '轻松'}航线 · 144 关全部完成！
+        {:else if stars === 3}{stage[0]} · 全对通关！
+        {:else}{stage[0]} · 过关啦！{/if}
+      </h1>
+      <div class="awards">
+        {#if rated}
+          <span class="stars" role="img" aria-label={`本局 ${stars} 星`}>
+            {#each [1, 2, 3] as n (n)}
+              <i class:lit={n <= stars}><Icon name="star" size={30} /></i>
+            {/each}
+          </span>
+        {/if}
+        {#if success && !legacy && !params.review && coins > 0}
+          <strong class="coins">+{coins} 海星币</strong>
+        {/if}
+      </div>
+    </div>
+  </div>
+
   <div class="metrics">
-    <strong>完成 {result.chars} 键</strong><strong>纠正 {stats?.errors ?? 0} 次</strong><strong>
-      用时 {Math.ceil(run.elapsedMs / 1000)} 秒
-    </strong>
+    <div class:met={rate !== undefined && goal > 0 && rate >= goal}>
+      <small>命中率{goal ? ` · 目标 ${goal}%` : ''}</small>
+      <strong>{rate === undefined ? '—' : rate + '%'}</strong>
+    </div>
+    <div><small>完成按键</small><strong>{result.chars} / {text.length}</strong></div>
+    <div><small>按错次数</small><strong>{stats?.errors ?? 0}</strong></div>
+    <div><small>练习用时</small><strong>{Math.ceil(run.elapsedMs / 1000)} 秒</strong></div>
   </div>
+
+  {#if segments.length}
+    <div class="breakdown">
+      <strong>每段目标 {segmentGoal}%</strong>
+      {#each segments as segment, i (i)}
+        {@const done = segment.correct === segment.size}
+        {@const low = done && segment.rate < segmentGoal}
+        <span class:met={done && !low} class:low>
+          第 {i + 1} 段
+          {#if done}
+            <b>{segment.rate}%</b>
+            {#if low}再练{:else}<Icon name="check" size={16} />{/if}
+          {:else}
+            <b>{segment.correct} / {segment.size} 键</b>
+          {/if}
+        </span>
+      {/each}
+    </div>
+  {/if}
+
+  <p class="feedback">
+    {#if legacy}
+      旧版按原来的规则结算。回海岛后可以从百键挑战的第一关开始。
+    {:else if !accepted}
+      这局没有计入进度，请回海岛核对记录后再试。
+    {:else if !complete}
+      {timedOut
+        ? '先用轻松的节奏连起来练，熟悉了再提速。'
+        : '先看提示，摸到 F 和 J 的凸条，再慢慢敲。'}
+    {:else if !success}
+      {#if rate !== undefined && rate < goal}整关命中率还差 {goal - rate} 个百分点。{/if}
+      {#if lowParts.length === 1}
+        第 {lowParts[0]!.number} 段还差 {lowParts[0]!.gap} 个百分点，再试时放慢一点。
+      {:else if lowParts.length}
+        第 {lowParts.map((part) => part.number).join('、')} 段还没达标，再试时放慢一点。
+      {/if}
+      {#if missed}先练稳 {practiceKeys}。{/if}
+    {:else if params.review}
+      {missed ? `再练练 ${practiceKeys}，熟悉后回到原关。` : '这次都按对了，回原关试试看！'}
+    {:else if nextGoal}
+      四段都达标了！下次保持每段稳定，整关达到 {nextGoal}% 就能拿到第 {stars + 1} 颗星。
+    {:else if stars === 3}
+      {text.length} 键一次都没按错，三颗星全部点亮！
+    {:else}
+      {stage[2]}
+    {/if}
+  </p>
+
   {#if relay}
     <div class="members">
       {#each members as person, i (i)}
         <div class:done={i < relay.leg || (success && i === relay.leg)}>
-          {#if person}<Avatar name={person.avatar} size={35} />{memberLabel(
+          {#if person}<Avatar name={person.avatar} size={30} />{memberLabel(
               person,
               app.profiles,
             )}{:else}成员已离开{/if}
@@ -133,20 +261,33 @@
         </div>
       {/each}
     </div>
-    <p>
-      {!valid
-        ? '家庭成员已变化，请回海岛重新组队。'
-        : last
-          ? '全员的记录确认后，这座岛就会点亮家庭星。'
-          : '请把键盘交给下一位，换棒后使用对方的难度和搭配。'}
-    </p>
-  {:else}
-    <p>{stage[2]}</p>
-    {#if !params.review && !sticker}
-      <div class="points" aria-label="本岛进度">
-        {#each Array(12) as _, i (i)}<b class:done={!!(mask & (1 << i))}>{i + 1}</b>{/each}
-      </div>
+    {#if !legacy}
+      <p>
+        {!valid
+          ? '家庭成员已变化，请回海岛重新组队。'
+          : !success
+            ? '再试这一棒，达标后就能继续接力。'
+            : last
+              ? '全员的记录确认后，这座岛就会点亮家庭星。'
+              : '请把键盘交给下一位，换棒后使用对方的难度和搭配。'}
+      </p>
     {/if}
+  {:else if solo && mask !== undefined && accepted}
+    <div class="points" aria-label="贴纸进度">
+      <span class="miniature">
+        <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置贴纸图案 -->
+        {@html treasureSvg(params.island, group)}
+      </span>
+      <strong>
+        {sticker ? '已收集' : `通过第 ${groupStart + 1}–${groupStart + 4} 关收集`}「{treasures[
+          params.island
+        ]![group]![0]}」
+      </strong>
+      {#each [0, 1, 2, 3] as offset (offset)}
+        {@const index = groupStart + offset}
+        <b class:done={!!(mask & (1 << index))}>{index + 1}</b>
+      {/each}
+    </div>
   {/if}
   {#if pending === 'pending'}<small>已保存在本机，等待同步</small>{/if}
   {#if error}<small role="alert">{error}</small>{/if}
@@ -154,77 +295,148 @@
     <button class="cap btn small" disabled={switching} onclick={() => (app.route = home)}>
       回海岛
     </button>
-    {#if relay && success && valid}
-      {@const person = last ? members[0] : next}
-      {#if person}
-        <button class="cap btn sun" disabled={switching} onclick={handOff}>
-          {last ? '回到' : '交给'}
-          {memberLabel(person, app.profiles)}
-          <Icon name="users" size={21} />
-        </button>
-      {/if}
-    {:else if !success && valid}
-      <button class="cap btn sun" onclick={() => play(params)}>再试一次</button>
-    {:else if !relay}
-      {#if !params.review && stats?.missed}
-        {@const missed = stats.missed}
-        <button class="cap btn small" onclick={() => play({ ...original, review: missed })}>
-          错键回练 · {missed.replaceAll(' ', '␣').toUpperCase()}
-        </button>
-      {/if}
-      <button class="cap btn small" onclick={() => play(original)}>
-        {params.review ? '重练原关' : '再练一次'}
-      </button>
-      {#if params.level < 11}
-        <button class="cap btn sun" onclick={() => play({ ...original, level: params.level + 1 })}>
-          下一关 <Icon name="play" size={17} />
-        </button>
+    {#if !legacy && valid}
+      {#if relay}
+        {#if success}
+          {@const person = last ? members[0] : next}
+          {#if person}
+            <button class="cap btn sun" disabled={switching} onclick={handOff}>
+              {last ? '回到' : '交给'}
+              {memberLabel(person, app.profiles)}
+              <Icon name="users" size={21} />
+            </button>
+          {/if}
+        {:else}
+          <button class="cap btn sun" onclick={() => play(params)}>重试本棒</button>
+        {/if}
+      {:else if params.review}
+        <button class="cap btn small" onclick={() => play(params)}>再练错键</button>
+        <button class="cap btn sun" onclick={() => play(original)}>重练原关</button>
       {:else}
-        <button
-          class="cap btn sun"
-          onclick={() =>
-            (app.route = { ...home, island: (params.island + 1) % islandNames.length })}
-        >
-          下一座岛 <Icon name="sail" size={21} />
-        </button>
+        {#if missed}
+          <button class="cap btn small" onclick={() => play({ ...original, review: missed })}>
+            错键回练 · {missed.length} 个键
+          </button>
+        {/if}
+        {#if !success}
+          <button class="cap btn sun" onclick={() => play(original)}>再试一次</button>
+        {:else}
+          <button class="cap btn small" onclick={() => play(original)}>再练一次</button>
+          {#if params.level < 11}
+            <button
+              class="cap btn sun"
+              onclick={() => play({ ...original, level: params.level + 1 })}
+            >
+              下一关 <Icon name="play" size={17} />
+            </button>
+          {:else if params.island < islandNames.length - 1}
+            <button
+              class="cap btn sun"
+              onclick={() => (app.route = { ...home, island: params.island + 1 })}
+            >
+              下一座岛 <Icon name="sail" size={21} />
+            </button>
+          {:else if params.difficulty === 0}
+            <button
+              class="cap btn sun"
+              onclick={() => (app.route = { name: 'islands', from, difficulty: 1 })}
+            >
+              挑战进阶 <Icon name="sail" size={21} />
+            </button>
+          {/if}
+        {/if}
       {/if}
     {/if}
   </div>
 </div>
 
 <style>
+  :global(.activity-screen .stage):has(.logbook) {
+    padding-block: clamp(3px, 1vh, 14px) 10px;
+  }
   .logbook {
-    width: min(820px, 100%);
-    padding: clamp(18px, 3vh, 35px) 26px 30px;
+    width: min(850px, 100%);
+    padding: clamp(14px, 2.3vh, 26px) 26px clamp(20px, 3vh, 32px);
     display: flex;
     align-items: center;
     flex-direction: column;
-    gap: clamp(10px, 1.7vh, 19px);
+    gap: clamp(9px, 1.6vh, 18px);
     border-radius: 28px;
-    background: linear-gradient(180deg, #def6f5 0%, var(--card) 50%);
+    background: linear-gradient(180deg, #def6f5 0%, var(--card) 44%);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
   }
-  .stamp {
-    height: clamp(90px, 15vh, 155px);
-  }
-  .stamp :global(svg) {
-    height: 100%;
-    width: auto;
-  }
+  .headline,
   .eyebrow,
-  .metrics,
+  .awards,
+  .stars,
   .actions,
   .points,
   .members,
-  .members div {
+  .members div,
+  .breakdown,
+  .breakdown span {
     display: flex;
-    gap: 10px;
+    gap: 9px;
     justify-content: center;
     align-items: center;
     flex-wrap: wrap;
-    font-weight: 700;
+  }
+  .stamp {
+    height: clamp(76px, 11.5vh, 126px);
+  }
+  .stamp :global(svg),
+  .miniature :global(svg) {
+    height: 100%;
+    width: auto;
+  }
+  .headline {
+    gap: 20px;
   }
   h1 {
     font: 400 clamp(30px, 4vh, 46px)/1.2 var(--f-head);
+  }
+  .awards:not(:empty) {
+    margin-top: 6px;
+    gap: 16px;
+  }
+  .stars {
+    gap: 2px;
+    line-height: 0;
+  }
+  .stars i {
+    color: #aaa695;
+  }
+  .stars .lit {
+    color: var(--ink);
+  }
+  .stars .lit :global(svg) {
+    fill: var(--ring);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .stars .lit {
+      animation: light 0.36s ease-out both;
+    }
+    .stars .lit:nth-child(2) {
+      animation-delay: 0.12s;
+    }
+    .stars .lit:nth-child(3) {
+      animation-delay: 0.24s;
+    }
+  }
+  @keyframes light {
+    from {
+      transform: scale(0.72);
+    }
+    60% {
+      transform: scale(1.16);
+    }
+  }
+  .coins {
+    padding: 4px 10px;
+    border-radius: 20px;
+    background: #ffe6a3;
+    color: #704001;
   }
   .eyebrow,
   small,
@@ -232,26 +444,58 @@
     color: #514f65;
   }
   p {
-    font-weight: 600;
-    font-size: 18px;
+    line-height: 1.6;
+    text-wrap: balance;
   }
-  .metrics strong,
+  .metrics {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .metrics div,
   .members div,
   .points b {
-    border: 2px solid;
+    border: 2px solid var(--ink);
     border-radius: 14px;
-    padding: 7px 14px;
+    padding: 7px 12px;
     background: var(--card);
   }
+  .metrics small {
+    font-size: 14px;
+  }
   .metrics strong {
-    background: #ffefc9;
+    display: block;
+    font-size: clamp(20px, 2.7vh, 27px);
+  }
+  .breakdown,
+  .points {
+    font-size: 15px;
+  }
+  .breakdown span {
+    gap: 4px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: #eeeae0;
+  }
+  .metrics .met,
+  .breakdown .met {
+    background: #dbf6e8;
+    color: #10604c;
+  }
+  .breakdown .low {
+    background: #ffe2da;
+    color: #98301a;
   }
   .points b {
     border-color: #b6b2a9;
     border-radius: 50%;
-    width: 36px;
-    line-height: 32px;
+    width: 31px;
+    line-height: 27px;
     padding: 0;
+  }
+  .miniature {
+    height: 42px;
   }
   .members .done,
   .points .done {

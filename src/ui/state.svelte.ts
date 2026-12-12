@@ -129,6 +129,8 @@ export type Route =
       id: string;
       params?: Json;
       resume?: boolean;
+      /** 同一关可能同时有旧短题和新版长题，只恢复孩子点选的那一局。 */
+      resumeRunId?: string;
       fresh?: boolean;
       /** 从课程结算页等非码头入口进入时指定返回目标与下一步主操作；省略则回出海码头。 */
       back?: {
@@ -1281,14 +1283,23 @@ export class AppState {
   }
 
   /** 只更新当前孩子主动改动的部位，恢复原装仍保留闯关难度。 */
-  async updateIslandStyle(memberId: string, patch: IslandStyle, restore = false) {
+  async updateIslandStyle(
+    memberId: string,
+    patch: IslandStyle,
+    restore = false,
+    purchase?: readonly number[],
+  ) {
     const repo = this.repo;
     if (!repo || this.profile?.id !== memberId) return false;
     const changes = { ...patch };
-    const updated = await repo.setIslandStyle(memberId, (saved) => {
-      const original = saved?.difficulty ? { difficulty: saved.difficulty } : {};
-      return { ...(restore ? original : islandAppearance(saved)), ...changes };
-    });
+    const updated = await repo.setIslandStyle(
+      memberId,
+      (saved) => {
+        const original = saved?.difficulty ? { difficulty: saved.difficulty } : {};
+        return { ...(restore ? original : islandAppearance(saved)), ...changes };
+      },
+      purchase,
+    );
     if (repo !== this.repo) return false;
     this.showProfile(updated);
     this.changes?.postMessage(true);

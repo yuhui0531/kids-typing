@@ -11,6 +11,9 @@
     mascot,
     current,
     mask,
+    lastOpen = 11,
+    best,
+    stickerMask = mask,
     onselect,
     progress = 0,
     preview = false,
@@ -23,6 +26,9 @@
     mascot: number;
     current: number;
     mask: number;
+    lastOpen?: number;
+    best?: readonly number[];
+    stickerMask?: number;
     onselect?: (index: number) => void;
     progress?: number;
     preview?: boolean;
@@ -77,22 +83,31 @@
   {#each spots as [x, y], index (index)}
     {@const done = !!(mask & (1 << index))}
     {@const group = Math.floor(index / 4)}
-    {@const earned = ((mask >> (group * 4)) & 15) === 15}
-    {@const title = levelTitle(index, done, earned)}
+    {@const earned = ((stickerMask >> (group * 4)) & 15) === 15}
+    {@const locked = index > lastOpen}
+    {@const rating = best?.[index] ?? 0}
+    {@const title =
+      levelTitle(index, done, earned) +
+      (locked ? ' · 未解锁' : rating ? ' · ' + rating + ' 星' : '')}
     <button
       class="stop"
       class:done
+      class:locked
+      class:rated={rating > 0}
       class:reward={(index + 1) % 4 === 0}
       type="button"
       style:left="{(x / 960) * 100}%"
       style:top="{(y / 308) * 100}%"
-      disabled={!onselect}
+      disabled={!onselect || locked}
       aria-label={title}
       {title}
-      aria-current={current === index ? 'step' : undefined}
+      aria-current={!locked && current === index ? 'step' : undefined}
       onclick={() => onselect?.(index)}
     >
       {index + 1}
+      {#if rating}
+        <span class="rating" aria-hidden="true">{'★'.repeat(rating)}</span>
+      {/if}
       {#if (index + 1) % 4 === 0}
         <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置奖励图标 -->
         {@html earned ? treasureSvg(island, group) : chest}
@@ -160,7 +175,48 @@
       0 0.21em var(--ink),
       inset 0 -0.24em #065f57;
   }
-  .stop.done::after {
+  .stop.locked {
+    background: #f4f1e7;
+    color: #666474;
+    border-color: #625e66;
+    box-shadow:
+      0 0.18em #625e66,
+      inset 0 -0.24em #d8d5cc;
+  }
+  .stop.locked::after {
+    content: '';
+    position: absolute;
+    right: -0.18em;
+    bottom: -0.05em;
+    width: 0.61em;
+    height: 0.5em;
+    background: #625e66;
+    border-radius: 0.1em;
+    box-shadow: 0 0 0 1px #fffdf3;
+  }
+  .stop.locked::before {
+    content: '';
+    position: absolute;
+    bottom: 0.38em;
+    right: -0.09em;
+    width: 0.45em;
+    height: 0.4em;
+    border: max(1.4px, 0.09em) solid #625e66;
+    border-radius: 0.32em 0.32em 0 0;
+  }
+  .rating {
+    position: absolute;
+    top: 81%;
+    padding: 0.1em 0.36em 0.22em;
+    background: var(--ink);
+    border: 1px solid #fff;
+    border-radius: 2em;
+    color: #ffd459;
+    font-size: 0.62em;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .stop.done:not(.rated)::after {
     content: '✓';
     position: absolute;
     display: grid;

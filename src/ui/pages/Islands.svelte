@@ -4,13 +4,19 @@
   import { unlockAudio } from '../../audio/sound';
   import { isCleared } from '../../engine/progress';
   import { readStashedList } from '../../engine/stash';
-  import { islandNames, tracks } from '../../activities/islands/content';
-  import { readParams, type IslandParams } from '../../activities/islands/logic';
+  import { islandNames } from '../../activities/islands/content';
+  import { challengeTracks as tracks } from '../../activities/islands/challenges';
+  import {
+    passTarget,
+    readParams,
+    segmentTarget,
+    type IslandParams,
+  } from '../../activities/islands/logic';
   import {
     earned,
     familyStars,
     islandRoute,
-    lastSoloIsland,
+    voyageProgress,
     memberLabel,
     nextStop,
     soloMasks,
@@ -40,18 +46,24 @@
     selectedDifficulty ?? route.difficulty ?? profile.islandStyle?.difficulty ?? 0,
   );
   let visiting = $derived(route.island);
-  let recent = $state(0);
+  let progress = $state.raw(voyageProgress([], owner, 0));
+  const recent = $derived(Math.floor(progress.frontier / 12));
   let chosen = $derived(route.level);
   const island = $derived(visiting ?? recent);
   const course = $derived(tracks[difficulty]![island]!);
   let reading = $state(true);
-  let masks = $state.raw<number[]>([]);
+  let historyError = $state(false);
+  let stickers = $state.raw<number[]>([]);
+  const masks = $derived(progress.masks);
   const mask = $derived(masks[island] ?? 0);
   const completed = $derived((mask.toString(2).match(/1/g) ?? []).length);
   const stickerCount = $derived(
-    masks.reduce((n, m) => n + [0, 1, 2].filter((i) => earned(m, i)).length, 0),
+    stickers.reduce((n, m) => n + [0, 1, 2].filter((i) => earned(m, i)).length, 0),
   );
-  const level = $derived(chosen ?? nextStop(mask));
+  const lastOpen = $derived(Math.min(11, progress.frontier - island * 12));
+  const level = $derived(chosen !== undefined && chosen <= lastOpen ? chosen : nextStop(mask));
+  const playable = $derived(canPlay && !reading && !historyError && level <= lastOpen);
+  const mission = $derived({ island, level, difficulty });
   const question = $derived(course.levels[level]!);
   let busy = $state(false);
   let note = $state('');
@@ -61,18 +73,18 @@
   let selected = $state<string[]>([]);
   let stars = $state.raw<number[]>([]);
   let loading = $state(false);
-  let historyError = $state(false);
-  let drafts = $state.raw<IslandParams[]>([]);
+  type Draft = { params: IslandParams; runId: string; version: number };
+  let drafts = $state.raw<Draft[]>([]);
   const resumable = $derived(
     drafts.filter(
-      (p) =>
+      ({ params: p }) =>
         !p.relay ||
         (p.relay.members[p.relay.leg] === owner &&
           p.relay.members.every((id) => children.some((child) => child.id === id))),
     ),
   );
   /** 按个人模式和棒次区分可续玩的存档。 */
-  function draftTitle(p: IslandParams) {
+  function draftTitle({ params: p, version }: Draft) {
     const mode = p.relay
       ? '接力 · 第 ' + (p.relay.leg + 1) + ' 棒'
       : p.review
@@ -86,7 +98,8 @@
       ' ' +
       (p.level + 1) +
       ' · ' +
-      labels[p.difficulty]
+      labels[p.difficulty] +
+      (version === 1 ? ' · 旧版短关' : '')
     );
   }
   const team = $derived([
@@ -110,12 +123,12 @@
     ])
       .then(([rows, draft, stash]) => {
         if (!live) return;
-        recent = lastSoloIsland(rows, owner, track);
-        masks = soloMasks(rows, owner, track);
+        progress = voyageProgress(rows, owner, track);
+        stickers = soloMasks(rows, owner, track);
         drafts = [draft, ...readStashedList(stash, 'islands')].flatMap((run) => {
           if (run?.profileId !== owner || run.id !== 'islands') return [];
-          const params = readParams(run.params);
-          return params ? [params] : [];
+          const params = readParams(run.params, run.activityVer);
+          return params ? [{ params, runId: run.runId, version: run.activityVer }] : [];
         });
         historyError = false;
       })
@@ -192,16 +205,7 @@
   }
   /** 只有开局才记录难度，传入的岛和关卡始终属于这次练习。 */
   async function launch(relay = false) {
-    if (
-      !canPlay ||
-      busy ||
-      reading ||
-      historyError ||
-      app.rest ||
-      app.profile?.id !== owner ||
-      repo !== app.repo
-    )
-      return;
+    if (!playable || busy || app.rest || app.profile?.id !== owner || repo !== app.repo) return;
     unlockAudio();
     const params: IslandParams = { island, level, difficulty };
     if (relay) {
@@ -257,7 +261,7 @@
     </button>
     <div class="brand">
       <h1>海岛闯关</h1>
-      <small>12 座小岛 · {labels[difficulty]}航线</small>
+      <small>{labels[difficulty]}航线 · {progress.completed} / 144 关</small>
     </div>
     <div class="member">
       <Avatar name={profile.avatar} size={34} />
@@ -286,7 +290,7 @@
     {#if children.length > 1}
       <button
         class="cap btn small relay"
-        disabled={busy || reading || historyError}
+        disabled={busy || !playable}
         onclick={() => openPanel('relay')}
       >
         <Icon name="users" size={20} />家庭接力
@@ -309,30 +313,45 @@
           mascot={islandAppearance(profile.islandStyle).mascot ?? -1}
           current={level}
           {mask}
+          {lastOpen}
+          best={progress.best.slice(island * 12, island * 12 + 12)}
+          stickerMask={stickers[island] ?? 0}
           levelNames={course.levels.map((q) => q[0])}
           onselect={(index) => (chosen = index)}
         />
         <div class="sign">
           <b>{islandNames[island]}</b><span>{course.skill}</span><strong>{completed} / 12</strong>
         </div>
+        <div class="sign star-count" title="每关只取最高星级，满星需要全部按对">
+          <Icon name="star" size={19} />{progress.totalStars} / 432 星
+        </div>
       </div>
       <div class="mission">
         <div>
-          <small>第 {level + 1} 关 · {question[1].length} 键</small>
+          <small>
+            第 {level + 1} 关 · {question[1].length} 键{(level + 1) % 4 === 0 ? ' · 综合关' : ''}
+          </small>
           <h2>{question[0]}</h2>
         </div>
         <div class="sample" aria-label="本关练习">
-          {#each question[1].slice(0, 10) as char, i (i)}
+          {#each question[1].slice(0, 7) as char, i (i)}
             <kbd class:space={char === ' '}>{char === ' ' ? '空格' : char}</kbd>
           {/each}
-          {#if question[1].length > 10}…{/if}
+          …
         </div>
-        <button
-          class="cap btn sun"
-          disabled={!canPlay || historyError || reading}
-          onclick={() => launch()}
-        >
-          <Icon name={canPlay ? 'play' : 'lock'} size={18} />{canPlay
+        {#if lastOpen < 0}
+          <button class="plain return-course" onclick={() => visit(recent)}>
+            <Icon name="lock" size={16} /> 先练{islandNames[recent]}第 {(progress.frontier % 12) +
+              1} 关
+          </button>
+        {:else}
+          <div class="target">
+            <strong>全关命中 ≥ {passTarget(mission)}%</strong>
+            <small>4 段各 ≥ {segmentTarget(mission)}%</small>
+          </div>
+        {/if}
+        <button class="cap btn sun" disabled={!playable} onclick={() => launch()}>
+          <Icon name={playable ? 'play' : 'lock'} size={18} />{canPlay
             ? '开始闯关'
             : '通关 1-1 开放'}
         </button>
@@ -349,7 +368,7 @@
         <button
           class="plain resume"
           disabled={busy}
-          onclick={() => (app.route = islandRoute(draft, from))}
+          onclick={() => (app.route = islandRoute(draft.params, from, draft.runId))}
         >
           {draftTitle(draft)}
         </button>
@@ -360,7 +379,8 @@
             disabled={busy}
             onchange={(e) => {
               const p = resumable[e.currentTarget.selectedIndex];
-              if (p && e.currentTarget.selectedIndex > 0) app.route = islandRoute(p, from);
+              if (p && e.currentTarget.selectedIndex > 0)
+                app.route = islandRoute(p.params, from, p.runId);
             }}
           >
             <option>其他存档（{resumable.length - 1}）</option>
@@ -370,17 +390,22 @@
           </select>
         {/if}
       {:else}
-        <span>每过 4 关，收集一张贴纸</span>
+        <span>每 4 关收一张贴纸 · 每天首过每关有奖励，玩法共享每日 60 币上限</span>
       {/if}
     </div>
     <div class="route-grid">
       {#each islandNames as name, i (name)}
         {@const total = (masks[i] ?? 0).toString(2).split('1').length - 1}
+        {@const locked = i > recent}
         <button
           class="cap harbor"
+          class:charted={locked}
           aria-label={name}
           aria-pressed={island === i}
-          title={name + ' · ' + tracks[difficulty]![i]!.skill + ' · ' + total + ' / 12'}
+          title={name +
+            ' · ' +
+            tracks[difficulty]![i]!.skill +
+            (locked ? ' · 完成上一座岛开放' : ' · ' + total + ' / 12')}
           onclick={() => visit(i)}
         >
           <span class="stamp">
@@ -388,8 +413,13 @@
             {@html islandIcon(i)}
           </span>
           <span class="details">
-            <b>{name}</b><small>{total} / 12 关</small>
-            <span class="meter"><i style:width={(total / 12) * 100 + '%'}></i></span>
+            <b>{name}</b>
+            {#if locked}
+              <small class="preview-lock"><Icon name="lock" size={14} />未解锁</small>
+            {:else}
+              <small>{total} / 12 关</small>
+              <span class="meter"><i style:width={(total / 12) * 100 + '%'}></i></span>
+            {/if}
           </span>
           {#if island === i}<span class="check"><Icon name="check" size={13} /></span>{/if}
         </button>
@@ -440,7 +470,7 @@
         <span>{team.length < 2 ? '至少需要两位已通关 1-1 的成员' : '接力和个人贴纸分开记录'}</span>
         <button
           class="cap btn sun small"
-          disabled={loading || busy || !canPlay || !eligible.includes(owner) || team.length < 2}
+          disabled={loading || busy || !playable || !eligible.includes(owner) || team.length < 2}
           onclick={() => launch(true)}
         >
           开始接力
@@ -448,7 +478,7 @@
       </div>
     {:else if panel === 'album'}
       <p>
-        {labels[difficulty]}航线 · {stickerCount} / 36 每组四关全部完成就能收集贴纸。{#if children.length > 1}
+        {labels[difficulty]}航线 · {stickerCount} / 36 每过四关收集一张贴纸。旧版贴纸已保留，百键挑战单独计星。{#if children.length > 1}
           家庭星
           {loading ? '…' : stars.length} / 12{/if}
       </p>
@@ -464,7 +494,7 @@
             <span>
               {#each treasures[i]! as sticker, j (sticker[0])}
                 <i
-                  class:locked={!earned(masks[i] ?? 0, j)}
+                  class:locked={!earned(stickers[i] ?? 0, j)}
                   title={sticker[0] + ' · 第 ' + (4 * j + 1) + '–' + (4 * j + 4) + ' 关'}
                 >
                   <!-- eslint-disable-next-line svelte/no-at-html-tags -- 仅渲染内置贴纸 -->
@@ -673,10 +703,29 @@
   .sign strong {
     color: #096653;
   }
+  .star-count {
+    left: auto;
+    right: 1.7%;
+    background: #ffe6a2;
+    gap: 6px;
+  }
+  .star-count :global(svg) {
+    fill: #ffb82f;
+  }
+  .target {
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .return-course {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    text-decoration: underline;
+  }
   .mission {
     display: grid;
     align-items: center;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: 1fr 1.7fr 1fr auto;
     gap: 12px;
     padding: clamp(10px, 1.7vh, 19px) 2%;
     border-top: 3px solid var(--ink);
@@ -688,6 +737,7 @@
     font-size: 1.15em;
   }
   .sample {
+    justify-content: center;
     gap: 6px;
   }
   kbd {
@@ -742,6 +792,19 @@
   }
   .harbor[aria-pressed='true'] {
     background: #ffe6a2;
+  }
+  .charted:not([aria-pressed='true']) {
+    background: #f8f4eb;
+    border-color: #716a70;
+    box-shadow: 0 4px #716a70;
+  }
+  .charted:not([aria-pressed='true']) .stamp {
+    filter: saturate(0.57);
+  }
+  .preview-lock {
+    display: flex;
+    align-items: center;
+    gap: 3px;
   }
   .harbor:hover,
   .collection button:hover {
