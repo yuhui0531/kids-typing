@@ -287,7 +287,7 @@
     : res.kind === 'lesson' && res.passed
       ? { name: 'lesson', lessonId: lesson!.id }
       : undefined;
-  const hasAside = $derived(Boolean(s.breakdown || boardRef));
+  const hasDetails = $derived(Boolean(s.breakdown || boardRef));
   const animated = $derived(
     app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
@@ -328,8 +328,30 @@
 
 <svelte:window {onkeydown} />
 
+{#snippet syncStatus()}
+  {#if app.family && runSync}
+    <div role="status" class="cloud" class:ok={runSync === 'synced'}>
+      <Icon name={runSync === 'synced' ? 'check' : 'cloud'} size={16} />
+      <span>
+        {runSync === 'pending'
+          ? app.online
+            ? '待同步 · 成绩已保存在本机'
+            : '待同步 · 联网后自动上传'
+          : runSync === 'rejected'
+            ? '云端未接受这条成绩 · 记录已保存在本机'
+            : '成绩已存到云端'}
+      </span>
+    </div>
+  {/if}
+{/snippet}
+
 <section class="screen on" id="result">
-  <div class="cap rcard" class:has-aside={hasAside} class:won={res.passed}>
+  <div
+    class="cap rcard"
+    class:has-details={hasDetails}
+    class:with-badges={hasDetails && res.badges?.length}
+    class:won={res.passed}
+  >
     <header class="result-hero">
       {#if res.passed && animated}
         <div class="confetti" aria-hidden="true">
@@ -420,28 +442,15 @@
         <p class="result-note">可以往后走了，以后记得回来重练 {res.rescueFor}</p>
       {/if}
       {#if res.saveNotice}<p class="result-note" role="status">{res.saveNotice}</p>{/if}
-      {#if app.family && runSync}
-        <div role="status" class="cloud" class:ok={runSync === 'synced'}>
-          <Icon name={runSync === 'synced' ? 'check' : 'cloud'} size={16} />
-          <span>
-            {runSync === 'pending'
-              ? app.online
-                ? '待同步 · 成绩已保存在本机'
-                : '待同步 · 联网后自动上传'
-              : runSync === 'rejected'
-                ? '云端未接受这条成绩 · 记录已保存在本机'
-                : '成绩已存到云端'}
-          </span>
-        </div>
-      {/if}
+      {#if !s.breakdown}{@render syncStatus()}{/if}
     </div>
 
-    {#if hasAside}
-      <aside class="result-aside">
+    {#if hasDetails}
+      <div class="result-details">
         {#if s.breakdown}
           <section class="result-panel" aria-label="分数明细">
             <div class="score-total">
-              <span>总分</span>
+              <span>本局总分</span>
               <strong>{s.breakdown.total}</strong>
               {#if best}
                 <b class="record">
@@ -449,6 +458,7 @@
                   新纪录！{best.gain === undefined ? '' : `比上次多 ${best.gain} 分`}
                 </b>
               {/if}
+              {@render syncStatus()}
             </div>
             {#if res.passed && !reading && !readFailed && coins > 0}
               <div class="coins">
@@ -534,7 +544,7 @@
             {/if}
           </section>
         {/if}
-      </aside>
+      </div>
     {/if}
 
     <footer class="actions">
@@ -579,7 +589,7 @@
     align-items: start;
     background: var(--card);
   }
-  .rcard.has-aside {
+  .rcard.has-details {
     width: min(1080px, 100%);
   }
   .rcard > :not(.result-hero) {
@@ -796,14 +806,14 @@
     color: var(--ink-soft);
   }
 
-  /* —— 左栏：下一步 —— */
+  /* —— 解锁、建议与练习提示 —— */
   .result-main {
     display: flex;
     flex-direction: column;
     gap: 12px;
     min-width: 0;
   }
-  .result-main:empty {
+  .result-main:not(:has(> *)) {
     display: none;
   }
   .result-note {
@@ -940,15 +950,17 @@
     white-space: nowrap;
   }
 
-  /* —— 右栏：得分、徽章、榜单 —— */
-  .result-aside {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
+  /* —— 得分与榜单各占两项指标的宽度，单项独占整行 —— */
+  .result-details {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+    gap: 12px;
     min-width: 0;
   }
   .result-panel {
     display: grid;
+    align-content: start;
+    min-width: 0;
     gap: 10px;
     padding: 14px 16px;
     border-radius: 16px;
@@ -970,18 +982,24 @@
     color: var(--ink-soft);
   }
   .score-total strong {
-    font: 800 36px/1 var(--f-num);
+    font: 800 40px/1 var(--f-num);
     color: var(--ink);
+  }
+  #result .score-total .cloud {
+    margin-left: auto;
+    font-size: 14px;
+  }
+  #result .cloud.ok {
+    color: #197149;
   }
   .record {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    margin-left: auto;
     padding: 3px 10px;
     border-radius: 99px;
     background: color-mix(in srgb, var(--good) 15%, white);
-    color: var(--good);
+    color: #197149;
     font-size: 14px;
   }
   .coins {
@@ -991,14 +1009,17 @@
     color: #815108;
   }
   .score-parts {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
     gap: 6px;
-    font-size: 13px;
+    padding-top: 10px;
+    border-top: 2px dashed color-mix(in srgb, var(--ink) 14%, transparent);
+    font-size: 14px;
   }
   .score-parts div {
     display: flex;
     align-items: baseline;
+    justify-content: space-between;
     gap: 4px;
     padding: 3px 9px;
     border-radius: 99px;
@@ -1034,6 +1055,9 @@
     min-height: 36px;
     padding: 2px 10px;
     border-radius: 10px;
+  }
+  .ranks li span {
+    overflow-wrap: anywhere;
   }
   .ranks .current {
     background: #fff3c4;
@@ -1072,70 +1096,103 @@
     padding-inline: 30px;
     font-size: 22px;
   }
-  .rcard:not(.has-aside) .actions {
+  .rcard:not(.has-details) .actions {
     justify-content: center;
   }
   h1:focus {
     outline: none;
   }
 
-  @media (min-width: 900px) {
-    .rcard.has-aside {
-      grid-template-columns: minmax(0, 1fr) minmax(320px, 0.82fr);
-      column-gap: 0;
-    }
-    .rcard.has-aside > .result-hero,
-    .rcard.has-aside > .tiles,
-    .rcard.has-aside > .actions {
-      grid-column: 1 / -1;
-    }
-    .rcard.has-aside > .result-main {
-      margin-right: 12px;
-    }
-    .rcard.has-aside > .result-aside {
-      margin-left: 12px;
+  @media (min-width: 701px) {
+    .actions {
+      /* 吸底时遮住屏幕底部内边距里滚动的内容。 */
+      box-shadow: 0 20px 0 var(--card);
     }
   }
-  @media (max-width: 700px) {
-    .rcard > :not(.result-hero) {
-      margin-inline: 16px;
-    }
-    .result-hero {
-      flex-direction: column;
-      gap: 6px;
-      padding: 18px 16px;
-      text-align: center;
-    }
-    .result-title {
-      align-items: center;
-    }
-    .tiles {
+  /* 新章可放到展示板，宽屏给它和练习建议单独留一栏。 */
+  @media (min-width: 900px) {
+    .rcard.with-badges {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 0;
     }
+    .result-hero,
+    .tiles,
+    .actions {
+      grid-column: 1 / -1;
+    }
+    .rcard.with-badges > .result-main {
+      margin-right: 6px;
+    }
+    .rcard.with-badges > .result-details {
+      margin-left: 6px;
+    }
+  }
+  @media (max-width: 820px) {
     .stat {
-      padding: 10px;
+      padding: 6px;
       gap: 8px;
     }
     .stat .v {
       font-size: 24px;
+    }
+  }
+  @media (max-width: 700px) {
+    .rcard {
+      gap: 10px;
+      padding-bottom: 16px;
+    }
+    .rcard > :not(.result-hero) {
+      margin-inline: 16px;
+    }
+    .result-hero {
+      gap: 10px;
+      padding: 10px 12px 12px;
+    }
+    .result-title .h1 {
+      font-size: 28px;
+      text-wrap: balance;
+    }
+    .result-panel {
+      padding: 10px 12px;
+      gap: 6px;
+    }
+    .score-total strong {
+      font-size: 32px;
+    }
+    #result .score-total .cloud {
+      margin-left: 0;
+      font-size: 13px;
+    }
+    .score-parts {
+      padding-top: 6px;
+      font-size: 13px;
+    }
+    .tiles {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
     }
     .actions {
       position: static;
       flex-direction: column-reverse;
       align-items: stretch;
       margin-bottom: 0;
-      padding-bottom: 0;
+      padding: 10px 0 0;
+      gap: 10px;
     }
     .secondary :global(.btn) {
       min-height: 44px;
       font-size: 15px;
-      padding: 6px 12px;
+      padding: 6px 8px;
     }
     .secondary {
       justify-content: center;
+      gap: 6px;
     }
     .go {
       justify-content: center;
+      min-height: 50px;
+      padding: 6px 12px;
+      font-size: 20px;
     }
     .practice-invite {
       flex-wrap: wrap;
@@ -1148,6 +1205,19 @@
     .invite-go {
       flex: 1 1 0;
       justify-content: center;
+    }
+  }
+  @media (max-width: 359px) {
+    .result-hero {
+      flex-direction: column;
+    }
+    .result-title {
+      align-items: center;
+      text-align: center;
+    }
+    .stat .pbadge {
+      width: 34px;
+      height: 34px;
     }
   }
   @media (prefers-reduced-motion: reduce) {
