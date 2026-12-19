@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { POSTCARD } from '../../engine/postcard';
 import type { Wear } from '../../engine/combo';
 import type { SessionRec } from '../../store/db';
-import { mascotPalettes } from '../art';
+import { frontHoldingPath, holdingArm, mascotArms, mascotPalettes } from '../art';
 import Mascot from './Mascot.svelte';
 import ProgressView from './ProgressView.svelte';
 import WearIcon from './WearIcon.svelte';
@@ -55,6 +55,26 @@ it('普通页面戴帽与手持道具共用等比例扩展的绘制区域', () =
     expect(body).toContain('<svg x="-12" y="-6" width="160" height="132" viewBox="0 0 160 132">');
     expect(body).not.toMatch(/class="[^"]*\bshelf\b/);
   }
+});
+
+it('手持饰品叠在领饰、脸饰和头饰前面', () => {
+  const { body } = render(Mascot, {
+    props: {
+      previewWear: {
+        head: 'headphones',
+        face: 'round-glasses',
+        neck: 'swim-ring',
+        hand: 'star-wand',
+      },
+      animated: false,
+    },
+  });
+  // SVG 按文档顺序叠画，手持物必须在其他饰品之后输出。
+  const layers = [...body.matchAll(/data-(neck|face|head|hand)="/g)].map(([, slot]) => slot);
+  expect(layers).toEqual(['neck', 'face', 'head', 'hand']);
+  expect(body).toContain('transform="translate(-14 6)"');
+  expect(body).toContain(frontHoldingPath);
+  expect(body).not.toContain(mascotArms[holdingArm]!.path);
 });
 
 it('只有货架大卡片启用固定描边，迷你格随图形等比缩放', () => {

@@ -120,7 +120,8 @@ button.cap:active,
   transform-origin: var(--arm-root-x) 70px;
   animation: wig 2.4s ease-in-out infinite;
 }
-.mascot .arm:nth-child(2n) {
+/* 握持触手和前景饰品共用相位，前景层的位置由绘制顺序决定。 */
+.mascot .arm.staggered {
   animation-delay: -1.2s;
 }
 @keyframes wig {

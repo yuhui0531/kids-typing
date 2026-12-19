@@ -2,7 +2,15 @@
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
   import type { Wear } from '../../engine/combo';
-  import { DEFAULT_ARM, holdingArm, mascotArms, mascotFaceSvg, mascotPalettes } from '../art';
+  import {
+    DEFAULT_ARM,
+    frontGripOffset,
+    frontHoldingPath,
+    holdingArm,
+    mascotArms,
+    mascotFaceSvg,
+    mascotPalettes,
+  } from '../art';
   import { islandCostumes } from '../art/island-mascots';
   import { islandAppearance } from '../island-appearance';
   import { app } from '../state.svelte';
@@ -86,31 +94,21 @@
 {#snippet artwork()}
   {#if !portrait}
     {#each mascotArms as arm, index (arm.rootX)}
-      <g class="arm" style:--arm-root-x="{arm.rootX}px">
+      {@const path = index === holdingArm && wear?.hand ? frontHoldingPath : arm.path}
+      <g class="arm" class:staggered={index % 2 === 1} style:--arm-root-x="{arm.rootX}px">
         <path
-          d={arm.path}
+          d={path}
           fill={palette?.arm ?? DEFAULT_ARM}
           stroke="var(--ink)"
           stroke-width="2.6"
           stroke-linejoin="round"
         />
         {#if arm.back}
-          <path d={arm.path} fill="#000" opacity=".08" />
+          <path d={path} fill="#000" opacity=".08" />
         {/if}
         {#each arm.suckers as s (s.x)}
           <circle cx={s.x} cy={s.y} r={s.r} fill="#fff" opacity=".6" />
         {/each}
-        {#if index === holdingArm && wear?.hand}
-          <!-- 道具和触手用同一个旋转轴，握住的位置随挥手一起移动。 -->
-          <WearIcon slot="hand" id={wear.hand} />
-          <path
-            d="M108.5 92.5q1-6 5.5-5.5 4 1 2 5-2 3.5-5.5 2.5"
-            fill={palette?.arm ?? DEFAULT_ARM}
-            stroke="var(--ink)"
-            stroke-width="2.2"
-            stroke-linejoin="round"
-          />
-        {/if}
       </g>
     {/each}
   {/if}
@@ -143,6 +141,25 @@
     <WearIcon slot="neck" id={wear?.neck} />
     <WearIcon slot="face" id={wear?.face} />
     <WearIcon slot="head" id={wear?.head} />
+    <!-- 握点和饰品绘制在最前层，始终与握持触手用同一相位摆动。 -->
+    <g
+      class="arm hand-layer"
+      class:staggered={holdingArm % 2 === 1}
+      style:--arm-root-x="{mascotArms[holdingArm]!.rootX}px"
+    >
+      {#if wear?.hand}
+        <g transform="translate({frontGripOffset.join(' ')})">
+          <path
+            d="M108.5 92.5q1-6 5.5-5.5 4 1 2 5-2 3.5-5.5 2.5"
+            fill={palette?.arm ?? DEFAULT_ARM}
+            stroke="var(--ink)"
+            stroke-width="2.2"
+            stroke-linejoin="round"
+          />
+          <WearIcon slot="hand" id={wear.hand} />
+        </g>
+      {/if}
+    </g>
   {/if}
 {/snippet}
 

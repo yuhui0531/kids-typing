@@ -1,4 +1,4 @@
-// 自绘 SVG（沿用原型）：小八、头像、星星。返回 SVG 内部片段。
+// 自绘 SVG（沿用原型）：小八、头像、星星。返回 SVG 内部片段。by AI.Coding
 
 import type { Wear } from '../engine/combo';
 
@@ -38,18 +38,21 @@ const ARM_COUNT = 8;
 const ARM_STEPS = 26;
 const holdingRoot = ARM_COUNT - 1;
 const DRAW_ORDER = [0, 7, 1, 6, 2, 5, 3, 4];
+export const frontGripOffset: Point = [-14, 6];
 
-function armLine(index: number): Point[] {
+/** 计算触手中心线。握持时，触手尖端跟着道具向身前移动。 */
+function armLine(index: number, gripOffset: Point = [0, 0]): Point[] {
   const spread = (index - 3.5) / 3.5;
   const rootX = 60 + spread * 27;
   if (index === holdingRoot) {
-    // 右侧外触手抬起，尖端停在 (112, 91) 握住手持道具。
+    // 道具以 (112, 91) 为原握点，弯曲处跟随前移一半，尖端跟随完整位移。
+    const [x, y] = gripOffset;
     return Array.from({ length: ARM_STEPS }, (_, i) => {
       const t = i / (ARM_STEPS - 1);
       const u = 1 - t;
       return [
-        u * u * rootX + 2 * u * t * 116 + t * t * 112,
-        u * u * 70 + 2 * u * t * 108 + t * t * 91,
+        u * u * rootX + 2 * u * t * (116 + x / 2) + t * t * (112 + x),
+        u * u * 70 + 2 * u * t * (108 + y / 2) + t * t * (91 + y),
       ];
     });
   }
@@ -80,6 +83,7 @@ export const mascotArms = DRAW_ORDER.map((index) => {
   };
 });
 export const holdingArm = DRAW_ORDER.indexOf(holdingRoot);
+export const frontHoldingPath = taperedPath(armLine(holdingRoot, frontGripOffset), 5.2);
 
 export const mascotPalettes: Record<NonNullable<Wear['color']>, { body: string; arm: string }> = {
   'mint-green': { body: '#8be8c6', arm: '#5fd6b2' },
