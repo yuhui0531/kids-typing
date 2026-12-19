@@ -7,7 +7,8 @@
   import { CORAL_QUESTIONS } from '../../engine/coral';
   import { focusControl } from '../../input/keyboard';
   import { ImeField, preventTextTransfer } from '../../input/ime-field';
-  import { beep, unlockAudio } from '../../audio/sound';
+  import { beep, playSwitch, unlockAudio } from '../../audio/sound';
+  import { keyboardSound } from '../../engine/keyboard-sounds';
   import type { Lesson } from '../../content/lessons';
   import { app, drillRef, type DrillRoute } from '../state.svelte';
   import StatsBar from '../components/StatsBar.svelte';
@@ -34,6 +35,29 @@
   /** 英文标点 → 中文标点（输入法在英文标点模式时也算对） */
   const FULL: Record<string, string> = { ',': '，', '.': '。', '?': '？', '!': '！' };
   const PUNCT_KEY: Record<string, string> = { '，': ',', '。': '.', '？': '?', '！': '!' };
+
+  /** 实体输入键播所选音色，汉字是否上屏仍由输入法和原有校验决定。 */
+  function typingSound(event: KeyboardEvent) {
+    const profile = app.profile;
+    if (
+      !profile?.settings.sound ||
+      phase !== 'run' ||
+      app.rest ||
+      leaving ||
+      saveError ||
+      restartOpen ||
+      event.repeat ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      !/^(Key[A-Z]|Digit[0-9]|Space|Comma|Period|Slash|Backspace)$/.test(event.code)
+    )
+      return;
+    playSwitch(
+      keyboardSound(profile.settings.wear?.sound, profile.islandStyle?.sound).tone,
+      event.code,
+    );
+  }
 
   function createSession() {
     return new Session(text, { unit: L.unit, ime: words.map((word) => word.hanzi.length) });
@@ -392,6 +416,7 @@
       spellcheck="false"
       onpaste={preventTextTransfer}
       ondrop={preventTextTransfer}
+      onkeydown={typingSound}
       oncompositionstart={() => (imeField.composing = true)}
       oncompositionend={() => {
         if (imeField.composing) take(false);

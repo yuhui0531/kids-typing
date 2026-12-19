@@ -1,9 +1,11 @@
 // 按键音效（Web Audio）。iOS 要求在用户点击时 resume 并播一段静音。by AI.Coding
+import type { PremiumSoundTone } from '../engine/keyboard-sounds';
 
 let ctx: AudioContext | undefined;
 let enabled = true;
 let nextNote = 0;
 let nextChord = 0;
+let previewSequence = 0;
 
 // C5、D5、E5、G5、A5、C6；每 5 连升一档，封顶。
 const PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
@@ -28,16 +30,49 @@ export function audioContext() {
 }
 
 export function setSound(on: boolean): void {
+  if (!on) previewSequence++;
   enabled = on;
 }
 
-// 仅缓存三个无状态短样本，具体使用哪个轴由当前键盘传入，不保留上个孩子的选择。
+// 缓存的是合成短样本，具体音色由当前键盘传入。
 const switches = new Map<number, AudioBuffer>();
+const textures = {
+  4: { seconds: 0.1, pitch: 258, bend: -20, decay: 82, partial: 2.7, noise: 0.62 },
+  5: { seconds: 0.14, pitch: 690, bend: -420, decay: 52, partial: 1.9, noise: 0.12 },
+  6: { seconds: 0.15, pitch: 830, bend: 0, decay: 51, partial: 2.36, noise: 0.42 },
+  7: { seconds: 0.18, pitch: 148, bend: -48, decay: 39, partial: 1.48, noise: 0.31 },
+  8: { seconds: 0.21, pitch: 1320, bend: 0, decay: 33, partial: 2.13, noise: 0.09 },
+} satisfies Record<PremiumSoundTone, Record<string, number>>;
+
+/** 用独立的频率、音高变化和包络合成不同材质的击键声。 */
+function texturedBuffer(audio: AudioContext, texture: (typeof textures)[PremiumSoundTone]) {
+  const buffer = audio.createBuffer(
+    1,
+    Math.ceil(audio.sampleRate * texture.seconds),
+    audio.sampleRate,
+  );
+  const samples = buffer.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / audio.sampleRate;
+    const phase = 2 * Math.PI * t * (texture.pitch + (texture.bend * t) / (2 * texture.seconds));
+    const body = Math.sin(phase) * Math.exp(-texture.decay * t);
+    const ring = Math.sin(texture.partial * phase) * Math.exp(-1.32 * texture.decay * t);
+    const tap = (2 * Math.random() - 1) * texture.noise * Math.exp(-270 * t);
+    const edge = Math.min(1, t / 0.002, (texture.seconds - t) / 0.008);
+    samples[i] = 0.098 * edge * (body + 0.46 * ring + tap);
+  }
+  return buffer;
+}
 
 /** 模拟触底的低频振动、外壳的高频瞬态和青轴的第二段咔嗒声。 */
 function switchBuffer(audio: AudioContext, tone: number) {
   const cached = switches.get(tone);
   if (cached) return cached;
+  if (Object.hasOwn(textures, tone)) {
+    const sample = texturedBuffer(audio, textures[tone as PremiumSoundTone]);
+    switches.set(tone, sample);
+    return sample;
+  }
   const buffer = audio.createBuffer(1, Math.ceil(audio.sampleRate * 0.09), audio.sampleRate);
   const samples = buffer.getChannelData(0);
   const clicky = tone === 2;
@@ -59,7 +94,13 @@ function switchBuffer(audio: AudioContext, tone: number) {
 /** 只响应练习页确认的按键。没有音效设备、关闭声音、原音模式均不播放。 */
 export function playSwitch(tone: number | undefined, code: string): void {
   // 设备暂停时不排队，避免恢复页面后集中播放旧按键。
-  if (!enabled || ctx?.state !== 'running' || (tone !== 1 && tone !== 2 && tone !== 3)) return;
+  if (
+    !enabled ||
+    ctx?.state !== 'running' ||
+    tone === undefined ||
+    (!Object.hasOwn(textures, tone) && tone !== 1 && tone !== 2 && tone !== 3)
+  )
+    return;
   const source = ctx.createBufferSource();
   source.buffer = switchBuffer(ctx, tone);
   source.playbackRate.value = code === 'Space' ? 0.7 : 1;
@@ -71,8 +112,19 @@ export function playSwitch(tone: number | undefined, code: string): void {
 export function previewSwitch(tone: number): void {
   if (!enabled) return;
   unlockAudio();
-  if (tone === 0) beep('ok');
-  else playSwitch(tone, 'KeyF');
+  const sequence = ++previewSequence;
+  const play = () => {
+    if (!enabled || previewSequence !== sequence) return;
+    if (tone === 0) beep('ok');
+    else playSwitch(tone, 'KeyF');
+  };
+  // 首次打开设备时等恢复完成，快速连续点选时只播最后一款。
+  if (ctx?.state === 'running') play();
+  else
+    void ctx
+      ?.resume()
+      .then(play)
+      .catch(() => undefined);
 }
 
 /** 音符共用一个短包络；和弦分摊音量并单独限频，快打也不会叠出尖峰。 */

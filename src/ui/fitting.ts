@@ -13,17 +13,15 @@ export function ownsTheme(profile: Pick<Profile, 'badges'>, index: number) {
   return themePrices[index] === 0 || profile.badges?.[`own:theme-${index}`] !== undefined;
 }
 
-/** 换造型时换回套装配饰，独立的手持和姿势可以沿用。 */
+/** 原配跟随套装部件更换，独立的手持、姿势、音效和背景特效继续沿用。 */
 export function uncover(wear: Wear, patch: Outfit, clearAll = false): AccessoryPatch {
   const changes: AccessoryPatch = {};
   for (const slot of Object.keys(wear) as (keyof Wear)[]) {
-    if (
-      clearAll ||
-      (slot === 'keycap'
+    const switching =
+      slot === 'keycap'
         ? patch.keyboard !== undefined
-        : slot !== 'hand' && slot !== 'pose' && patch.mascot !== undefined)
-    )
-      changes[slot] = null;
+        : ['head', 'face', 'neck', 'color'].includes(slot) && patch.mascot !== undefined;
+    if (clearAll || switching) changes[slot] = null;
   }
   return changes;
 }

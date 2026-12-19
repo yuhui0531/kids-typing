@@ -36,10 +36,10 @@ it('轴音按档案传入，静音时连试听也不解锁设备，空格使用�
   expect(resume).not.toHaveBeenCalled();
   setSound(true);
   unlockAudio();
-  for (const tone of [0, undefined, -1, 4, 1.5]) playSwitch(tone, 'KeyF');
+  for (const tone of [0, undefined, -1, 9, 1.5]) playSwitch(tone, 'KeyF');
   expect(clips).toHaveLength(0);
-  for (const tone of [1, 2, 3]) previewSwitch(tone);
-  expect(clips).toHaveLength(3);
+  for (const tone of [1, 2, 3, 4, 5, 6, 7, 8]) previewSwitch(tone);
+  expect(clips).toHaveLength(8);
   for (const { samples } of clips) {
     expect(Math.max(...samples.map(Math.abs))).toBeGreaterThan(0.02);
     expect(Math.max(...samples.map(Math.abs))).toBeLessThan(0.25);
@@ -47,13 +47,15 @@ it('轴音按档案传入，静音时连试听也不解锁设备，空格使用�
   }
   expect(clips[1]!.samples).not.toEqual(clips[0]!.samples);
   expect(clips[2]!.samples).not.toEqual(clips[0]!.samples);
-  playSwitch(1, 'Space');
-  expect(clips[3]!.samples).toBe(clips[0]!.samples);
-  expect(clips[3]!.speed).toBeLessThan(clips[0]!.speed);
+  expect(new Set(clips.slice(3).map(({ samples }) => samples.length)).size).toBe(5);
+  playSwitch(8, 'Space');
+  expect(clips[8]!.samples).toBe(clips[7]!.samples);
+  expect(clips[8]!.speed).toBeLessThan(clips[7]!.speed);
   audio.state = 'suspended';
   playSwitch(3, 'KeyJ');
   audio.state = 'running';
   setSound(false);
   playSwitch(2, 'KeyJ');
-  expect(clips).toHaveLength(4);
+  previewSwitch(8);
+  expect(clips).toHaveLength(9);
 });

@@ -19,6 +19,7 @@
   import { weakKeys } from '../../engine/adaptive';
   import { attachKeyboard, focusControl, type KeyInput } from '../../input/keyboard';
   import { beep, unlockAudio } from '../../audio/sound';
+  import { keyboardSound } from '../../engine/keyboard-sounds';
   import {
     BOUNTY_MAX_WEAK_KEYS,
     CHALLENGE_UNIT,
@@ -666,7 +667,8 @@
       spark: res.charScore > 0 && res.combo >= SPARK,
     };
     // 已选机械轴时由键盘响应 flash，答对提示只保留连击和弦。
-    beep('ok', res.charScore > 0 ? res.combo : 0, !!app.profile?.islandStyle?.sound);
+    const sound = keyboardSound(app.profile?.settings.wear?.sound, app.profile?.islandStyle?.sound);
+    beep('ok', res.charScore > 0 ? res.combo : 0, sound.tone !== 0);
     feedback.checkShadow(session, t);
     if (text[res.index] === ' ') {
       home = true;

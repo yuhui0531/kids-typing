@@ -1188,6 +1188,28 @@ describe('试衣间主题', () => {
     throw new Error('测试课程不足');
   }
 
+  it('背景特效和音效独立购买和换装，服务端拒绝无购买记录的装备', async () => {
+    const {
+      c,
+      member: { id },
+    } = await family();
+    const wear = { effect: 'effect-petals', sound: 'sound-wood' };
+    const badges = { 'own:effect-petals': T, 'own:sound-wood': T };
+    const sync = (member, records = []) =>
+      c.call('POST', '/api/sync', { records, members: [{ id, ...member }] });
+    const denied = await sync({ wear, wearAt: T });
+    expect(denied.body.members[0].settings.wear).toBeUndefined();
+    const bought = await sync({ wear, wearAt: T, badges }, earn(id, 200));
+    expect(bought.body.members[0]).toMatchObject({ settings: { wear }, badges });
+    const free = { sound: 'sound-original' };
+    const changed = await c.call('PATCH', `/api/members/${id}`, { settings: { wear: free } });
+    expect(changed.status).toBe(200);
+    expect(changed.body).toMatchObject({ settings: { wear: free }, badges });
+    const reapplied = await c.call('PATCH', `/api/members/${id}`, { settings: { wear } });
+    expect(reapplied.status).toBe(200);
+    expect(reapplied.body).toMatchObject({ settings: { wear }, badges });
+  });
+
   it('首次拒购回执明确还原默认值，其他孩子的余额和家长设置不能解锁主题', async () => {
     const { c, member } = await family();
     const { id } = (await c.call('POST', '/api/members', { avatar: 'cat' })).body;

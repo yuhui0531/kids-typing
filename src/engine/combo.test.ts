@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { coinsFor, coinsForRun, ComboTracker, normalizeWear, scoreRun, SHOP } from './combo';
 import type { KeyObservation } from './session';
+import { keyboardSound } from './keyboard-sounds';
 
 const key = (k = 'a', ms?: number, confusions: string[] = []): KeyObservation => ({
   key: k,
@@ -14,20 +15,28 @@ const run = (
 ) => scoreRun({ observations, complete: true, ...options });
 
 describe('衣橱', () => {
-  it('各分类商品 ID 唯一，两款姿势免费，其余姿势在 50–300 币内', () => {
+  it('各分类商品 ID 唯一，姿势、音效和背景特效各自符合定价', () => {
     expect(new Set(SHOP.map((item) => item.id)).size).toBe(SHOP.length);
-    const slots = ['head', 'face', 'neck', 'hand', 'color', 'keycap', 'pose'];
+    const slots = ['head', 'face', 'neck', 'hand', 'color', 'keycap', 'pose', 'sound', 'effect'];
     expect(new Set(SHOP.map((item) => item.slot))).toEqual(new Set(slots));
     for (const slot of slots) {
       expect(SHOP.filter((item) => item.slot === slot).length).toBeGreaterThanOrEqual(2);
     }
     expect(SHOP.filter((item) => item.slot === 'pose' && item.price === 0)).toHaveLength(2);
+    expect(SHOP.filter((item) => item.slot === 'sound' && item.price === 0)).toHaveLength(4);
     for (const { id, price, slot } of SHOP) {
       expect(id).toMatch(/^[a-z]+(?:-[a-z]+)*$/);
-      if (slot === 'pose' && price === 0) continue;
-      expect(price).toBeGreaterThanOrEqual(slot === 'pose' ? 50 : 30);
-      expect(price).toBeLessThanOrEqual(slot === 'pose' ? 300 : 200);
+      if ((slot === 'pose' || slot === 'sound') && price === 0) continue;
+      const musicOrWeather = slot === 'sound' || slot === 'effect';
+      expect(price).toBeGreaterThanOrEqual(musicOrWeather ? 100 : slot === 'pose' ? 50 : 30);
+      expect(price).toBeLessThanOrEqual(musicOrWeather || slot === 'pose' ? 300 : 200);
     }
+  });
+
+  it('旧档案保留选中的轴音，单件音效包含可覆盖旧值的原音', () => {
+    expect(keyboardSound(undefined, 2).id).toBe('sound-blue');
+    expect(keyboardSound('sound-original', 2).tone).toBe(0);
+    expect(keyboardSound('sound-crystal', 2).tone).toBe(8);
   });
 
   it('从旧部位搬到各自位置，保留原 ID 和键帽', () => {

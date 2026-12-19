@@ -7,6 +7,9 @@ export const mascotPoseItems = [
   { id: 'pose-starfish', name: '海星伸展', slot: 'pose', price: 160 },
   { id: 'pose-surf', name: '海浪回旋', slot: 'pose', price: 220 },
   { id: 'pose-dance', name: '八爪起舞', slot: 'pose', price: 300 },
+  { id: 'pose-dive', name: '潜水漂浮', slot: 'pose', price: 75 },
+  { id: 'pose-salute', name: '探险敬礼', slot: 'pose', price: 135 },
+  { id: 'pose-double-wave', name: '双浪托举', slot: 'pose', price: 260 },
 ] as const;
 
 export type MascotPoseId = (typeof mascotPoseItems)[number]['id'];

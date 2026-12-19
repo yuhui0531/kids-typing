@@ -10,12 +10,20 @@ const outfit: Wear = {
   hand: 'balloon',
   keycap: 'coral-pink',
   pose: 'pose-dance',
+  sound: 'sound-crystal',
+  effect: 'effect-snow',
 };
 describe('试衣间预览与报价', () => {
   it('换小八造型展示自带头饰、领饰和体色，保留键帽与手持，换岛和轴音不碰配饰', () => {
     const original = { ...outfit };
     const mascot = tryOn(original, uncover(original, { mascot: 1 }));
-    expect(mascot).toEqual({ hand: 'balloon', keycap: 'coral-pink', pose: 'pose-dance' });
+    expect(mascot).toEqual({
+      hand: 'balloon',
+      keycap: 'coral-pink',
+      pose: 'pose-dance',
+      sound: 'sound-crystal',
+      effect: 'effect-snow',
+    });
     expect(tryOn(mascot, { head: 'crown' })).toEqual({ ...mascot, head: 'crown' });
     expect(uncover(original, { island: 1, sound: 3, tone: 2 })).toEqual({});
     expect(original).toEqual(outfit);
@@ -27,6 +35,8 @@ describe('试衣间预览与报价', () => {
     expect(tryOn(outfit, uncover(outfit, { keyboard: 2, mascot: 2, island: 2 }))).toEqual({
       hand: 'balloon',
       pose: 'pose-dance',
+      sound: 'sound-crystal',
+      effect: 'effect-snow',
     });
     expect(tryOn(outfit, uncover(outfit, {}, true))).toEqual({});
   });
@@ -35,6 +45,12 @@ describe('试衣间预览与报价', () => {
     expect(quote({}, {}, { pose: 'pose-hello' }).total).toBe(0);
     expect(quote({}, {}, { pose: 'pose-dance' }).total).toBe(300);
     expect(quote({ badges: { 'own:pose-dance': 0 } }, {}, { pose: 'pose-dance' }).total).toBe(0);
+  });
+  it('背景特效可以单独摘下，单件音效和特效一起按实付报价', () => {
+    const wear = { effect: 'effect-snow', sound: 'sound-wood' } as const;
+    expect(quote({}, {}, wear).total).toBe(250);
+    expect(quote({ badges: { 'own:effect-snow': 0 } }, {}, wear).total).toBe(100);
+    expect(quote({}, {}, tryOn(wear, { effect: null, sound: 'sound-original' })).total).toBe(0);
   });
   it('混搭只收未拥有的套装和单件，同一部位改选后只收最后试穿的那件', () => {
     const profile = { badges: { 'own:theme-3': 0, 'own:straw-hat': 0 } };

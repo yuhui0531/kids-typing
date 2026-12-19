@@ -2,6 +2,7 @@
 <script lang="ts">
   import ShellCoin from './ShellCoin.svelte';
   import { ownsShopItem, SHOP, shopItemAvailable, type Wear } from '../../engine/combo';
+  import { keyboardSound } from '../../engine/keyboard-sounds';
   import { missingThemes, themePrices, themeSlots } from '../../engine/island-style';
   import { islandNames } from '../../activities/islands/content';
   import type { Profile } from '../../store/db';
@@ -51,12 +52,22 @@
   const keyboardParts = [
     ['base', '键盘皮肤'],
     ['keycap', '键帽'],
+    ['sound', '音效'],
+  ] as const;
+  const islandParts = [
+    ['base', '小岛背景'],
+    ['effect', '背景特效'],
   ] as const;
   const uid = $props.id();
   let tab = $state(0);
   let part = $state<keyof Wear | 'base'>('base');
-  const parts = $derived(tab === 1 ? keyboardParts : tab === 3 ? mascotParts : []);
-  const selected = $derived(SHOP.find((i) => i.slot === part && i.id === wear[i.slot]));
+  const parts = $derived(
+    tab === 1 ? keyboardParts : tab === 2 ? islandParts : tab === 3 ? mascotParts : [],
+  );
+  const activeSound = $derived(keyboardSound(wear.sound, style.sound));
+  const selected = $derived(
+    part === 'sound' ? activeSound : SHOP.find((i) => i.slot === part && i.id === wear[i.slot]),
+  );
   const owned = $derived(SHOP.filter((item) => ownsShopItem(item.id, profile.badges)));
   const wish = $derived(
     SHOP.find(
@@ -148,7 +159,7 @@
 {/snippet}
 
 {#snippet piece(item: Item)}
-  {@const active = wear[item.slot] === item.id}
+  {@const active = item.slot === 'sound' ? activeSound.id === item.id : wear[item.slot] === item.id}
   {@const mine = ownsShopItem(item.id, profile.badges)}
   {@const included = ownsShopItem(item.id, profile.badges, pendingThemes)}
   {@const source = 'themeIndex' in item ? ' · ' + mascots[item.themeIndex] + '原配' : ''}
@@ -157,7 +168,7 @@
     aria-label={item.name}
     aria-pressed={active}
     aria-describedby={uid + '-' + item.id}
-    title={(active ? '点击摘下' : '试穿') + item.name + source}
+    title={(item.slot === 'sound' ? '试听' : active ? '点击摘下' : '试穿') + item.name + source}
     onclick={() => toggle(item)}
   >
     <div class="art"><AccessoryArt {item} /></div>
@@ -218,7 +229,7 @@
         </div>
         <div class="wish-actions">
           <button class="mini" onclick={() => toggle(wish!)}>
-            {wear[wish.slot] === wish.id ? '摘下' : '试穿'}
+            {wish.slot === 'sound' ? '试听' : wear[wish.slot] === wish.id ? '摘下' : '试穿'}
           </button>
           <button class="link" onclick={() => markWish(wish!)}>取消心愿</button>
         </div>
@@ -284,7 +295,9 @@
       <div class="piece-tip">
         {#if selected}
           <strong>{selected.name}</strong>
-          <button class="link" onclick={() => selected && toggle(selected)}>摘下</button>
+          {#if selected.slot !== 'sound'}
+            <button class="link" onclick={() => selected && toggle(selected)}>摘下</button>
+          {/if}
           {#if !ownsShopItem(selected.id, profile.badges)}
             <button class="mini" onclick={() => selected && markWish(selected)}>
               {wish?.id === selected.id ? '取消心愿' : '设为心愿'}

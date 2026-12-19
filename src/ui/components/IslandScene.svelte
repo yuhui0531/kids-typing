@@ -4,6 +4,7 @@
   import { chest, scenery, spots, vessel } from '../art/island-art';
   import { treasureSvg, treasures } from '../art/island-stickers';
   import { app } from '../state.svelte';
+  import BackgroundEffect from './BackgroundEffect.svelte';
   import Mascot from './Mascot.svelte';
 
   let {
@@ -43,6 +44,7 @@
     animated && app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
   const shipX = $derived(77 + 648 * Math.max(0, Math.min(1, progress)));
+  const effect = $derived(preview ? undefined : app.profile?.settings.wear?.effect);
 
   function levelTitle(index: number, done: boolean, earned: boolean) {
     const name = levelNames?.[index];
@@ -69,6 +71,9 @@
       </g>
     </g>
   </svg>
+  {#if effect}
+    <BackgroundEffect {effect} animated={moving} />
+  {/if}
   <!-- 小八保持正方形比例，触手对齐浮岛，地图随外框变化时不压扁角色。 -->
   <div class="crew">
     <Mascot

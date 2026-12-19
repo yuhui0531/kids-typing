@@ -29,6 +29,7 @@
   import Icon from '../components/Icon.svelte';
   import SyncChip from '../components/SyncChip.svelte';
   import CourseSea from '../components/CourseSea.svelte';
+  import BackgroundEffect from '../components/BackgroundEffect.svelte';
   import CourseVoyage from '../components/CourseVoyage.svelte';
   import CourseShore from '../components/CourseShore.svelte';
   import Mascot from '../components/Mascot.svelte';
@@ -282,6 +283,12 @@
   >
     {#if theme !== undefined}
       <CourseSea {theme} />
+    {/if}
+    {#if app.profile?.settings.wear?.effect}
+      <BackgroundEffect
+        effect={app.profile.settings.wear.effect}
+        animated={app.profile.settings.animations !== false}
+      />
     {/if}
     <div class="departure">
       <button class="cap embark" onclick={() => (app.route = { name: 'islands', from: 'map' })}>

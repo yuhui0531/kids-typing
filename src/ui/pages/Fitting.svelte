@@ -6,7 +6,8 @@
   import { islandAppearance } from '../island-appearance';
   import { earningTip } from '../earning-tip';
   import { beep, previewSwitch, unlockAudio } from '../../audio/sound';
-  import { SHOP, coinsFor } from '../../engine/combo';
+  import { SHOP, coinsFor, ownsShopItem } from '../../engine/combo';
+  import { keyboardSound, keyboardSounds } from '../../engine/keyboard-sounds';
   import { fingerFor, fingerIdFor, fingerName } from '../../engine/fingers';
   import { rows } from '../../engine/layout';
   import { missingThemes, themePrices, themeSlots } from '../../engine/island-style';
@@ -17,6 +18,7 @@
   import { landmarks, palm, skyline } from '../art/island-art';
   import FittingShelf from '../components/FittingShelf.svelte';
   import AccessoryArt from '../components/AccessoryArt.svelte';
+  import BackgroundEffect from '../components/BackgroundEffect.svelte';
   import {
     keys,
     mascots,
@@ -45,7 +47,6 @@
   const wear = $derived(tryOn(profile.settings.wear, accessories));
   const extras = $derived(SHOP.filter((i) => wear[i.slot] === i.id));
   let now = $state(Date.now());
-  const sounds = ['原音', '奶油轴', '青轴', '红轴'];
   const sunset = $props.id();
   const platform = isMac ? 'mac' : 'win';
   const layout = rows(platform).flat();
@@ -70,6 +71,7 @@
     ...(restore ? {} : islandAppearance(profile.islandStyle)),
     ...preview,
   });
+  const activeSound = $derived(keyboardSound(wear.sound, style.sound));
   const balance = $derived(records && coinsFor(records, owner, profile.badges));
   const cost = $derived(quote(profile, style, wear));
   const needed = $derived(cost.themes);
@@ -182,11 +184,20 @@
   }
 
   function toggle(item: Item) {
-    if (busy) return;
+    if (busy || app.rest) return;
+    // 同一音效可以反复试听，选「原音」即可切回普通击键声。
+    if (item.slot === 'sound') {
+      if (activeSound.id !== item.id) {
+        accessories = { ...accessories, sound: item.id };
+        note = '已选' + item.name + '，应用后生效';
+      }
+      if (profile.settings.sound) previewSwitch(item.tone);
+      return;
+    }
     const remove = wear[item.slot] === item.id;
     accessories = { ...accessories, [item.slot]: remove ? null : item.id };
     note = remove ? '已摘下' + item.name + '，应用后生效' : '正在试穿' + item.name + '，应用后生效';
-    if (!remove) cheer++;
+    if (!remove && item.slot !== 'effect') cheer++;
   }
 
   function clear() {
@@ -238,10 +249,11 @@
     note = replacing ? '正在试穿原装，换下旧款后穿回需购买' : '正在试穿原装，点击应用后生效。';
   }
 
+  /** 试按区快捷切换免费或已拥有的音色，付费音效仍可从货架试听。 */
   function nextSound() {
-    const sound = ((style.sound ?? 0) + 1) % sounds.length;
-    change({ sound });
-    previewSwitch(sound);
+    const owned = keyboardSounds.filter((item) => ownsShopItem(item.id, profile.badges));
+    const next = (owned.findIndex((item) => item.id === activeSound.id) + 1) % owned.length;
+    toggle(owned[next]!);
   }
 
   function dismiss() {
@@ -349,7 +361,7 @@
     e.preventDefault();
     if (profile.settings.sound) {
       unlockAudio();
-      if (!style.sound) beep('ok');
+      if (!activeSound.tone) beep('ok');
     }
     flash = { code: e.code, ok: true, n: (flash?.n ?? 0) + 1 };
     if (profile.settings.animations !== false) handGuide?.press(e.code);
@@ -418,6 +430,9 @@
           <ellipse cx="480" cy="222" rx="255" ry="36" fill={palette.grass} />
           <ellipse cx="480" cy="224" rx="94" ry="13" fill="#29233b" opacity=".16" />
         </svg>
+        {#if wear.effect}
+          <BackgroundEffect effect={wear.effect} animated={profile.settings.animations !== false} />
+        {/if}
         <svg
           class="landmark"
           viewBox="-90 -138 180 150"
@@ -461,16 +476,23 @@
         <small>按实体键试试手感</small>
         <button
           class="sound"
-          title={profile.settings.sound ? '切换轴音' : '当前孩子已关闭声音'}
+          title={profile.settings.sound ? '切换已解锁的键盘音效' : '当前孩子已关闭声音'}
           disabled={!profile.settings.sound}
           onclick={nextSound}
         >
           <Icon name={profile.settings.sound ? 'volume' : 'volumeOff'} size={17} />
-          {profile.settings.sound ? sounds[style.sound ?? 0] : '静音'}
+          {profile.settings.sound ? activeSound.name : '静音'}
         </button>
       </div>
       <div class="kb-wrap">
-        <Keyboard {target} {platform} {flash} stylePreview={style} previewKeycap={wear?.keycap}>
+        <Keyboard
+          {target}
+          {platform}
+          {flash}
+          stylePreview={style}
+          previewKeycap={wear.keycap}
+          previewSound={wear.sound}
+        >
           {#snippet hands()}
             <Hands
               bind:this={handGuide}

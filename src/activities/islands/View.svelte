@@ -2,6 +2,7 @@
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
   import { beep } from '../../audio/sound';
+  import { keyboardSound } from '../../engine/keyboard-sounds';
   import { DEMO_DELAY_MS, DEMO_REPEAT_MS } from '../../engine/fingerReach';
   import { fingerFor, fingerIdFor, fingerName, keyFor } from '../../engine/fingers';
   import { rows } from '../../engine/layout';
@@ -216,7 +217,10 @@
       : combo === 3 || (combo > 0 && combo % 10 === 0);
     if (celebrate) cheer++;
     flash = { code: input.code, ok, n: (flash?.n ?? 0) + 1, spark: celebrate };
-    if (profile?.settings.sound) beep(ok ? 'ok' : 'bad', combo, !!profile.islandStyle?.sound);
+    if (profile?.settings.sound) {
+      const sound = keyboardSound(profile.settings.wear?.sound, profile.islandStyle?.sound);
+      beep(ok ? 'ok' : 'bad', combo, sound.tone !== 0);
+    }
     prompt = !ok
       ? `再找找 ${label}`
       : milestone

@@ -8,6 +8,8 @@ import { CORAL_PASS } from './coral';
 import { costumeItems } from './costume-items';
 import { themeItems, themePrices } from './island-style';
 import { mascotPoseItems } from './mascot-poses';
+import { keyboardSounds } from './keyboard-sounds';
+import { backgroundEffects } from './background-effects';
 import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS } from '../content/lessons';
 import { accuracy, lessonStars, passLine } from './scoring';
 import type { KeyObservation } from './session';
@@ -282,6 +284,9 @@ export const SHOP = [
   { id: 'salt-freckles', name: '海盐雀斑贴', slot: 'face', price: 50 },
   { id: 'tide-face-paint', name: '潮汐面绘', slot: 'face', price: 85 },
   { id: 'shell-goggles', name: '贝壳护目镜', slot: 'face', price: 130 },
+  { id: 'seagull-face-paint', name: '海鸥面绘', slot: 'face', price: 65 },
+  { id: 'comet-mask', name: '星轨面罩', slot: 'face', price: 120 },
+  { id: 'aurora-goggles', name: '极光护目镜', slot: 'face', price: 150 },
   { id: 'scarf', name: '小围巾', slot: 'neck', price: 40 },
   { id: 'swim-ring', name: '泳圈', slot: 'neck', price: 70 },
   { id: 'bow-tie', name: '小领结', slot: 'neck', price: 40 },
@@ -303,6 +308,9 @@ export const SHOP = [
   { id: 'bubble-tea', name: '珍珠奶茶', slot: 'hand', price: 55 },
   { id: 'sailor-spyglass', name: '航海望远镜', slot: 'hand', price: 75 },
   { id: 'whale-plush', name: '鲸鱼玩偶', slot: 'hand', price: 90 },
+  { id: 'brass-compass', name: '小铜罗盘', slot: 'hand', price: 80 },
+  { id: 'crystal-wind-chime', name: '水晶风铃', slot: 'hand', price: 130 },
+  { id: 'firefly-lantern', name: '萤火提灯', slot: 'hand', price: 160 },
   { id: 'mint-green', name: '薄荷绿', slot: 'color', price: 120 },
   { id: 'starry-purple', name: '星空紫', slot: 'color', price: 150 },
   { id: 'lemon-yellow', name: '柠檬黄', slot: 'color', price: 120 },
@@ -316,6 +324,8 @@ export const SHOP = [
   { id: 'winter-star', name: '冬日星灯', slot: 'hand', price: 45, season: 'winter' },
   ...costumeItems,
   ...mascotPoseItems,
+  ...keyboardSounds,
+  ...backgroundEffects,
 ] as const;
 
 type ShopItem = (typeof SHOP)[number];

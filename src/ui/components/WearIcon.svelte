@@ -26,6 +26,9 @@
     'salt-freckles': '24 54 72 17',
     'tide-face-paint': '21 52 78 22',
     'shell-goggles': '17 33 86 34',
+    'seagull-face-paint': '20 51 80 22',
+    'comet-mask': '18 32 85 35',
+    'aurora-goggles': '17 35 86 30',
     scarf: '18 68 84 43',
     'swim-ring': '7 73 107 33',
     'bow-tie': '37 71 46 24',
@@ -46,6 +49,9 @@
     'bubble-tea': '100 39 34 56',
     'sailor-spyglass': '96 41 43 53',
     'whale-plush': '95 56 45 38',
+    'brass-compass': '99 45 41 50',
+    'crystal-wind-chime': '99 31 43 65',
+    'firefly-lantern': '101 34 39 61',
     'spring-flower': '98 36 44 58',
     'summer-shell': '98 36 44 58',
     'autumn-lantern': '98 36 44 58',
@@ -351,6 +357,60 @@
           <path d="M-5 0q1-4 4-4m5 8 .7-.8" stroke="#fff" stroke-width="1.8" fill="none" />
         </g>
       {/each}
+    {:else if id === 'seagull-face-paint'}
+      <path
+        d="M24 65q5-8 10-4 4-5 10-3m32 0q6-2 10 3 5-4 10-1"
+        fill="none"
+        stroke="#5783a6"
+        stroke-width="3.6"
+      />
+      <path
+        d="M24 64q5-8 10-4 4-5 10-3m32 0q6-2 10 3 5-4 10-1"
+        fill="none"
+        stroke="#fff5dc"
+        stroke-width="2"
+      />
+      <path d="m29 68 3-2m58 0 3 2" fill="none" stroke="#fff5dc" stroke-width="1.5" />
+    {:else if id === 'comet-mask'}
+      <!-- 空心眼眶让小八原来的眼睛透出来，面罩上的彗尾贴合脸侧。 -->
+      <path
+        d="M21 42q13 1 20-6 11 2 19 10 8-8 19-10 8 7 20 6-4 17-16 21-14 4-23-7-9 11-23 7-12-4-16-21ZM34 50q10-11 23 0-12 13-23 0Zm29 0q13-11 23 0-11 13-23 0Z"
+        fill="#7b67b3"
+        fill-rule="evenodd"
+        stroke-width="2.6"
+      />
+      <path
+        d="m26 45 9-2m50 0 9 2M30 53q3 4 7 5m46 0q4-1 7-5"
+        fill="none"
+        stroke="#dcc7ff"
+        stroke-width="1.8"
+      />
+      <path
+        d="m60 40 1.2 3.5 3.8.3-3 2.2.9 3.6-2.9-2-2.9 2 .9-3.6-3-2.2 3.8-.3Z"
+        fill="#ffd875"
+        stroke-width="1.45"
+      />
+    {:else if id === 'aurora-goggles'}
+      <path
+        d="m20 47 12 1m56 0 12-1m-45 3q5-4 10 0"
+        fill="none"
+        stroke="#524c87"
+        stroke-width="3.2"
+      />
+      {#each [45, 75] as x (x)}
+        <g transform="translate({x} 50)">
+          <path
+            d="M-13-5l5-6H8l5 6v10l-5 6H-8l-5-6Z"
+            fill="#80e6dd"
+            fill-opacity=".36"
+            stroke="#526291"
+            stroke-width="2.8"
+          />
+          <path d="M-10 3q5-7 9-4 3 2 7-1l4-3" fill="none" stroke="#ecb6df" stroke-width="1.9" />
+          <path d="M-9-4l4-4h6" fill="none" stroke="#effff9" stroke-width="1.6" />
+          <circle cx="8" cy="5" r="1.2" fill="#fff1a6" stroke="none" />
+        </g>
+      {/each}
     {:else if id === 'scarf'}
       <path d="M80 78q7 11 4 24l9 1q4-15-4-26Z" fill="#ef6f6c" />
       <path d="M81.5 87.5l9 .5m-7.5 6.5 9 .5" fill="none" stroke="#fff6e9" stroke-width="2.6" />
@@ -619,6 +679,38 @@
       <circle cx="105" cy="75" r="1.6" fill="var(--ink)" stroke="none" />
       <path d="M101 78q2 3 5 1" fill="none" stroke-width="1.6" />
       <path d="M109 78h1" stroke="#ffabc7" stroke-width="2.3" />
+    {:else if id === 'brass-compass'}
+      <!-- 底座接到保留的抓握点 (112, 91)，姿势变化时也由原触手握住。 -->
+      <path d="M111 91l3-13 6 1-4 12Z" fill="#a97857" stroke-width="2.3" />
+      <circle cx="118" cy="64" r="14.5" fill="#eab172" />
+      <circle cx="118" cy="64" r="10.5" fill="#ffefc3" stroke-width="1.9" />
+      <path d="m122 57-1 9-7 5 1-9Z" fill="#ee785e" stroke-width="1.7" />
+      <path d="m115 62 3 2-4 7Z" fill="#6a9dcb" stroke="none" />
+      <path d="M118 56h.1m8 8h.1m-8.2 8h.1m-8-8h.1" stroke="#a47958" stroke-width="1.6" />
+      <circle cx="118" cy="64" r="1.6" fill="#fbe193" stroke-width="1.1" />
+    {:else if id === 'crystal-wind-chime'}
+      <path d="m112 91 4-46q1-7 8-7" stroke="#775f97" stroke-width="4.3" fill="none" />
+      <path d="m112 90 4-45m8-7h10" stroke="#daccf9" stroke-width="1.7" fill="none" />
+      <path d="M128 37v8m-8 5h16l-4-6h-8Z" fill="#ffda85" stroke-width="2.2" />
+      <path d="M121 51v10m7-10v18m7-18v12" stroke-width="1.55" fill="none" />
+      <path
+        d="m121 59 4 5-4 8-4-8Zm7 8 4 5-4 9-4-9Zm7-6 4 5-4 8-4-8Z"
+        fill="#aee7df"
+        stroke-width="1.8"
+      />
+      <path d="M121 63v5m7 3v6m7-12v5" stroke="#fff" stroke-width="1.45" />
+    {:else if id === 'firefly-lantern'}
+      <path d="m112 91 4-14 6 1-5 13Z" fill="#79615d" stroke-width="2.2" />
+      <path d="M114 48q-2-10 7-10t10 10" fill="none" stroke-width="2.4" />
+      <path d="M108 53q0-5 5-6h16q5 1 5 6l1 19q0 5-6 7h-17q-5-2-5-7Z" fill="#77bab2" />
+      <rect x="112" y="53" width="18" height="20" rx="4" fill="#f8d88d" stroke-width="2.1" />
+      <path
+        d="M116 64l1.2-2.8 1 2.8 2.8.8-2.8 1-1 2.7-1.2-2.7-2.7-1Zm8-7 1 2 2 .6-2 .9-1 2-.8-2-2.1-.9 2.1-.6Z"
+        fill="#fff6bd"
+        stroke="none"
+      />
+      <circle cx="125" cy="68" r="1.6" fill="#fff7d6" stroke="none" />
+      <path d="M108 53h26m-27 20h28" fill="none" stroke="#426b69" stroke-width="2.3" />
     {:else if id === 'spring-flower'}
       <path d="m112 91 5-27" stroke="#3f9d64" />
       <path

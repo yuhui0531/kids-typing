@@ -25,6 +25,7 @@
   import { playSwitch } from '../../audio/sound';
   import type { Wear } from '../../engine/combo';
   import type { IslandStyle } from '../../engine/island-style';
+  import { keyboardSound } from '../../engine/keyboard-sounds';
   import { islandAppearance } from '../island-appearance';
   import { app } from '../state.svelte';
   import './mechanical-keyboard.css';
@@ -40,6 +41,7 @@
     heat = undefined,
     stylePreview = undefined,
     previewKeycap = undefined,
+    previewSound = undefined,
     silent = false,
     hands,
   }: {
@@ -56,6 +58,7 @@
     stylePreview?: IslandStyle;
     /** 试穿时叠加指定商店键帽。只传 stylePreview 则展示套装本身。 */
     previewKeycap?: Wear['keycap'];
+    previewSound?: Wear['sound'];
     silent?: boolean;
     hands?: Snippet;
   } = $props();
@@ -96,7 +99,10 @@
     shown = { code, ok };
     // 由练习页判定有效击键。切换皮肤、开关声音或关掉弹窗都不重播上一次按键。
     untrack(() => {
-      if (!silent && app.profile?.settings.sound && !app.rest) playSwitch(preference?.sound, code);
+      if (!silent && app.profile?.settings.sound && !app.rest) {
+        const sound = stylePreview === undefined ? app.profile.settings.wear?.sound : previewSound;
+        playSwitch(keyboardSound(sound, preference?.sound).tone, code);
+      }
     });
     const t = setTimeout(() => (shown = null), ok ? 90 : 300);
     return () => clearTimeout(t);
