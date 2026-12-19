@@ -1011,9 +1011,11 @@ describe('上传和下载', () => {
     expect(m.badges['first-lesson']).toBe(T - 5000);
   });
 
-  // 用同一套购买和摘下流程校验原有头饰与新增手持饰品。
+  // 用同一套购买和摘下流程校验头饰、脸饰、领饰和手持物。
   it.each([
     { slot: 'head', item: 'straw-hat' },
+    { slot: 'face', item: 'star-cheek-stickers' },
+    { slot: 'neck', item: 'anchor-pendant' },
     { slot: 'hand', item: 'rubber-duck' },
   ])('$item 的购买与穿戴通过成员同步，旧装扮不会盖掉摘下操作', async ({ slot, item }) => {
     const f = await family();

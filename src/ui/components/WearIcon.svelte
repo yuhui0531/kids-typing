@@ -16,10 +16,18 @@
     goggles: '16 36 88 30',
     'round-glasses': '18 35 84 30',
     'heart-sunglasses': '17 35 86 31',
+    'star-cheek-stickers': '22 51 76 23',
+    'cat-whiskers': '24 52 72 24',
+    'jelly-square-glasses': '18 35 84 32',
+    'moon-monocle': '52 31 46 48',
     scarf: '18 68 84 43',
     'swim-ring': '7 73 107 33',
     'bow-tie': '37 71 46 24',
     'pearl-necklace': '21 63 78 36',
+    'anchor-pendant': '22 64 76 44',
+    'lemon-bandana': '18 66 84 40',
+    'sea-bell': '20 65 80 44',
+    'coral-lei': '18 63 84 36',
     'star-wand': '102 28 38 66',
     balloon: '101 17 34 77',
     'ice-cream': '100 36 31 59',
@@ -203,6 +211,80 @@
           <circle cx="-4" cy="2" r="1.3" fill="#fff" stroke="none" />
         </g>
       {/each}
+    {:else if id === 'star-cheek-stickers'}
+      <!-- 颊贴和胡须沿腮红分布，保留小八原来的眼睛和笑脸。 -->
+      {#each [{ x: 35, turn: -12, color: '#ffe47d' }, { x: 85, turn: 12, color: '#c6a7ff' }] as { x, turn, color } (x)}
+        <g transform="translate({x} 61) rotate({turn})">
+          <path
+            d="M0-6 1.9-2 6.3-1.3 3 1.9 3.8 6.4 0 4.2-3.8 6.4-3 1.9-6.3-1.3-1.9-2Z"
+            fill={color}
+            stroke-width="1.8"
+          />
+          <path d="m-2-1 1-1.5" stroke="#fff9ed" stroke-width="1.4" />
+        </g>
+      {/each}
+      <path d="M25 65v4m-2-2h4m66-9v4m-2-2h4" stroke="#fff2c6" stroke-width="1.6" />
+    {:else if id === 'cat-whiskers'}
+      <path
+        d="m40 60-10-3m9 6-11 1m13 2-9 5m48-11 10-3m-9 6 11 1m-13 2 9 5"
+        fill="none"
+        stroke="#57425d"
+        stroke-width="2.3"
+      />
+      <path d="M56.5 55.5q3.5-2 7 0-1 4-3.5 4t-3.5-4Z" fill="#ff9bbd" stroke-width="1.7" />
+      <path d="M32 60h.1m4.8 4.5h.1m47-4.5h.1m4.8 4.5h.1" stroke="#ffe1e7" stroke-width="2" />
+    {:else if id === 'jelly-square-glasses'}
+      <path
+        d="m22 46 10 2m56 0 10-2m-42 3q4-4 8 0"
+        fill="none"
+        stroke="#3e706e"
+        stroke-width="3.4"
+      />
+      {#each [32, 62] as x (x)}
+        <rect
+          {x}
+          y="39"
+          width="26"
+          height="23"
+          rx="6.5"
+          fill="#bff6ee"
+          fill-opacity=".22"
+          stroke="#38746f"
+          stroke-width="3.2"
+        />
+        <path
+          d="M{x + 4} 47q0-4 4-4m12 16q3 0 3-4"
+          fill="none"
+          stroke="#edfff9"
+          stroke-width="1.7"
+        />
+        <circle cx={x + 22} cy="43" r="1.4" fill="#ffe586" stroke="none" />
+      {/each}
+    {:else if id === 'moon-monocle'}
+      <path
+        d="M85 56q10 4 7 11-2 4-6 7"
+        fill="none"
+        stroke="#93602f"
+        stroke-width="2.2"
+        stroke-dasharray="2 3"
+      />
+      <circle
+        cx="74"
+        cy="50"
+        r="12"
+        fill="#fff3c1"
+        fill-opacity=".18"
+        stroke="#93602f"
+        stroke-width="3.6"
+      />
+      <circle cx="74" cy="50" r="12" fill="none" stroke="#ffda77" stroke-width="1.6" />
+      <path d="M65.8 46q1-4 5.5-5" fill="none" stroke="#fff" stroke-width="1.8" />
+      <path
+        d="M88 32q-6 3-3 8 2 3 7 1-2 6-8 4-6-2-5-7 0-5 9-6Z"
+        fill="#fff0a7"
+        stroke-width="1.8"
+      />
+      <circle cx="86" cy="74" r="2" fill="#ffd271" stroke-width="1.5" />
     {:else if id === 'scarf'}
       <path d="M80 78q7 11 4 24l9 1q4-15-4-26Z" fill="#ef6f6c" />
       <path d="M81.5 87.5l9 .5m-7.5 6.5 9 .5" fill="none" stroke="#fff6e9" stroke-width="2.6" />
@@ -235,6 +317,77 @@
       {/each}
       <path d="M60 81q-7 7 0 15 7-8 0-15Z" fill="#ff9fc4" stroke-width="2.4" />
       <circle cx="58.4" cy="87.5" r="1.3" fill="#fff" stroke="none" />
+    {:else if id === 'anchor-pendant'}
+      <!-- 项链与围巾沿下颌绘制，垂饰留在脸部下方。 -->
+      <path d="M26 68Q60 94 94 68" fill="none" stroke="#6b5646" stroke-width="3.2" />
+      <path
+        d="M26 68Q60 94 94 68"
+        fill="none"
+        stroke="#ffd78e"
+        stroke-width="1.5"
+        stroke-dasharray="1 3"
+      />
+      <circle cx="60" cy="93" r="11" fill="#497b9a" stroke-width="2.3" />
+      <circle cx="60" cy="88" r="2" fill="none" stroke="#ffdf85" stroke-width="1.7" />
+      <path
+        d="M60 90v9m-4-6h8m-11 2q0 4 7 5 7-1 7-5m-14 0 2 1m12-1-2 1"
+        fill="none"
+        stroke="#ffdf85"
+        stroke-width="1.8"
+      />
+    {:else if id === 'lemon-bandana'}
+      <path d="M25 70q35 18 70 0l-7 13q-11 13-28 17-17-4-28-17Z" fill="#ffd768" />
+      <path
+        d="M34 79q26 13 52 0"
+        fill="none"
+        stroke="#fff2ae"
+        stroke-width="2"
+        stroke-dasharray="3 3"
+      />
+      <path
+        d="M53.5 89h13q0 6-6.5 7-6.5-1-6.5-7Z"
+        fill="#fff4c1"
+        stroke="#9e6e34"
+        stroke-width="1.5"
+      />
+      <path d="m55 91 5 3 5-3m-5-1v4" fill="none" stroke="#eda84e" stroke-width="1.25" />
+      <path d="M60 88q1-3 4.6-2-1 2.1-4.6 2Z" fill="#68b884" stroke="none" />
+    {:else if id === 'sea-bell'}
+      <path d="M24 69Q60 87 96 69l-1 7Q60 95 25 76Z" fill="#6fd0c3" stroke-width="2.6" />
+      <path
+        d="M34 76q10 5 18 6m16 0q8-1 18-6"
+        fill="none"
+        stroke="#e7fff3"
+        stroke-width="1.6"
+        stroke-dasharray="2 3"
+      />
+      <circle cx="60" cy="100" r="3.4" fill="#efa84b" stroke-width="2" />
+      <path
+        d="M50.5 97q3-3 3-7a6.5 6.5 0 1 1 13 0q0 4 3 7-9.5 4-19 0Z"
+        fill="#ffcf62"
+        stroke-width="2.3"
+      />
+      <path d="M53 96q7 2 14 0m-10-5q0-3 2-4" fill="none" stroke="#fff0ab" stroke-width="1.7" />
+    {:else if id === 'coral-lei'}
+      <path d="M24 68Q60 97 96 68" fill="none" stroke="#497964" stroke-width="2.6" />
+      {#each [[29, 73, -28], [42, 81, -18], [55, 87, -5], [65, 87, 5], [78, 81, 18], [91, 73, 28]] as [x, y, turn] (x)}
+        <path
+          d="M0 3q-7 0-7-5 4-3 7 2 3-5 7-2 0 5-7 5Z"
+          transform="translate({x} {y}) rotate({turn})"
+          fill="#84ca97"
+          stroke-width="1.6"
+        />
+      {/each}
+      {#each [{ x: 35, y: 78, color: '#f580a5' }, { x: 48, y: 85, color: '#b6a2ed' }, { x: 60, y: 88, color: '#ffa676' }, { x: 72, y: 85, color: '#f580a5' }, { x: 85, y: 78, color: '#b6a2ed' }] as { x, y, color } (x)}
+        <g transform="translate({x} {y})">
+          <path
+            d="M0-4q3-4 5-1 4 0 2 4 3 3-1 5-2 4-6 1-4 3-6-1-4-2-1-5-2-4 2-4 2-3 5 1Z"
+            fill={color}
+            stroke-width="1.7"
+          />
+          <circle r="2.1" fill="#ffe682" stroke-width="1.15" />
+        </g>
+      {/each}
     {:else if id === 'star-wand'}
       <path d="m112 91 8-33" stroke="#8060af" stroke-width="6" />
       <path d="m112 91 8-33" stroke="#e6d9ff" stroke-width="2.4" stroke-dasharray="3 3" />

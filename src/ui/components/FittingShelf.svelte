@@ -263,8 +263,11 @@
         {#each options[tab]! as _, i (i)}{@render setCard(i)}{/each}
       </div>
     {:else}
-      <div class="pieces" class:hand-pieces={part === 'hand'}>
-        {#each SHOP.filter((item) => item.slot === part && (owns(profile, item.id) || available(item))) as item (item.id)}
+      {@const pieces = SHOP.filter(
+        (item) => item.slot === part && (owns(profile, item.id) || available(item)),
+      )}
+      <div class="pieces" class:scrollable={pieces.length > 6}>
+        {#each pieces as item (item.id)}
           {@render piece(item)}
         {/each}
       </div>
@@ -541,8 +544,8 @@
     grid-template-rows: repeat(2, minmax(0, 1fr));
     align-content: start;
   }
-  /* 手持货架支持三行以上，避免新增饰品挤到搭配操作区。 */
-  .hand-pieces {
+  /* 超过两行的分类在货架内滚动，保留搭配操作区。 */
+  .pieces.scrollable {
     grid-template-rows: none;
     grid-auto-rows: minmax(92px, 1fr);
     overflow-y: auto;
