@@ -2,6 +2,7 @@
 
 import type { Wear } from '../engine/combo';
 import { costumeItems, type CostumeItem } from '../engine/costume-items';
+import { memberAvatarIds, type MemberAvatarId } from '../engine/member-appearance';
 import { islandCostumes } from './art/island-mascots';
 import { avatarPortraits } from './art/avatar-portraits';
 
@@ -150,11 +151,11 @@ export const AVATARS: Record<string, AvatarStyle> = {
   fox: { label: '小狐狸', shape: 'cat', face: '#FF9F5A', bg: '#FFF0C9', nose: '#2A2838' },
   koala: { label: '考拉', shape: 'bear', face: '#B8B4C8', bg: '#DDF3E4', nose: '#6B6880' },
   ...avatarPortraits,
-};
+} satisfies Record<MemberAvatarId, AvatarStyle>;
 
 /** 收起时保留已选头像与两款常用样式，其余收进更多选项。 */
 export function featuredAvatarIds(selected: string) {
-  const ids = Object.keys(AVATARS);
+  const ids: readonly string[] = memberAvatarIds;
   const featured = ids.slice(0, 3);
   if (ids.includes(selected) && !featured.includes(selected)) featured[2] = selected;
   return featured;

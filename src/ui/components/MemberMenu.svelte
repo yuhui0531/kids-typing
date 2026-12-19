@@ -47,12 +47,12 @@
   let saving = $state(false);
   let picking = $state(false);
   const displayName = $derived(label ?? profile.name ?? '小伙伴');
-  const edited = $derived(
+  const needsPin = $derived(
     nickname.trim() !== (profile.name ?? '') ||
-      avatar !== profile.avatar ||
       frame !== (profile.settings.avatarFrame ?? 'none') ||
       color !== (profile.settings.nicknameColor ?? 'default'),
   );
+  const edited = $derived(needsPin || avatar !== profile.avatar);
 
   /** 每次打开时读当前成员的已保存值。 */
   function open() {
@@ -75,18 +75,22 @@
     moreAvatars = !moreAvatars;
   }
 
-  /** 家长确认后一次应用外观选项，请求失败时保留草稿。 */
+  /** 单独换头像时直接保存，其他外观改动沿用家长 PIN。 */
   async function save(event: SubmitEvent) {
     event.preventDefault();
     if (saving || !edited) return;
     const id = profile.id;
     const family = app.family?.id;
+    const guarded = needsPin;
     saving = true;
     message = '';
     try {
-      if (!app.pinOk) await app.verifyPin(pin);
+      if (guarded && !app.pinOk) await app.verifyPin(pin);
       if (app.family?.id !== family || app.profile?.id !== id) return;
-      if (await app.setMemberAppearance(id, nickname.trim(), avatar, color, frame)) dialog.close();
+      const saved = guarded
+        ? await app.setMemberAppearance(id, nickname.trim(), avatar, color, frame)
+        : await app.setMemberAvatar(id, avatar);
+      if (saved) dialog.close();
     } catch (error) {
       if (!(await app.onApiError(error))) message = errorText(error);
     } finally {
@@ -219,7 +223,7 @@
         </div>
       </fieldset>
 
-      {#if edited && !app.pinOk}
+      {#if needsPin && !app.pinOk}
         <label>
           家长 PIN
           <input
@@ -236,7 +240,7 @@
       <button
         class="cap btn primary save"
         type="submit"
-        disabled={!edited || (!app.pinOk && !/^\d{4}$/.test(pin))}
+        disabled={!edited || (needsPin && !app.pinOk && !/^\d{4}$/.test(pin))}
       >
         {saving ? '正在保存…' : '保存设置'}
       </button>

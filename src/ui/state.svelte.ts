@@ -870,6 +870,12 @@ export class AppState {
     return this.patchMember(id, { settings: patch });
   }
 
+  /** 单独换当前成员的头像时使用只写头像的家庭接口。 */
+  async setMemberAvatar(id: string, avatar: string) {
+    if (this.profile?.id !== id) return false;
+    return this.patchMember(id, { avatar }, '/avatar');
+  }
+
   /** 当前成员的头像、昵称及外观选项一次保存，沿用家长 PIN。 */
   async setMemberAppearance(
     id: string,
@@ -886,12 +892,13 @@ export class AppState {
   private async patchMember(
     id: string,
     patch: { nickname?: string; avatar?: string; settings?: Partial<Profile['settings']> },
+    suffix: '' | '/avatar' = '',
   ) {
     const repo = this.repo;
     if (!repo) return false;
     let remote: Profile;
     try {
-      remote = await api<Profile>('PATCH', '/api/members/' + id, patch);
+      remote = await api<Profile>('PATCH', '/api/members/' + id + suffix, patch);
     } catch (e) {
       if (repo === this.repo && !(await this.onApiError(e))) throw e;
       return false;

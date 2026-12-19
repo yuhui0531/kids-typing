@@ -10,6 +10,26 @@ export const nicknameColors = {
 
 export type NicknameColor = keyof typeof nicknameColors;
 
+export const memberAvatarIds = [
+  'bear',
+  'cat',
+  'fox',
+  'koala',
+  'rabbit',
+  'panda',
+  'penguin',
+  'axolotl',
+  'owl',
+  'seal',
+] as const;
+
+export type MemberAvatarId = (typeof memberAvatarIds)[number];
+
+/** 自助换头像只能选择内置头像。 */
+export function isMemberAvatar(value: unknown): value is MemberAvatarId {
+  return memberAvatarIds.some((id) => id === value);
+}
+
 export const avatarFrames = {
   none: '无头像框',
   'shell-gold': '金贝航徽',

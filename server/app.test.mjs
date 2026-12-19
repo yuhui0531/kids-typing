@@ -339,6 +339,31 @@ describe('账户', () => {
 });
 
 describe('PIN 与成员', () => {
+  it('家庭成员可免 PIN 换内置头像，其余成员资料仍由 PIN 保护', async () => {
+    const f = await family();
+    const child = client();
+    await child.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
+    const member = `/api/members/${f.member.id}`;
+    const path = member + '/avatar';
+    expect((await client().call('PATCH', path, { avatar: 'seal' })).status).toBe(401);
+    expect((await child.call('PATCH', member, { avatar: 'seal' })).status).toBe(403);
+    expect((await child.call('PATCH', path, { avatar: 'seal', nickname: '改名' })).status).toBe(
+      400,
+    );
+    expect((await child.call('PATCH', path, { avatar: 'unknown' })).status).toBe(400);
+    const outsider = await family();
+    expect((await outsider.c.call('PATCH', path, { avatar: 'seal' })).status).toBe(404);
+    const result = await child.call('PATCH', path, { avatar: 'seal' });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      name: f.member.name,
+      avatar: 'seal',
+      settings: f.member.settings,
+    });
+    const pulled = await f.c.call('GET', '/api/pull');
+    expect(pulled.body.members[0]).toMatchObject({ id: f.member.id, avatar: 'seal' });
+  });
+
   it('头像、头像框、昵称和颜色一次保存，其他设备同步到相同外观', async () => {
     const f = await family();
     const other = client();

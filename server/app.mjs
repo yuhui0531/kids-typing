@@ -40,7 +40,7 @@ import { dayStart, parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 import { FINGER_IDS } from '../src/engine/fingers';
 import { isIslandStyle, missingThemes, themeItems } from '../src/engine/island-style';
-import { isAvatarFrame, isNicknameColor } from '../src/engine/member-appearance';
+import { isAvatarFrame, isMemberAvatar, isNicknameColor } from '../src/engine/member-appearance';
 import { MAX_POSTURE_CHECKS } from '../src/engine/posture';
 import { BADGES } from '../src/content/badges';
 import {
@@ -1260,6 +1260,21 @@ export function createApp({
       t,
     );
     return { status: 201, body: memberOut(q('SELECT * FROM members WHERE id = ?').get(id)) };
+  });
+
+  // 自助更换头像只写头像，其他成员资料仍走家长 PIN 接口。
+  route('PATCH', '/api/members/:id/avatar', ({ req, body, params }) => {
+    const ctx = familyAuth(req);
+    const m = ownMember(ctx, params.id);
+    if (!body || !isMemberAvatar(body.avatar) || Object.keys(body).length !== 1)
+      fail(400, 'bad input');
+    q('UPDATE members SET avatar=?, edited_at=?, updated_at=? WHERE id=?').run(
+      body.avatar,
+      now(),
+      clock(),
+      m.id,
+    );
+    return { body: memberOut(q('SELECT * FROM members WHERE id = ?').get(m.id)) };
   });
 
   route('PATCH', '/api/members/:id', ({ req, body, params }) => {
