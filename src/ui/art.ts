@@ -3,6 +3,7 @@
 import type { Wear } from '../engine/combo';
 import { costumeItems, type CostumeItem } from '../engine/costume-items';
 import { islandCostumes } from './art/island-mascots';
+import { avatarPortraits } from './art/avatar-portraits';
 
 type Point = [number, number];
 type ArmCurve = readonly [Point, Point, Point];
@@ -134,22 +135,37 @@ export const mascotFaceSvg = `
   <path d="M55 63q5 4.5 10 0" stroke="var(--ink)" stroke-width="2.6" fill="none" stroke-linecap="round"/>
   <ellipse cx="35" cy="61" rx="5.5" ry="3.4" fill="#FF6F7D" opacity=".42"/><ellipse cx="85" cy="61" rx="5.5" ry="3.4" fill="#FF6F7D" opacity=".42"/>`;
 
-interface AvatarStyle {
-  label: string;
-  shape: 'bear' | 'cat';
-  face: string;
-  bg: string;
-  nose: string;
-}
+type AvatarStyle = { label: string; bg: string } & (
+  | {
+      shape: 'bear' | 'cat';
+      face: string;
+      nose: string;
+    }
+  | { portrait: string }
+);
+
 export const AVATARS: Record<string, AvatarStyle> = {
   bear: { label: '小熊', shape: 'bear', face: '#D9A066', bg: 'var(--sea)', nose: '#F3D7B5' },
   cat: { label: '小猫', shape: 'cat', face: '#FFC94D', bg: '#FFE3DD', nose: '#FF8C7A' },
   fox: { label: '小狐狸', shape: 'cat', face: '#FF9F5A', bg: '#FFF0C9', nose: '#2A2838' },
   koala: { label: '考拉', shape: 'bear', face: '#B8B4C8', bg: '#DDF3E4', nose: '#6B6880' },
+  ...avatarPortraits,
 };
 
+/** 收起时保留已选头像与两款常用样式，其余收进更多选项。 */
+export function featuredAvatarIds(selected: string) {
+  const ids = Object.keys(AVATARS);
+  const featured = ids.slice(0, 3);
+  if (ids.includes(selected) && !featured.includes(selected)) featured[2] = selected;
+  return featured;
+}
+
+/** 老头像保留原画，新增头像用各自的轮廓和细节。 */
 export function avatarSvg(name: string): string {
-  const a = AVATARS[name] ?? AVATARS.bear!;
+  const a = Object.hasOwn(AVATARS, name) ? AVATARS[name]! : AVATARS.bear!;
+  if ('portrait' in a)
+    return `<circle cx="55" cy="55" r="52" fill="${a.bg}"/>
+      <g stroke="var(--ink)" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">${a.portrait}</g>`;
   const bear = a.shape === 'bear';
   const ears = bear
     ? `<circle cx="28" cy="28" r="14" fill="${a.face}" stroke="var(--ink)" stroke-width="3"/><circle cx="82" cy="28" r="14" fill="${a.face}" stroke="var(--ink)" stroke-width="3"/>`

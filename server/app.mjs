@@ -40,7 +40,7 @@ import { dayStart, parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 import { FINGER_IDS } from '../src/engine/fingers';
 import { isIslandStyle, missingThemes, themeItems } from '../src/engine/island-style';
-import { isNicknameColor } from '../src/engine/member-appearance';
+import { isAvatarFrame, isNicknameColor } from '../src/engine/member-appearance';
 import { MAX_POSTURE_CHECKS } from '../src/engine/posture';
 import { BADGES } from '../src/content/badges';
 import {
@@ -172,6 +172,7 @@ const SETTINGS = {
   voice: (v) => typeof v === 'boolean',
   animations: (v) => typeof v === 'boolean',
   nicknameColor: isNicknameColor,
+  avatarFrame: isAvatarFrame,
   alwaysHint: (v) => typeof v === 'boolean',
   handDemo: (v) => typeof v === 'boolean',
   startChord: (v) => typeof v === 'boolean',

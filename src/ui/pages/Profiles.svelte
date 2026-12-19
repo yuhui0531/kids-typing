@@ -1,7 +1,7 @@
 <!-- 选档案 / 新建档案（选头像即可，名字可选） -->
 <script lang="ts">
   import { unlockAudio } from '../../audio/sound';
-  import { AVATARS } from '../art';
+  import { AVATARS, featuredAvatarIds } from '../art';
   import { memberNameColor } from '../../engine/member-appearance';
   import { app } from '../state.svelte';
   import { errorText } from '../../store/family';
@@ -27,6 +27,14 @@
   const pressEnd = () => clearTimeout(pressTimer);
   let avatar = $state('');
   let name = $state('');
+  let showMore = $state(false);
+  let featured = $state(featuredAvatarIds(''));
+
+  /** 新建档案也先显示三款常用头像，收起时保留当前选中的样式。 */
+  function toggleAvatars() {
+    if (showMore) featured = featuredAvatarIds(avatar);
+    showMore = !showMore;
+  }
 
   // 家庭模式：加成员要家长 PIN（服务端验证）
   let pin = $state('');
@@ -114,7 +122,7 @@
 
       {#if adding}
         <div class="kids">
-          {#each Object.keys(AVATARS) as a, i (a)}
+          {#each featured as a, i (a)}
             <button
               class="kid"
               disabled={entering}
@@ -132,7 +140,34 @@
               {/if}
             </button>
           {/each}
+          <button
+            class="kid add"
+            type="button"
+            disabled={entering}
+            aria-expanded={showMore}
+            style:--d="0.18s"
+            onclick={toggleAvatars}
+          >
+            <span class="plus" aria-hidden="true">{showMore ? '−' : '+'}</span>
+            <span class="tag">{showMore ? '收起头像' : '更多头像'}</span>
+          </button>
         </div>
+        {#if showMore}
+          <div class="avatar-extras" role="group" aria-label="更多头像样式">
+            {#each Object.entries(AVATARS).filter(([id]) => !featured.includes(id)) as [id, option] (id)}
+              <button
+                class="cap extra-avatar"
+                type="button"
+                disabled={entering}
+                aria-pressed={avatar === id}
+                onclick={() => (avatar = id)}
+              >
+                <Avatar name={id} size={48} />
+                {option.label}
+              </button>
+            {/each}
+          </div>
+        {/if}
         <div class="make">
           <label>
             名字（可不填）
@@ -167,7 +202,7 @@
               style:--d="{0.06 * i}s"
               onclick={() => select(p)}
             >
-              <Avatar name={p.avatar} />
+              <Avatar name={p.avatar} frame={p.settings.avatarFrame} />
               <span class="tag" style:color={memberNameColor(p.settings.nicknameColor)}>
                 {p.name ?? '小伙伴'}
               </span>
@@ -265,6 +300,24 @@
     justify-content: center;
     gap: 26px;
     padding-top: 6px;
+  }
+  .avatar-extras {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    padding: 4px;
+  }
+  .extra-avatar {
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+    padding: 5px 8px;
+    min-width: 76px;
+    font-weight: 700;
+  }
+  .extra-avatar[aria-pressed='true'] {
+    background: #ffdf8a;
   }
   .kid {
     position: relative;

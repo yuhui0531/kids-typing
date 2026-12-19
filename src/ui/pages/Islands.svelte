@@ -451,7 +451,7 @@
                   ? [...selected, child.id]
                   : selected.filter((id) => id !== child.id))}
             />
-            <Avatar name={child.avatar} size={38} />
+            <Avatar name={child.avatar} frame={child.settings.avatarFrame} size={38} />
             <span>
               <strong style:color={memberNameColor(child.settings.nicknameColor)}>
                 {memberLabel(child, children)}

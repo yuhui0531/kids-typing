@@ -870,15 +870,16 @@ export class AppState {
     return this.patchMember(id, { settings: patch });
   }
 
-  /** 当前成员的昵称、头像与颜色一次保存，复用家长 PIN 保护的档案接口。 */
+  /** 当前成员的头像、昵称及外观选项一次保存，沿用家长 PIN。 */
   async setMemberAppearance(
     id: string,
     nickname: string,
     avatar: string,
     nicknameColor: NonNullable<Profile['settings']['nicknameColor']>,
+    avatarFrame: NonNullable<Profile['settings']['avatarFrame']>,
   ) {
     if (this.profile?.id !== id) return false;
-    return this.patchMember(id, { nickname, avatar, settings: { nicknameColor } });
+    return this.patchMember(id, { nickname, avatar, settings: { nicknameColor, avatarFrame } });
   }
 
   /** 按最新服务端档案更新显示，保留本地尚未同步的练习与装扮。 */

@@ -152,7 +152,11 @@
 
 <div class="cap logbook">
   <div class="eyebrow">
-    {#if current}<Avatar name={current.avatar} size={29} />{memberLabel(current, app.profiles)} ·
+    {#if current}<Avatar
+        name={current.avatar}
+        frame={current.settings.avatarFrame}
+        size={29}
+      />{memberLabel(current, app.profiles)} ·
     {/if}{islandNames[params.island]} · 第 {params.level + 1} 关 · {params.difficulty
       ? '进阶'
       : '轻松'}
@@ -254,10 +258,11 @@
     <div class="members">
       {#each members as person, i (i)}
         <div class:done={i < relay.leg || (success && i === relay.leg)}>
-          {#if person}<Avatar name={person.avatar} size={30} />{memberLabel(
-              person,
-              app.profiles,
-            )}{:else}成员已离开{/if}
+          {#if person}<Avatar
+              name={person.avatar}
+              frame={person.settings.avatarFrame}
+              size={30}
+            />{memberLabel(person, app.profiles)}{:else}成员已离开{/if}
           {#if i < relay.leg || (success && i === relay.leg)}<Icon name="check" size={18} />{/if}
         </div>
       {/each}

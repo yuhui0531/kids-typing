@@ -1,0 +1,81 @@
+// 头像轮廓和表情为内置插画，沿用海岛的描边和柔和色板。by AI.Coding
+export const avatarPortraits = {
+  rabbit: {
+    label: '垂耳兔',
+    bg: '#F5DDF1',
+    portrait: `
+      <path d="M37 47C18 38 9 18 19 13s24 11 27 29m27 5c19-9 28-29 18-34S67 24 64 42" fill="#FAE9DD"/>
+      <path d="M24 22q12 8 15 19m47-19q-12 8-15 19" stroke="#D68DA6" stroke-width="5" fill="none"/>
+      <path d="M22 63c0-22 14-31 33-31s33 9 33 31c0 17-15 28-33 28S22 80 22 63Z" fill="#FFF3E7"/>
+      <path d="M35 68h6m28 0h6" stroke="#E98AA7" stroke-width="4"/>
+      <path d="M50 66q5-4 10 0l-5 5Z" fill="#DE7F9A"/>
+      <path d="M55 72q-2 6-7 4m7-4q2 6 7 4" fill="none"/>
+      <path d="M42 57h0m26 0h0" stroke-width="7"/>
+      <path d="m50 36 6-7 8 2-5 8Z" fill="#9FD5C2"/>
+    `,
+  },
+  panda: {
+    label: '熊猫',
+    bg: '#D9ECBF',
+    portrait: `
+      <circle cx="30" cy="33" r="14" fill="#334357"/><circle cx="80" cy="33" r="14" fill="#334357"/>
+      <path d="M22 64q-2-29 33-34 35 5 33 34c0 17-14 26-33 26S22 81 22 64Z" fill="#FFF9EF"/>
+      <path d="M34 53q8-7 15 0 4 7-2 13-10 7-15-1-3-6 2-12Zm42 0q-8-7-15 0-4 7 2 13 10 7 15-1 3-6-2-12Z" fill="#35445D" stroke="none"/>
+      <path d="M42 57h0m26 0h0" stroke="#FFF9EF" stroke-width="5"/>
+      <path d="M49 71q6-3 12 0-2 5-6 5t-6-5Z" fill="#35445D"/>
+      <path d="M55 77q-2 5-6 2m6-2q2 5 6 2" fill="none"/>
+      <path d="M62 33q7-15 23-13-3 15-22 13m6-3 9-6" fill="#79C493" stroke="#346A52" stroke-width="2"/>
+    `,
+  },
+  penguin: {
+    label: '企鹅',
+    bg: '#CFE9FB',
+    portrait: `
+      <path d="M23 57q-5-24 16-35 18-10 35 2 18 13 13 36 7 13-2 23-11 11-30 11T25 83q-9-10-2-26Z" fill="#4D678E"/>
+      <path d="M55 53q-8-15-21-8-12 8-7 24 7 18 28 18t28-18q5-16-7-24-13-7-21 8Z" fill="#FCF6EB"/>
+      <path d="M45 62h0m20 0h0" stroke-width="6"/>
+      <path d="M48 68q7-4 14 0-2 7-7 7t-7-7Z" fill="#FFC56B"/>
+      <path d="M38 36q20-12 41 1l-4-15q-15-13-31-2Z" fill="#A6D9CC"/>
+      <path d="m39 35 39 1 1 7-42-1Z" fill="#68B9AC"/>
+      <circle cx="61" cy="15" r="6" fill="#E7F8E9"/>
+    `,
+  },
+  axolotl: {
+    label: '六角恐龙',
+    bg: '#CFEEF0',
+    portrait: `
+      <path d="M31 49Q11 34 15 26t15 11q-10-18-2-19t13 23m38 8q20-15 16-23T80 37q10-18 2-19T69 41M29 54q-21-6-21 3t21 6m52-9q21-6 21 3t-21 6" fill="#E684A6" stroke="#844B74"/>
+      <path d="M20 63c0-17 14-27 35-27s35 10 35 27S75 88 55 88 20 80 20 63Z" fill="#FFB3C6" stroke="#844B74"/>
+      <path d="M32 68h7m32 0h7" stroke="#E579A0" stroke-width="5"/>
+      <path d="M41 60h0m28 0h0" stroke-width="6"/>
+      <path d="M48 69q7 10 14 0" fill="#FFF1F4" stroke="#844B74"/>
+      <path d="M39 46q8-4 17-4" stroke="#FFE7ED" stroke-width="3" fill="none"/>
+      <circle cx="72" cy="30" r="3" fill="#FFEF9E" stroke="none"/>
+    `,
+  },
+  owl: {
+    label: '月夜猫头鹰',
+    bg: '#DEDBF8',
+    portrait: `
+      <path d="M26 45 23 22l19 12q13-6 26 0l19-12-3 23c14 13 9 41-9 47q-20 10-40 0C17 86 12 58 26 45Z" fill="#9C91D1"/>
+      <path d="M55 57q-8-18-22-11-13 7-7 20 5 12 29 11 24 1 29-11 6-13-7-20-14-7-22 11Z" fill="#FCE8C8"/>
+      <path d="M41 61h0m28 0h0" stroke-width="7"/>
+      <path d="m50 69 5-4 5 4-5 6Z" fill="#F7B461"/>
+      <path d="M36 83q3 5 6 0m10 4q3 5 6 0m10-4q3 5 6 0" fill="none" stroke="#67609D" stroke-width="2"/>
+      <path d="M57 21q-9 6-8-5a8 8 0 1 0 8 5Z" fill="#FFE49A" stroke="#765F9F" stroke-width="2"/>
+    `,
+  },
+  seal: {
+    label: '斑点海豹',
+    bg: '#D3EDF6',
+    portrait: `
+      <path d="M23 71c-2-22 14-40 32-40s34 18 32 40q14 6 10 13-4 6-17 0-10 7-25 7t-25-7q-13 6-17 0-4-7 10-13Z" fill="#A7BCCB" stroke="#4F627D"/>
+      <ellipse cx="55" cy="74" rx="22" ry="13" fill="#EAF5F7" stroke="none"/>
+      <path d="M39 57h0m32 0h0" stroke-width="6"/>
+      <path d="M51 67q4-3 8 0l-4 4Z" fill="#435978" stroke="none"/>
+      <path d="M55 71q-3 6-7 3m7-3q3 6 7 3m10-3 9 2m-8-6h9m-44 4-9 2m8-6h-9" fill="none" stroke="#4F627D" stroke-width="2"/>
+      <path d="M41 42h0m7-4h0m21 6h0m-5-5h0" stroke="#738DA6" stroke-width="4"/>
+      <path d="M75 27q8-8 15-2l-5 4 4 5q-11 3-14-7Z" fill="#FFB073" stroke-width="2"/>
+    `,
+  },
+} as const;

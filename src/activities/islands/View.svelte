@@ -271,7 +271,11 @@
       <div class="mission-top">
         <h2>{voyage.review ? '错键回练' : `第 ${voyage.level + 1} 关`} · {voyage.title}</h2>
         <span class="player" title={player}>
-          {#if profile}<Avatar name={profile.avatar} size={28} />{/if}
+          {#if profile}<Avatar
+              name={profile.avatar}
+              frame={profile.settings.avatarFrame}
+              size={28}
+            />{/if}
           <b>{player}</b>
         </span>
       </div>

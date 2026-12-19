@@ -352,7 +352,7 @@
                 <div class="report-card">
                   <div class="report-top">
                     <div class="rhead">
-                      <Avatar name={p.avatar} size={44} />
+                      <Avatar name={p.avatar} frame={p.settings.avatarFrame} size={44} />
                       <div class="rhead-meta">
                         <b>{p.name ?? '（没起名）'}</b>
                         {#if r}
@@ -480,7 +480,7 @@
               {@const opacityVal = opacityDraft[p.id] ?? p.settings.handOpacity ?? HAND_OPACITY}
               <article class="person-card">
                 <div class="person-head">
-                  <Avatar name={p.avatar} size={54} />
+                  <Avatar name={p.avatar} frame={p.settings.avatarFrame} size={54} />
                   <div class="who2">
                     <input
                       class="nick"

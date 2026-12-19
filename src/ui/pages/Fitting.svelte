@@ -605,7 +605,7 @@
     {#if order}
       <h2 id={sunset + '-order'}>确认购买{order.items.length ? '装扮' : '套装'}</h2>
       <div class="buyer">
-        <Avatar name={profile.avatar} size={34} />
+        <Avatar name={profile.avatar} frame={profile.settings.avatarFrame} size={34} />
         <strong>{order.member}</strong>
         <span>余额 {order.balance} 枚贝壳币</span>
       </div>

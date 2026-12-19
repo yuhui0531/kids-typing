@@ -1,14 +1,17 @@
 <!-- 家庭成员头像入口，外观用当前档案保存，底部沿用家庭成员切换流程。by AI.Coding -->
 <script lang="ts">
-  import { AVATARS } from '../art';
+  import { AVATARS, featuredAvatarIds } from '../art';
   import { app } from '../state.svelte';
   import { memberLabel } from '../../activities/islands/history';
   import { errorText } from '../../store/family';
   import type { Profile } from '../../store/db';
   import {
+    avatarFrames,
+    isAvatarFrame,
     isNicknameColor,
     memberNameColor,
     nicknameColors,
+    type AvatarFrame,
     type NicknameColor,
   } from '../../engine/member-appearance';
   import Avatar from './Avatar.svelte';
@@ -30,9 +33,14 @@
 
   const titleId = $props.id();
   const colors = Object.keys(nicknameColors) as NicknameColor[];
+  const frames = Object.keys(avatarFrames) as AvatarFrame[];
+  const avatarIds = Object.keys(AVATARS);
   let dialog: HTMLDialogElement;
   let nickname = $state('');
   let avatar = $state('');
+  let frame = $state<AvatarFrame>('none');
+  let featured = $state(featuredAvatarIds(''));
+  let moreAvatars = $state(false);
   let color = $state<NicknameColor>('default');
   let pin = $state('');
   let message = $state('');
@@ -42,6 +50,7 @@
   const edited = $derived(
     nickname.trim() !== (profile.name ?? '') ||
       avatar !== profile.avatar ||
+      frame !== (profile.settings.avatarFrame ?? 'none') ||
       color !== (profile.settings.nicknameColor ?? 'default'),
   );
 
@@ -49,12 +58,21 @@
   function open() {
     nickname = profile.name ?? '';
     avatar = profile.avatar;
+    frame = isAvatarFrame(profile.settings.avatarFrame) ? profile.settings.avatarFrame : 'none';
+    featured = featuredAvatarIds(avatar);
+    moreAvatars = false;
     color = isNicknameColor(profile.settings.nicknameColor)
       ? profile.settings.nicknameColor
       : 'default';
     pin = message = '';
     picking = false;
     dialog.showModal();
+  }
+
+  /** 收起后仍可从前三张卡片看到刚选的头像。 */
+  function toggleMoreAvatars() {
+    if (moreAvatars) featured = featuredAvatarIds(avatar);
+    moreAvatars = !moreAvatars;
   }
 
   /** 家长确认后一次应用外观选项，请求失败时保留草稿。 */
@@ -68,7 +86,7 @@
     try {
       if (!app.pinOk) await app.verifyPin(pin);
       if (app.family?.id !== family || app.profile?.id !== id) return;
-      if (await app.setMemberAppearance(id, nickname.trim(), avatar, color)) dialog.close();
+      if (await app.setMemberAppearance(id, nickname.trim(), avatar, color, frame)) dialog.close();
     } catch (error) {
       if (!(await app.onApiError(error))) message = errorText(error);
     } finally {
@@ -103,7 +121,7 @@
   {disabled}
   onclick={open}
 >
-  <Avatar name={profile.avatar} {size} />
+  <Avatar name={profile.avatar} frame={profile.settings.avatarFrame} {size} />
   <span style:color={memberNameColor(profile.settings.nicknameColor)}>{displayName}</span>
   <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
     <path
@@ -129,7 +147,7 @@
 >
   <header>
     <div class="identity">
-      <Avatar name={avatar || profile.avatar} size={42} />
+      <Avatar name={avatar || profile.avatar} {frame} size={50} />
       <h2 id={titleId} style:color={memberNameColor(color)}>{nickname.trim() || displayName}</h2>
     </div>
     <button
@@ -148,11 +166,42 @@
       <label>昵称<input class="cap" maxlength="20" bind:value={nickname} /></label>
       <fieldset>
         <legend>头像样式</legend>
+        {#snippet avatarOption(id: string)}
+          <button type="button" aria-pressed={avatar === id} onclick={() => (avatar = id)}>
+            <Avatar name={id} size={44} />
+            {AVATARS[id]!.label}
+          </button>
+        {/snippet}
         <div class="choices avatars">
-          {#each Object.entries(AVATARS) as [id, item] (id)}
-            <button type="button" aria-pressed={avatar === id} onclick={() => (avatar = id)}>
-              <Avatar name={id} size={42} />
-              {item.label}
+          {#each featured as id (id)}
+            {@render avatarOption(id)}
+          {/each}
+          <button
+            type="button"
+            class="more"
+            aria-expanded={moreAvatars}
+            onclick={toggleMoreAvatars}
+          >
+            <b aria-hidden="true">{moreAvatars ? '−' : '＋'}</b>
+            {moreAvatars ? '收起头像' : '更多头像'}
+          </button>
+        </div>
+        {#if moreAvatars}
+          <div class="choices avatars expanded" role="group" aria-label="更多头像样式">
+            {#each avatarIds.filter((id) => !featured.includes(id)) as id (id)}
+              {@render avatarOption(id)}
+            {/each}
+          </div>
+        {/if}
+      </fieldset>
+
+      <fieldset>
+        <legend>头像框</legend>
+        <div class="choices avatars frames">
+          {#each frames as id (id)}
+            <button type="button" aria-pressed={frame === id} onclick={() => (frame = id)}>
+              <Avatar name={avatar || profile.avatar} frame={id} size={46} />
+              {avatarFrames[id]}
             </button>
           {/each}
         </div>
@@ -205,7 +254,7 @@
             data-member-id={person.id}
             onclick={() => void select(person.id)}
           >
-            <Avatar name={person.avatar} size={30} />
+            <Avatar name={person.avatar} frame={person.settings.avatarFrame} size={30} />
             <span style:color={memberNameColor(person.settings.nicknameColor)}>
               {memberLabel(person, app.profiles)}
             </span>
@@ -243,7 +292,7 @@
     position: fixed;
     inset: 0;
     margin: auto;
-    width: min(440px, calc(100vw - 24px));
+    width: min(490px, calc(100vw - 24px));
     height: fit-content;
     max-height: calc(100dvh - 32px);
     overflow: auto;
@@ -326,6 +375,30 @@
   }
   .avatars button {
     flex-direction: column;
+    font-size: 0.88em;
+    padding: 6px 3px;
+    text-align: center;
+  }
+  .avatars .more {
+    background: #edf7f4;
+    border-style: dashed;
+    justify-content: center;
+  }
+  .more b {
+    font: 850 31px/1 var(--f-num);
+    color: #236b59;
+  }
+  .expanded {
+    margin-top: 6px;
+  }
+  .frames {
+    grid-template-columns: repeat(auto-fit, minmax(min(72px, 100%), 1fr));
+  }
+  .frames button {
+    background: linear-gradient(160deg, #fffcf3, #edf3f9);
+  }
+  .frames button[aria-pressed='true'] {
+    background: linear-gradient(150deg, #fff2be, #ffd880);
   }
   .colors i {
     width: 13px;
