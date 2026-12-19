@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { POSTCARD } from '../../engine/postcard';
 import type { Wear } from '../../engine/combo';
 import type { SessionRec } from '../../store/db';
-import { frontHoldingPath, holdingArm, mascotArms, mascotPalettes } from '../art';
+import { holdingArm, mascotArms, mascotPalettes } from '../art';
 import Mascot from './Mascot.svelte';
 import ProgressView from './ProgressView.svelte';
 import WearIcon from './WearIcon.svelte';
@@ -72,9 +72,13 @@ it('手持饰品叠在领饰、脸饰和头饰前面', () => {
   // SVG 按文档顺序叠画，手持物必须在其他饰品之后输出。
   const layers = [...body.matchAll(/data-(neck|face|head|hand)="/g)].map(([, slot]) => slot);
   expect(layers).toEqual(['neck', 'face', 'head', 'hand']);
-  expect(body).toContain('transform="translate(-14 6)"');
-  expect(body).toContain(frontHoldingPath);
-  expect(body).not.toContain(mascotArms[holdingArm]!.path);
+  const handOutline = body.indexOf(mascotArms[holdingArm]!.path);
+  const grip = /d="(M108\.5 92\.5[^"]+)"[^>]+stroke="var\(--ink\)"/.exec(body);
+  expect(handOutline).toBeGreaterThanOrEqual(0);
+  expect(grip?.index).toBeGreaterThan(handOutline);
+  expect(grip?.index).toBeLessThan(body.indexOf('data-neck="swim-ring"'));
+  expect(body).toContain(`d="${grip?.[1]}" fill="#000" stroke="#000"`);
+  expect(body).toMatch(/<mask id="([^"]+)"[^>]*>[\s\S]+?<g mask="url\(#\1\)">/);
 });
 
 it('只有货架大卡片启用固定描边，迷你格随图形等比缩放', () => {

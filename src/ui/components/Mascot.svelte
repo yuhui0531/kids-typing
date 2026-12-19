@@ -2,15 +2,7 @@
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
   import type { Wear } from '../../engine/combo';
-  import {
-    DEFAULT_ARM,
-    frontGripOffset,
-    frontHoldingPath,
-    holdingArm,
-    mascotArms,
-    mascotFaceSvg,
-    mascotPalettes,
-  } from '../art';
+  import { DEFAULT_ARM, holdingArm, mascotArms, mascotFaceSvg, mascotPalettes } from '../art';
   import { islandCostumes } from '../art/island-mascots';
   import { islandAppearance } from '../island-appearance';
   import { app } from '../state.svelte';
@@ -44,6 +36,9 @@
   } = $props();
 
   let svg = $state<SVGSVGElement>();
+  const mascotId = $props.id();
+  const gripMaskId = `${mascotId}-grip`;
+  const gripPath = 'M108.5 92.5q1-6 5.5-5.5 4 1 2 5-2 3.5-5.5 2.5';
   const moving = $derived(
     animated && app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
@@ -94,21 +89,29 @@
 {#snippet artwork()}
   {#if !portrait}
     {#each mascotArms as arm, index (arm.rootX)}
-      {@const path = index === holdingArm && wear?.hand ? frontHoldingPath : arm.path}
       <g class="arm" class:staggered={index % 2 === 1} style:--arm-root-x="{arm.rootX}px">
         <path
-          d={path}
+          d={arm.path}
           fill={palette?.arm ?? DEFAULT_ARM}
           stroke="var(--ink)"
           stroke-width="2.6"
           stroke-linejoin="round"
         />
         {#if arm.back}
-          <path d={path} fill="#000" opacity=".08" />
+          <path d={arm.path} fill="#000" opacity=".08" />
         {/if}
         {#each arm.suckers as s (s.x)}
           <circle cx={s.x} cy={s.y} r={s.r} fill="#fff" opacity=".6" />
         {/each}
+        {#if index === holdingArm && wear?.hand}
+          <path
+            d={gripPath}
+            fill={palette?.arm ?? DEFAULT_ARM}
+            stroke="var(--ink)"
+            stroke-width="2.2"
+            stroke-linejoin="round"
+          />
+        {/if}
       </g>
     {/each}
   {/if}
@@ -141,21 +144,26 @@
     <WearIcon slot="neck" id={wear?.neck} />
     <WearIcon slot="face" id={wear?.face} />
     <WearIcon slot="head" id={wear?.head} />
-    <!-- 握点和饰品绘制在最前层，始终与握持触手用同一相位摆动。 -->
+    <!-- 仅饰品画在最前层。遮罩在道具上让出原来的抓握轮廓，保留触手所在的图层。 -->
     <g
       class="arm hand-layer"
       class:staggered={holdingArm % 2 === 1}
       style:--arm-root-x="{mascotArms[holdingArm]!.rootX}px"
     >
       {#if wear?.hand}
-        <g transform="translate({frontGripOffset.join(' ')})">
-          <path
-            d="M108.5 92.5q1-6 5.5-5.5 4 1 2 5-2 3.5-5.5 2.5"
-            fill={palette?.arm ?? DEFAULT_ARM}
-            stroke="var(--ink)"
-            stroke-width="2.2"
-            stroke-linejoin="round"
-          />
+        <defs>
+          <mask id={gripMaskId} maskUnits="userSpaceOnUse" x="94" y="12" width="52" height="88">
+            <rect x="94" y="12" width="52" height="88" fill="#fff" />
+            <path
+              d={gripPath}
+              fill="#000"
+              stroke="#000"
+              stroke-width="2.2"
+              stroke-linejoin="round"
+            />
+          </mask>
+        </defs>
+        <g mask="url(#{gripMaskId})">
           <WearIcon slot="hand" id={wear.hand} />
         </g>
       {/if}
