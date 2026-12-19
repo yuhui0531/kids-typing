@@ -239,7 +239,12 @@
     flex: none;
   }
   .member-sheet {
+    /* 覆盖全局外边距重置，菜单按可视窗口居中。 */
+    position: fixed;
+    inset: 0;
+    margin: auto;
     width: min(440px, calc(100vw - 24px));
+    height: fit-content;
     max-height: calc(100dvh - 32px);
     overflow: auto;
     padding: 18px;
