@@ -114,7 +114,11 @@ async function checkFitting(page: Page) {
   await expect(room.locator('.balance .shell-coin')).toBeVisible();
   const before = Number(await balance.textContent());
   await button('键盘').click();
+  // 新增音效后，向左循环先到音效，再到键帽。
   await tab('键盘皮肤').press('ArrowLeft');
+  await expect(tab('音效')).toBeFocused();
+  await expect(button('水晶铃音')).toContainText('300');
+  await tab('音效').press('ArrowLeft');
   await expect(tab('键帽')).toBeFocused();
   await button('珊瑚粉').click();
   await expect(pink).toBeVisible();
