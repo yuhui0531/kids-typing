@@ -4,6 +4,13 @@ import { LESSONS } from '../src/content/lessons';
 import { emptyProgress } from '../src/engine/progress';
 
 const text = (id: string) => LESSONS.find((l) => l.id === id)!.text;
+
+/** 从头像菜单底部返回家庭选人页。 */
+async function chooseMember(page: Page) {
+  await page.locator('#map .member-trigger').click();
+  await page.getByRole('button', { name: '切换账号', exact: true }).click();
+  await expect(page.getByText('谁来练打字？')).toBeVisible();
+}
 /** delay：每个键之间等多少毫秒。太快的成绩服务端当可疑记录，不算进度 */
 const press = async (page: Page, s: string, delay = 0) => {
   for (const c of s) {
@@ -403,7 +410,7 @@ test('漂流瓶邮局：短瓶先开放，长程可盖章续投，主线停在 4
     },
     { ...emptyProgress(), stars: 1, firstPassedAt: Date.now() },
   );
-  await page.locator('.me').click();
+  await chooseMember(page);
   await page.locator('.kid:not(.add)').first().click();
   await page.getByRole('button', { name: /漂流瓶邮局/ }).click();
   await page.getByRole('button', { name: '长程瓶', exact: true }).click();
@@ -546,19 +553,19 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   await startEnglish(page);
   await typeExercise(page, HUMAN);
   await expect(page.locator('#result')).toContainText('成绩已存到云端');
-  await b.locator('.me').click();
+  await chooseMember(b);
   await expect(b.getByRole('status')).toContainText('收到别的设备上的新练习');
 
   // 加第二个孩子后，本关家庭榜保留离线本局，补传后从队列刷新同步状态
   const result = page.locator('#result');
   await page.keyboard.press('Escape');
-  await page.locator('.me').click();
+  await chooseMember(page);
   await page.getByRole('button', { name: '新的小伙伴' }).click();
   await page.locator('.kid').first().click();
   await page.getByLabel('名字（可不填）').fill('第二个孩子');
   await page.getByRole('button', { name: '开始 →' }).click();
   await finishOrientation(page);
-  await page.locator('.me').click();
+  await chooseMember(page);
   await page.locator('.kid:not(.add)', { hasText: '小伙伴' }).click();
   await expect(page.locator('.node.cur')).toContainText('1-3');
   await page.context().setOffline(true);

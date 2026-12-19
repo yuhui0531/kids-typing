@@ -12,6 +12,7 @@ import type { RainEvidence } from '../engine/rain';
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { KeyStat } from '../engine/adaptive';
 import type { IslandStyle } from '../engine/island-style';
+import type { NicknameColor } from '../engine/member-appearance';
 import type { LessonProgress } from '../engine/progress';
 import type { Posture, PostureCheck } from '../engine/posture';
 import { isCoinCandidate, islandCoinStage, type CoinRecord, type Wear } from '../engine/combo';
@@ -31,6 +32,7 @@ export interface Profile {
     sound: boolean;
     voice: boolean;
     animations: boolean;
+    nicknameColor?: NicknameColor;
     /** 家长区开关：每个键都马上提示，不按熟练度减弱 */
     alwaysHint?: boolean;
     /** 家长区：练习时双手自动演示指法（默认开） */

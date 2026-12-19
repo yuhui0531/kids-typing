@@ -26,6 +26,8 @@
   import { islandIcon } from '../art/island-icons';
   import { treasureSvg, treasures } from '../art/island-stickers';
   import Avatar from '../components/Avatar.svelte';
+  import MemberMenu from '../components/MemberMenu.svelte';
+  import { memberNameColor } from '../../engine/member-appearance';
   import Icon from '../components/Icon.svelte';
   import IslandScene from '../components/IslandScene.svelte';
   import { islandAppearance } from '../island-appearance';
@@ -242,6 +244,7 @@
       e.repeat ||
       e.altKey ||
       e.metaKey ||
+      (e.target instanceof Element && e.target.closest('dialog[data-member-appearance]')) ||
       e.ctrlKey ||
       e.target instanceof HTMLSelectElement
     )
@@ -265,19 +268,12 @@
       <small>{labels[difficulty]}航线 · {progress.completed} / 144 关</small>
     </div>
     <div class="member">
-      <Avatar name={profile.avatar} size={34} />
-      {#if children.length > 1}
-        <select
-          aria-label="切换孩子"
-          value={owner}
-          disabled={busy}
-          onchange={(e) => void switchTo(e.currentTarget.value)}
-        >
-          {#each children as child (child.id)}<option value={child.id}>
-              {memberLabel(child, children)}
-            </option>{/each}
-        </select>
-      {:else}<strong>{memberLabel(profile, children)}</strong>{/if}
+      <MemberMenu
+        {profile}
+        label={memberLabel(profile, children)}
+        disabled={busy}
+        onSwitch={switchTo}
+      />
     </div>
     <div class="segmented">
       {#each labels as label, i (label)}<button
@@ -457,7 +453,9 @@
             />
             <Avatar name={child.avatar} size={38} />
             <span>
-              <strong>{memberLabel(child, children)}</strong><small>
+              <strong style:color={memberNameColor(child.settings.nicknameColor)}>
+                {memberLabel(child, children)}
+              </strong><small>
                 {loading
                   ? '读取中…'
                   : ready
@@ -586,7 +584,6 @@
     width: clamp(950px, 100%, 1460px);
   }
   .is-top,
-  .member,
   .segmented,
   .bar,
   .mix,
@@ -622,7 +619,6 @@
     gap: 6px;
     white-space: nowrap;
   }
-  .member,
   .segmented,
   .mix,
   .sign,
@@ -632,23 +628,14 @@
     border-radius: 15px;
     padding: 4px 9px;
   }
-  .member select,
   .segmented button,
   .resume {
     font: inherit;
     color: inherit;
     cursor: pointer;
   }
-  .member select {
-    max-width: 10vw;
-    background: transparent;
-    border: 0;
-  }
-  .member strong {
-    max-width: 10vw;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .member {
+    max-width: clamp(120px, 17vw, 220px);
   }
   .segmented {
     padding: 3px;
@@ -877,9 +864,6 @@
     padding: 7px;
   }
   @media (max-width: 1160px) {
-    .member select {
-      max-width: 95px;
-    }
     .segmented button {
       padding: 7px 9px;
     }

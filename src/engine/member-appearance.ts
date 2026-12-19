@@ -1,0 +1,21 @@
+// 昵称颜色使用固定选项，供成员表单、显示和家庭接口校验共用。by AI.Coding
+export const nicknameColors = {
+  default: { label: '默认', value: 'var(--ink)' },
+  coral: { label: '珊瑚红', value: '#ad363d' },
+  emerald: { label: '海藻绿', value: '#106749' },
+  ocean: { label: '海湾蓝', value: '#215ca4' },
+  grape: { label: '葡萄紫', value: '#70389a' },
+  amber: { label: '琥珀棕', value: '#88500f' },
+} as const;
+
+export type NicknameColor = keyof typeof nicknameColors;
+
+/** 档案中的颜色只接受目录中的标识。 */
+export function isNicknameColor(value: unknown): value is NicknameColor {
+  return typeof value === 'string' && Object.hasOwn(nicknameColors, value);
+}
+
+/** 旧档案没有颜色偏好时使用主题文字颜色。 */
+export function memberNameColor(value: unknown) {
+  return nicknameColors[isNicknameColor(value) ? value : 'default'].value;
+}

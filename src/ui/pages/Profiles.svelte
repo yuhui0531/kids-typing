@@ -2,6 +2,7 @@
 <script lang="ts">
   import { unlockAudio } from '../../audio/sound';
   import { AVATARS } from '../art';
+  import { memberNameColor } from '../../engine/member-appearance';
   import { app } from '../state.svelte';
   import { errorText } from '../../store/family';
   import Avatar from '../components/Avatar.svelte';
@@ -167,7 +168,9 @@
               onclick={() => select(p)}
             >
               <Avatar name={p.avatar} />
-              <span class="tag">{p.name ?? '小伙伴'}</span>
+              <span class="tag" style:color={memberNameColor(p.settings.nicknameColor)}>
+                {p.name ?? '小伙伴'}
+              </span>
             </button>
           {/each}
           <button

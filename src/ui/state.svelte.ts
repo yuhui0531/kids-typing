@@ -867,10 +867,30 @@ export class AppState {
 
   /** 家长区改某个档案的设置（提示、双手演示等）。 */
   async setSettings(id: string, patch: Partial<Profile['settings']>) {
-    const repo = this.repo!;
+    return this.patchMember(id, { settings: patch });
+  }
+
+  /** 当前成员的昵称、头像与颜色一次保存，复用家长 PIN 保护的档案接口。 */
+  async setMemberAppearance(
+    id: string,
+    nickname: string,
+    avatar: string,
+    nicknameColor: NonNullable<Profile['settings']['nicknameColor']>,
+  ) {
+    if (this.profile?.id !== id) return false;
+    return this.patchMember(id, { nickname, avatar, settings: { nicknameColor } });
+  }
+
+  /** 按最新服务端档案更新显示，保留本地尚未同步的练习与装扮。 */
+  private async patchMember(
+    id: string,
+    patch: { nickname?: string; avatar?: string; settings?: Partial<Profile['settings']> },
+  ) {
+    const repo = this.repo;
+    if (!repo) return false;
     let remote: Profile;
     try {
-      remote = await api<Profile>('PATCH', '/api/members/' + id, { settings: patch });
+      remote = await api<Profile>('PATCH', '/api/members/' + id, patch);
     } catch (e) {
       if (repo === this.repo && !(await this.onApiError(e))) throw e;
       return false;
@@ -879,6 +899,7 @@ export class AppState {
     const p = await repo.mergeProfile(remote);
     if (!p || repo !== this.repo) return false;
     this.showProfile(p);
+    this.changes?.postMessage(true);
     this.requestSync(0);
     return true;
   }

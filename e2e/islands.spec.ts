@@ -7,7 +7,8 @@ import { islandCostumes } from '../src/ui/art/island-mascots';
 import { islandPalette } from '../src/ui/art/island-palette';
 
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name });
-const selector = (page: Page) => page.getByRole('combobox', { name: '切换孩子' });
+const memberMenu = (page: Page) => page.locator('.member-trigger');
+const otherMembers = (page: Page) => page.getByRole('group', { name: '家庭成员' });
 const previewHat = (page: Page) => page.locator('.fitting-preview [data-head="straw-hat"]');
 const sequence = (page: Page) => page.locator('[aria-label="练习内容"] b');
 const firstIslandText = (difficulty: number, level: number) =>
@@ -18,16 +19,16 @@ const keyDelay = 90;
 const pressed = (page: Page, name: string) =>
   expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
 
-/** 原生 select 会先改变值。等新档案页面替换旧页面后再操作，避免读到上一位的预览或存档。 */
+/** 从头像菜单按档案 ID 选择同名成员，等待新档案接管页面。 */
 async function switchChild(page: Page, memberId: string) {
-  const child = selector(page);
+  const child = memberMenu(page);
   await expect(child).toBeEnabled();
-  if ((await child.inputValue()) !== memberId) {
-    const previous = await child.elementHandle();
-    await child.selectOption(memberId);
-    await previous.waitForElementState('hidden');
+  if ((await child.getAttribute('data-member-id')) !== memberId) {
+    await child.click();
+    await button(page, /^切换账号$/).click();
+    await otherMembers(page).locator(`button[data-member-id="${memberId}"]`).click();
   }
-  await expect(child).toHaveValue(memberId);
+  await expect(child).toHaveAttribute('data-member-id', memberId);
 }
 
 async function openFitting(page: Page) {
@@ -141,7 +142,8 @@ async function family(page: Page) {
   const ids: string[] = [];
   for (let i = 0; i < 3; i++) {
     if (i > 0) {
-      await page.locator('.me').click();
+      await memberMenu(page).click();
+      await button(page, /^切换账号$/).click();
       await button(page, '新的小伙伴').click();
     }
     await page.locator('.kid').first().click();
@@ -239,11 +241,18 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   const { ids, account } = await family(page);
   await expect(page.locator('.outfits .outfit')).toHaveCount(12);
   await expect(button(page, /^机甲坞$/)).toBeInViewport({ ratio: 0.98 });
-  const child = selector(page);
-  const options = child.locator('option');
-  await expect(options).toHaveCount(3);
-  expect(new Set(await options.allTextContents()).size).toBe(3);
-  await expect(child).toHaveValue(ids[2]!);
+  const child = memberMenu(page);
+  await expect(child).toHaveAttribute('data-member-id', ids[2]!);
+  await child.click();
+  await button(page, /^切换账号$/).click();
+  const options = otherMembers(page).getByRole('button');
+  await expect(options).toHaveCount(2);
+  expect(
+    new Set(
+      [await child.innerText(), ...(await options.allTextContents())].map((label) => label.trim()),
+    ).size,
+  ).toBe(3);
+  await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
   // 未购买的付费套装可在试衣间预览，余额不足时退出不改变实际穿搭。
   await button(page, /^星灯礁$/).click();
   await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '3');
@@ -263,7 +272,7 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
 
   // 已穿极光湾套装也要从晴帆港开始。锁岛只能预览，往返试衣间仍保留选择。
   await openLobby(page);
-  await expect(child).toHaveValue(ids[2]!);
+  await expect(child).toHaveAttribute('data-member-id', ids[2]!);
   await pressed(page, '晴帆港');
   await pressed(page, '轻松');
   await button(page, /^进阶$/).click();
@@ -325,7 +334,7 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   const secondTab = await page.context().newPage();
   await secondTab.goto('./');
   await openFitting(secondTab);
-  await expect(selector(secondTab)).toHaveValue(ids[0]!);
+  await expect(memberMenu(secondTab)).toHaveAttribute('data-member-id', ids[0]!);
   await button(secondTab, /^键盘$/).click();
   await button(secondTab, /^冰晶蓝$/).click();
   await button(secondTab, /^小八$/).click();
@@ -416,7 +425,7 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   }
   expect(team[0]).toBe(ids[0]);
   expect(new Set(team)).toEqual(new Set(ids));
-  await expect(child).toHaveValue(ids[0]!);
+  await expect(child).toHaveAttribute('data-member-id', ids[0]!);
   await button(page, '贴纸册').click();
   const album = page.getByRole('dialog', { name: '贴纸册' });
   await expect(album).toContainText('家庭星 1 / 12');

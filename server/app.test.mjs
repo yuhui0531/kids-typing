@@ -339,6 +339,33 @@ describe('账户', () => {
 });
 
 describe('PIN 与成员', () => {
+  it('头像、昵称和颜色一次保存，其他设备同步到相同外观', async () => {
+    const f = await family();
+    const other = client();
+    await other.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
+    const path = `/api/members/${f.member.id}`;
+    const patch = {
+      nickname: ' 小岛队长 ',
+      avatar: 'fox',
+      settings: { nicknameColor: 'ocean' },
+    };
+    expect((await other.call('PATCH', path, patch)).status).toBe(403);
+    expect((await f.c.call('PATCH', path, { settings: { nicknameColor: '#123456' } })).status).toBe(
+      400,
+    );
+    expect((await f.c.call('PATCH', path, patch)).status).toBe(200);
+    const pulled = await other.call('GET', '/api/pull');
+    expect(pulled.body.members[0]).toMatchObject({
+      name: '小岛队长',
+      avatar: 'fox',
+      settings: { nicknameColor: 'ocean', sound: true, animations: true },
+    });
+    await f.c.call('PATCH', path, { nickname: '', settings: { nicknameColor: 'default' } });
+    const reset = (await other.call('GET', '/api/pull')).body.members[0];
+    expect(reset.name).toBeUndefined();
+    expect(reset.settings.nicknameColor).toBe('default');
+  });
+
   it('没验证 PIN 调成员管理接口返回 403；跨设备输错 5 次被锁', async () => {
     const f = await family();
     const d2 = client();

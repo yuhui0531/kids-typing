@@ -30,6 +30,7 @@
     type AccessoryPatch,
   } from '../fitting';
   import Avatar from '../components/Avatar.svelte';
+  import MemberMenu from '../components/MemberMenu.svelte';
   import Icon from '../components/Icon.svelte';
   import Mascot from '../components/Mascot.svelte';
   import Keyboard, { targetTones } from '../components/Keyboard.svelte';
@@ -159,10 +160,10 @@
     } else app.route = { name: route.from };
   }
 
-  async function switchTo(select: HTMLSelectElement) {
-    const child = children.find((p) => p.id === select.value);
+  /** 从头像菜单切换后重新读取该成员的余额和试衣间状态。 */
+  async function switchTo(id: string) {
+    const child = children.find((p) => p.id === id);
     if (busy || !child || child.id === owner || repo !== app.repo) return;
-    select.value = owner;
     busy = true;
     handGuide?.releaseAll();
     try {
@@ -344,6 +345,7 @@
       e.altKey ||
       e.metaKey ||
       e.ctrlKey ||
+      (e.target instanceof Element && e.target.closest('dialog[data-member-appearance]')) ||
       e.target instanceof HTMLSelectElement
     )
       return;
@@ -388,20 +390,7 @@
       </div>
     {/if}
     <div class="member">
-      <Avatar name={profile.avatar} size={34} />
-      {#if children.length > 1}
-        <select
-          aria-label="切换孩子"
-          title="切换孩子"
-          value={owner}
-          disabled={busy}
-          onchange={(e) => void switchTo(e.currentTarget)}
-        >
-          {#each children as child (child.id)}
-            <option value={child.id}>{memberLabel(child, children)}</option>
-          {/each}
-        </select>
-      {:else}<strong>{member}</strong>{/if}
+      <MemberMenu {profile} label={member} disabled={busy} onSwitch={switchTo} />
     </div>
   </header>
 
@@ -702,7 +691,6 @@
     font-size: 1.32em;
   }
   .fitting .btn,
-  .member,
   .mix,
   .sound {
     border: var(--outline);
@@ -716,30 +704,17 @@
     min-height: 42px;
     padding: 6px clamp(9px, 1vw, 16px);
   }
-  .fitting :is(button, select):disabled {
+  .fitting button:disabled {
     opacity: 0.7;
     cursor: default;
   }
   .member {
-    background: var(--card);
-    gap: 6px;
-    padding: 3px 9px;
     max-width: clamp(164px, 21vw, 270px);
   }
-  .member strong,
   footer span {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .member select {
-    font: inherit;
-    color: inherit;
-    background: transparent;
-    border: 0;
-    cursor: pointer;
-    min-width: 70px;
-    max-width: calc(100% - 42px);
   }
   .balance {
     gap: 6px;

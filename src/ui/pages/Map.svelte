@@ -24,7 +24,7 @@
   import type { CoinRow, SessionRec } from '../../store/db';
   import { unlockAudio } from '../../audio/sound';
   import { app } from '../state.svelte';
-  import Avatar from '../components/Avatar.svelte';
+  import MemberMenu from '../components/MemberMenu.svelte';
   import GoalRing from '../components/GoalRing.svelte';
   import Icon from '../components/Icon.svelte';
   import SyncChip from '../components/SyncChip.svelte';
@@ -218,17 +218,7 @@
 
 <section class="screen on" id="map">
   <header class="top pagecol">
-    <button
-      class="cap btn me"
-      title={app.profile?.name || '切换孩子'}
-      onclick={() => {
-        app.requestSync(0);
-        app.route = { name: 'profiles' };
-      }}
-    >
-      <Avatar name={app.profile?.avatar ?? ''} size={38} />
-      <span>{app.profile?.name || '切换孩子'}</span>
-    </button>
+    {#if app.profile}<MemberMenu profile={app.profile} size={38} />{/if}
     <div class="goal">
       <GoalRing minutes={goal.minutes} goal={GOAL_MINUTES} met={goal.met} />
       <div class="t">
@@ -584,10 +574,6 @@
   .top .btn {
     min-width: 0;
   }
-  .top .me :global(svg) {
-    flex: none;
-  }
-  .me span,
   .style-room small span {
     max-width: 100%;
     overflow: hidden;
