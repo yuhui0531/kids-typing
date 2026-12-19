@@ -23,6 +23,12 @@
     'star-wand': '102 28 38 66',
     balloon: '101 17 34 77',
     'ice-cream': '100 36 31 59',
+    'rubber-duck': '96 57 43 38',
+    'message-bottle': '98 38 40 57',
+    'rainbow-pinwheel': '98 30 41 65',
+    'bubble-tea': '100 39 34 56',
+    'sailor-spyglass': '96 41 43 53',
+    'whale-plush': '95 56 45 38',
     'spring-flower': '98 36 44 58',
     'summer-shell': '98 36 44 58',
     'autumn-lantern': '98 36 44 58',
@@ -271,6 +277,68 @@
       <path d="m112 64 2.6 1.4" stroke="#ffd45e" stroke-width="1.6" />
       <path d="m121 62 2.6 1.4" stroke="#6fc4ff" stroke-width="1.6" />
       <path d="m116 58 2.6 1.4" stroke="#8fe0c0" stroke-width="1.6" />
+    {:else if id === 'rubber-duck'}
+      <!-- 手持饰品的底部或握柄落在小八同一处触手握点。 -->
+      <path
+        d="M100 76q6 3 11 1c-3-10 3-17 10-17 8 0 12 7 9 13l5 2-5 4q0 12-16 12-12 0-14-15Z"
+        fill="#ffd45e"
+      />
+      <path d="M130 72q5-2 6 2 1 3-6 4" fill="#ff9860" stroke-width="2.2" />
+      <path d="M107 80q8-4 13 1-7 8-13-1Z" fill="#ffba49" stroke-width="2" />
+      <circle cx="124" cy="69" r="1.7" fill="var(--ink)" stroke="none" />
+      <path d="M115 66q2-3 5-3" fill="none" stroke="#fff2b2" stroke-width="2" />
+    {:else if id === 'message-bottle'}
+      <g transform="rotate(16 112 90)">
+        <path d="M109 45h12v8h-12Z" fill="#cf9469" stroke-width="2.4" />
+        <path d="M109 52h12v10q7 3 7 10v14q0 5-5 5h-16q-5 0-5-5V72q0-7 7-10Z" fill="#9ce3e1" />
+        <path d="M104 83q6-4 11 0t11 0v3q0 3-3 3h-16q-3 0-3-3Z" fill="#5abec8" stroke="none" />
+        <path d="m110 69 11 3-3 12-11-3Z" fill="#fff3ca" stroke-width="1.6" />
+        <path d="m109 77 10 3" stroke="#ed8278" stroke-width="1.8" />
+        <path d="M106 73q0-4 3-6m-3 10v1" stroke="#f1fffa" stroke-width="1.8" />
+        <path d="M108 54h14" stroke="#428785" stroke-width="2" />
+      </g>
+    {:else if id === 'rainbow-pinwheel'}
+      <path d="m112 91 7-39" stroke="#af7251" stroke-width="4.5" />
+      <path d="m112 91 7-39" stroke="#ffe0a8" stroke-width="1.6" />
+      <g transform="translate(119 50)">
+        {#each ['#ff88a7', '#ffe175', '#8fe0c0', '#a99bec'] as color, i (color)}
+          <path
+            d="M0 0Q-10-5-15-15 1-17 8-7Z"
+            transform="rotate({90 * i})"
+            fill={color}
+            stroke-width="2.1"
+          />
+        {/each}
+        <circle r="3.5" fill="#fff6d8" stroke-width="2" />
+      </g>
+    {:else if id === 'bubble-tea'}
+      <path d="m118 59 3-16 7 1-4 16Z" fill="#a99bec" stroke-width="2.4" />
+      <path d="m103 60 4 26q.5 5 5 5h7q4.5 0 5-5l5-26Z" fill="#e2a975" />
+      <path d="M107 66q1 8 2 12" fill="none" stroke="#fff1d7" stroke-width="2" />
+      <rect x="102" y="55" width="28" height="8" rx="3" fill="#fff1d7" stroke-width="2.5" />
+      <path d="M118 73q-6-3-6 1 0 2 4 5 4-2 5-4 1-3-3-2Z" fill="#fef0d5" stroke="none" />
+      <path d="M111 83h.1m6 3h.1m4-5h.1" stroke="#704655" stroke-width="3.6" />
+    {:else if id === 'sailor-spyglass'}
+      <path d="m112 91 2-13h5l-2 13Z" fill="#a27757" stroke-width="2.4" />
+      <g transform="translate(116 69) rotate(-47)">
+        <path d="M-17-4 10-7v14l-27-3Z" fill="#7d92d2" />
+        <rect x="-19" y="-5" width="7" height="10" rx="2" fill="#edaf60" stroke-width="2.4" />
+        <path d="M-8-2 8-4" fill="none" stroke="#c4dbff" stroke-width="2" />
+        <rect x="7" y="-9" width="10" height="18" rx="3" fill="#ffd47c" />
+        <ellipse cx="16" cy="0" rx="3" ry="7.2" fill="#90e2ec" stroke-width="2.2" />
+        <path d="M16-3v2" stroke="#fff" stroke-width="1.7" />
+      </g>
+    {:else if id === 'whale-plush'}
+      <path d="M126 74q1-8-1-13 6 0 8 6 2-4 5-4 1 10-8 14" fill="#8a9de2" stroke-width="2.4" />
+      <path
+        d="M132 77c-1 9-9 13-18 13-11 0-16-5-16-12 0-8 6-14 14-14 10 0 11 9 20 9Z"
+        fill="#8a9de2"
+      />
+      <path d="M101 81q9 6 26 0-4 6-13 6-10 0-13-6Z" fill="#dfeafb" stroke="none" />
+      <path d="M115 78q7-3 7 2-2 4-7 2" fill="#aab7ef" stroke-width="2" />
+      <circle cx="105" cy="75" r="1.6" fill="var(--ink)" stroke="none" />
+      <path d="M101 78q2 3 5 1" fill="none" stroke-width="1.6" />
+      <path d="M109 78h1" stroke="#ffabc7" stroke-width="2.3" />
     {:else if id === 'spring-flower'}
       <path d="m112 91 5-27" stroke="#3f9d64" />
       <path

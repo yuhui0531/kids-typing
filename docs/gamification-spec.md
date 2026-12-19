@@ -123,7 +123,7 @@ total      max(0, 以上之和)
   | 头顶 `head` | 草帽（`straw-hat` · 30）、皇冠（`crown` · 150）、蝴蝶结（`bow` · 50）、耳机（`headphones` · 120）、海盗帽（`pirate-hat` · 90）、花环（`flower-crown` · 60） |
   | 脸上 `face` | 潜水镜（`goggles` · 80）、圆框眼镜（`round-glasses` · 50）、爱心墨镜（`heart-sunglasses` · 90） |
   | 身上 `neck` | 小围巾（`scarf` · 40）、泳圈（`swim-ring` · 70）、小领结（`bow-tie` · 40）、珍珠项链（`pearl-necklace` · 100） |
-  | 手里 `hand` | 星星魔杖（`star-wand` · 100）、气球（`balloon` · 60）、冰淇淋（`ice-cream` · 50） |
+  | 手里 `hand` | 星星魔杖（`star-wand` · 100）、气球（`balloon` · 60）、冰淇淋（`ice-cream` · 50）、小黄鸭（`rubber-duck` · 30）、漂流信瓶（`message-bottle` · 35）、彩虹风车（`rainbow-pinwheel` · 40）、珍珠奶茶（`bubble-tea` · 55）、航海望远镜（`sailor-spyglass` · 75）、鲸鱼玩偶（`whale-plush` · 90） |
   | 颜色 `color` | 薄荷绿（`mint-green` · 120）、星空紫（`starry-purple` · 150）、柠檬黄（`lemon-yellow` · 120） |
   | 键帽 `keycap` | 珊瑚粉（`coral-pink` · 120）、海藻绿（`kelp-green` · 120）、夜光蓝（`glow-blue` · 120）、彩虹糖（`rainbow-candy` · 150） |
 

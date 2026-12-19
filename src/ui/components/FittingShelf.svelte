@@ -1,4 +1,4 @@
-<!-- 主题、配饰和收藏共用一个试穿区，切换分类不丢掉正在搭配的单件。 -->
+<!-- 主题、配饰和收藏共用一个试穿区，切换分类不丢掉正在搭配的单件。by AI.Coding -->
 <script lang="ts">
   import ShellCoin from './ShellCoin.svelte';
   import { SHOP, shopItemAvailable, type Wear } from '../../engine/combo';
@@ -263,7 +263,7 @@
         {#each options[tab]! as _, i (i)}{@render setCard(i)}{/each}
       </div>
     {:else}
-      <div class="pieces">
+      <div class="pieces" class:hand-pieces={part === 'hand'}>
         {#each SHOP.filter((item) => item.slot === part && (owns(profile, item.id) || available(item))) as item (item.id)}
           {@render piece(item)}
         {/each}
@@ -540,6 +540,14 @@
     min-height: 0;
     grid-template-rows: repeat(2, minmax(0, 1fr));
     align-content: start;
+  }
+  /* 手持货架支持三行以上，避免新增饰品挤到搭配操作区。 */
+  .hand-pieces {
+    grid-template-rows: none;
+    grid-auto-rows: minmax(92px, 1fr);
+    overflow-y: auto;
+    padding: 2px 3px 5px 2px;
+    scrollbar-width: thin;
   }
   .pieces .art {
     padding: 0.38em;

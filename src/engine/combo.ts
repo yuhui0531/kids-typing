@@ -1,4 +1,4 @@
-// 连击、计分和贝壳币规则，由客户端与服务端共用。
+// 连击、计分和贝壳币规则，由客户端与服务端共用。by AI.Coding
 import { ACTIVITIES } from '../activities/index';
 import { readParams as islandParams } from '../activities/islands/logic';
 import { season } from '../activities/calendar';
@@ -279,6 +279,13 @@ export const SHOP = [
   { id: 'star-wand', name: '星星魔杖', slot: 'hand', price: 100 },
   { id: 'balloon', name: '气球', slot: 'hand', price: 60 },
   { id: 'ice-cream', name: '冰淇淋', slot: 'hand', price: 50 },
+  // 常驻手持饰品，购买和同步共用同一份商品目录。
+  { id: 'rubber-duck', name: '小黄鸭', slot: 'hand', price: 30 },
+  { id: 'message-bottle', name: '漂流信瓶', slot: 'hand', price: 35 },
+  { id: 'rainbow-pinwheel', name: '彩虹风车', slot: 'hand', price: 40 },
+  { id: 'bubble-tea', name: '珍珠奶茶', slot: 'hand', price: 55 },
+  { id: 'sailor-spyglass', name: '航海望远镜', slot: 'hand', price: 75 },
+  { id: 'whale-plush', name: '鲸鱼玩偶', slot: 'hand', price: 90 },
   { id: 'mint-green', name: '薄荷绿', slot: 'color', price: 120 },
   { id: 'starry-purple', name: '星空紫', slot: 'color', price: 150 },
   { id: 'lemon-yellow', name: '柠檬黄', slot: 'color', price: 120 },

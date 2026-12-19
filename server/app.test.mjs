@@ -1011,35 +1011,39 @@ describe('上传和下载', () => {
     expect(m.badges['first-lesson']).toBe(T - 5000);
   });
 
-  it('衣橱购买与穿戴通过成员同步，旧装扮不会盖掉摘下操作', async () => {
+  // 用同一套购买和摘下流程校验原有头饰与新增手持饰品。
+  it.each([
+    { slot: 'head', item: 'straw-hat' },
+    { slot: 'hand', item: 'rubber-duck' },
+  ])('$item 的购买与穿戴通过成员同步，旧装扮不会盖掉摘下操作', async ({ slot, item }) => {
     const f = await family();
     const id = f.member.id;
     const path = `/api/members/${id}`;
+    const wear = { [slot]: item };
+    const badges = { [`own:${item}`]: T - 500 };
     const sync = (wear, wearAt, badges = {}) =>
       f.c.call('POST', '/api/sync', { members: [{ id, wear, wearAt, badges }] });
     const pulled = async () => (await f.c.call('GET', '/api/pull')).body.members[0];
     expect((await f.c.call('PATCH', path, { settings: { wear: { head: 'scarf' } } })).status).toBe(
       400,
     );
-    await sync({ head: 'straw-hat' }, T - 100);
+    await sync(wear, T - 100);
     expect((await pulled()).settings.wear).toBeUndefined();
     const lesson = LESSONS.find((l) => l.id === '1-1');
     const { upload } = scoredRec(id, lesson.text, { unit: 1 });
     await f.c.call('POST', '/api/sync', { records: [upload] });
-    await sync({ head: 'straw-hat' }, T - 100, { 'own:straw-hat': T - 500 });
+    await sync(wear, T - 100, badges);
     expect(await pulled()).toMatchObject({
-      settings: { wear: { head: 'straw-hat' } },
+      settings: { wear },
       wearAt: T - 100,
-      badges: { 'own:straw-hat': T - 500 },
+      badges,
     });
     expect((await f.c.call('PATCH', path, { settings: { voice: true } })).status).toBe(200);
     await sync({}, T - 50);
-    await sync({ head: 'straw-hat' }, T - 90);
+    await sync(wear, T - 90);
     expect(await pulled()).toMatchObject({ settings: { voice: true, wear: {} }, wearAt: T - 50 });
-    expect(
-      (await f.c.call('PATCH', path, { settings: { wear: { head: 'straw-hat' } } })).status,
-    ).toBe(200);
-    expect((await pulled()).settings.wear).toEqual({ head: 'straw-hat' });
+    expect((await f.c.call('PATCH', path, { settings: { wear } })).status).toBe(200);
+    expect((await pulled()).settings.wear).toEqual(wear);
   });
 
   it('只同步白名单勋章，用本成员重算分数扣币并校验珊瑚的两条记录', async () => {
