@@ -641,7 +641,8 @@
         <circle cx="-1.2" cy="-1.2" r="1.1" fill="#fff" stroke="none" />
       </g>
     {:else if id === 'summer-shell'}
-      <path d="M112 78h12l-2 6h-8Z" fill="#ffcfbd" stroke-width="2.4" />
+      <!-- 贝壳底座延伸到 (112, 91) 附近，触手能压住底部而不悬空。 -->
+      <path d="M112 78h12l-6 13q-2 2-5 0Z" fill="#ffcfbd" stroke-width="2.4" />
       <path
         d="M118 80 103 65A5 5 0 0 1 107 56 5 5 0 0 1 113 50 5 5 0 0 1 123 50 5 5 0 0 1 129 56 5 5 0 0 1 133 65Z"
         fill="#ffb59c"
