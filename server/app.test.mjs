@@ -1017,6 +1017,7 @@ describe('上传和下载', () => {
     { slot: 'face', item: 'star-cheek-stickers' },
     { slot: 'neck', item: 'anchor-pendant' },
     { slot: 'hand', item: 'rubber-duck' },
+    { slot: 'pose', item: 'pose-confident' },
   ])('$item 的购买与穿戴通过成员同步，旧装扮不会盖掉摘下操作', async ({ slot, item }) => {
     const f = await family();
     const id = f.member.id;
@@ -1046,6 +1047,23 @@ describe('上传和下载', () => {
     expect(await pulled()).toMatchObject({ settings: { voice: true, wear: {} }, wearAt: T - 50 });
     expect((await f.c.call('PATCH', path, { settings: { wear } })).status).toBe(200);
     expect((await pulled()).settings.wear).toEqual(wear);
+  });
+
+  it('免费姿势可直接保存和同步，无需新增购买标记', async () => {
+    const {
+      c,
+      member: { id },
+    } = await family();
+    const wear = { pose: 'pose-hello' };
+    const synced = await c.call('POST', '/api/sync', {
+      members: [{ id, wear, wearAt: T }],
+    });
+    expect(synced.body.members[0]).toMatchObject({ settings: { wear }, wearAt: T, badges: {} });
+    const patched = await c.call('PATCH', `/api/members/${id}`, {
+      settings: { wear: { pose: 'pose-relaxed' } },
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.body.badges).toEqual({});
   });
 
   it('只同步白名单勋章，用本成员重算分数扣币并校验珊瑚的两条记录', async () => {

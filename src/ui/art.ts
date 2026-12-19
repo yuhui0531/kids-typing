@@ -5,6 +5,7 @@ import { costumeItems, type CostumeItem } from '../engine/costume-items';
 import { islandCostumes } from './art/island-mascots';
 
 type Point = [number, number];
+type ArmCurve = readonly [Point, Point, Point];
 
 // 沿中心线两侧偏移出一条由粗到细的触手轮廓，尖端收成圆头。
 function taperedPath(line: Point[], root = 6, tip = 1.4): string {
@@ -41,9 +42,21 @@ const ARM_STEPS = 26;
 const holdingRoot = ARM_COUNT - 1;
 const DRAW_ORDER = [0, 7, 1, 6, 2, 5, 3, 4];
 
-function armLine(index: number): Point[] {
+/** 每条触手从原位置伸出，姿势只改控制点和尖端。 */
+function armLine(index: number, curve?: ArmCurve): Point[] {
   const spread = (index - 3.5) / 3.5;
   const rootX = 60 + spread * 27;
+  if (curve) {
+    const [first, second, tip] = curve;
+    return Array.from({ length: ARM_STEPS }, (_, i) => {
+      const t = i / (ARM_STEPS - 1);
+      const u = 1 - t;
+      return [
+        u ** 3 * rootX + 3 * u ** 2 * t * first[0] + 3 * u * t ** 2 * second[0] + t ** 3 * tip[0],
+        u ** 3 * 70 + 3 * u ** 2 * t * first[1] + 3 * u * t ** 2 * second[1] + t ** 3 * tip[1],
+      ];
+    });
+  }
   if (index === holdingRoot) {
     // 右侧外触手抬起，尖端停在 (112, 91) 握住手持道具。
     return Array.from({ length: ARM_STEPS }, (_, i) => {
@@ -71,16 +84,21 @@ function armLine(index: number): Point[] {
   return line;
 }
 
-export const mascotArms = DRAW_ORDER.map((index) => {
-  const line = armLine(index);
-  const outward = index < 4 ? -1 : 1;
-  return {
-    rootX: +line[0]![0].toFixed(1),
-    back: index === 0 || index === 7 || index === 1 || index === 6,
-    path: taperedPath(line, index === holdingRoot ? 5.2 : 6),
-    suckers: index === holdingRoot ? [] : suckers(line, outward),
-  };
-});
+/** 所有姿势复用触手的描边、吸盘和前后排顺序。 */
+export function buildMascotArms(curves: Partial<Record<number, ArmCurve>> = {}) {
+  return DRAW_ORDER.map((index) => {
+    const line = armLine(index, curves[index]);
+    const outward = index < 4 ? -1 : 1;
+    return {
+      rootX: +line[0]![0].toFixed(1),
+      back: index === 0 || index === 7 || index === 1 || index === 6,
+      path: taperedPath(line, index === holdingRoot ? 5.2 : 6),
+      suckers: index === holdingRoot && !curves[index] ? [] : suckers(line, outward),
+    };
+  });
+}
+
+export const mascotArms = buildMascotArms();
 export const holdingArm = DRAW_ORDER.indexOf(holdingRoot);
 
 type MascotPalette = { body: string; arm: string };

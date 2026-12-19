@@ -14,17 +14,19 @@ const run = (
 ) => scoreRun({ observations, complete: true, ...options });
 
 describe('衣橱', () => {
-  it('商品 ID 唯一且符合命名，每个部位至少两件，价格在 30–200 币内', () => {
+  it('各分类商品 ID 唯一，两款姿势免费，其余姿势在 50–300 币内', () => {
     expect(new Set(SHOP.map((item) => item.id)).size).toBe(SHOP.length);
-    const slots = ['head', 'face', 'neck', 'hand', 'color', 'keycap'];
+    const slots = ['head', 'face', 'neck', 'hand', 'color', 'keycap', 'pose'];
     expect(new Set(SHOP.map((item) => item.slot))).toEqual(new Set(slots));
     for (const slot of slots) {
       expect(SHOP.filter((item) => item.slot === slot).length).toBeGreaterThanOrEqual(2);
     }
-    for (const { id, price } of SHOP) {
+    expect(SHOP.filter((item) => item.slot === 'pose' && item.price === 0)).toHaveLength(2);
+    for (const { id, price, slot } of SHOP) {
       expect(id).toMatch(/^[a-z]+(?:-[a-z]+)*$/);
-      expect(price).toBeGreaterThanOrEqual(30);
-      expect(price).toBeLessThanOrEqual(200);
+      if (slot === 'pose' && price === 0) continue;
+      expect(price).toBeGreaterThanOrEqual(slot === 'pose' ? 50 : 30);
+      expect(price).toBeLessThanOrEqual(slot === 'pose' ? 300 : 200);
     }
   });
 

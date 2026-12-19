@@ -117,7 +117,7 @@ total      max(0, 以上之和)
   - 每条有数字分数且通关的课/每日挑战记录发 `floor(score / 100)` 币。
   - 同一课在同一天（UTC+8）前 2 次通关全额，第 3 次起 20%（向下取整）；该课首次通关 ×2。
   - 只算当前成员、非可疑记录。
-- 商店从地图的「小八衣橱」进入。六个部位各可穿一件，彼此可叠穿。默认珊瑚红免费，摘下颜色主题即可恢复。装扮和主题用内联 SVG/CSS 绘制。
+- 商店从地图的「小八衣橱」进入。不同分类各可应用一项，并可自由搭配。默认珊瑚红免费，摘下颜色主题即可恢复。装扮和主题用内联 SVG/CSS 绘制。
 
   | 部位 | 商品（ID · 贝壳币） |
   | --- | --- |
@@ -126,10 +126,11 @@ total      max(0, 以上之和)
   | 身上 `neck` | 小围巾（`scarf` · 40）、泳圈（`swim-ring` · 70）、小领结（`bow-tie` · 40）、珍珠项链（`pearl-necklace` · 100）、船锚吊坠（`anchor-pendant` · 45）、柠檬方巾（`lemon-bandana` · 50）、海盐铃铛（`sea-bell` · 55）、珊瑚花串（`coral-lei` · 80） |
   | 手里 `hand` | 星星魔杖（`star-wand` · 100）、气球（`balloon` · 60）、冰淇淋（`ice-cream` · 50）、小黄鸭（`rubber-duck` · 30）、漂流信瓶（`message-bottle` · 35）、彩虹风车（`rainbow-pinwheel` · 40）、珍珠奶茶（`bubble-tea` · 55）、航海望远镜（`sailor-spyglass` · 75）、鲸鱼玩偶（`whale-plush` · 90） |
   | 颜色 `color` | 薄荷绿（`mint-green` · 120）、星空紫（`starry-purple` · 150）、柠檬黄（`lemon-yellow` · 120） |
+  | 姿势 `pose` | 自在落座（`pose-relaxed` · 免费）、挥手问好（`pose-hello` · 免费）、自信叉腰（`pose-confident` · 50）、张臂抱抱（`pose-hug` · 100）、海星伸展（`pose-starfish` · 160）、海浪回旋（`pose-surf` · 220）、八爪起舞（`pose-dance` · 300） |
   | 键帽 `keycap` | 珊瑚粉（`coral-pink` · 120）、海藻绿（`kelp-green` · 120）、夜光蓝（`glow-blue` · 120）、彩虹糖（`rainbow-candy` · 150） |
 
 - 新增脸饰海盐雀斑贴（50）、潮汐面绘（85）、贝壳护目镜（130），以及领饰海星胸针（75）、航海怀表（150）、极光水晶领链（200）。12 套小八造型拆出的头饰、脸饰、领饰和体色由 `costumeItems` 记录，可在各分类单买。免费或已拥有的来源套装直接授权对应单件，本单购买来源套装时也会包含其单件。套装附赠单件只检查套装拥有标记，单件购买仍单独记录价格。
-- 拥有记录沿用 `badges['own:<itemId>'] = 时间戳` 和已有物品 ID。穿戴以 `profile.settings.wear = { head?, face?, neck?, hand?, color?, keycap? }` 保存，独立按 `wearAt` 同步。空对象表示全部摘下。
+- 拥有记录沿用 `badges['own:<itemId>'] = 时间戳` 和已有物品 ID。穿戴以 `profile.settings.wear = { head?, face?, neck?, hand?, color?, keycap?, pose? }` 保存，独立按 `wearAt` 同步。空对象表示全部恢复原装。领饰绘制在头饰上方，手持饰品保留原来的抓握遮挡。
 - 客户端读取旧档案时迁移穿戴，服务端接收旧结构并以新部位保存。旧 `head` 的潜水镜移到 `face`，旧 `prop` 的小围巾和泳圈移到 `neck`，星星魔杖移到 `hand`，耳机移到 `head`。装扮已明确占用目标部位时保留该装扮，旧件仍归原成员所有。例如旧草帽和耳机同戴时保留草帽。服务端校验槽位、物品 ID 与拥有记录。
 - 余额为负（多设备离线同时买）时显示 0、不能再买，不报错。
 

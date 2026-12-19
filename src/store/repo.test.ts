@@ -799,6 +799,23 @@ describe('试衣间主题购买', () => {
     expect(await repo.buyItem(child.id, SHOP[0])).toBeUndefined();
   });
 
+  it('免费姿势无需购买，付费姿势应用一次扣币，之后可免费换回', async () => {
+    const child = await fund(50);
+    const savePose = (pose: string, purchase: string[] = []) =>
+      repo.setIslandStyle(child.id, undefined, undefined, { wear: { pose }, purchase });
+    const hello = await savePose('pose-hello');
+    expect(hello.settings.wear).toEqual({ pose: 'pose-hello' });
+    expect(hello.badges ?? {}).toEqual({});
+    await expect(savePose('pose-confident')).rejects.toThrow('购买清单');
+    const confident = await savePose('pose-confident', ['pose-confident']);
+    expect(confident.badges).toEqual({ 'own:pose-confident': expect.any(Number) });
+    await savePose('pose-relaxed');
+    const reapplied = await savePose('pose-confident');
+    expect(reapplied.settings.wear).toEqual({ pose: 'pose-confident' });
+    expect(reapplied.badges).toEqual(confident.badges);
+    expect(coinsFor(await repo.listCoinRecords(child.id), child.id, reapplied.badges)).toBe(0);
+  });
+
   it('套装单件可以独立购买，买套装时直接穿上随附单件', async () => {
     const child = await fund(336);
     const wear = { head: 'orchard-cap', neck: 'orchard-leaf-bow' } as const;

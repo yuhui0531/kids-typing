@@ -4,6 +4,7 @@
   import type { Wear } from '../../engine/combo';
   import { DEFAULT_ARM, holdingArm, mascotArms, mascotFaceSvg, mascotPalettes } from '../art';
   import { costumeAccessoryArt, islandCostumes, type IslandCostume } from '../art/island-mascots';
+  import { mascotPoses } from '../art/mascot-poses';
   import { islandAppearance } from '../island-appearance';
   import { app } from '../state.svelte';
   import WearIcon from './WearIcon.svelte';
@@ -43,6 +44,8 @@
     animated && app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
   const wear = $derived(previewWear ?? (dressed ? app.profile?.settings.wear : undefined));
+  const pose = $derived(portrait ? undefined : wear?.pose);
+  const poseArt = $derived(pose ? mascotPoses[pose] : undefined);
   const costume = $derived.by((): IslandCostume | undefined => {
     if (mascotPreview !== undefined) return islandCostumes[mascotPreview];
     if (!dressed || !app.profile) return undefined;
@@ -89,7 +92,8 @@
 
 {#snippet artwork()}
   {#if !portrait}
-    {#each mascotArms as arm, index (arm.rootX)}
+    {#each poseArt?.arms ?? mascotArms as posedArm, index (posedArm.rootX)}
+      {@const arm = index === holdingArm && wear?.hand ? mascotArms[holdingArm]! : posedArm}
       <g class="arm" class:staggered={index % 2 === 1} style:--arm-root-x="{arm.rootX}px">
         <path
           d={arm.path}
@@ -101,7 +105,7 @@
         {#if arm.back}
           <path d={arm.path} fill="#000" opacity=".08" />
         {/if}
-        {#each arm.suckers as s (s.x)}
+        {#each arm.suckers as s, i (i)}
           <circle cx={s.x} cy={s.y} r={s.r} fill="#fff" opacity=".6" />
         {/each}
         {#if index === holdingArm && wear?.hand}
@@ -140,15 +144,18 @@
           <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置小八脸饰 -->
           {@html costume.face}
         {/if}
-        {#if !wear?.neck}
-          <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置小八领饰 -->
-          {@html costume.neck}
-        {/if}
+      </g>
+    {/if}
+    <WearIcon slot="face" id={wear?.face} />
+    <WearIcon slot="head" id={wear?.head} />
+    <!-- 默认领饰和单件领饰都在头饰之后绘制，显示于头饰前方。 -->
+    {#if costume && !wear?.neck}
+      <g stroke="var(--ink)" stroke-width="2.35" stroke-linejoin="round" stroke-linecap="round">
+        <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置小八领饰 -->
+        {@html costume.neck}
       </g>
     {/if}
     <WearIcon slot="neck" id={wear?.neck} />
-    <WearIcon slot="face" id={wear?.face} />
-    <WearIcon slot="head" id={wear?.head} />
     <!-- 仅饰品画在最前层。遮罩在道具上让出原来的抓握轮廓，保留触手所在的图层。 -->
     <g
       class="arm hand-layer"
@@ -176,11 +183,19 @@
   {/if}
 {/snippet}
 
+{#snippet positionedArtwork()}
+  <!-- 倾斜时让身体、饰品和握持遮罩走同一个变换。 -->
+  <g transform={poseArt?.tilt ? `rotate(${poseArt.tilt} 60 70)` : undefined}>
+    {@render artwork()}
+  </g>
+{/snippet}
+
 <svg
   bind:this={svg}
   class="mascot"
   class:still={!moving}
   class:regular={!portrait && !roomy}
+  data-pose={pose}
   viewBox={portrait
     ? '15 12 90 80'
     : roomy
@@ -194,18 +209,18 @@
   aria-hidden="true"
 >
   {#if portrait || roomy}
-    {@render artwork()}
+    {@render positionedArtwork()}
   {:else if tallHead}
     <!-- 试装头饰需要多留 8 个单位，原有装扮保持原绘制区域。 -->
     <svg x="-12" y="-14" width="160" height="140" viewBox="0 0 160 140">
       <g transform="translate(12 14)">
-        {@render artwork()}
+        {@render positionedArtwork()}
       </g>
     </svg>
   {:else}
     <svg x="-12" y="-6" width="160" height="132" viewBox="0 0 160 132">
       <g transform="translate(12 6)">
-        {@render artwork()}
+        {@render positionedArtwork()}
       </g>
     </svg>
   {/if}

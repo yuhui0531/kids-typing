@@ -7,6 +7,7 @@ import { mailTier, POSTCARD, totals, type Postcard } from './postcard';
 import { CORAL_PASS } from './coral';
 import { costumeItems } from './costume-items';
 import { themeItems, themePrices } from './island-style';
+import { mascotPoseItems } from './mascot-poses';
 import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS } from '../content/lessons';
 import { accuracy, lessonStars, passLine } from './scoring';
 import type { KeyObservation } from './session';
@@ -314,6 +315,7 @@ export const SHOP = [
   { id: 'autumn-lantern', name: '金叶灯笼', slot: 'hand', price: 45, season: 'autumn' },
   { id: 'winter-star', name: '冬日星灯', slot: 'hand', price: 45, season: 'winter' },
   ...costumeItems,
+  ...mascotPoseItems,
 ] as const;
 
 type ShopItem = (typeof SHOP)[number];
@@ -326,7 +328,7 @@ export function shopItemAvailable(item: ShopItem, at: number) {
 export type Wear = { [Slot in ShopItem['slot']]?: Extract<ShopItem, { slot: Slot }>['id'] };
 const shopById = new Map<string, ShopItem>(SHOP.map((item) => [item.id, item]));
 
-/** 单独购买和套装授权都可穿戴。本单已包含的单件也无需另买。 */
+/** 免费款直接可用。单独购买和套装授权都可穿戴，本单已包含的单件无需另买。 */
 export function ownsShopItem(
   id: string,
   badges: Readonly<Record<string, number>> | undefined,
@@ -334,7 +336,7 @@ export function ownsShopItem(
 ): boolean {
   const item = shopById.get(id);
   if (!item) return false;
-  if (badges?.[`own:${id}`] !== undefined) return true;
+  if (item.price === 0 || badges?.[`own:${id}`] !== undefined) return true;
   return (
     'themeIndex' in item &&
     (themePrices[item.themeIndex] === 0 ||

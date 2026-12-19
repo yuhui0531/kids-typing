@@ -41,6 +41,7 @@
   const options = [islandNames, keys, islandNames, mascots];
   const mascotParts = [
     ['base', '造型'],
+    ['pose', '姿势'],
     ['head', '头顶'],
     ['face', '脸上'],
     ['neck', '领饰'],
@@ -162,7 +163,9 @@
     <div class="art"><AccessoryArt {item} /></div>
     <b>{item.name}</b>
     <small id={uid + '-' + item.id} class="price" class:paid={!included}>
-      {#if mine}{active ? '已搭配' : '已拥有'}
+      {#if item.price === 0}
+        {active ? '免费 · 已搭配' : '免费'}
+      {:else if mine}{active ? '已搭配' : '已拥有'}
       {:else if included}套装包含
       {:else}<ShellCoin size={17} />{item.price}<span class="unit"> 枚贝壳币</span>{/if}
     </small>

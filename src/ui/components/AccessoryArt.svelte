@@ -1,4 +1,4 @@
-<!-- 货架、心愿和确认清单沿用练习中小八的装扮图案。 -->
+<!-- 货架、心愿和确认清单沿用练习中小八的装扮图案。by AI.Coding -->
 <script lang="ts">
   import type { Item } from '../fitting';
   import Mascot from './Mascot.svelte';
@@ -12,6 +12,8 @@
     <span class="keys" data-keycap={item.id}><b>F</b><b>J</b></span>
   {:else if item.slot === 'color'}
     <Mascot portrait animated={false} previewWear={{ color: item.id }} />
+  {:else if item.slot === 'pose'}
+    <Mascot roomy dressed={false} animated={false} previewWear={{ pose: item.id }} />
   {:else}
     <svg viewBox={wearViewBoxes[item.id]}>
       <WearIcon id={item.id} slot={item.slot} shelf />

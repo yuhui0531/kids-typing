@@ -1,4 +1,4 @@
-// 试穿只合并本次操作过的部位。与档案库共用商品、价格和穿戴规则。
+// 试穿只合并本次操作过的部位。与档案库共用商品、价格和穿戴规则。by AI.Coding
 import { normalizeWear, ownsShopItem, SHOP, type Wear } from '../engine/combo';
 import { missingThemes, themePrices, type IslandStyle } from '../engine/island-style';
 import type { Profile } from '../store/db';
@@ -13,7 +13,7 @@ export function ownsTheme(profile: Pick<Profile, 'badges'>, index: number) {
   return themePrices[index] === 0 || profile.badges?.[`own:theme-${index}`] !== undefined;
 }
 
-// 最后挑选的造型优先。换岛、轴音和目标键不碰配饰，手持物也不会遮住主题。
+/** 换造型时换回套装配饰，独立的手持和姿势可以沿用。 */
 export function uncover(wear: Wear, patch: Outfit, clearAll = false): AccessoryPatch {
   const changes: AccessoryPatch = {};
   for (const slot of Object.keys(wear) as (keyof Wear)[]) {
@@ -21,7 +21,7 @@ export function uncover(wear: Wear, patch: Outfit, clearAll = false): AccessoryP
       clearAll ||
       (slot === 'keycap'
         ? patch.keyboard !== undefined
-        : slot !== 'hand' && patch.mascot !== undefined)
+        : slot !== 'hand' && slot !== 'pose' && patch.mascot !== undefined)
     )
       changes[slot] = null;
   }

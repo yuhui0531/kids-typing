@@ -4,6 +4,8 @@ import { POSTCARD } from '../../engine/postcard';
 import type { Wear } from '../../engine/combo';
 import type { SessionRec } from '../../store/db';
 import { holdingArm, mascotArms, mascotPalettes } from '../art';
+import { mascotPoses } from '../art/mascot-poses';
+import { islandCostumes } from '../art/island-mascots';
 import Mascot from './Mascot.svelte';
 import ProgressView from './ProgressView.svelte';
 import WearIcon from './WearIcon.svelte';
@@ -57,7 +59,7 @@ it('普通页面戴帽与手持道具共用等比例扩展的绘制区域', () =
   }
 });
 
-it('手持饰品叠在领饰、脸饰和头饰前面', () => {
+it('领饰盖在头饰前面，手持饰品仍在最前层', () => {
   const { body } = render(Mascot, {
     props: {
       previewWear: {
@@ -71,7 +73,7 @@ it('手持饰品叠在领饰、脸饰和头饰前面', () => {
   });
   // SVG 按文档顺序叠画，手持物必须在其他饰品之后输出。
   const layers = [...body.matchAll(/data-(neck|face|head|hand)="/g)].map(([, slot]) => slot);
-  expect(layers).toEqual(['neck', 'face', 'head', 'hand']);
+  expect(layers).toEqual(['face', 'head', 'neck', 'hand']);
   const handOutline = body.indexOf(mascotArms[holdingArm]!.path);
   const grip = /d="(M108\.5 92\.5[^"]+)"[^>]+stroke="var\(--ink\)"/.exec(body);
   expect(handOutline).toBeGreaterThanOrEqual(0);
@@ -79,6 +81,30 @@ it('手持饰品叠在领饰、脸饰和头饰前面', () => {
   expect(grip?.index).toBeLessThan(body.indexOf('data-neck="swim-ring"'));
   expect(body).toContain(`d="${grip?.[1]}" fill="#000" stroke="#000"`);
   expect(body).toMatch(/<mask id="([^"]+)"[^>]*>[\s\S]+?<g mask="url\(#\1\)">/);
+});
+
+it('套装领饰也盖在单件头饰前面', () => {
+  const { body } = render(Mascot, {
+    props: { mascotPreview: 7, previewWear: { head: 'astronaut-helmet' }, animated: false },
+  });
+  const helmet = body.indexOf(islandCostumes[7].head);
+  expect(helmet).toBeGreaterThan(0);
+  expect(body.indexOf(islandCostumes[7].neck)).toBeGreaterThan(helmet);
+});
+
+it('八爪起舞采用自身的触手姿势，抓握道具时使用原手的位置和遮罩', () => {
+  const wear = { pose: 'pose-dance' } as const;
+  const dancing = render(Mascot, { props: { previewWear: wear, animated: false } }).body;
+  expect(dancing).toContain('data-pose="pose-dance"');
+  expect(dancing).toContain('transform="rotate(8 60 70)"');
+  expect(dancing).toContain(mascotPoses['pose-dance'].arms[holdingArm]!.path);
+  const equipped = render(Mascot, {
+    props: { previewWear: { ...wear, hand: 'star-wand' }, animated: false },
+  }).body;
+  expect(equipped).toContain(mascotArms[holdingArm]!.path);
+  expect(equipped).toContain(mascotPoses['pose-dance'].arms[0]!.path);
+  expect(equipped).toContain('data-hand="star-wand"');
+  expect(equipped).toMatch(/<g mask="url\(#[^)]+\)">/);
 });
 
 it('只有货架大卡片启用固定描边，迷你格随图形等比缩放', () => {

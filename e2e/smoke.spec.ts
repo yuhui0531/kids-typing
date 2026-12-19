@@ -193,6 +193,17 @@ async function checkFitting(page: Page) {
   await button('应用搭配').click();
   await expect(room.locator('footer [role="status"]')).toHaveText(/已为.*应用搭配/);
   await expect(balance).toHaveText(String(before - 30));
+
+  // 姿势货架要能实际绘制；付费姿势可试穿，免费姿势应用不扣币。
+  await button('小八').click();
+  await tab('姿势').click();
+  await expect(button('八爪起舞')).toContainText('300');
+  await button('八爪起舞').click();
+  await expect(room.locator('.fitting-preview [data-pose="pose-dance"]')).toBeVisible();
+  await button('挥手问好').click();
+  await button('应用搭配').click();
+  await expect(room.locator('footer [role="status"]')).toHaveText(/已为.*应用搭配/);
+  await expect(balance).toHaveText(String(before - 30));
 }
 
 test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', async ({ page }) => {
@@ -226,6 +237,7 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
 
   // 字母雨：入门关按错不扣心（只有漏掉才扣），消 10 个升到第 2 关，连击加分
   await page.getByRole('button', { name: '地图', exact: true }).click();
+  await expect(page.locator('#map .captain [data-pose="pose-hello"]')).toBeVisible();
   await page.getByRole('button', { name: /游戏/ }).click();
   await page.getByRole('button', { name: /字母雨/ }).click();
   await expect(page.getByText('准备好了按')).toBeVisible();
