@@ -5,7 +5,8 @@ import { season } from '../activities/calendar';
 import { MEDALS } from '../content/games';
 import { mailTier, POSTCARD, totals, type Postcard } from './postcard';
 import { CORAL_PASS } from './coral';
-import { themeItems } from './island-style';
+import { costumeItems } from './costume-items';
+import { themeItems, themePrices } from './island-style';
 import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS } from '../content/lessons';
 import { accuracy, lessonStars, passLine } from './scoring';
 import type { KeyObservation } from './session';
@@ -277,6 +278,9 @@ export const SHOP = [
   { id: 'cat-whiskers', name: '猫咪胡须', slot: 'face', price: 35 },
   { id: 'jelly-square-glasses', name: '果冻方框镜', slot: 'face', price: 55 },
   { id: 'moon-monocle', name: '月牙单片镜', slot: 'face', price: 65 },
+  { id: 'salt-freckles', name: '海盐雀斑贴', slot: 'face', price: 50 },
+  { id: 'tide-face-paint', name: '潮汐面绘', slot: 'face', price: 85 },
+  { id: 'shell-goggles', name: '贝壳护目镜', slot: 'face', price: 130 },
   { id: 'scarf', name: '小围巾', slot: 'neck', price: 40 },
   { id: 'swim-ring', name: '泳圈', slot: 'neck', price: 70 },
   { id: 'bow-tie', name: '小领结', slot: 'neck', price: 40 },
@@ -285,6 +289,9 @@ export const SHOP = [
   { id: 'lemon-bandana', name: '柠檬方巾', slot: 'neck', price: 50 },
   { id: 'sea-bell', name: '海盐铃铛', slot: 'neck', price: 55 },
   { id: 'coral-lei', name: '珊瑚花串', slot: 'neck', price: 80 },
+  { id: 'starfish-brooch', name: '海星胸针', slot: 'neck', price: 75 },
+  { id: 'sailor-pocket-watch', name: '航海怀表', slot: 'neck', price: 150 },
+  { id: 'aurora-crystal-necklace', name: '极光水晶领链', slot: 'neck', price: 200 },
   { id: 'star-wand', name: '星星魔杖', slot: 'hand', price: 100 },
   { id: 'balloon', name: '气球', slot: 'hand', price: 60 },
   { id: 'ice-cream', name: '冰淇淋', slot: 'hand', price: 50 },
@@ -306,6 +313,7 @@ export const SHOP = [
   { id: 'summer-shell', name: '浪花贝壳', slot: 'hand', price: 45, season: 'summer' },
   { id: 'autumn-lantern', name: '金叶灯笼', slot: 'hand', price: 45, season: 'autumn' },
   { id: 'winter-star', name: '冬日星灯', slot: 'hand', price: 45, season: 'winter' },
+  ...costumeItems,
 ] as const;
 
 type ShopItem = (typeof SHOP)[number];
@@ -317,6 +325,24 @@ export function shopItemAvailable(item: ShopItem, at: number) {
 
 export type Wear = { [Slot in ShopItem['slot']]?: Extract<ShopItem, { slot: Slot }>['id'] };
 const shopById = new Map<string, ShopItem>(SHOP.map((item) => [item.id, item]));
+
+/** 单独购买和套装授权都可穿戴。本单已包含的单件也无需另买。 */
+export function ownsShopItem(
+  id: string,
+  badges: Readonly<Record<string, number>> | undefined,
+  purchasingThemes?: readonly number[],
+): boolean {
+  const item = shopById.get(id);
+  if (!item) return false;
+  if (badges?.[`own:${id}`] !== undefined) return true;
+  return (
+    'themeIndex' in item &&
+    (themePrices[item.themeIndex] === 0 ||
+      badges?.[`own:theme-${item.themeIndex}`] !== undefined ||
+      !!purchasingThemes?.includes(item.themeIndex))
+  );
+}
+
 const legacyWearSlots = new Map<string, string>([
   ['goggles', 'head'],
   ['scarf', 'prop'],

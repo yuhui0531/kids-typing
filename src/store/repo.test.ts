@@ -799,6 +799,23 @@ describe('试衣间主题购买', () => {
     expect(await repo.buyItem(child.id, SHOP[0])).toBeUndefined();
   });
 
+  it('套装单件可以独立购买，买套装时直接穿上随附单件', async () => {
+    const child = await fund(336);
+    const wear = { head: 'orchard-cap', neck: 'orchard-leaf-bow' } as const;
+    const standalone = await repo.setIslandStyle(child.id, undefined, undefined, {
+      wear: { head: wear.head },
+      purchase: [wear.head],
+    });
+    expect(standalone.badges).toEqual({ 'own:orchard-cap': expect.any(Number) });
+    const mixed = await repo.setIslandStyle(child.id, { keyboard: 2 }, [2], {
+      wear,
+      purchase: [],
+    });
+    expect(mixed.settings.wear).toEqual(wear);
+    expect(mixed.badges).toEqual({ ...standalone.badges, 'own:theme-2': expect.any(Number) });
+    expect(coinsFor(await repo.listCoinRecords(child.id), child.id, mixed.badges)).toBe(1);
+  });
+
   it('套装与单件按合计余额确认，一次购入并穿戴，摘下再穿不重复扣币', async () => {
     const child = await fund(390);
     const next = { keyboard: 2, mascot: 2, island: 2, difficulty: 1 };

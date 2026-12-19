@@ -35,7 +35,14 @@ import type {
   KeyStatRec,
 } from './db';
 import { CHALLENGE_ID } from '../content/lessons';
-import { coinsFor, normalizeWear, SHOP, shopItemAvailable, type Wear } from '../engine/combo';
+import {
+  coinsFor,
+  normalizeWear,
+  ownsShopItem,
+  SHOP,
+  shopItemAvailable,
+  type Wear,
+} from '../engine/combo';
 import { coralCorrect, CORAL_PASS } from '../engine/coral';
 import { isIme } from '../engine/metrics';
 import {
@@ -360,6 +367,9 @@ export class Repo {
         )
           delete local.badges[key];
       }
+      for (const [key, at] of Object.entries(remote.badges ?? {})) {
+        (local.badges ??= {})[key] = Math.min(local.badges[key] ?? at, at);
+      }
       if (local.wearAt === sent.wearAt) {
         local.settings.wear = remote.settings.wear;
         local.wearAt = remote.wearAt;
@@ -368,8 +378,8 @@ export class Repo {
         const wear = normalizeWear(local.settings.wear);
         const previous = normalizeWear(remote.settings.wear);
         for (const slot of Object.keys(wear) as (keyof Wear)[]) {
-          const key = `own:${wear[slot]}`;
-          if (sent.badges?.[key] === undefined || local.badges?.[key] !== undefined) continue;
+          const id = wear[slot];
+          if (!id || !ownsShopItem(id, sent.badges) || ownsShopItem(id, local.badges)) continue;
           if (previous[slot]) Object.assign(wear, { [slot]: previous[slot] });
           else delete wear[slot];
         }
@@ -458,9 +468,6 @@ export class Repo {
         const prevExp = (await meta.get(expKey)) as Record<string, VariantExposure> | undefined;
         const mergedExp = mergeVariantExposureMaps(prevExp, remote.variantExposure);
         if (Object.keys(mergedExp).length > 0) await meta.put(mergedExp, expKey);
-      }
-      for (const [key, at] of Object.entries(remote.badges ?? {})) {
-        (local.badges ??= {})[key] = Math.min(local.badges[key] ?? at, at);
       }
       await profiles.put(normalizeProfileWear(local));
       if (dirty[remote.id] === revision && (sent.islandStyle === undefined || styleConfirmed))
@@ -1333,7 +1340,7 @@ export class Repo {
           continue;
         }
         Object.assign(wear, { [slot]: item.id });
-        if (profile.badges?.[`own:${item.id}`] === undefined) items.push(item);
+        if (!ownsShopItem(item.id, profile.badges, needed)) items.push(item);
       }
       if (
         items.length !== singles.purchase.length ||
@@ -1457,7 +1464,7 @@ export class Repo {
     if (!profile) throw new MissingProfileError();
     normalizeProfileWear(profile);
     const key = `own:${item.id}`;
-    if (profile.badges?.[key] === undefined) {
+    if (!ownsShopItem(item.id, profile.badges)) {
       const records = await tx.objectStore('coinRecords').index('byProfile').getAll(id);
       const at = Date.now();
       const unlocked =
@@ -1485,7 +1492,7 @@ export class Repo {
     const profiles = tx.objectStore('profiles');
     const profile = await profiles.get(id);
     if (!profile) throw new MissingProfileError();
-    if (item && profile.badges?.[`own:${item.id}`] === undefined) {
+    if (item && !ownsShopItem(item.id, profile.badges)) {
       await tx.done;
       return undefined;
     }

@@ -1,12 +1,15 @@
 <!-- 小八与货架共用装扮形状，只有货架大卡片固定描边。by AI.Coding -->
 <script module lang="ts">
   import type { Wear } from '../../engine/combo';
+  import type { CostumeItem } from '../../engine/costume-items';
+  import { costumeAccessoryArt } from '../art/island-mascots';
 
   type ArtSlot = 'head' | 'face' | 'neck' | 'hand';
   type WearId = NonNullable<Wear[ArtSlot]>;
 
   // 用同一套小八坐标取景，给独立展示的描边留出空间。
-  export const wearViewBoxes: Record<WearId, string> = {
+  type OriginalWearId = Exclude<WearId, CostumeItem['id']>;
+  const shopViewBoxes: Record<OriginalWearId, string> = {
     'straw-hat': '16 1 88 36',
     crown: '29 -4 62 37',
     bow: '53 6 49 30',
@@ -20,6 +23,9 @@
     'cat-whiskers': '24 52 72 24',
     'jelly-square-glasses': '18 35 84 32',
     'moon-monocle': '52 31 46 48',
+    'salt-freckles': '24 54 72 17',
+    'tide-face-paint': '21 52 78 22',
+    'shell-goggles': '17 33 86 34',
     scarf: '18 68 84 43',
     'swim-ring': '7 73 107 33',
     'bow-tie': '37 71 46 24',
@@ -28,6 +34,9 @@
     'lemon-bandana': '18 66 84 40',
     'sea-bell': '20 65 80 44',
     'coral-lei': '18 63 84 36',
+    'starfish-brooch': '24 65 72 40',
+    'sailor-pocket-watch': '21 64 78 50',
+    'aurora-crystal-necklace': '18 63 84 51',
     'star-wand': '102 28 38 66',
     balloon: '101 17 34 77',
     'ice-cream': '100 36 31 59',
@@ -42,10 +51,17 @@
     'autumn-lantern': '98 36 44 58',
     'winter-star': '98 36 44 58',
   };
+
+  // 单件货架使用套装零件各自的取景框，试穿仍按原坐标绘制。
+  const costumeViewBoxes = Object.fromEntries(
+    [...costumeAccessoryArt].map(([id, art]) => [id, art.viewBox]),
+  ) as Record<Exclude<WearId, OriginalWearId>, string>;
+  export const wearViewBoxes: Record<WearId, string> = { ...shopViewBoxes, ...costumeViewBoxes };
 </script>
 
 <script lang="ts">
   let { id, slot, shelf = false }: { id?: WearId; slot?: ArtSlot; shelf?: boolean } = $props();
+  const costumeArt = $derived(id && costumeAccessoryArt.get(id));
 </script>
 
 {#if id}
@@ -57,11 +73,14 @@
     data-neck={slot === 'neck' ? id : undefined}
     data-hand={slot === 'hand' ? id : undefined}
     stroke="var(--ink)"
-    stroke-width="3"
+    stroke-width={costumeArt ? 2.35 : 3}
     stroke-linecap="round"
     stroke-linejoin="round"
   >
-    {#if id === 'straw-hat'}
+    {#if costumeArt}
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -- 复用已随套装发布的内置 SVG -->
+      {@html costumeArt.svg}
+    {:else if id === 'straw-hat'}
       <ellipse cx="60" cy="25" rx="41" ry="9" fill="#ffd98c" />
       <path d="M27 25q4 4 10 5m46 0q6-1 10-5" fill="none" stroke="#e0a64e" stroke-width="2" />
       <path d="M39 25C38 9 47 4 60 4S82 9 81 25Q60 30 39 25Z" fill="#ffcf76" />
@@ -285,6 +304,53 @@
         stroke-width="1.8"
       />
       <circle cx="86" cy="74" r="2" fill="#ffd271" stroke-width="1.5" />
+    {:else if id === 'salt-freckles'}
+      <path d="M30 60q5-4 11 0m38 0q5-4 11 0" fill="none" stroke="#ffdfb1" stroke-width="4.8" />
+      <path
+        d="M29 62h.1m3.8-4h.1m4.8 5h.1m3.8-4h.1m37 0h.1m3.8 4h.1m4.8-5h.1m3.8 4h.1"
+        stroke="#9d585a"
+        stroke-width="2"
+      />
+      <path d="M35 65h.1m49 0h.1" stroke="#fff9e8" stroke-width="2.4" />
+    {:else if id === 'tide-face-paint'}
+      {#each [1, -1] as side (side)}
+        <g transform={side === 1 ? undefined : 'translate(120 0) scale(-1 1)'}>
+          <path
+            d="M24 64q4-9 11-8 5 1 6 6-5-4-8 0-3 5-9 2Z"
+            fill="#77dfe3"
+            stroke="#356a88"
+            stroke-width="1.8"
+          />
+          <path d="M27 67q5 2 8-2m5 2h.1" stroke="#f8ffff" stroke-width="1.9" fill="none" />
+        </g>
+      {/each}
+    {:else if id === 'shell-goggles'}
+      <path
+        d="M20 47l13 2m54 0 13-2m-46 3q6-4 12 0"
+        stroke="#786598"
+        stroke-width="3.4"
+        fill="none"
+      />
+      {#each [45, 75] as x (x)}
+        <g transform="translate({x} 50)">
+          <path
+            d="M-13-3q-2-6 3-8 2-5 6-3 4-4 8 0 4-2 6 3 5 2 3 8l-2 10q-11 11-22 0Z"
+            fill="#f9aeca"
+            stroke-width="2.2"
+          />
+          <path d="m-7-7-2-4m8 3v-5m7 6 3-4" fill="none" stroke="#fff1e8" stroke-width="1.8" />
+          <ellipse
+            cy="1"
+            rx="8.6"
+            ry="8"
+            fill="#a6e9ef"
+            fill-opacity=".48"
+            stroke="#79578e"
+            stroke-width="2.2"
+          />
+          <path d="M-5 0q1-4 4-4m5 8 .7-.8" stroke="#fff" stroke-width="1.8" fill="none" />
+        </g>
+      {/each}
     {:else if id === 'scarf'}
       <path d="M80 78q7 11 4 24l9 1q4-15-4-26Z" fill="#ef6f6c" />
       <path d="M81.5 87.5l9 .5m-7.5 6.5 9 .5" fill="none" stroke="#fff6e9" stroke-width="2.6" />
@@ -388,6 +454,67 @@
           <circle r="2.1" fill="#ffe682" stroke-width="1.15" />
         </g>
       {/each}
+    {:else if id === 'starfish-brooch'}
+      <path d="M27 73q34 14 66-1l-2 9q-32 16-62 0Z" fill="#fa9277" stroke-width="2.5" />
+      <path
+        d="M33 79q18 8 33 6"
+        fill="none"
+        stroke="#fff1df"
+        stroke-width="1.7"
+        stroke-dasharray="2 3"
+      />
+      <path
+        d="M75 75l3.1 7 7.7 1-5.5 5.4 1.3 7.7-6.6-3.7-6.6 3.7 1.3-7.7-5.5-5.4 7.7-1Z"
+        fill="#ffdc76"
+        stroke-width="2"
+      />
+      <path
+        d="M75 82v1m-4 2 .7.3m6.6-.3 .7-.3m-6 5-.4.5m4.4-.5.4.5"
+        fill="none"
+        stroke="#e68a52"
+        stroke-width="1.7"
+      />
+      <circle cx="75" cy="87" r="1.5" fill="#fff6dc" stroke="none" />
+    {:else if id === 'sailor-pocket-watch'}
+      <path d="M26 69q34 8 33 19 6-8 35-19" fill="none" stroke="#846742" stroke-width="3" />
+      <path
+        d="M26 69q34 8 33 19 6-8 35-19"
+        fill="none"
+        stroke="#ffdc8c"
+        stroke-width="1.4"
+        stroke-dasharray="1 3"
+      />
+      <circle cx="60" cy="87" r="4" fill="#eaa659" stroke-width="1.8" />
+      <circle cx="60" cy="98" r="12" fill="#eaaa5e" stroke-width="2.4" />
+      <circle cx="60" cy="98" r="9" fill="#fff5d7" stroke="#ad754c" stroke-width="1.6" />
+      <path d="M60 91h.1m6.9 7h.1m-7.1 7h.1m-7.1-7h.1" stroke="#b58a62" stroke-width="1.9" />
+      <path d="M60 94v4l3 1.8" fill="none" stroke="#4f6174" stroke-width="1.8" />
+      <circle cx="60" cy="98" r="1.2" fill="#e47d68" stroke="none" />
+    {:else if id === 'aurora-crystal-necklace'}
+      <path d="M23 68Q60 94 97 68" fill="none" stroke="#665a8a" stroke-width="3" />
+      <path
+        d="M23 68Q60 94 97 68"
+        fill="none"
+        stroke="#e6d4ff"
+        stroke-width="1.55"
+        stroke-dasharray="1 3"
+      />
+      {#each [{ x: 35, y: 76, turn: 15, fill: '#92e7da' }, { x: 85, y: 76, turn: -15, fill: '#a9c6ff' }, { x: 46, y: 82, turn: 10, fill: '#e4aaff' }, { x: 74, y: 82, turn: -10, fill: '#f1afd5' }] as crystal (crystal.x)}
+        <g transform="translate({crystal.x} {crystal.y}) rotate({crystal.turn})">
+          <path d="M0-2 4 4 0 12-4 4Z" fill={crystal.fill} stroke-width="1.55" />
+          <path
+            d="M0 0v9m-2.6-4.7h5.2"
+            stroke="#fff"
+            stroke-opacity=".7"
+            stroke-width="1.05"
+            fill="none"
+          />
+        </g>
+      {/each}
+      <path d="M60 83l8 8-2 10-6 9-6-9-2-10Z" fill="#b59bed" stroke-width="2.1" />
+      <path d="M60 83l3.8 8-3.8 19-3.8-19Z" fill="#91e8e3" stroke="none" />
+      <path d="m53 91 7 3.5 7-3.5m-7 3.5V106" stroke="#f5eeff" stroke-width="1.4" fill="none" />
+      <circle cx="60" cy="84" r="2.9" fill="#ffe49b" stroke-width="1.5" />
     {:else if id === 'star-wand'}
       <path d="m112 91 8-33" stroke="#8060af" stroke-width="6" />
       <path d="m112 91 8-33" stroke="#e6d9ff" stroke-width="2.4" stroke-dasharray="3 3" />

@@ -1,6 +1,8 @@
-// 自绘 SVG（沿用原型）：小八、头像、星星。返回 SVG 内部片段。
+// 自绘 SVG（沿用原型）：小八、头像、星星。返回 SVG 内部片段。by AI.Coding
 
 import type { Wear } from '../engine/combo';
+import { costumeItems, type CostumeItem } from '../engine/costume-items';
+import { islandCostumes } from './art/island-mascots';
 
 type Point = [number, number];
 
@@ -81,10 +83,23 @@ export const mascotArms = DRAW_ORDER.map((index) => {
 });
 export const holdingArm = DRAW_ORDER.indexOf(holdingRoot);
 
-export const mascotPalettes: Record<NonNullable<Wear['color']>, { body: string; arm: string }> = {
+type MascotPalette = { body: string; arm: string };
+type CostumeColor = Extract<CostumeItem, { slot: 'color' }>['id'];
+// 体色取自原套装，同时沿用单件颜色与小八触手配套的规则。
+const costumePalettes = Object.fromEntries(
+  costumeItems
+    .filter((item) => item.slot === 'color')
+    .map(({ id, themeIndex }) => {
+      const { body, arm } = islandCostumes[themeIndex];
+      return [id, { body, arm }];
+    }),
+) as Record<CostumeColor, MascotPalette>;
+
+export const mascotPalettes: Record<NonNullable<Wear['color']>, MascotPalette> = {
   'mint-green': { body: '#8be8c6', arm: '#5fd6b2' },
   'starry-purple': { body: '#bfa5f4', arm: '#a88be8' },
   'lemon-yellow': { body: '#ffdf77', arm: '#fcc95a' },
+  ...costumePalettes,
 };
 export const DEFAULT_ARM = '#fb8b76';
 

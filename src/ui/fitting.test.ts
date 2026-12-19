@@ -39,4 +39,11 @@ describe('试衣间预览与报价', () => {
     expect(quote(profile, style, tryOn(wear, { neck: null })).total).toBe(240);
     expect(quote({ ...profile, islandStyle: style }, style, { head: 'straw-hat' }).total).toBe(0);
   });
+
+  it('同一件套装配饰可单买，已解锁或同单购买来源套装时不另计费', () => {
+    const wear = { head: 'astronaut-helmet', neck: 'captain-neckerchief' } as const;
+    expect(quote({}, {}, wear)).toMatchObject({ total: 200, items: [{ id: 'astronaut-helmet' }] });
+    expect(quote({}, { island: 7 }, wear)).toEqual({ total: 440, items: [], themes: [7] });
+    expect(quote({ badges: { 'own:theme-7': 0 } }, {}, wear).total).toBe(0);
+  });
 });

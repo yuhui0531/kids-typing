@@ -2,10 +2,12 @@
 import { render } from 'svelte/server';
 import { afterEach, expect, it } from 'vitest';
 import { SHOP } from '../engine/combo';
+import { costumeItems } from '../engine/costume-items';
 import type { Profile } from '../store/db';
 import { islandCostumes } from './art/island-mascots';
 import Keyboard from './components/Keyboard.svelte';
 import Mascot from './components/Mascot.svelte';
+import WearIcon, { wearViewBoxes } from './components/WearIcon.svelte';
 import { islandAppearance } from './island-appearance';
 import { app } from './state.svelte';
 
@@ -80,6 +82,26 @@ it('单件装扮只覆盖已穿戴的部位，试穿键盘仍优先显示', () =
   const mascot = render(Mascot).body;
   expect(mascot).not.toContain(captain.head);
   expect(mascot).toContain(captain.neck);
+});
+
+it('套装饰品用原画独立展示，套装体色可与其他造型混搭', () => {
+  for (const item of costumeItems) {
+    const original = islandCostumes[item.themeIndex];
+    if (item.slot === 'color') {
+      const { body } = render(Mascot, {
+        props: { mascotPreview: -1, previewWear: { color: item.id } },
+      });
+      expect(body).toContain(`--mascot-body: ${original.body}`);
+      continue;
+    }
+    expect(wearViewBoxes[item.id]).toMatch(/^[-\d ]+$/);
+    const { body } = render(WearIcon, { props: { id: item.id, slot: item.slot, shelf: true } });
+    expect(body).toContain(`data-${item.slot}="${item.id}"`);
+    const art =
+      item.slot === 'face' ? ('face' in original ? original.face : undefined) : original[item.slot];
+    expect(art).toBeTruthy();
+    expect(body).toContain(art);
+  }
 });
 
 it.each(SHOP.filter((item) => item.slot === 'keycap'))(

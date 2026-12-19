@@ -3,7 +3,7 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import type { Wear } from '../../engine/combo';
   import { DEFAULT_ARM, holdingArm, mascotArms, mascotFaceSvg, mascotPalettes } from '../art';
-  import { islandCostumes } from '../art/island-mascots';
+  import { costumeAccessoryArt, islandCostumes, type IslandCostume } from '../art/island-mascots';
   import { islandAppearance } from '../island-appearance';
   import { app } from '../state.svelte';
   import WearIcon from './WearIcon.svelte';
@@ -43,14 +43,15 @@
     animated && app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
   const wear = $derived(previewWear ?? (dressed ? app.profile?.settings.wear : undefined));
-  const costume = $derived.by(() => {
+  const costume = $derived.by((): IslandCostume | undefined => {
     if (mascotPreview !== undefined) return islandCostumes[mascotPreview];
     if (!dressed || !app.profile) return undefined;
     return islandCostumes[islandAppearance(app.profile.islandStyle).mascot ?? -1];
   });
   const palette = $derived(wear?.color ? mascotPalettes[wear.color] : costume);
-  // 头盔和眼镜使用同一块脸部区域。保留装扮店的单件，只补充空着的部位。
-  const head = $derived(!wear?.head && !wear?.face && costume?.head);
+  // 脸饰和普通帽子可以独立混搭，罩住脸部的套装头盔仍给单件眼镜让位。
+  const head = $derived(!wear?.head && (!wear?.face || !costume?.coversFace) && costume?.head);
+  const tallHead = $derived(!!head || (!!wear?.head && costumeAccessoryArt.has(wear.head)));
   const extent = $derived(
     mascotPreview !== undefined ? `var(--mascot-size, ${size}px)` : `${size}px`,
   );
@@ -135,6 +136,10 @@
           <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置小八头饰 -->
           {@html head}
         {/if}
+        {#if !wear?.face && costume.face}
+          <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置小八脸饰 -->
+          {@html costume.face}
+        {/if}
         {#if !wear?.neck}
           <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置小八领饰 -->
           {@html costume.neck}
@@ -179,7 +184,7 @@
   viewBox={portrait
     ? '15 12 90 80'
     : roomy
-      ? head
+      ? tallHead
         ? '-12 -14 151 138'
         : '-12 -8 151 132'
       : '0 0 120 120'}
@@ -190,7 +195,7 @@
 >
   {#if portrait || roomy}
     {@render artwork()}
-  {:else if head}
+  {:else if tallHead}
     <!-- 试装头饰需要多留 8 个单位，原有装扮保持原绘制区域。 -->
     <svg x="-12" y="-14" width="160" height="140" viewBox="0 0 160 140">
       <g transform="translate(12 14)">

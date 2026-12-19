@@ -202,7 +202,12 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await expect(page.locator('#result')).toContainText('新关卡解锁');
   await expect(page.locator('#result .coins .shell-coin')).toBeVisible();
   await expect(page.locator('#result')).toContainText(/本局获得 [1-9]\d* 枚贝壳币/);
-  await page.getByRole('button', { name: '修补珊瑚' }).click();
+  await expect(page.getByRole('button', { name: '修补珊瑚' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.locator('.node', { hasText: '1-1' }).click();
+  const replay = page.getByRole('dialog', { name: /1-1/ });
+  await expect(replay.getByRole('button', { name: '进行打字' })).toBeVisible();
+  await replay.getByRole('button', { name: '修补珊瑚' }).click();
   await startEnglish(page);
   expect((await typeExercise(page, HUMAN)).split(' ')).toHaveLength(6);
   await expect(page.locator('#result')).toContainText('珊瑚修好啦');
@@ -319,6 +324,7 @@ test('进度在 4-1 时复习 1-3，连续进入 1-4、1-5，地图仍指向 4-1
   await expectClearMapScores(page);
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.locator('.node', { hasText: '1-3' }).click();
+  await page.getByRole('dialog', { name: /1-3/ }).getByRole('button', { name: '进行打字' }).click();
   expect(await finish('1-3')).not.toBe(original);
   await page.getByRole('button', { name: /下一课 1-4/ }).click();
   await finish('1-4');

@@ -1,5 +1,5 @@
 // 试穿只合并本次操作过的部位。与档案库共用商品、价格和穿戴规则。
-import { normalizeWear, SHOP, type Wear } from '../engine/combo';
+import { normalizeWear, ownsShopItem, SHOP, type Wear } from '../engine/combo';
 import { missingThemes, themePrices, type IslandStyle } from '../engine/island-style';
 import type { Profile } from '../store/db';
 import type { FittingChanges } from '../store/repo';
@@ -8,8 +8,9 @@ export type Outfit = Omit<IslandStyle, 'difficulty'>;
 export type Item = (typeof SHOP)[number];
 export type AccessoryPatch = FittingChanges['wear'];
 
-export function owns(profile: Pick<Profile, 'badges'>, id: string) {
-  return profile.badges?.[`own:${id}`] !== undefined;
+/** 免费套装与已购套装均可以在收藏中查看。 */
+export function ownsTheme(profile: Pick<Profile, 'badges'>, index: number) {
+  return themePrices[index] === 0 || profile.badges?.[`own:theme-${index}`] !== undefined;
 }
 
 // 最后挑选的造型优先。换岛、轴音和目标键不碰配饰，手持物也不会遮住主题。
@@ -33,7 +34,9 @@ export function tryOn(saved: Wear | undefined, patch: AccessoryPatch): Wear {
 
 export function quote(profile: Pick<Profile, 'islandStyle' | 'badges'>, style: Outfit, wear: Wear) {
   const themes = missingThemes(style, profile.badges, profile.islandStyle);
-  const items = SHOP.filter((item) => wear[item.slot] === item.id && !owns(profile, item.id));
+  const items = SHOP.filter(
+    (item) => wear[item.slot] === item.id && !ownsShopItem(item.id, profile.badges, themes),
+  );
   const total =
     themes.reduce((sum, i) => sum + themePrices[i]!, 0) +
     items.reduce((sum, item) => sum + item.price, 0);

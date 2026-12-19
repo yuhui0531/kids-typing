@@ -29,6 +29,7 @@ import {
   coinsFor,
   isGamificationPass,
   normalizeWear,
+  ownsShopItem,
   SHOP,
   shopItemAvailable,
   wearSlotFor,
@@ -116,8 +117,7 @@ function checkWear(raw) {
 }
 
 /** 上传装扮之前确认同一档案已拥有这些物品。 */
-const hasWearItems = (wear, badges) =>
-  Object.values(wear).every((id) => Object.hasOwn(badges, `own:${id}`));
+const hasWearItems = (wear, badges) => Object.values(wear).every((id) => ownsShopItem(id, badges));
 
 /** 同次确认的混搭主题共用购买时间，按服务端价格整单结算，重传时只计算未买的套装。 */
 function themeOrders(entries, badges) {
@@ -884,6 +884,8 @@ export function createApp({
           continue;
         }
         if (item) {
+          // 套装已包含的单件可穿戴，不为重复的离线请求创建付费标记。
+          if (ownsShopItem(item.id, badges)) continue;
           // 已购可以跨季穿戴；首次合并按离线购买时点校验货架和解锁。
           if (
             !shopItemAvailable(item, Math.min(t, serverNow)) ||

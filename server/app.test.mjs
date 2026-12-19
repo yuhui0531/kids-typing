@@ -1235,6 +1235,27 @@ describe('试衣间主题', () => {
     expect(coinsFor(pulled.records, id, badges)).toBe(total - 240);
   });
 
+  it('家庭同步校验套装拆件的归属，拒绝无凭证穿戴，不重复收取套装单件费用', async () => {
+    const {
+      c,
+      member: { id },
+    } = await family();
+    const wear = { head: 'orchard-cap', neck: 'captain-neckerchief' };
+    const path = `/api/members/${id}`;
+    expect((await c.call('PATCH', path, { settings: { wear } })).status).toBe(400);
+    const records = earn(id, 335);
+    const badges = { 'own:theme-2': T - 2 };
+    const synced = await c.call('POST', '/api/sync', {
+      records,
+      members: [{ id, wear, wearAt: T, badges: { ...badges, 'own:orchard-cap': T - 1 } }],
+    });
+    expect(synced.body.members[0]).toMatchObject({ settings: { wear }, wearAt: T });
+    expect(synced.body.members[0].badges).toEqual(badges);
+    expect(
+      (await c.call('PATCH', path, { settings: { wear: { neck: 'orchard-leaf-bow' } } })).status,
+    ).toBe(200);
+  });
+
   it('离线先买衣橱商品会占用主题预算，后续订单按时间依次结算', async () => {
     const {
       c,

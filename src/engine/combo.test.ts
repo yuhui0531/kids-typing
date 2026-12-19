@@ -14,7 +14,7 @@ const run = (
 ) => scoreRun({ observations, complete: true, ...options });
 
 describe('衣橱', () => {
-  it('商品 ID 唯一且符合命名，每个部位至少两件，价格在 30–150 币内', () => {
+  it('商品 ID 唯一且符合命名，每个部位至少两件，价格在 30–200 币内', () => {
     expect(new Set(SHOP.map((item) => item.id)).size).toBe(SHOP.length);
     const slots = ['head', 'face', 'neck', 'hand', 'color', 'keycap'];
     expect(new Set(SHOP.map((item) => item.slot))).toEqual(new Set(slots));
@@ -24,7 +24,7 @@ describe('衣橱', () => {
     for (const { id, price } of SHOP) {
       expect(id).toMatch(/^[a-z]+(?:-[a-z]+)*$/);
       expect(price).toBeGreaterThanOrEqual(30);
-      expect(price).toBeLessThanOrEqual(150);
+      expect(price).toBeLessThanOrEqual(200);
     }
   });
 

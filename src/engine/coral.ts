@@ -3,7 +3,7 @@ import { combos, materialFor, roundTrip, wordRanges, type Lesson } from '../cont
 import type { ImeWord } from '../content/words';
 import type { Hand } from './fingers';
 import { balanceParts } from './hand-balance';
-import type { KeyObservation } from './session';
+import type { KeyObservation, SessionSummary } from './session';
 
 export const CORAL_QUESTIONS = 6;
 export const CORAL_PASS = 4;
@@ -14,6 +14,7 @@ export function buildCoral(
   observations: readonly KeyObservation[],
   ime?: readonly ImeWord[],
   weakHand?: Hand,
+  previousKeys?: SessionSummary['perKey'],
 ): { text: string; weak: string[]; ime?: ImeWord[] } {
   if (lesson.ime) {
     // 优先选本局错过的汉字词，再用本局及本课的示例词补足。
@@ -21,7 +22,11 @@ export function buildCoral(
     const missed: ImeWord[] = [];
     for (const word of ime ?? lesson.ime) {
       const end = start + word.hanzi.length;
-      if (observations.slice(start, end).some((o) => o.err)) missed.push(word);
+      if (
+        observations.slice(start, end).some((o) => o.err) ||
+        (!observations.length && [...word.hanzi].some((key) => (previousKeys?.[key]?.err ?? 0) > 0))
+      )
+        missed.push(word);
       start = end;
     }
     const pool = [
@@ -39,6 +44,12 @@ export function buildCoral(
   for (const o of observations)
     if (o.err && o.key !== ' ')
       errors.set(o.key, (errors.get(o.key) ?? 0) + Math.max(1, o.confusions.length));
+  // 从地图重进时只留有完成课的逐键统计，沿用相同的弱键选题规则。
+  if (!observations.length) {
+    for (const [key, stats] of Object.entries(previousKeys ?? {})) {
+      if (key !== ' ' && lesson.learned.includes(key) && stats.err > 0) errors.set(key, stats.err);
+    }
+  }
   const weak = [...errors]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 2)

@@ -1,6 +1,7 @@
 <!-- 课程地图：每个单元一座岛，空格 / 回车继续上课。by AI.Coding -->
 <script lang="ts">
   import ShellCoin from '../components/ShellCoin.svelte';
+  import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { buildDrill, drillWeakKeys } from '../../engine/adaptive';
   import { detectWeakHand } from '../../engine/stats';
@@ -8,12 +9,19 @@
   import { lessonBestsById, unitCleared } from '../../engine/metrics';
   import { weekStart, DAY } from '../../engine/time';
   import { isCleared } from '../../engine/progress';
-  import { CHALLENGE_UNIT, ISLES, LESSONS, materialFor } from '../../content/lessons';
+  import { CHALLENGE_UNIT, ISLES, LESSONS, materialFor, type Lesson } from '../../content/lessons';
   import { ACTIVITIES } from '../../activities/index';
   import { GAMES } from '../../content/games';
   import { BADGES } from '../../content/badges';
-  import { coinsFor, SHOP, shopItemAvailable } from '../../engine/combo';
-  import type { CoinRow } from '../../store/db';
+  import { buildCoral } from '../../engine/coral';
+  import {
+    coinsFor,
+    isGamificationPass,
+    ownsShopItem,
+    SHOP,
+    shopItemAvailable,
+  } from '../../engine/combo';
+  import type { CoinRow, SessionRec } from '../../store/db';
   import { unlockAudio } from '../../audio/sound';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
@@ -43,6 +51,10 @@
   const goal = $derived(today(app.sessions, now));
   const week = $derived(weekMinutes(app.sessions, now));
   const cur = $derived(app.currentLesson);
+  const pickerTitle = $props.id();
+  let picker: HTMLDialogElement;
+  let replayLesson = $state.raw<Lesson>();
+  let coralLoading = $state(false);
   const bests = $derived(lessonBestsById(app.scoredLessons, app.profile?.id ?? ''));
   let firstUnit = $state(app.mapUnit);
   const page = $derived(Math.floor(firstUnit / perPage));
@@ -70,7 +82,7 @@
     SHOP.find(
       (item) =>
         item.id === app.profile?.wish &&
-        app.profile?.badges?.[`own:${item.id}`] === undefined &&
+        !ownsShopItem(item.id, app.profile?.badges) &&
         (!('season' in item) || postOpen) &&
         shopItemAvailable(item, now),
     ),
@@ -119,6 +131,55 @@
     unlockAudio();
     app.route = { name: 'lesson', lessonId: id };
   }
+
+  /** 地图上的已通关正式课提供两种重练方式，未通关课程直接进入打字。 */
+  async function chooseLesson(lesson: Lesson) {
+    if (lesson.kind === 'guide' || (app.progress[lesson.id]?.stars ?? 0) === 0) {
+      startLesson(lesson.id);
+      return;
+    }
+    replayLesson = lesson;
+    await tick();
+    if (picker?.isConnected && !picker.open) picker.showModal();
+  }
+
+  /** 重进珊瑚时优先复习上次通过这课的错键，旧记录缺失时练本课重点。 */
+  async function startCoral(lesson: Lesson) {
+    if (coralLoading) return;
+    unlockAudio();
+    const member = app.profile?.id;
+    const repo = app.repo;
+    const lastPass = (sessions: readonly SessionRec[]) =>
+      sessions.findLast(
+        (entry) =>
+          entry.kind === 'lesson' && entry.refId === lesson.id && isGamificationPass(entry),
+      );
+    let previous = lastPass(app.sessions);
+    if (!previous && member && repo) {
+      coralLoading = true;
+      try {
+        previous = lastPass(await repo.listSessions(member));
+      } catch {
+        // 成绩明细读取失败仍能用本课重点开始练习。
+      } finally {
+        coralLoading = false;
+      }
+    }
+    if (
+      !picker?.isConnected ||
+      !picker.open ||
+      replayLesson !== lesson ||
+      app.profile?.id !== member ||
+      app.repo !== repo
+    )
+      return;
+    picker.close();
+    app.route = {
+      name: 'drill',
+      coralFor: lesson.id,
+      ...buildCoral(lesson, [], undefined, weakHand, previous?.perKey),
+    };
+  }
   function startDrill() {
     unlockAudio();
     const learned = app.learnedKeys;
@@ -136,6 +197,7 @@
   function onkeydown(e: KeyboardEvent) {
     if (
       e.defaultPrevented ||
+      picker?.open ||
       e.isComposing ||
       e.ctrlKey ||
       e.metaKey ||
@@ -289,7 +351,7 @@
                 aria-current={isCur ? 'step' : undefined}
                 disabled={!open}
                 title={l.title}
-                onclick={() => startLesson(l.id)}
+                onclick={() => chooseLesson(l)}
               >
                 <span class="node-label">{l.kind === 'quiz' ? '考' : l.id}</span>
                 {#if best}
@@ -418,7 +480,71 @@
   </div>
 </section>
 
+<dialog
+  class="cap lesson-picker"
+  bind:this={picker}
+  aria-labelledby={pickerTitle}
+  onclose={() => (replayLesson = undefined)}
+>
+  {#if replayLesson}
+    {@const lesson = replayLesson}
+    <h2 id={pickerTitle}>{lesson.id} · {lesson.title}</h2>
+    <div class="practice-options">
+      <button
+        class="cap btn primary"
+        onclick={() => {
+          picker.close();
+          startLesson(lesson.id);
+        }}
+      >
+        <Icon name="play" size={18} />进行打字
+      </button>
+      <button
+        class="cap btn coral-choice"
+        disabled={coralLoading}
+        onclick={() => startCoral(lesson)}
+      >
+        <Icon name="sparkles" size={18} />修补珊瑚
+      </button>
+    </div>
+    <button class="cap btn" onclick={() => picker.close()}>取消</button>
+  {/if}
+</dialog>
+
 <style>
+  /* 同一网格中并列两个练习入口，键盘和触屏都能直接选择。 */
+  .lesson-picker {
+    width: min(410px, calc(100vw - 28px));
+    margin: auto;
+    padding: 22px;
+    background: var(--card);
+    color: var(--ink);
+    text-align: center;
+  }
+  .lesson-picker::backdrop {
+    background: #25223566;
+  }
+  .lesson-picker h2 {
+    margin: 0;
+    font-size: clamp(21px, 4vw, 26px);
+  }
+  .practice-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 18px 0 14px;
+  }
+  .practice-options .btn {
+    min-height: 52px;
+    justify-content: center;
+    padding: 7px 4px;
+    gap: 5px;
+    font-size: clamp(15px, 3vw, 18px);
+    white-space: nowrap;
+  }
+  .coral-choice {
+    background: #d7f4ed;
+  }
   .sea {
     --sky-height: clamp(86px, 24vh - 88px, 212px);
     --turn-width: clamp(196px, 14vw, 216px);

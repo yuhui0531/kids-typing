@@ -1,7 +1,7 @@
-// 试装卡片均返回完整的小图，不读取当前档案。
+// 试装卡片均返回完整的小图，不读取当前档案。by AI.Coding
 import { mascotArms, mascotFaceSvg } from '../art';
 import { ink, svg, group, landmarks } from './island-art';
-import { islandCostumes } from './island-mascots';
+import { islandCostumes, type IslandCostume } from './island-mascots';
 import { islandPalette } from './island-palette';
 export { islandPalette };
 
@@ -51,8 +51,15 @@ export function keyIcon(i: number) {
   );
 }
 
+/** 小八套装卡片同时预览拆出的头饰、脸饰和领饰。 */
 export function mascotIcon(i: number) {
-  const { body, arm, head, neck } = islandCostumes[i] ?? islandCostumes[0];
+  const {
+    body,
+    arm,
+    head,
+    neck,
+    face = '',
+  }: IslandCostume = islandCostumes[i] ?? islandCostumes[0];
   const tentacles = mascotArms
     .map(
       ({ path, suckers }) =>
@@ -63,7 +70,7 @@ export function mascotIcon(i: number) {
     )
     .join('');
   return svg(
-    `<g style="--ink:${ink};--mascot-body:${body}">${tentacles}${mascotFaceSvg}<g stroke="${ink}" stroke-width="2.35" stroke-linejoin="round" stroke-linecap="round">${head}${neck}</g></g>`,
+    `<g style="--ink:${ink};--mascot-body:${body}">${tentacles}${mascotFaceSvg}<g stroke="${ink}" stroke-width="2.35" stroke-linejoin="round" stroke-linecap="round">${head}${face}${neck}</g></g>`,
     '-7 -16 134 132',
   );
 }

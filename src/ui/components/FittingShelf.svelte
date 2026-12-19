@@ -1,12 +1,12 @@
 <!-- 主题、配饰和收藏共用一个试穿区，切换分类不丢掉正在搭配的单件。by AI.Coding -->
 <script lang="ts">
   import ShellCoin from './ShellCoin.svelte';
-  import { SHOP, shopItemAvailable, type Wear } from '../../engine/combo';
+  import { ownsShopItem, SHOP, shopItemAvailable, type Wear } from '../../engine/combo';
   import { missingThemes, themePrices, themeSlots } from '../../engine/island-style';
   import { islandNames } from '../../activities/islands/content';
   import type { Profile } from '../../store/db';
   import { app } from '../state.svelte';
-  import { keys, mascots, owns, type Outfit, type Item } from '../fitting';
+  import { keys, mascots, ownsTheme, type Outfit, type Item } from '../fitting';
   import { islandIcon, keyIcon, mascotIcon } from '../art/island-icons';
   import { targetTones } from './Keyboard.svelte';
   import Icon from './Icon.svelte';
@@ -56,13 +56,15 @@
   let part = $state<keyof Wear | 'base'>('base');
   const parts = $derived(tab === 1 ? keyboardParts : tab === 3 ? mascotParts : []);
   const selected = $derived(SHOP.find((i) => i.slot === part && i.id === wear[i.slot]));
-  const owned = $derived(SHOP.filter((item) => owns(profile, item.id)));
+  const owned = $derived(SHOP.filter((item) => ownsShopItem(item.id, profile.badges)));
   const wish = $derived(
-    SHOP.find((item) => item.id === profile.wish && !owns(profile, item.id) && available(item)),
+    SHOP.find(
+      (item) =>
+        item.id === profile.wish && !ownsShopItem(item.id, profile.badges) && available(item),
+    ),
   );
-  const sets = $derived(
-    islandNames.map((_, i) => i).filter((i) => !themePrices[i] || owns(profile, 'theme-' + i)),
-  );
+  const sets = $derived(islandNames.map((_, i) => i).filter((i) => ownsTheme(profile, i)));
+  const pendingThemes = $derived(missingThemes(style, profile.badges, profile.islandStyle));
   const worn = $derived(SHOP.filter((i) => wear[i.slot] === i.id));
   const choice = $derived(
     [
@@ -101,7 +103,7 @@
   }
   function priceLabel(i: number) {
     if (!themePrices[i]) return '免费';
-    if (owns(profile, 'theme-' + i)) return '已拥有';
+    if (ownsTheme(profile, i)) return '已拥有';
     if (!missingThemes(selection(i), profile.badges, profile.islandStyle).length) return '可沿用';
     return themePrices[i]!;
   }
@@ -146,19 +148,22 @@
 
 {#snippet piece(item: Item)}
   {@const active = wear[item.slot] === item.id}
-  {@const mine = owns(profile, item.id)}
+  {@const mine = ownsShopItem(item.id, profile.badges)}
+  {@const included = ownsShopItem(item.id, profile.badges, pendingThemes)}
+  {@const source = 'themeIndex' in item ? ' · ' + mascots[item.themeIndex] + '原配' : ''}
   <button
     class="outfit item"
     aria-label={item.name}
     aria-pressed={active}
     aria-describedby={uid + '-' + item.id}
-    title={active ? '点击摘下' + item.name : '试穿' + item.name}
+    title={(active ? '点击摘下' : '试穿') + item.name + source}
     onclick={() => toggle(item)}
   >
     <div class="art"><AccessoryArt {item} /></div>
     <b>{item.name}</b>
-    <small id={uid + '-' + item.id} class="price" class:paid={!mine}>
+    <small id={uid + '-' + item.id} class="price" class:paid={!included}>
       {#if mine}{active ? '已搭配' : '已拥有'}
+      {:else if included}套装包含
       {:else}<ShellCoin size={17} />{item.price}<span class="unit"> 枚贝壳币</span>{/if}
     </small>
     {#if active}{@render check()}{/if}
@@ -264,18 +269,20 @@
       </div>
     {:else}
       {@const pieces = SHOP.filter(
-        (item) => item.slot === part && (owns(profile, item.id) || available(item)),
+        (item) => item.slot === part && (ownsShopItem(item.id, profile.badges) || available(item)),
       )}
-      <div class="pieces" class:scrollable={pieces.length > 6}>
-        {#each pieces as item (item.id)}
-          {@render piece(item)}
-        {/each}
-      </div>
+      {#key part}
+        <div class="pieces" class:scrollable={pieces.length > 6}>
+          {#each pieces as item (item.id)}
+            {@render piece(item)}
+          {/each}
+        </div>
+      {/key}
       <div class="piece-tip">
         {#if selected}
           <strong>{selected.name}</strong>
           <button class="link" onclick={() => selected && toggle(selected)}>摘下</button>
-          {#if !owns(profile, selected.id)}
+          {#if !ownsShopItem(selected.id, profile.badges)}
             <button class="mini" onclick={() => selected && markWish(selected)}>
               {wish?.id === selected.id ? '取消心愿' : '设为心愿'}
             </button>
