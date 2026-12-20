@@ -189,6 +189,8 @@ export interface ActivityViewProps<Task = unknown> {
   compose(value: boolean): void;
   print(value: boolean): void;
   paused: boolean;
+  /** 外壳正在保存结算，本局画面马上退出或回到暂停状态。 */
+  saving?: boolean;
   checkpoint: Json;
   /** 保存纯 JSON 观测/作品，在每个可暂停点调用。 */
   update(payload: Json, safePoint?: boolean): void;

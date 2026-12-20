@@ -108,6 +108,8 @@
   let pending = $state<string>();
   let retryEvidence = $state.raw<Json>();
   let phase = $state<'loading' | 'ready' | 'run' | 'paused' | 'saving' | 'result'>('loading');
+  // 海岛保存期间沿用练习布局，避免即将卸载的键盘随版面重新栅格化。
+  const islandSaving = $derived(activity?.id === 'islands' && phase === 'saving');
   let error = $state('');
   let loadErr = $state(false);
   let redirect = false;
@@ -786,9 +788,14 @@
     onBack={() => void leave()}
     busy={phase === 'saving' || !!app.rest}
   >
-    <div class="activity-header-actions">
-      {#if phase === 'run'}
-        <button class="cap btn small pause" onclick={pause} aria-label="暂停并存档">
+    <div class="activity-header-actions" class:island-saving={islandSaving}>
+      {#if phase === 'run' || islandSaving}
+        <button
+          class="cap btn small pause"
+          disabled={islandSaving}
+          onclick={pause}
+          aria-label="暂停并存档"
+        >
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M11 3v10" /></svg>
           <span>暂停并存档</span>
         </button>
@@ -796,7 +803,7 @@
           <button
             type="button"
             class="cap btn small desktop-restart"
-            disabled={!!app.rest || composing}
+            disabled={!!app.rest || composing || islandSaving}
             onclick={() => requestRestart('bar')}
           >
             <Icon name="restart" size={16} />
@@ -807,7 +814,10 @@
       <SyncChip />
     </div>
   </PageHeader>
-  <main class="pagecol stage" class:centered={phase !== 'run' && phase !== 'result'}>
+  <main
+    class="pagecol stage"
+    class:centered={phase !== 'run' && phase !== 'result' && !islandSaving}
+  >
     {#if phase === 'loading'}
       <div class="launch loading" role="status">
         <div class="launch-art" aria-hidden="true">
@@ -1005,6 +1015,7 @@
             {discard}
             {restart}
             paused={phase !== 'run' || !!app.rest}
+            saving={islandSaving}
             checkpoint={run?.payload ?? null}
             {update}
             {finish}
@@ -1045,7 +1056,7 @@
           </div>
         </div>
       {/if}
-      {#if phase === 'saving'}<p role="status">正在保存成绩…</p>{/if}
+      {#if phase === 'saving' && !islandSaving}<p role="status">正在保存成绩…</p>{/if}
     {/if}
     {#if phase === 'result' && run && result && activity && suspiciousActivity(activity.id, run, result)}
       <p role="status">本局速度异常，成绩和奖励暂不计入。</p>
@@ -1054,6 +1065,7 @@
     {#if error && !pauseDialog.isSettlementRetry}<p role="alert">{error}</p>{/if}
   </main>
 </section>
+{#if islandSaving}<p class="island-save-status" role="status">正在保存成绩…</p>{/if}
 
 <RestartDialog
   open={restartOpen && !app.rest && phase !== 'saving' && phase !== 'result'}
@@ -1102,6 +1114,24 @@
     align-items: center;
     gap: 6px;
     min-height: 40px;
+  }
+  /* 保留窄屏顶栏的换行高度。 */
+  .island-saving :is(.pause, .desktop-restart) {
+    visibility: hidden;
+  }
+  .island-save-status {
+    /* 提示随视口定位，避免窄屏滚动时移出可见范围或改变练习网格。 */
+    position: fixed;
+    inset-inline: 0;
+    inset-block-end: max(8px, env(safe-area-inset-bottom));
+    width: fit-content;
+    max-width: calc(100% - 24px);
+    margin-inline: auto;
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: var(--card);
+    text-align: center;
+    pointer-events: none;
   }
   .new-badge-tip {
     display: flex;

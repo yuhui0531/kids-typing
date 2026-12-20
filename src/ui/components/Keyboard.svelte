@@ -39,6 +39,7 @@
     platform,
     target = undefined,
     pressCodes = undefined,
+    keepPressHints = false,
     shift = undefined,
     flash = undefined,
     shiftCue = undefined,
@@ -57,6 +58,8 @@
     target?: string;
     /** 只为本关会下压的键帽提前准备变换，暂停或减弱动画时释放提示。 */
     pressCodes?: ReadonlySet<string>;
+    /** 保存海岛成绩时沿用退出前的键帽提示。 */
+    keepPressHints?: boolean;
     shift?: string;
     /** 按键反馈：n 变化时重新触发动画 */
     flash?: { code: string; ok: boolean; n: number; spark?: boolean };
@@ -81,9 +84,12 @@
   }
 
   const layout = $derived(rows(platform));
-  const moving = $derived(
-    animated && app.profile?.settings.animations !== false && !prefersReducedMotion.current,
+  const motionEnabled = $derived(
+    app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
+  const moving = $derived(animated && motionEnabled);
+  // 键帽的动画和输入照常停止，已经存在的渲染提示可延续到本局卸载。
+  const hintPress = $derived((moving || keepPressHints) && motionEnabled);
   const preference = $derived.by(() => {
     if (heat) return undefined;
     if (stylePreview !== undefined || !app.profile) return stylePreview;
@@ -198,7 +204,7 @@
           data-f={fingerAttr(k.code)}
           data-individual-keycap={art ? design : undefined}
           style:--w={k.w}
-          style:will-change={moving && pressCodes?.has(k.code) ? 'transform' : undefined}
+          style:will-change={hintPress && pressCodes?.has(k.code) ? 'transform' : undefined}
           style:--custom-top={art ? art.top : undefined}
           style:--custom-side={art ? art.side : undefined}
           style:--custom-ink={art ? art.ink : undefined}

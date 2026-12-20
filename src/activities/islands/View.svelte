@@ -38,6 +38,7 @@
     elapsedMs,
     activityVer,
     paused,
+    saving = false,
     checkpoint,
     update,
     finish,
@@ -105,9 +106,18 @@
     !paused && profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
   // 仅预备题面窗口内的键帽，覆盖刚敲完的回弹和后续按键，长关也最多提示 12 个键。
-  const pressCodes = $derived(animated ? pressCodesFor(sequence) : undefined);
+  const practicePressCodes = $derived(animated ? pressCodesFor(sequence) : undefined);
+  let finishingPressCodes = $state.raw<ReadonlySet<string>>();
+  const pressCodes = $derived(saving ? finishingPressCodes : practicePressCodes);
   const targetCode = $derived(guided && !paused ? code : undefined);
   const handTargets = $derived(targetCode ? [targetCode] : []);
+
+  // 沿用上一帧已提交的键帽提示，最后一键和外壳超时都可直接进入保存。
+  $effect(() => {
+    if (!paused) finishingPressCodes = practicePressCodes;
+    // 暂停（含保存失败）时释放，重试结算不重新创建键帽图层。
+    else if (!saving) finishingPressCodes = undefined;
+  });
 
   // 与主线共用停顿时长和演示速度。示范只驱动手影，不产生击键、音效或成绩。
   $effect(() => {
@@ -435,7 +445,14 @@
   </div>
 
   <div class="kb-wrap" class:still={!animated}>
-    <Keyboard {platform} {flash} {animated} {pressCodes} target={targetCode}>
+    <Keyboard
+      {platform}
+      {flash}
+      {animated}
+      {pressCodes}
+      keepPressHints={saving}
+      target={targetCode}
+    >
       {#snippet hands()}
         <Hands
           bind:this={handGuide}
