@@ -3,7 +3,7 @@
   import { SHOWCASE_LIMIT } from '../../engine/member-appearance';
   import type { ShowcaseItem } from '../showcase';
   import Icon from './Icon.svelte';
-  import IslandBadgeArt from './IslandBadgeArt.svelte';
+  import BadgeArt from './BadgeArt.svelte';
 
   let {
     open,
@@ -137,8 +137,8 @@
           {:else}
             <div class="pin-front">
               <div class="pin-art" class:single={visibleBadges.length === 1}>
-                {#if item.isIslandBadge}
-                  <IslandBadgeArt id={item.id} size={artSize} />
+                {#if !item.collectionInfo}
+                  <BadgeArt id={item.id} size={artSize} />
                 {:else}
                   <span class="pin-emoji" aria-hidden="true">{item.icon}</span>
                 {/if}

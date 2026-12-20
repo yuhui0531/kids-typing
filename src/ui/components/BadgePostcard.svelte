@@ -3,7 +3,7 @@
   import { SHOWCASE_LIMIT } from '../../engine/member-appearance';
   import type { ShowcaseItem } from '../showcase';
   import Icon from './Icon.svelte';
-  import IslandBadgeArt from './IslandBadgeArt.svelte';
+  import BadgeArt from './BadgeArt.svelte';
   import Mascot from './Mascot.svelte';
   import ModalSheet from './ModalSheet.svelte';
 
@@ -66,8 +66,8 @@
         {#each visibleBadges as item (item.id)}
           <div class="postcard-item">
             <div class="postcard-art">
-              {#if item.isIslandBadge}
-                <IslandBadgeArt id={item.id} size={56} />
+              {#if !item.collectionInfo}
+                <BadgeArt id={item.id} size={56} />
               {:else}
                 <span class="postcard-emoji" aria-hidden="true">{item.icon}</span>
               {/if}

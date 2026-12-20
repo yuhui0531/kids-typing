@@ -1,9 +1,8 @@
 <!-- 结算页 / 游戏结束：轻量提示本次新得的徽章，不遮挡结束练习，支持直接放到展示板 -->
 <script lang="ts">
   import type { Badge } from '../../content/badges';
-  import { ISLAND_BADGE_SET } from '../../content/island-badges';
   import { app } from '../state.svelte';
-  import IslandBadgeArt from './IslandBadgeArt.svelte';
+  import BadgeArt from './BadgeArt.svelte';
   import Icon from './Icon.svelte';
 
   let { badges }: { badges: readonly Badge[] } = $props();
@@ -42,11 +41,7 @@
       {#each uniqueBadges as b, i (b.id)}
         {@const pinned = showcase.includes(b.id)}
         <li class="newbadge" style:animation-delay="{0.35 + i * 0.08}s">
-          {#if ISLAND_BADGE_SET.has(b.id)}
-            <IslandBadgeArt id={b.id} size={52} />
-          {:else}
-            <span class="medal got sm-medal" aria-hidden="true">{b.icon}</span>
-          {/if}
+          <BadgeArt id={b.id} size={52} />
           <span class="nb-title">{b.title}</span>
           {#if pinned}
             <span class="nb-pin on"><Icon name="check" size={14} />已在展示板</span>
@@ -119,11 +114,6 @@
     font-size: 14px;
     font-weight: 800;
     line-height: 1.25;
-  }
-  .sm-medal {
-    width: 52px;
-    height: 52px;
-    font-size: 26px;
   }
   .nb-pin {
     display: inline-flex;

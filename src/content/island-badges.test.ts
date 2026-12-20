@@ -11,7 +11,7 @@ import {
   ISLAND_BADGE_IDS,
   type IslandBadgeSession,
 } from './island-badges';
-import IslandBadgeArt from '../ui/components/IslandBadgeArt.svelte';
+import BadgeArt from '../ui/components/BadgeArt.svelte';
 import BadgeShowcase from '../ui/components/BadgeShowcase.svelte';
 import BadgePostcard from '../ui/components/BadgePostcard.svelte';
 import NewBadges from '../ui/components/NewBadges.svelte';
@@ -771,8 +771,8 @@ describe('逐枚海岛徽章判定（正例与反例）', () => {
 describe('海岛徽章插画与展示组件渲染校验', () => {
   it('8 枚海岛徽章均渲染 64×64 独特轮廓 SVG', () => {
     const rendered = ISLAND_BADGE_IDS.map((id) => {
-      const { body } = render(IslandBadgeArt, { props: { id, size: 64 } });
-      expect(body).toContain('viewBox="0 0 64 64"');
+      const { body } = render(BadgeArt, { props: { id, size: 64 } });
+      expect(body).toContain('viewBox="0 0 96 96"');
       expect(body).toContain(`data-badge-art="${id}"`);
       return body;
     });
@@ -785,7 +785,6 @@ describe('海岛徽章插画与展示组件渲染校验', () => {
       title: b.title,
       icon: b.icon,
       story: b.storyTemplate,
-      isIslandBadge: true,
     }));
 
     for (const count of [1, 2, 3]) {
@@ -811,7 +810,6 @@ describe('海岛徽章插画与展示组件渲染校验', () => {
             title: '领航小作者',
             icon: '📘',
             story: getBadgeStory('island-route-author'),
-            isIslandBadge: true,
           },
         ],
         onClose: () => {},

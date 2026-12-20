@@ -218,7 +218,7 @@
 
 <section class="screen on" id="map">
   <header class="top pagecol">
-    {#if app.profile}<MemberMenu profile={app.profile} size={38} />{/if}
+    {#if app.profile}<MemberMenu profile={app.profile} size={48} prominent />{/if}
     <div class="goal">
       <GoalRing minutes={goal.minutes} goal={GOAL_MINUTES} met={goal.met} />
       <div class="t">
@@ -552,12 +552,13 @@
     --key-gap: clamp(8px, 0.85vw, 14px);
     --key-font: clamp(14px, 1.22vw, 18px);
   }
-  /* 目标栏是进度信息，其余入口共享等宽列，余额和同步状态变化时不挤动邻钮。 */
+  /* 首页成员卡给五枚徽章预留一行，其他入口与目标栏沿用原有布局。 */
   .top {
     display: grid;
     grid-template-columns:
-      minmax(0, 1fr) clamp(242px, 22vw, 332px)
+      minmax(195px, 1.6fr) clamp(242px, 22vw, 332px)
       repeat(6, minmax(0, 1fr));
+    grid-template-rows: minmax(72px, auto);
     grid-auto-rows: var(--key-height);
     align-items: stretch;
     flex: none;
@@ -679,6 +680,22 @@
     }
     .goal {
       grid-column: span 3;
+    }
+    .top :global(.member-trigger.prominent) {
+      grid-column: span 2;
+    }
+  }
+  @media (max-width: 700px) {
+    .top {
+      grid-template-rows: minmax(78px, auto);
+    }
+  }
+  @media (max-width: 360px) {
+    .top {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .goal {
+      grid-column: 1 / -1;
     }
   }
   .sea.themed {

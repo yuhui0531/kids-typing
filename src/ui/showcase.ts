@@ -1,6 +1,6 @@
 import { COLLECTIONS } from '../activities/index';
 import { BADGES } from '../content/badges';
-import { getBadgeStory, ISLAND_BADGE_SET } from '../content/island-badges';
+import { getBadgeStory } from '../content/island-badges';
 import { SHOWCASE_LIMIT } from '../engine/member-appearance';
 
 export interface ShowcaseItem {
@@ -8,7 +8,6 @@ export interface ShowcaseItem {
   title: string;
   icon: string;
   story: string;
-  isIslandBadge: boolean;
   collectionInfo?: string;
 }
 
@@ -22,7 +21,6 @@ export function ownedShowcaseItems(owned: Readonly<Record<string, number>> = {})
       title: badge.title,
       icon: badge.icon,
       story: getBadgeStory(badge.id),
-      isIslandBadge: ISLAND_BADGE_SET.has(badge.id),
     });
   }
   for (const key of Object.keys(owned)) {
@@ -34,7 +32,6 @@ export function ownedShowcaseItems(owned: Readonly<Record<string, number>> = {})
       title: entry.rule.label(id),
       icon: entry.activity.icon,
       story: getBadgeStory(key),
-      isIslandBadge: false,
       collectionInfo: '出海图鉴',
     });
   }

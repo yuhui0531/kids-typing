@@ -24,7 +24,7 @@
   } from '../../engine/member-appearance';
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
-  import IslandBadgeArt from './IslandBadgeArt.svelte';
+  import BadgeArt from './BadgeArt.svelte';
   import MiniBadgeStrip from './MiniBadgeStrip.svelte';
   import { ownedShowcaseItems, selectedShowcaseItems, type ShowcaseItem } from '../showcase';
 
@@ -33,12 +33,14 @@
     label,
     disabled = false,
     size = 34,
+    prominent = false,
     onSwitch,
   }: {
     profile: Profile;
     label?: string;
     disabled?: boolean;
     size?: number;
+    prominent?: boolean;
     onSwitch?: (id: string) => Promise<void>;
   } = $props();
 
@@ -65,6 +67,7 @@
   const showcaseEditLabel = $derived(showcaseOpen ? '收起徽章选择' : '编辑徽章展览');
   const ownedBadges = $derived(ownedShowcaseItems(profile.badges));
   const shownBadges = $derived(selectedShowcaseItems(ownedBadges, showcase));
+  const savedBadges = $derived(selectedShowcaseItems(ownedBadges, profile.showcase));
   const badgeChanged = $derived(
     showcase.length !== originalShowcase.length ||
       showcase.some((id, index) => id !== originalShowcase[index]),
@@ -173,15 +176,24 @@
 
 <button
   class="cap btn member-trigger"
+  class:prominent
   type="button"
   aria-haspopup="dialog"
+  aria-label={displayName}
   data-member-id={profile.id}
   {disabled}
   onclick={open}
 >
-  <Avatar name={profile.avatar} frame={profile.settings.avatarFrame} {size} />
-  {@render nameColor(displayName, profile.settings.nicknameColor, profile.settings.animations)}
-  <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+  <span class="trigger-portrait">
+    <Avatar name={profile.avatar} frame={profile.settings.avatarFrame} {size} />
+  </span>
+  <span class="trigger-info">
+    <span class="trigger-name">
+      {@render nameColor(displayName, profile.settings.nicknameColor, profile.settings.animations)}
+    </span>
+    {#if prominent}<MiniBadgeStrip items={savedBadges} large decorative />{/if}
+  </span>
+  <svg class="trigger-chevron" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
     <path
       d="m4 6 4 4 4-4"
       fill="none"
@@ -207,8 +219,8 @@
 {/snippet}
 
 {#snippet miniBadge(item: ShowcaseItem)}
-  {#if item.isIslandBadge}
-    <IslandBadgeArt id={item.id} size={18} />
+  {#if !item.collectionInfo}
+    <BadgeArt id={item.id} size={18} />
   {:else}
     <span aria-hidden="true">{item.icon}</span>
   {/if}
@@ -480,13 +492,69 @@
     padding: 4px 9px;
     background: var(--card);
   }
-  .member-trigger span {
+  .trigger-portrait {
+    display: grid;
+    flex: none;
+    place-items: center;
+  }
+  .trigger-info {
+    display: grid;
+    min-width: 0;
+  }
+  .trigger-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .member-trigger :global(svg) {
     flex: none;
+  }
+  .member-trigger.prominent {
+    justify-content: flex-start;
+    gap: 7px;
+    padding: 4px 8px;
+  }
+  .prominent .trigger-name {
+    font-size: clamp(15px, 1.5vw, 22px);
+    line-height: 1.1;
+    font-weight: 800;
+  }
+  .prominent .trigger-info {
+    gap: 2px;
+  }
+  .prominent .trigger-chevron {
+    margin-inline-start: auto;
+  }
+  @media (max-width: 700px) {
+    .member-trigger.prominent {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      justify-items: start;
+      align-content: center;
+      gap: 2px 4px;
+      padding: 4px;
+    }
+    .prominent .trigger-portrait :global(svg) {
+      max-width: 41px;
+      max-height: 41px;
+    }
+    .prominent .trigger-info {
+      display: contents;
+    }
+    .prominent .trigger-name {
+      justify-self: stretch;
+      min-width: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .prominent .trigger-info :global(.mini-badge-strip) {
+      grid-row: 2;
+      grid-column: 1 / -1;
+    }
+    .prominent .trigger-chevron {
+      grid-column: 3;
+      width: 12px;
+    }
   }
   .member-sheet {
     /* 覆盖全局外边距重置，菜单按可视窗口居中。 */

@@ -4,11 +4,11 @@
   import PageHeader from '../components/PageHeader.svelte';
   import { monthDay } from '../../engine/time';
   import { BADGES, BADGE_GROUPS, type Badge, type BadgeGroup } from '../../content/badges';
-  import { evaluateIslandBadges, ISLAND_BADGE_SET } from '../../content/island-badges';
+  import { evaluateIslandBadges } from '../../content/island-badges';
   import ReefScroll from '../../activities/reef/ReefScroll.svelte';
   import { app } from '../state.svelte';
   import Icon, { type IconName } from '../components/Icon.svelte';
-  import IslandBadgeArt from '../components/IslandBadgeArt.svelte';
+  import BadgeArt from '../components/BadgeArt.svelte';
   import BadgeShowcase from '../components/BadgeShowcase.svelte';
   import { SHOWCASE_LIMIT } from '../../engine/member-appearance';
   import { ownedShowcaseItems } from '../showcase';
@@ -226,8 +226,8 @@
               </div>
               <div class="slot-main">
                 <div class="slot-art-wrap">
-                  {#if item.isIslandBadge}
-                    <IslandBadgeArt id={item.id} size={56} />
+                  {#if !item.collectionInfo}
+                    <BadgeArt id={item.id} size={56} />
                   {:else}
                     <span class="medal got slot-medal" aria-hidden="true">{item.icon}</span>
                   {/if}
@@ -314,11 +314,7 @@
           <div class="label"><Icon name="sparkle" size={16} /> 快要得到</div>
           {#each soon as b (b.id)}
             <div class="soon-row">
-              {#if ISLAND_BADGE_SET.has(b.id)}
-                <IslandBadgeArt id={b.id} size={38} earned={false} />
-              {:else}
-                <span class="medal sm">{b.icon}</span>
-              {/if}
+              <BadgeArt id={b.id} size={38} earned={false} />
               <div class="soon-main">
                 <div class="soon-top"><b>{b.title}</b><small>还差 {left(b)}</small></div>
                 <div class="meter"><i style:width="{ratio(b) * 100}%"></i></div>
@@ -371,11 +367,7 @@
             {@const at = got[b.id]}
             {@const pinned = selectedIds.includes(b.id)}
             <div class="bw-tile" class:got={at}>
-              {#if ISLAND_BADGE_SET.has(b.id)}
-                <IslandBadgeArt id={b.id} size={64} earned={Boolean(at)} />
-              {:else}
-                <span class="medal" class:got={at}>{b.icon}</span>
-              {/if}
+              <BadgeArt id={b.id} size={64} earned={Boolean(at)} />
               <b>{b.title}</b>
               {#if at}
                 <small class="when">{date(at)}得到</small>
