@@ -133,11 +133,16 @@ async function checkFitting(page: Page) {
       .toBeGreaterThanOrEqual(74);
   }
   await button('键盘').click();
-  // 新增音效后，向左循环先到音效，再到键帽。
+  // 方向键按货架顺序循环，个性键帽有独立的 30 款目录。
   await tab('键盘皮肤').press('ArrowLeft');
   await expect(tab('音效')).toBeFocused();
   await expect(button('水晶铃音')).toContainText('300');
   await tab('音效').press('ArrowLeft');
+  await expect(tab('个性键帽')).toBeFocused();
+  await expect(room.getByRole('tabpanel', { name: '个性键帽' }).getByRole('button')).toHaveCount(
+    30,
+  );
+  await tab('个性键帽').press('ArrowLeft');
   await expect(tab('键帽')).toBeFocused();
   await button('珊瑚粉').click();
   await expect(pink).toBeVisible();
