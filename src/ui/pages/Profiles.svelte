@@ -133,7 +133,7 @@
               aria-pressed={avatar === a}
               onclick={() => (avatar = a)}
             >
-              <Avatar name={a} />
+              <Avatar name={a} animated={avatar === a} />
               {#if avatar === a}
                 <span class="tag">{name.trim() || '我'}</span>
                 <span class="tick"><Icon name="check" size={20} /></span>
@@ -162,7 +162,7 @@
                 aria-pressed={avatar === id}
                 onclick={() => (avatar = id)}
               >
-                <Avatar name={id} size={48} />
+                <Avatar name={id} size={48} animated={avatar === id} />
                 {option.label}
               </button>
             {/each}

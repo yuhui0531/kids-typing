@@ -410,8 +410,8 @@ describe('PIN 与成员', () => {
     const member = `/api/members/${f.member.id}`;
     const path = member + '/appearance';
     const patch = {
-      avatar: 'owl',
-      avatarFrame: 'star-compass',
+      avatar: 'bubble-jelly',
+      avatarFrame: 'orbit-stars',
       nickname: ' 小岛队长 ',
       nicknameColor: 'ocean',
     };
@@ -437,14 +437,14 @@ describe('PIN 与成员', () => {
     expect(saved.status).toBe(200);
     expect(saved.body).toMatchObject({
       name: '小岛队长',
-      avatar: 'owl',
-      settings: { ...f.member.settings, avatarFrame: 'star-compass', nicknameColor: 'ocean' },
+      avatar: 'bubble-jelly',
+      settings: { ...f.member.settings, avatarFrame: 'orbit-stars', nicknameColor: 'ocean' },
     });
     const cleared = await child.call('PATCH', path, { nickname: '' });
     expect(cleared.status).toBe(200);
     const synced = (await f.c.call('GET', '/api/pull')).body.members[0];
     expect(synced.name).toBeUndefined();
-    expect(synced).toMatchObject({ avatar: 'owl', settings: saved.body.settings });
+    expect(synced).toMatchObject({ avatar: 'bubble-jelly', settings: saved.body.settings });
   });
 
   it('没验证 PIN 调成员管理接口返回 403；跨设备输错 5 次被锁', async () => {

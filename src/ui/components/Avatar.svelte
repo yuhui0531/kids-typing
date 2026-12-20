@@ -1,11 +1,23 @@
 <!-- 带框头像共用原插画，装饰位于外圈并给动物轮廓留出空间。by AI.Coding -->
 <script lang="ts">
   import { avatarSvg } from '../art';
+  import { app } from '../state.svelte';
   import { isAvatarFrame, type AvatarFrame } from '../../engine/member-appearance';
 
-  let { name, size = 110, frame }: { name: string; size?: number; frame?: AvatarFrame } = $props();
+  let {
+    name,
+    size = 110,
+    frame,
+    animated = true,
+  }: {
+    name: string;
+    size?: number;
+    frame?: AvatarFrame;
+    animated?: boolean;
+  } = $props();
 
   const gradientId = $props.id();
+  const motion = $derived(animated && app.profile?.settings.animations !== false);
   const frameArt = {
     'shell-gold': {
       light: '#FFF2B0',
@@ -40,6 +52,48 @@
         <path d="M14 47l2 5 5 3-5 3-2 5-2-5-5-3 5-3Zm82 0 2 5 5 3-5 3-2 5-2-5-5-3 5-3Z" fill="#CEEEFD"/>
         <circle cx="26" cy="26" r="2" fill="#F6E9FF"/><circle cx="84" cy="26" r="2" fill="#F6E9FF"/>`,
     },
+    'orbit-stars': {
+      light: '#BDAEFB',
+      deep: '#4D4D8C',
+      line: '#383666',
+      details: `<circle cx="55" cy="55" r="46" stroke="#CFDFFF" stroke-width="1.7" stroke-dasharray="2 7"/>
+        <g class="avatar-orbit" fill="#FFDB84">
+          <path d="m56 2 3 6 6 3-6 2-3 6-3-6-6-2 6-3Z"/>
+          <path d="m100 75 2 4 4 2-4 2-2 4-2-4-4-2 4-2Z" fill="#D5EEFF"/>
+          <path d="m30 91 2 4 5 2-5 2-2 4-2-4-4-2 4-2Z" fill="#F2CEFF"/>
+        </g>`,
+    },
+    'bubble-glass': {
+      light: '#D0FFFD',
+      deep: '#48A8BE',
+      line: '#33758D',
+      details: `<path d="M12 40A46 46 0 0 1 89 23M21 87a46 46 0 0 0 78-18" stroke="#F0FFFE" stroke-width="2.4" stroke-linecap="round"/>
+        <g class="avatar-bubble" fill="#D8FCFF" stroke="#4BA4C0">
+          <circle cx="11" cy="67" r="6.4"/><circle cx="20" cy="85" r="4.6"/>
+          <circle cx="99" cy="49" r="7"/><circle cx="92" cy="30" r="4.8"/><circle cx="86" cy="17" r="3"/>
+          <path d="M8 67q0-3 2-3m87-15q0-4 3-4" stroke="#FFF" stroke-linecap="round"/>
+        </g>`,
+    },
+    'petal-breeze': {
+      light: '#FFE3CE',
+      deep: '#DC87A9',
+      line: '#A45783',
+      details: `<path d="M13 71Q23 102 53 100m44-29q-10 31-40 29" stroke="#8A9C72" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+        <path d="M15 76q10-3 12 10-10 0-12-10m16 16q7-7 14 4-11 4-14-4m64-16q-10-3-12 10 10 0 12-10M79 92q-7-7-14 4 11 4 14-4" fill="#B6C596"/>
+        <g class="avatar-petal">
+          <path d="M19 20q5-10 14-4 2 8-12 12Zm62-4q9-6 14 4l-2 8q-14-4-12-12Zm-31 81q-9-7-5-12 7 0 10 6 3-6 10-6 4 5-5 12l-5 7Z" fill="#FFD0DD"/>
+          <circle cx="55" cy="97" r="3" fill="#FFECB5"/>
+        </g>`,
+    },
+    'aurora-glow': {
+      light: '#B9F5E5',
+      deep: '#6677BB',
+      line: '#3E618D',
+      details: `<circle class="avatar-shimmer" cx="55" cy="55" r="45.5" stroke="#E0FFF9" stroke-width="2.6" stroke-dasharray="44 13 23 17 58 18"/>
+        <path d="M12 59q10-8 12-18m74 10Q87 61 86 70" stroke="#C6F3FD" stroke-width="3" stroke-linecap="round"/>
+        <path d="m55 2 2.5 7 7 3-7 2.5-2.5 7-3-7-7-2.5 7-3Z" fill="#E1FBF1"/>
+        <path d="m54 94 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#D5C5FF"/>`,
+    },
   } satisfies Record<
     Exclude<AvatarFrame, 'none'>,
     { light: string; deep: string; line: string; details: string }
@@ -47,7 +101,13 @@
   const border = $derived(isAvatarFrame(frame) && frame !== 'none' ? frameArt[frame] : undefined);
 </script>
 
-<svg viewBox="0 0 110 110" style:width="{size}px" style:height="{size}px" aria-hidden="true">
+<svg
+  class:motion
+  viewBox="0 0 110 110"
+  style:width="{size}px"
+  style:height="{size}px"
+  aria-hidden="true"
+>
   {#if border}
     <defs>
       <linearGradient id={gradientId} x1="0%" x2="100%" y1="0%" y2="100%">
@@ -85,3 +145,73 @@
     {@html avatarSvg(name)}
   {/if}
 </svg>
+
+<style>
+  /* 只移动插画内的小部件，缩略图停用动画时保留完整图案。 */
+  @media (prefers-reduced-motion: no-preference) {
+    .motion :global(.avatar-float) {
+      animation: avatar-float 5s ease-in-out infinite;
+    }
+    .motion :global(.avatar-wing) {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: avatar-wing 3.4s ease-in-out infinite;
+    }
+    .motion :global(.avatar-bubble) {
+      animation: avatar-bubble 5.2s ease-in-out infinite;
+    }
+    .motion :global(.avatar-spark) {
+      animation: avatar-spark 4.6s ease-in-out infinite;
+    }
+    .motion :global(.avatar-orbit) {
+      transform-origin: center;
+      animation: avatar-orbit 15s linear infinite;
+    }
+    .motion :global(.avatar-petal) {
+      transform-origin: center;
+      animation: avatar-petal 6s ease-in-out infinite;
+    }
+    .motion :global(.avatar-shimmer) {
+      animation: avatar-shimmer 8s linear infinite;
+    }
+  }
+  @keyframes avatar-float {
+    50% {
+      transform: translateY(-4px);
+    }
+  }
+  @keyframes avatar-wing {
+    50% {
+      transform: scaleX(0.8);
+    }
+  }
+  @keyframes avatar-bubble {
+    50% {
+      transform: translateY(-5px);
+      opacity: 0.68;
+    }
+  }
+  @keyframes avatar-spark {
+    55% {
+      opacity: 0.42;
+    }
+  }
+  @keyframes avatar-orbit {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes avatar-petal {
+    35% {
+      transform: rotate(8deg);
+    }
+    75% {
+      transform: rotate(-7deg);
+    }
+  }
+  @keyframes avatar-shimmer {
+    to {
+      stroke-dashoffset: -173;
+    }
+  }
+</style>

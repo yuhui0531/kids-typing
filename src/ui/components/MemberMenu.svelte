@@ -6,6 +6,8 @@
   import { errorText } from '../../store/family';
   import type { Profile } from '../../store/db';
   import {
+    animatedAvatarFrames,
+    animatedAvatarIds,
     avatarFrames,
     isAvatarFrame,
     isNicknameColor,
@@ -164,68 +166,90 @@
   </header>
 
   <form onsubmit={save}>
-    <fieldset disabled={saving}>
-      <label>昵称<input class="cap" maxlength="20" bind:value={nickname} /></label>
-      <fieldset>
-        <legend>头像样式</legend>
-        {#snippet avatarOption(id: string)}
-          <button type="button" aria-pressed={avatar === id} onclick={() => (avatar = id)}>
-            <Avatar name={id} size={44} />
-            {AVATARS[id]!.label}
-          </button>
-        {/snippet}
-        <div class="choices avatars">
-          {#each featured as id (id)}
-            {@render avatarOption(id)}
-          {/each}
-          <button
-            type="button"
-            class="more"
-            aria-expanded={moreAvatars}
-            onclick={toggleMoreAvatars}
-          >
-            <b aria-hidden="true">{moreAvatars ? '−' : '＋'}</b>
-            {moreAvatars ? '收起头像' : '更多头像'}
-          </button>
-        </div>
-        {#if moreAvatars}
-          <div class="choices avatars expanded" role="group" aria-label="更多头像样式">
-            {#each avatarIds.filter((id) => !featured.includes(id)) as id (id)}
+    <div class="appearance-scroll">
+      <fieldset class="appearance-fields" disabled={saving}>
+        <label>昵称<input class="cap" maxlength="20" bind:value={nickname} /></label>
+        <fieldset>
+          <legend>头像样式</legend>
+          {#snippet avatarOption(id: string)}
+            <button
+              type="button"
+              aria-label={AVATARS[id]!.label}
+              aria-pressed={avatar === id}
+              onclick={() => (avatar = id)}
+            >
+              <Avatar name={id} size={44} animated={avatar === id} />
+              {AVATARS[id]!.label}
+              {#if animatedAvatarIds.some((animated) => animated === id)}
+                <span class="motion-label" aria-hidden="true">动态</span>
+              {/if}
+            </button>
+          {/snippet}
+          <div class="choices avatars">
+            {#each featured as id (id)}
               {@render avatarOption(id)}
             {/each}
+            <button
+              type="button"
+              class="more"
+              aria-expanded={moreAvatars}
+              onclick={toggleMoreAvatars}
+            >
+              <b aria-hidden="true">{moreAvatars ? '−' : '＋'}</b>
+              {moreAvatars ? '收起头像' : '更多头像'}
+            </button>
           </div>
-        {/if}
-      </fieldset>
+          {#if moreAvatars}
+            <div class="choices avatars expanded" role="group" aria-label="更多头像样式">
+              {#each avatarIds.filter((id) => !featured.includes(id)) as id (id)}
+                {@render avatarOption(id)}
+              {/each}
+            </div>
+          {/if}
+        </fieldset>
 
-      <fieldset>
-        <legend>头像框</legend>
-        <div class="choices avatars frames">
-          {#each frames as id (id)}
-            <button type="button" aria-pressed={frame === id} onclick={() => (frame = id)}>
-              <Avatar name={avatar || profile.avatar} frame={id} size={46} />
-              {avatarFrames[id]}
-            </button>
-          {/each}
-        </div>
-      </fieldset>
+        <fieldset>
+          <legend>头像框</legend>
+          <div class="choices avatars frames">
+            {#each frames as id (id)}
+              <button
+                type="button"
+                aria-label={avatarFrames[id]}
+                aria-pressed={frame === id}
+                onclick={() => (frame = id)}
+              >
+                <Avatar
+                  name={avatar || profile.avatar}
+                  frame={id}
+                  size={46}
+                  animated={frame === id}
+                />
+                {avatarFrames[id]}
+                {#if Object.hasOwn(animatedAvatarFrames, id)}
+                  <span class="motion-label" aria-hidden="true">动态</span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+        </fieldset>
 
-      <fieldset>
-        <legend>昵称颜色</legend>
-        <div class="choices colors">
-          {#each colors as id (id)}
-            {@const tone = nicknameColors[id]}
-            <button type="button" aria-pressed={color === id} onclick={() => (color = id)}>
-              <i style:background={tone.value}></i>{tone.label}
-            </button>
-          {/each}
-        </div>
+        <fieldset>
+          <legend>昵称颜色</legend>
+          <div class="choices colors">
+            {#each colors as id (id)}
+              {@const tone = nicknameColors[id]}
+              <button type="button" aria-pressed={color === id} onclick={() => (color = id)}>
+                <i style:background={tone.value}></i>{tone.label}
+              </button>
+            {/each}
+          </div>
+        </fieldset>
       </fieldset>
-
-      {#if message}<p class="error" role="alert">{message}</p>{/if}
-      <button class="cap btn primary save" type="submit" disabled={!edited}>
-        {saving ? '正在保存…' : '保存设置'}
-      </button>
-    </fieldset>
+    </div>
+    {#if message}<p class="error" role="alert">{message}</p>{/if}
+    <button class="cap btn primary save" type="submit" disabled={saving || !edited}>
+      {saving ? '正在保存…' : '保存设置'}
+    </button>
   </form>
 
   <div class="switcher">
@@ -280,12 +304,16 @@
     width: min(490px, calc(100vw - 24px));
     height: fit-content;
     max-height: calc(100dvh - 32px);
-    overflow: auto;
+    overflow: hidden;
     padding: 18px;
     background: var(--card);
     color: var(--ink);
     border-radius: 21px;
     text-align: left;
+  }
+  .member-sheet[open] {
+    display: flex;
+    flex-direction: column;
   }
   .member-sheet::backdrop {
     background: #27233877;
@@ -297,6 +325,7 @@
     gap: 8px;
   }
   header {
+    flex: none;
     justify-content: space-between;
     margin-bottom: 14px;
   }
@@ -311,7 +340,20 @@
     padding: 0;
     min-width: 0;
   }
-  form > fieldset {
+  /* 展开全部头像时只滚动选项，保存和切换账号都留在菜单底部。 */
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+  }
+  .appearance-scroll {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    padding: 4px 4px 8px;
+  }
+  .appearance-fields {
     display: grid;
     gap: 12px;
   }
@@ -356,10 +398,22 @@
     background: #ffdf8a;
   }
   .avatars button {
+    position: relative;
     flex-direction: column;
     font-size: 0.88em;
     padding: 6px 3px;
     text-align: center;
+  }
+  .motion-label {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    padding: 1px 3px;
+    border-radius: 5px;
+    background: #e5dff8;
+    color: #493d70;
+    font-size: 0.7em;
+    line-height: 1.2;
   }
   .avatars .more {
     background: #edf7f4;
@@ -393,10 +447,12 @@
   }
   .save,
   .switch {
+    flex: none;
     width: 100%;
     justify-content: center;
   }
   .switcher {
+    flex: none;
     border-top: 1px solid #d9d3c2;
     margin-top: 14px;
     padding-top: 12px;
@@ -406,6 +462,9 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     margin-bottom: 9px;
+    max-height: min(26dvh, 170px);
+    overflow-y: auto;
+    padding-bottom: 6px;
   }
   .accounts span {
     overflow-wrap: anywhere;

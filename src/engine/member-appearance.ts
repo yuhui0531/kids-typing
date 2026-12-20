@@ -10,6 +10,13 @@ export const nicknameColors = {
 
 export type NicknameColor = keyof typeof nicknameColors;
 
+export const animatedAvatarIds = [
+  'sky-dragon',
+  'bubble-jelly',
+  'star-ray',
+  'lantern-moth',
+] as const;
+
 export const memberAvatarIds = [
   'bear',
   'cat',
@@ -21,6 +28,7 @@ export const memberAvatarIds = [
   'axolotl',
   'owl',
   'seal',
+  ...animatedAvatarIds,
 ] as const;
 
 export type MemberAvatarId = (typeof memberAvatarIds)[number];
@@ -30,12 +38,20 @@ export function isMemberAvatar(value: unknown): value is MemberAvatarId {
   return memberAvatarIds.some((id) => id === value);
 }
 
+export const animatedAvatarFrames = {
+  'orbit-stars': '流星轨道',
+  'bubble-glass': '气泡琉璃',
+  'petal-breeze': '花瓣微风',
+  'aurora-glow': '极光流光',
+} as const;
+
 export const avatarFrames = {
   none: '无头像框',
   'shell-gold': '金贝航徽',
   'pearl-tide': '珍珠潮环',
   'coral-bloom': '珊瑚花冠',
   'star-compass': '星夜罗盘',
+  ...animatedAvatarFrames,
 } as const;
 
 export type AvatarFrame = keyof typeof avatarFrames;

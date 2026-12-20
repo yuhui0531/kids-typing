@@ -78,4 +78,75 @@ export const avatarPortraits = {
       <path d="M75 27q8-8 15-2l-5 4 4 5q-11 3-14-7Z" fill="#FFB073" stroke-width="2"/>
     `,
   },
+  'sky-dragon': {
+    label: '云翼小龙',
+    bg: '#DEEBFF',
+    portrait: `
+      <g class="avatar-wing" fill="#A2B8F1">
+        <path d="M34 65Q12 66 11 38q10 7 15 1l7 12ZM76 65q22 1 23-27-10 7-15 1l-7 12Z"/>
+        <path d="m21 48 8 9m60-9-8 9" fill="none" stroke="#6679B7" stroke-width="2"/>
+      </g>
+      <path d="M36 35q-8-12-4-17 9 0 14 13m28 4q8-12 4-17-9 0-14 13" fill="#FFF0A7"/>
+      <path d="M24 63c0-22 12-34 31-34s31 12 31 34c0 17-13 25-31 25S24 80 24 63Z" fill="#BEB1F1"/>
+      <ellipse cx="55" cy="69" rx="19" ry="13" fill="#F6E8FC" stroke="none"/>
+      <path d="M42 56h0m26 0h0" stroke-width="6"/>
+      <path d="M49 69h0m12 0h0m-10 6q4 5 8 0" fill="none"/>
+      <path d="m50 39 5-5 5 5-5 6Z" fill="#FFE898"/>
+      <path d="M33 65h4m36 0h4" stroke="#EA8EB1" stroke-width="4"/>
+      <path d="M13 77q7-5 13 0 4 5-3 7h-9m65-7q7-5 14 0 4 5-3 7h-9" fill="none" stroke="#FFF" stroke-width="3.4"/>
+    `,
+  },
+  'bubble-jelly': {
+    label: '泡泡水母',
+    bg: '#C9F4F3',
+    portrait: `
+      <g class="avatar-float">
+        <path d="M32 60q-7 16 2 24 4 5 0 10m13-32q7 10 1 20-4 6 0 11m16-31q-7 10-1 20 4 6 0 11m15-33q7 16-2 24-4 5 0 10" fill="none" stroke="#8074AE" stroke-width="4.2"/>
+        <path d="M20 56q0-35 35-35t35 35q-2 10-14 8-10 6-21 1-11 5-21-1-12 2-14-8Z" fill="#FFB1D3" stroke="#6C5C96"/>
+        <path d="M31 47q4-9 14-12" fill="none" stroke="#FFF0FB" stroke-width="4.5"/>
+        <path d="M44 53h0m22 0h0" stroke-width="6"/>
+        <path d="M51 57q4 6 8 0" fill="none" stroke="#6C5C96"/>
+        <path d="M34 57h5m32 0h5" stroke="#E98DBB" stroke-width="4"/>
+      </g>
+      <g class="avatar-bubble" fill="#F0FFFF" fill-opacity=".72" stroke="#78BFD2" stroke-width="2">
+        <circle cx="15" cy="26" r="5"/><circle cx="89" cy="22" r="6"/><circle cx="95" cy="68" r="4"/>
+      </g>
+    `,
+  },
+  'star-ray': {
+    label: '星斑蝠鲼',
+    bg: '#DADFFF',
+    portrait: `
+      <g class="avatar-float">
+        <path d="M58 66q19 15 15 24-2 6-11 4" stroke="#535D9B" stroke-width="5" fill="none"/>
+        <path d="M54 37q-7-9-13-2-13 5-28 3-6-1-4 7 4 16 23 22 15 8 23 12 8-4 23-12 19-6 23-22 2-8-4-7-15 2-28-3-6-7-13 2Z" fill="#9199E6" stroke="#535D9B"/>
+        <path d="M31 61q24 0 48 0-11 14-24 18-13-4-24-18Z" fill="#F1E9FF" stroke="none"/>
+        <path d="M45 56h0m20 0h0" stroke-width="5.5"/>
+        <path d="M51 61q4 5 8 0" stroke="#535D9B" fill="none"/>
+        <path d="m24 46 2 3 4 1-4 1-2 3-1-3-4-1 4-1Zm63 0 1 3 4 1-4 1-1 3-2-3-4-1 4-1Z" fill="#FFEEA3" stroke="none"/>
+      </g>
+      <g class="avatar-spark" fill="#FFDE7A" stroke="none">
+        <path d="m34 18 2 5 5 2-5 2-2 5-2-5-5-2 5-2ZM76 9l2 5 5 2-5 2-2 5-2-5-5-2 5-2Z"/>
+        <circle cx="92" cy="82" r="3"/>
+      </g>
+    `,
+  },
+  'lantern-moth': {
+    label: '萤灯飞蛾',
+    bg: '#FDE5B8',
+    portrait: `
+      <g class="avatar-wing">
+        <path d="M49 53C32 25 9 31 12 53q1 13 18 13-10 12 2 19 13 7 21-16m8-16c17-28 40-22 37 0q-1 13-18 13 10 12-2 19-13 7-21-16" fill="#F6A88D" stroke="#805645"/>
+        <path d="M29 45q4-2 9 6m43-6q-4-2-9 6m-40 23 4-4m42 4-4-4" stroke="#FFF1C4" stroke-width="4"/>
+      </g>
+      <path d="M50 44Q42 23 34 25m26 19q8-21 16-19" stroke="#805645" fill="none"/>
+      <path d="M41 65q0-21 14-21t14 21q0 21-14 23-14-2-14-23Z" fill="#FFE397" stroke="#805645"/>
+      <circle class="avatar-spark" cx="55" cy="77" r="9" fill="#FFFAD6" stroke="none"/>
+      <path d="M49 58h0m12 0h0" stroke-width="5"/>
+      <path d="M52 65q3 3 6 0" fill="none" stroke="#805645"/>
+      <g class="avatar-spark" fill="#F5BB52" stroke="none">
+        <path d="m15 19 2 4 4 2-4 1-2 5-1-5-5-1 5-2Zm79 62 1 4 5 2-5 1-1 5-2-5-4-1 4-2Z"/><circle cx="91" cy="24" r="3"/>
+      </g>
+    `,
+  },
 } as const;
