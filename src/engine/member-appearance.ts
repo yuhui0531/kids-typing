@@ -127,6 +127,11 @@ export function isMemberAvatar(value: unknown): value is MemberAvatarId {
   return memberAvatarIds.some((id) => id === value);
 }
 
+/** 旧档案可能保留已下架样式，显示时会回落到小熊。 */
+export function visibleMemberAvatar(value: unknown): MemberAvatarId {
+  return isMemberAvatar(value) ? value : 'bear';
+}
+
 export const animatedAvatarFrames = {
   'orbit-stars': '流星轨道',
   'bubble-glass': '气泡琉璃',
@@ -159,6 +164,27 @@ export interface MemberAppearancePatch {
   nickname?: string;
   nicknameColor?: NicknameColor;
   avatarFrame?: AvatarFrame;
+}
+
+type MemberAppearance = {
+  id: string;
+  avatar: string;
+  settings: Pick<MemberAppearancePatch, 'avatarFrame' | 'nicknameColor'>;
+};
+
+/** 默认文字与无头像框表示没有自定义，因此不会被占用。 */
+export function occupiedAppearance(members: readonly MemberAppearance[], memberId?: string) {
+  const avatar = new Set<string>();
+  const avatarFrame = new Set<AvatarFrame>();
+  const nicknameColor = new Set<NicknameColor>();
+  for (const member of members) {
+    if (member.id === memberId) continue;
+    avatar.add(visibleMemberAvatar(member.avatar));
+    const { avatarFrame: frame, nicknameColor: color } = member.settings;
+    if (frame && frame !== 'none') avatarFrame.add(frame);
+    if (color && color !== 'default') nicknameColor.add(color);
+  }
+  return { avatar, avatarFrame, nicknameColor };
 }
 
 /** 档案中的颜色只接受目录中的标识。 */

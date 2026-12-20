@@ -104,8 +104,8 @@ it('家庭真实同步同名的三位孩子，旧客户端、家长设置和跨�
   try {
     const auth = await register('style-family-one');
     const members = [];
-    for (let n = 0; n < 3; n++) {
-      members.push(await api('POST', '/api/members', { nickname: '小海', avatar: 'bear' }));
+    for (const avatar of ['bear', 'cat', 'fox']) {
+      members.push(await api('POST', '/api/members', { nickname: '小海', avatar }));
     }
     // 新登录的会话没有家长 PIN，可以换装，但不能写入家长设置。
     const child = await api('POST', '/api/auth/login', { account: auth.family.account, password });
@@ -179,12 +179,12 @@ it('海岛接力只接收本家庭成员的当前棒，拒绝跨家庭队友和�
   const db = openDb(':memory:');
   vi.stubGlobal('fetch', inProcess(createApp({ db })));
   try {
-    const addChild = () => api('POST', '/api/members', { nickname: '小海', avatar: 'bear' });
+    const addChild = (avatar) => api('POST', '/api/members', { nickname: '小海', avatar });
     await register('relay-family-one');
-    const outsider = await addChild();
+    const outsider = await addChild('bear');
     await register('relay-family-two');
-    const runner = await addChild();
-    const teammate = await addChild();
+    const runner = await addChild('bear');
+    const teammate = await addChild('cat');
     const startedAt = Date.now() - 10000;
     db.prepare(
       'INSERT INTO progress (member_id,lesson_id,data_json,updated_at) VALUES (?,?,?,?)',

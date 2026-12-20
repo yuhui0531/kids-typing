@@ -7,9 +7,10 @@
     memberNameColor,
     memberNameGradient,
     memberNameOutline,
+    occupiedAppearance,
   } from '../../engine/member-appearance';
   import { app } from '../state.svelte';
-  import { errorText } from '../../store/family';
+  import { ApiError, errorText } from '../../store/family';
   import Avatar from '../components/Avatar.svelte';
   import Mascot from '../components/Mascot.svelte';
   import Icon from '../components/Icon.svelte';
@@ -36,6 +37,7 @@
   let name = $state('');
   let showMore = $state(false);
   let featured = $state(featuredAvatarIds(''));
+  const unavailableAvatars = $derived(occupiedAppearance(app.profiles).avatar);
 
   /** 新建档案也先显示三款常用头像，收起时保留当前选中的样式。 */
   function toggleAvatars() {
@@ -61,7 +63,7 @@
     }
   }
   async function start() {
-    if (entering) return;
+    if (entering || !avatar || unavailableAvatars.has(avatar)) return;
     entering = true;
     unlockAudio();
     addMsg = '';
@@ -69,6 +71,7 @@
       if (!app.pinOk) await app.verifyPin(pin);
       await app.createProfile(avatar, name.trim() || undefined);
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'appearance in use') app.requestSync(0);
       if (!(await app.onApiError(e))) addMsg = errorText(e);
     } finally {
       entering = false;
@@ -130,10 +133,12 @@
       {#if adding}
         <div class="kids">
           {#each featured as a, i (a)}
+            {@const taken = unavailableAvatars.has(a)}
             <button
               class="kid"
-              disabled={entering}
-              aria-label={AVATARS[a]!.label}
+              disabled={entering || taken}
+              aria-label={AVATARS[a]!.label + (taken ? '，家人正在使用' : '')}
+              title={taken ? '家人正在使用' : undefined}
               class:picked={avatar === a}
               style:--bg={AVATARS[a]!.bg}
               style:--d="{0.06 * i}s"
@@ -162,10 +167,13 @@
         {#if showMore}
           <div class="avatar-extras" role="group" aria-label="更多头像样式">
             {#each Object.entries(AVATARS).filter(([id]) => !featured.includes(id)) as [id, option] (id)}
+              {@const taken = unavailableAvatars.has(id)}
               <button
                 class="cap extra-avatar"
                 type="button"
-                disabled={entering}
+                disabled={entering || taken}
+                aria-label={option.label + (taken ? '，家人正在使用' : '')}
+                title={taken ? '家人正在使用' : undefined}
                 aria-pressed={avatar === id}
                 onclick={() => (avatar = id)}
               >
@@ -192,7 +200,11 @@
               />
             </label>
           {/if}
-          <button class="cap btn primary go" disabled={!avatar || entering} onclick={start}>
+          <button
+            class="cap btn primary go"
+            disabled={!avatar || entering || unavailableAvatars.has(avatar)}
+            onclick={start}
+          >
             {entering ? '正在进入…' : '开始 →'}
           </button>
         </div>

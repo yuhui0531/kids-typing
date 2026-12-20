@@ -469,6 +469,71 @@ describe('PIN 与成员', () => {
     expect(synced).toMatchObject({ avatar: 'bubble-jelly', settings: saved.body.settings });
   });
 
+  it('同一家庭不能重复选择头像、头像框或昵称颜色，释放后可由另一位成员使用', async () => {
+    const f = await family();
+    const created = await f.c.call('POST', '/api/members', { avatar: 'cat', nickname: '队友' });
+    expect(created.status).toBe(201);
+    const current = '/api/members/' + f.member.id;
+    const other = '/api/members/' + created.body.id;
+    const device = client();
+    await device.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
+    const choice = { avatar: 'seal', avatarFrame: 'orbit-stars', nicknameColor: 'ocean' };
+
+    expect((await device.call('PATCH', current + '/appearance', choice)).status).toBe(200);
+    for (const [field, value] of Object.entries(choice)) {
+      const conflict = await device.call('PATCH', other + '/appearance', {
+        nickname: '不应写入',
+        [field]: value,
+      });
+      expect(conflict.status).toBe(409);
+      expect(conflict.body).toMatchObject({ error: 'appearance in use', field });
+    }
+    expect((await f.c.call('POST', '/api/members', { avatar: 'seal' })).status).toBe(409);
+    expect((await device.call('PATCH', other + '/avatar', { avatar: 'seal' })).status).toBe(409);
+    expect(
+      (await f.c.call('PATCH', other, { settings: { avatarFrame: 'orbit-stars' } })).status,
+    ).toBe(409);
+    const pulled = (await device.call('GET', '/api/pull')).body.members;
+    expect(pulled.find((member) => member.id === created.body.id)).toMatchObject({
+      name: '队友',
+      avatar: 'cat',
+    });
+
+    const reset = { nicknameColor: 'default', avatarFrame: 'none' };
+    expect((await device.call('PATCH', other + '/appearance', reset)).status).toBe(200);
+    expect(
+      (await device.call('PATCH', current + '/appearance', { avatar: 'bear', ...reset })).status,
+    ).toBe(200);
+    expect((await f.c.call('POST', '/api/members', { avatar: 'legacy-preview' })).status).toBe(409);
+    expect((await device.call('PATCH', other + '/appearance', choice)).status).toBe(200);
+    const unrelated = await family();
+    expect(
+      (await unrelated.c.call('PATCH', `/api/members/${unrelated.member.id}/appearance`, choice))
+        .status,
+    ).toBe(200);
+  });
+
+  it('跨设备并发时只允许一位成员认领外观，旧重复头像仍可修改昵称', async () => {
+    const f = await family();
+    const device = client();
+    await device.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
+    const other = await f.c.call('POST', '/api/members', { avatar: 'cat' });
+    expect(other.status).toBe(201);
+    const paths = [f.member.id, other.body.id].map((id) => `/api/members/${id}/appearance`);
+    db.prepare('UPDATE members SET avatar=? WHERE id=?').run('bear', other.body.id);
+    expect((await device.call('PATCH', paths[1], { nickname: '旧档案' })).status).toBe(200);
+    const choice = { avatar: 'fox', avatarFrame: 'pearl-tide', nicknameColor: 'ocean' };
+    const results = await Promise.all([
+      f.c.call('PATCH', paths[0], choice),
+      device.call('PATCH', paths[1], choice),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+    const pulled = (await device.call('GET', '/api/pull')).body.members;
+    expect(pulled.filter((member) => member.avatar === 'fox')).toHaveLength(1);
+    expect(pulled.filter((member) => member.settings.avatarFrame === 'pearl-tide')).toHaveLength(1);
+    expect(pulled.filter((member) => member.settings.nicknameColor === 'ocean')).toHaveLength(1);
+  });
+
   it('没验证 PIN 调成员管理接口返回 403；跨设备输错 5 次被锁', async () => {
     const f = await family();
     const d2 = client();
@@ -488,8 +553,8 @@ describe('PIN 与成员', () => {
 
   it('PIN 10 分钟后过期；最多 8 个成员', async () => {
     const f = await family();
-    for (let i = 0; i < 7; i++)
-      expect((await f.c.call('POST', '/api/members', { avatar: 'cat' })).status).toBe(201);
+    for (const avatar of ['cat', 'fox', 'panda', 'koala', 'seal', 'owl', 'rabbit'])
+      expect((await f.c.call('POST', '/api/members', { avatar })).status).toBe(201);
     expect((await f.c.call('POST', '/api/members', { avatar: 'cat' })).status).toBe(409);
     T += 10 * 60000 + 1;
     expect((await f.c.call('PATCH', `/api/members/${f.member.id}`, { nickname: 'y' })).status).toBe(
@@ -2099,7 +2164,7 @@ it('家庭共享数据支持 PIN、权限隔离、类型配额、版本冲突和
   expect((await kid.call('GET', `/api/pull?since=${delta.cursor}`)).body.familyItems).toEqual([]);
   const creation = { ...base, id: randomUUID(), type: 'creation', json: { text: '海岛故事' } };
   expect((await put(kid, creation)).body.familyItems[0].item).toMatchObject(creation);
-  const sibling = (await owner.c.call('POST', '/api/members', { avatar: 'bear' })).body;
+  const sibling = (await owner.c.call('POST', '/api/members', { avatar: 'cat' })).body;
   expect(
     (await put(kid, { ...creation, memberId: sibling.id, ver: 2 })).body.familyItems[0].reason,
   ).toBe('family item owner mismatch');
@@ -2270,7 +2335,7 @@ function historicalPractice(f, at, chars, score = 5000) {
 it('家庭纸条保留待 PIN 投递，只有本家收件人凭本局回执领邮票', async () => {
   const f = await family();
   const other = await family();
-  const child = (await f.c.call('POST', '/api/members', { avatar: 'bear' })).body;
+  const child = (await f.c.call('POST', '/api/members', { avatar: 'cat' })).body;
   const reader = client();
   await reader.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
   clearLesson(child.id, '3-6');
@@ -2356,7 +2421,7 @@ it('家庭纸条保留待 PIN 投递，只有本家收件人凭本局回执领�
 
 it('接力同页并发都能拉到，创作不能冒用别人的篇章且币按日结算', async () => {
   const f = await family();
-  const sibling = (await f.c.call('POST', '/api/members', { avatar: 'bear' })).body;
+  const sibling = (await f.c.call('POST', '/api/members', { avatar: 'cat' })).body;
   clearLesson(f.member.id, '6-4');
   clearLesson(sibling.id, '6-4');
   const thread = randomUUID();

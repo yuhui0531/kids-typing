@@ -69,6 +69,12 @@ export async function api<T = Record<string, unknown>>(
 export function errorText(e: unknown): string {
   if (!(e instanceof ApiError))
     return navigator.onLine ? '出错了，请稍后再试' : '没有网络，联网后再试';
+  if (e.code === 'appearance in use') {
+    const field = e.body.field;
+    const label =
+      field === 'avatarFrame' ? '头像框' : field === 'nicknameColor' ? '昵称颜色' : '头像';
+    return `这个${label}正在被家人使用，请换一个。`;
+  }
   const map: Record<string, string> = {
     'wrong account or password': '账号或密码不对',
     'wrong account or code': '账号或恢复码不对',

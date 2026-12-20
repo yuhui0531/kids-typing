@@ -3,7 +3,7 @@
   import { AVATARS, featuredAvatarIds } from '../art';
   import { app } from '../state.svelte';
   import { memberLabel } from '../../activities/islands/history';
-  import { errorText } from '../../store/family';
+  import { ApiError, errorText } from '../../store/family';
   import type { Profile } from '../../store/db';
   import {
     animatedAvatarFrames,
@@ -17,7 +17,9 @@
     memberNameGradient,
     memberNameOutline,
     nicknameColors,
+    occupiedAppearance,
     SHOWCASE_LIMIT,
+    visibleMemberAvatar,
     type AvatarFrame,
     type MemberAppearancePatch,
     type NicknameColor,
@@ -89,11 +91,18 @@
     ...(frame !== initial.avatarFrame && { avatarFrame: frame }),
   });
   const edited = $derived(badgeChanged || Object.keys(patch).length > 0);
+  const occupied = $derived(occupiedAppearance(app.profiles, profile.id));
+  const unavailable = $derived(
+    (patch.avatar !== undefined && occupied.avatar.has(patch.avatar)) ||
+      (patch.avatarFrame !== undefined && occupied.avatarFrame.has(patch.avatarFrame)) ||
+      (patch.nicknameColor !== undefined && occupied.nicknameColor.has(patch.nicknameColor)),
+  );
 
   /** 每次打开时读当前成员的已保存值。 */
   function open() {
+    app.syncIfStale();
     nickname = profile.name ?? '';
-    avatar = profile.avatar;
+    avatar = visibleMemberAvatar(profile.avatar);
     frame = isAvatarFrame(profile.settings.avatarFrame) ? profile.settings.avatarFrame : 'none';
     featured = featuredAvatarIds(avatar);
     moreAvatars = false;
@@ -141,7 +150,7 @@
   /** 只保存本次编辑的外观项，防止覆盖其他设备更新的字段。 */
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (saving || !edited) return;
+    if (saving || !edited || unavailable) return;
     saving = true;
     message = '';
     try {
@@ -150,6 +159,7 @@
       if (badgeChanged && !(await app.setShowcase(showcase, memberId))) return;
       dialog.close();
     } catch (error) {
+      if (error instanceof ApiError && error.code === 'appearance in use') app.requestSync(0);
       if (!(await app.onApiError(error))) message = errorText(error);
     } finally {
       saving = false;
@@ -311,10 +321,14 @@
             </legend>
             {#snippet colorOption(id: NicknameColor)}
               {@const tone = nicknameColors[id]}
+              {@const taken =
+                id !== profile.settings.nicknameColor && occupied.nicknameColor.has(id)}
               <button
                 type="button"
-                aria-label={tone.label}
-                title={tone.label}
+                aria-label={taken ? tone.label + '，家人正在使用' : tone.label}
+                title={taken ? tone.label + ' · 家人正在使用' : tone.label}
+                class:taken
+                disabled={taken}
                 aria-pressed={color === id}
                 onclick={() => (color = id)}
               >
@@ -356,9 +370,13 @@
         <fieldset class="avatar-options">
           <legend>头像样式</legend>
           {#snippet avatarOption(id: string)}
+            {@const taken = id !== visibleMemberAvatar(profile.avatar) && occupied.avatar.has(id)}
             <button
               type="button"
-              aria-label={AVATARS[id]!.label}
+              aria-label={AVATARS[id]!.label + (taken ? '，家人正在使用' : '')}
+              title={taken ? '家人正在使用' : undefined}
+              class:taken
+              disabled={taken}
               aria-pressed={avatar === id}
               onclick={() => (avatar = id)}
             >
@@ -395,9 +413,13 @@
         <fieldset class="frame-options">
           <legend>头像框</legend>
           {#snippet frameOption(id: AvatarFrame)}
+            {@const taken = id !== profile.settings.avatarFrame && occupied.avatarFrame.has(id)}
             <button
               type="button"
-              aria-label={avatarFrames[id]}
+              aria-label={avatarFrames[id] + (taken ? '，家人正在使用' : '')}
+              title={taken ? '家人正在使用' : undefined}
+              class:taken
+              disabled={taken}
               aria-pressed={frame === id}
               onclick={() => (frame = id)}
             >
@@ -440,7 +462,9 @@
   </form>
 
   <footer class="sheet-footer">
-    {#if message}<p class="error" role="alert">{message}</p>{/if}
+    {#if message || unavailable}
+      <p class="error" role="alert">{message || '刚选的样式已被家人使用，请换一个。'}</p>
+    {/if}
     {#if picking}
       <div class="accounts" role="group" aria-label="家庭成员">
         {#each app.profiles.filter((person) => person.id !== profile.id) as person (person.id)}
@@ -474,7 +498,12 @@
       <button class="cap btn switch" type="button" disabled={saving} onclick={switchAccount}>
         切换账号 <Icon name="back" size={16} />
       </button>
-      <button class="cap btn primary save" type="submit" form={formId} disabled={saving || !edited}>
+      <button
+        class="cap btn primary save"
+        type="submit"
+        form={formId}
+        disabled={saving || !edited || unavailable}
+      >
         {saving ? '正在保存…' : '保存设置'}
       </button>
     </div>
@@ -752,6 +781,11 @@
   .colors button[aria-pressed='true'] {
     border: 2px solid var(--ink);
     background: #ffdf8a;
+  }
+  .colors button.taken,
+  .choices button.taken {
+    opacity: 0.46;
+    cursor: not-allowed;
   }
   .colors .color-more {
     display: inline-flex;

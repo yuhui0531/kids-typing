@@ -50,7 +50,9 @@ import {
   isMemberAvatar,
   isNicknameColor,
   MAX_NICKNAME_LENGTH,
+  occupiedAppearance,
   SHOWCASE_LIMIT,
+  visibleMemberAvatar,
 } from '../src/engine/member-appearance';
 import { MAX_POSTURE_CHECKS } from '../src/engine/posture';
 import { BADGES } from '../src/content/badges';
@@ -1278,117 +1280,148 @@ export function createApp({
   });
 
   // ---------- 成员 ----------
+  function checkAppearanceAvailability(familyId, member, patch) {
+    const settings = member ? memberSettings(member) : {};
+    const avatar = patch.avatar === undefined ? undefined : visibleMemberAvatar(patch.avatar);
+    const changed = {
+      avatar: !member || avatar !== visibleMemberAvatar(member.avatar) ? avatar : undefined,
+      avatarFrame: patch.avatarFrame !== settings.avatarFrame ? patch.avatarFrame : undefined,
+      nicknameColor:
+        patch.nicknameColor !== settings.nicknameColor ? patch.nicknameColor : undefined,
+    };
+    if (!Object.values(changed).some(Boolean)) return;
+    const members = q('SELECT id, avatar, settings_json FROM members WHERE family_id=?')
+      .all(familyId)
+      .map((row) => ({ id: row.id, avatar: row.avatar, settings: JSON.parse(row.settings_json) }));
+    const occupied = occupiedAppearance(members, member?.id);
+    for (const [field, value] of Object.entries(changed)) {
+      if (value && occupied[field].has(value)) fail(409, 'appearance in use', { field });
+    }
+  }
+
   route('POST', '/api/members', ({ req, body }) => {
     const ctx = familyAuth(req);
     needPin(ctx);
     if (!okAvatar(body.avatar) || !okNick(body.nickname)) fail(400, 'bad input');
-    if (q('SELECT COUNT(*) n FROM members WHERE family_id = ?').get(ctx.fam.id).n >= MAX_MEMBERS)
-      fail(409, 'too many members');
-    const id = randomUUID();
-    const t = clock();
-    q(
-      `INSERT INTO members (id, family_id, nickname, avatar, settings_json, created_at, joined_at, edited_at, updated_at)
+    return tx(db, () => {
+      if (q('SELECT COUNT(*) n FROM members WHERE family_id = ?').get(ctx.fam.id).n >= MAX_MEMBERS)
+        fail(409, 'too many members');
+      checkAppearanceAvailability(ctx.fam.id, undefined, { avatar: body.avatar });
+      const id = randomUUID();
+      const t = clock();
+      q(
+        `INSERT INTO members (id, family_id, nickname, avatar, settings_json, created_at, joined_at, edited_at, updated_at)
        VALUES (?,?,?,?,?,?,?,?,?)`,
-    ).run(
-      id,
-      ctx.fam.id,
-      body.nickname?.trim() || null,
-      body.avatar,
-      JSON.stringify(DEFAULT_SETTINGS),
-      now(),
-      t,
-      t,
-      t,
-    );
-    return { status: 201, body: memberOut(q('SELECT * FROM members WHERE id = ?').get(id)) };
+      ).run(
+        id,
+        ctx.fam.id,
+        body.nickname?.trim() || null,
+        body.avatar,
+        JSON.stringify(DEFAULT_SETTINGS),
+        now(),
+        t,
+        t,
+        t,
+      );
+      return { status: 201, body: memberOut(q('SELECT * FROM members WHERE id = ?').get(id)) };
+    });
   });
 
   // 自助更换头像只写头像，其他成员资料仍走家长 PIN 接口。
   route('PATCH', '/api/members/:id/avatar', ({ req, body, params }) => {
     const ctx = familyAuth(req);
-    const m = ownMember(ctx, params.id);
-    if (!body || !isMemberAvatar(body.avatar) || Object.keys(body).length !== 1)
-      fail(400, 'bad input');
-    q('UPDATE members SET avatar=?, edited_at=?, updated_at=? WHERE id=?').run(
-      body.avatar,
-      now(),
-      clock(),
-      m.id,
-    );
-    return { body: memberOut(q('SELECT * FROM members WHERE id = ?').get(m.id)) };
+    return tx(db, () => {
+      const m = ownMember(ctx, params.id);
+      if (!body || !isMemberAvatar(body.avatar) || Object.keys(body).length !== 1)
+        fail(400, 'bad input');
+      checkAppearanceAvailability(ctx.fam.id, m, body);
+      q('UPDATE members SET avatar=?, edited_at=?, updated_at=? WHERE id=?').run(
+        body.avatar,
+        now(),
+        clock(),
+        m.id,
+      );
+      return { body: memberOut(q('SELECT * FROM members WHERE id = ?').get(m.id)) };
+    });
   });
 
   // 家庭会话只可自助更新这四项外观，独立校验每个传入字段。
   route('PATCH', '/api/members/:id/appearance', ({ req, body, params }) => {
     const ctx = familyAuth(req);
-    const m = ownMember(ctx, params.id);
-    const allowed = {
-      avatar: isMemberAvatar,
-      nickname: okNick,
-      nicknameColor: isNicknameColor,
-      avatarFrame: isAvatarFrame,
-    };
-    if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'bad input');
-    const fields = Object.entries(body);
-    if (
-      !fields.length ||
-      fields.some(([key, value]) => !Object.hasOwn(allowed, key) || !allowed[key](value))
-    )
-      fail(400, 'bad input');
+    return tx(db, () => {
+      const m = ownMember(ctx, params.id);
+      const allowed = {
+        avatar: isMemberAvatar,
+        nickname: okNick,
+        nicknameColor: isNicknameColor,
+        avatarFrame: isAvatarFrame,
+      };
+      if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'bad input');
+      const fields = Object.entries(body);
+      if (
+        !fields.length ||
+        fields.some(([key, value]) => !Object.hasOwn(allowed, key) || !allowed[key](value))
+      )
+        fail(400, 'bad input');
 
-    const settings = memberSettings(m);
-    if (body.nicknameColor !== undefined) settings.nicknameColor = body.nicknameColor;
-    if (body.avatarFrame !== undefined) settings.avatarFrame = body.avatarFrame;
-    q(
-      'UPDATE members SET nickname=?, avatar=?, settings_json=?, edited_at=?, updated_at=? WHERE id=?',
-    ).run(
-      body.nickname === undefined ? m.nickname : body.nickname?.trim() || null,
-      body.avatar ?? m.avatar,
-      JSON.stringify(settings),
-      now(),
-      clock(),
-      m.id,
-    );
-    return { body: memberOut(q('SELECT * FROM members WHERE id = ?').get(m.id)) };
+      checkAppearanceAvailability(ctx.fam.id, m, body);
+      const settings = memberSettings(m);
+      if (body.nicknameColor !== undefined) settings.nicknameColor = body.nicknameColor;
+      if (body.avatarFrame !== undefined) settings.avatarFrame = body.avatarFrame;
+      q(
+        'UPDATE members SET nickname=?, avatar=?, settings_json=?, edited_at=?, updated_at=? WHERE id=?',
+      ).run(
+        body.nickname === undefined ? m.nickname : body.nickname?.trim() || null,
+        body.avatar ?? m.avatar,
+        JSON.stringify(settings),
+        now(),
+        clock(),
+        m.id,
+      );
+      return { body: memberOut(q('SELECT * FROM members WHERE id = ?').get(m.id)) };
+    });
   });
 
   route('PATCH', '/api/members/:id', ({ req, body, params }) => {
     const ctx = familyAuth(req);
     needPin(ctx);
-    const m = ownMember(ctx, params.id);
-    if (body.avatar !== undefined && !okAvatar(body.avatar)) fail(400, 'bad input');
-    if (!okNick(body.nickname)) fail(400, 'bad input');
-    const serverNow = now();
-    const patch = body.settings === undefined ? {} : checkSettings(body.settings, serverNow);
-    if (!patch || (patch.wear && !hasWearItems(patch.wear, JSON.parse(m.badges_json))))
-      fail(400, 'bad settings');
-    const t = clock();
-    const settings = memberSettings(m);
-    if (patch.postureChecks)
-      patch.postureChecks = mergePostureChecks(
-        settings.postureChecks ?? [],
-        patch.postureChecks,
-        serverNow,
+    return tx(db, () => {
+      const m = ownMember(ctx, params.id);
+      if (body.avatar !== undefined && !okAvatar(body.avatar)) fail(400, 'bad input');
+      if (!okNick(body.nickname)) fail(400, 'bad input');
+      const serverNow = now();
+      const patch = body.settings === undefined ? {} : checkSettings(body.settings, serverNow);
+      if (!patch || (patch.wear && !hasWearItems(patch.wear, JSON.parse(m.badges_json))))
+        fail(400, 'bad settings');
+      checkAppearanceAvailability(ctx.fam.id, m, { avatar: body.avatar, ...patch });
+      const t = clock();
+      const settings = memberSettings(m);
+      if (patch.postureChecks)
+        patch.postureChecks = mergePostureChecks(
+          settings.postureChecks ?? [],
+          patch.postureChecks,
+          serverNow,
+        );
+      const nextSettings = {
+        ...settings,
+        ...patch,
+        ...(patch.readingMode !== undefined && {
+          readingModeAt: Math.max(serverNow, (settings.readingModeAt ?? 0) + 1),
+        }),
+      };
+      q(
+        'UPDATE members SET nickname=?, avatar=?, settings_json=?, edited_at=?, updated_at=?, wear_at=? WHERE id=?',
+      ).run(
+        body.nickname === undefined ? m.nickname : body.nickname?.trim() || null,
+        body.avatar ?? m.avatar,
+        JSON.stringify(nextSettings),
+        now(),
+        t,
+        patch.wear ? now() : m.wear_at,
+        m.id,
       );
-    const nextSettings = {
-      ...settings,
-      ...patch,
-      ...(patch.readingMode !== undefined && {
-        readingModeAt: Math.max(serverNow, (settings.readingModeAt ?? 0) + 1),
-      }),
-    };
-    q(
-      'UPDATE members SET nickname=?, avatar=?, settings_json=?, edited_at=?, updated_at=?, wear_at=? WHERE id=?',
-    ).run(
-      body.nickname === undefined ? m.nickname : body.nickname?.trim() || null,
-      body.avatar ?? m.avatar,
-      JSON.stringify(nextSettings),
-      now(),
-      t,
-      patch.wear ? now() : m.wear_at,
-      m.id,
-    );
-    return { body: memberOut(q('SELECT * FROM members WHERE id = ?').get(m.id)) };
+      return { body: memberOut(q('SELECT * FROM members WHERE id = ?').get(m.id)) };
+    });
   });
 
   route('DELETE', '/api/members/:id', ({ req, params }) => {

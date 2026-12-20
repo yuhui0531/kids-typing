@@ -278,7 +278,7 @@ describe('服务端校验：cards / repair / grocery', () => {
     expect(crossFam.body.dropped[0].reason).toBe('bad activity evidence');
 
     // PIN 家长从另一个档案删除卡包后，未同步的局仍能读取原版本。
-    const sibling = (await f.c.call('POST', '/api/members', { avatar: 'bear' })).body;
+    const sibling = (await f.c.call('POST', '/api/members', { avatar: 'cat' })).body;
     const deleted = await f.c.call('POST', '/api/sync', {
       familyItems: [{ ...customPack, memberId: sibling.id, ver: 2, deleted: true, json: null }],
     });
