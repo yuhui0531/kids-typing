@@ -352,7 +352,8 @@ async function expectClearMapScores(page: Page) {
 }
 
 test('进度在 4-1 时复习 1-3，连续进入 1-4、1-5，地图仍指向 4-1', async ({ page }) => {
-  test.setTimeout(120_000);
+  // CI 逐键跑完三座岛、两节复习课和最后的挑战。
+  test.setTimeout(180_000);
   const original = await reachFourthIsland(page);
   const finish = finishLessonOn(page);
   const next = page.getByRole('button', { name: /下一课/ });
