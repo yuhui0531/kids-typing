@@ -122,7 +122,7 @@ async function unlock(page: Page) {
   await expectMap(page, 0);
 }
 
-/** 共用同一个测试家庭，先检查单人入口，再添加两名同名同头像的新成员。 */
+/** 共用同一个测试家庭，先检查单人入口，再添加两名同名、不同头像的新成员。 */
 async function family(page: Page) {
   // 本机测试服务模拟一个独立家庭网络，与同库运行的主线用例分开计数。
   await page.route(/^http:\/\/localhost:\d+\/api\//, (route) =>
@@ -140,20 +140,23 @@ async function family(page: Page) {
   await button(page, '下一步').click();
   await button(page, '我记好了').click();
   const ids: string[] = [];
-  for (let i = 0; i < 3; i++) {
+  for (const [i, avatar] of ['小熊', '小猫', '小狐狸'].entries()) {
     if (i > 0) {
       await memberMenu(page).click();
       await button(page, /^切换账号$/).click();
       await button(page, '新的小伙伴').click();
+      await expect(button(page, /^小熊，家人正在使用$/)).toBeDisabled();
     }
-    await page.locator('.kid').first().click();
+    await button(page, new RegExp(`^${avatar}$`)).click();
     await page.getByLabel('名字（可不填）').fill('小海');
     const saved = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/members') && response.request().method() === 'POST',
     );
     await button(page, '开始 →').click();
-    ids.push((await (await saved).json()).id);
+    const response = await saved;
+    expect(response.status()).toBe(201);
+    ids.push((await response.json()).id);
     await unlock(page);
     if (i === 0) {
       await openLobby(page);

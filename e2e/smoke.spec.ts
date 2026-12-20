@@ -580,7 +580,10 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   await page.keyboard.press('Escape');
   await chooseMember(page);
   await page.getByRole('button', { name: '新的小伙伴' }).click();
-  await page.locator('.kid').first().click();
+  await expect(
+    page.getByRole('button', { name: '小熊，家人正在使用', exact: true }),
+  ).toBeDisabled();
+  await page.getByRole('button', { name: '小猫', exact: true }).click();
   await page.getByLabel('名字（可不填）').fill('第二个孩子');
   await page.getByRole('button', { name: '开始 →' }).click();
   await finishOrientation(page);
