@@ -1,4 +1,6 @@
 // 头像轮廓和表情为内置插画，沿用海岛的描边和柔和色板。by AI.Coding
+import { wildlifePortraits } from './wildlife-portraits';
+
 export const avatarPortraits = {
   rabbit: {
     label: '垂耳兔',
@@ -298,4 +300,66 @@ export const avatarPortraits = {
       <path class="avatar-spark" d="m55 85 2 4 5 1-4 3 1 4-4-2-4 2 1-4-4-3 5-1ZM30 17l2 4 4 2-4 1-2 4-2-4-4-1 4-2Zm51-6 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#ffe8a3" stroke="none"/>
     `,
   },
+  'peach-cloud-bee': {
+    label: '桃云蜜蜂',
+    bg: '#fff7dc',
+    gradient: ['#fff3aa', '#ffcfbc', '#ffc9dd'],
+    portrait: `
+      <path d="M15 76q3-9 11-6 3-10 11-7 4 1 6 6 11-1 12 7Z" fill="#fffaf0" stroke="#e7b9b4" stroke-width="2"/>
+      <g class="avatar-wing" fill="#fffcf0" stroke="#bb91a5">
+        <path d="M50 47C31 39 23 19 36 17q17-2 21 25-2-30 13-29c16 0 14 23-4 34Z"/>
+        <path d="M41 22q9 8 10 17m23-19q-10 5-12 17" fill="none" stroke="#e9bfc6" stroke-width="1.8"/>
+      </g>
+      <g class="avatar-float" stroke="#9c6d78">
+        <path d="M26 61c0-17 13-25 28-25 20 0 32 10 32 25S72 86 54 86c-16 0-28-8-28-25Z" fill="url(#portrait-wash)"/>
+        <path d="M63 40q14 19 3 43m8-39q12 15 3 33" fill="none" stroke="#e99a9c" stroke-width="3.8"/>
+        <path d="M45 37q-3-11-12-12m19 11q1-10 8-13" fill="none" stroke="#9c6d78" stroke-width="2"/>
+        <circle cx="33" cy="25" r="2.5" fill="#ed9fb3"/><circle cx="60" cy="23" r="2.5" fill="#ed9fb3"/>
+        <path d="M38 58h.1m15 0h.1" stroke="#59445a" stroke-width="5.8"/>
+        <path d="M42 64q4 5 8 0" fill="none" stroke-width="2"/>
+        <path d="M33 64h3m19 0h3" stroke="#ed9aa9" stroke-width="2.2"/>
+      </g>
+      <path class="avatar-spark" d="m89 23 2 5 5 2-5 2-2 5-2-5-5-2 5-2Zm5 51 2 3 3 2-3 1-2 4-1-4-4-1 4-2Z" fill="#fff5bc" stroke="#d8a977" stroke-width="1.4"/>
+    `,
+  },
+  'mint-seahorse': {
+    label: '薄荷海马',
+    bg: '#e8fff6',
+    gradient: ['#cdf8d9', '#bceff6', '#dfdcff'],
+    portrait: `
+      <g class="avatar-float" stroke="#638ba1">
+        <path d="M41 37q5-19 19-19 17 1 23 17 4 10-7 15l-9 4q-4 3 1 9 13 15 2 26-10 12-23 6-11-6-4-15 4-5 10-2 3 2 1 5-6-2-5 4 2 6 11 1 6-5-4-14-17-12-15-24l-10 4-9-5 2-6Z" fill="url(#portrait-wash)"/>
+        <path d="M41 37q-5-8 0-13l6 2 3-8 7 1 5-8 6 7m12 14q6 1 9 6l-7 7" fill="#b6e7e2" stroke-width="2.2"/>
+        <path d="M55 35h.1" stroke="#4b6279" stroke-width="6.4"/>
+        <path d="M46 44h4m-20 4q4 2 7 0" fill="none" stroke="#a884b7" stroke-width="2.5"/>
+        <path d="M55 52q-12 3-5 9 7 5 12 1-7 4-2 10 6 4 11 2" fill="none" stroke="#fff8ed" stroke-width="3"/>
+        <path d="M67 55c13-8 20-2 15 5-3 5-8 6-14 4" fill="#dbdafa" stroke="#86a5c2" stroke-width="2"/>
+      </g>
+      <g class="avatar-bubble" fill="#f5ffff" stroke="#9bc9d7" stroke-width="1.6">
+        <circle cx="18" cy="29" r="4"/><circle cx="24" cy="19" r="2.5"/><circle cx="84" cy="19" r="4.2"/><circle cx="94" cy="31" r="2.4"/><circle cx="24" cy="74" r="5"/>
+      </g>
+    `,
+  },
+  'berry-butterfly': {
+    label: '星莓蝶',
+    bg: '#fff0fa',
+    gradient: ['#ffcfe4', '#e2d5ff', '#c6edff'],
+    portrait: `
+      <g class="avatar-wing" stroke="#9b7bb0">
+        <path d="M51 56C24 16 7 22 12 46q3 10 15 14-17 5-12 18 7 21 34 0m10-22c27-40 44-34 39-10q-3 10-15 14 17 5 12 18-7 21-34 0" fill="url(#portrait-wash)"/>
+        <path d="M39 55q-20-8-20-18 15 0 20 18Zm0 11q-16 2-16 10 9 6 16-10Zm32-11q20-8 20-18-15 0-20 18Zm0 11q16 2 16 10-9 6-16-10Z" fill="#fff3f9" stroke="#b8a0c6" stroke-width="1.7"/>
+        <path d="m27 46 1 3 3 1-3 1-1 3-1-3-3-1 3-1Zm56 0 1 3 3 1-3 1-1 3-1-3-3-1 3-1Z" fill="#fff1ac" stroke="none"/>
+      </g>
+      <path d="M50 47q-6-16-13-16m23 16q6-16 13-16" fill="none" stroke="#9372aa" stroke-width="2"/>
+      <path d="M43 65q0-22 12-22t12 22q0 24-12 24T43 65Z" fill="#fff0f7" stroke="#8a709f"/>
+      <path d="M49 59h.1m12 0h.1" stroke="#594564" stroke-width="5.2"/>
+      <path d="M52 65q3 4 6 0" fill="none" stroke="#8a709f" stroke-width="1.8"/>
+      <path d="M51 76q4-4 8 0-4 4-8 0Z" fill="#f4a9c9" stroke="none"/>
+      <g class="avatar-spark" fill="#f8c978" stroke="none">
+        <path d="m22 15 2 4 4 2-4 1-2 4-1-4-4-1 4-2Zm67 1 1 4 4 1-4 1-1 4-1-4-4-1 4-1Z"/>
+        <circle cx="87" cy="84" r="2"/><circle cx="23" cy="87" r="1.8"/>
+      </g>
+    `,
+  },
+  ...wildlifePortraits,
 } as const;

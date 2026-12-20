@@ -705,8 +705,16 @@ it('showcase 与 errands 按成员隔离，合并不串板且取最早 done/最�
     'island-shell-postman',
     'comeback',
     'stars-30',
+    'first-3star',
+    'stars-100',
   ]);
-  expect(aUpdated.showcase).toEqual(['first-lesson', 'island-shell-postman', 'comeback']);
+  expect(aUpdated.showcase).toEqual([
+    'first-lesson',
+    'island-shell-postman',
+    'comeback',
+    'stars-30',
+    'first-3star',
+  ]);
   expect((await repo.listProfiles()).find((p) => p.id === b.id)?.showcase).toBeUndefined();
 
   await repo.updateErrands(a.id, {

@@ -226,7 +226,7 @@
     <circle cx="55" cy="55" r="44" fill="none" stroke={border.light} stroke-width="1.5" />
     <g transform="translate(12.1 12.1) scale(.78)">
       <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置头像插画 -->
-      {@html avatarSvg(name)}
+      {@html avatarSvg(name, gradientId)}
     </g>
     <circle cx="55" cy="55" r="40.5" fill="none" stroke={border.line} stroke-width="1.1" />
     <g
@@ -241,7 +241,7 @@
     </g>
   {:else}
     <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置头像插画 -->
-    {@html avatarSvg(name)}
+    {@html avatarSvg(name, gradientId)}
   {/if}
 </svg>
 
@@ -263,6 +263,14 @@
       transform-box: fill-box;
       transform-origin: 50% 80%;
       animation: avatar-sway 4.2s ease-in-out infinite;
+    }
+    .motion :global(.avatar-color-wave) {
+      animation: avatar-color-wave 5.8s ease-in-out infinite alternate;
+    }
+    .motion :global(.avatar-breathe) {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: avatar-breathe 3.8s ease-in-out infinite;
     }
     .motion :global(.avatar-spark) {
       animation: avatar-spark 4.6s ease-in-out infinite;
@@ -306,6 +314,16 @@
     }
     75% {
       transform: rotate(-7deg);
+    }
+  }
+  @keyframes avatar-color-wave {
+    to {
+      stop-color: var(--next-stop);
+    }
+  }
+  @keyframes avatar-breathe {
+    50% {
+      transform: scale(1.09);
     }
   }
   @keyframes avatar-orbit {

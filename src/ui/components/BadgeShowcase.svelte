@@ -1,16 +1,7 @@
-<!-- 「给朋友看」干净全屏展示卡：只展示 1–3 枚徽章与背后故事，无账号/排名/速度/空槽。 -->
-<script lang="ts" module>
-  export interface ShowcaseItem {
-    id: string;
-    title: string;
-    icon: string;
-    story: string;
-    isIslandBadge: boolean;
-    collectionInfo?: string;
-  }
-</script>
-
+<!-- 「给朋友看」全屏展示徽章与背后的故事，隐藏个人账号和练习记录。 -->
 <script lang="ts">
+  import { SHOWCASE_LIMIT } from '../../engine/member-appearance';
+  import type { ShowcaseItem } from '../showcase';
   import Icon from './Icon.svelte';
   import IslandBadgeArt from './IslandBadgeArt.svelte';
 
@@ -29,7 +20,7 @@
   let flippedId = $state<string | null>(null);
   let isFullscreen = $state(false);
 
-  const visibleBadges = $derived(selectedBadges.slice(0, 3));
+  const visibleBadges = $derived(selectedBadges.slice(0, SHOWCASE_LIMIT));
 
   $effect(() => {
     if (open) {
@@ -218,7 +209,7 @@
     flex-wrap: wrap;
   }
 
-  /* 一块暖纸布：按 1 / 2 / 3 枚自然排布，带海岛斜纹和柔和光晕 */
+  /* 徽章随可用宽度排成一至三列。 */
   .showcase-cloth {
     width: min(980px, 100%);
     flex: 1;
@@ -244,6 +235,7 @@
     align-content: center;
     justify-content: center;
     gap: clamp(16px, 3vw, 28px);
+    grid-template-columns: repeat(3, minmax(0, 270px));
   }
 
   .showcase-cloth[data-count='1'] {
@@ -252,10 +244,6 @@
 
   .showcase-cloth[data-count='2'] {
     grid-template-columns: repeat(2, minmax(0, 320px));
-  }
-
-  .showcase-cloth[data-count='3'] {
-    grid-template-columns: repeat(3, minmax(0, 270px));
   }
 
   .showcase-pin {
@@ -379,8 +367,7 @@
   }
 
   @media (max-width: 780px) {
-    .showcase-cloth[data-count='2'],
-    .showcase-cloth[data-count='3'] {
+    .showcase-cloth {
       grid-template-columns: minmax(0, 1fr);
     }
     .showcase-overlay {

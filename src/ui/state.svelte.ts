@@ -65,7 +65,7 @@ import {
   type FamilyInfo,
 } from '../store/family';
 import { MissingProfileError, Repo, type FittingChanges, type PracticeWrite } from '../store/repo';
-import type { MemberAppearancePatch } from '../engine/member-appearance';
+import { SHOWCASE_LIMIT, type MemberAppearancePatch } from '../engine/member-appearance';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
 import { CLOCK_TOO_FAR_AHEAD, dayStart, weekStart, ymd } from '../engine/time';
@@ -1351,25 +1351,25 @@ export class AppState {
     this.requestSync(0);
   }
 
-  /** 设置展示板（最多 3 枚），使用已有成员状态同步。 */
-  async setShowcase(ids: readonly string[]) {
+  /** 两处展示板沿用同一份成员选择，避免切换档案时写到另一位成员。 */
+  async setShowcase(ids: readonly string[], memberId = this.profile?.id) {
     const repo = this.repo;
-    if (!repo || !this.profile) return;
-    const p = await repo.saveShowcase(this.profile.id, ids);
-    if (repo !== this.repo) return;
+    if (!repo || !memberId || this.profile?.id !== memberId) return false;
+    const p = await repo.saveShowcase(memberId, ids);
+    if (repo !== this.repo) return false;
     this.showProfile(p);
     this.changes?.postMessage(true);
     this.requestSync(0);
+    return this.profile?.id === memberId;
   }
 
-  /** 向展示板添加一枚，已满 3 枚绝不自动顶掉已有项。 */
+  /** 向展示板添加一枚，已满时保留原有展品。 */
   async addToShowcase(id: string): Promise<boolean> {
     if (!this.repo || !this.profile || !id) return false;
     const current = this.profile.showcase ?? [];
     if (current.includes(id)) return true;
-    if (current.length >= 3) return false;
-    await this.setShowcase([...current, id]);
-    return true;
+    if (current.length >= SHOWCASE_LIMIT) return false;
+    return this.setShowcase([...current, id]);
   }
 
   /** 今日不参加某个差事邀请（按 UTC+8 自然日）。 */

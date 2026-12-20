@@ -212,4 +212,39 @@ export const individualKeycapArt = {
     motif:
       '<path d="M8 19h4v-5h24v5h4v18H8Z" fill="#b0764d"/><path d="M8 23h32v5H8Zm4 11h24v3H12Zm3-20h4v23h-4Zm14 0h4v23h-4Z" fill="#e9b95c" stroke="none"/><path d="M20 22h8v10h-8Z" fill="#ffdf81"/><path d="M24 26v3" stroke="#755039"/><path d="m12 8 2 3-2 3-2-3Zm24-3 2 3-2 3-2-3Z" fill="#c38d45" stroke="none"/>',
   },
+  'tangerine-bolt': {
+    top: '#ffb13f',
+    side: '#e35b26',
+    ink: '#692c30',
+    motif:
+      '<path d="M5 29 36 5l7 8L14 38Z" fill="#fa743c" stroke="none"/><path d="m24 7-12 19h10l-3 15 17-23H25l5-11Z" fill="#fff19a"/><path d="m9 15 5-3m20 19 5-3m-2 10 4-2" stroke="#fff0aa" stroke-width="2.1"/>',
+  },
+  'rainbow-pinwheel': {
+    top: '#d8c4ff',
+    side: '#9270df',
+    ink: '#432666',
+    motif:
+      '<path d="M24 24v18" stroke="#f8f1ff" stroke-width="4"/><path d="M24 24 9 20Q6 9 18 7l6 17Z" fill="#ff729f"/><path d="m24 24 4-15q11-3 13 9l-17 6Z" fill="#ffe265"/><path d="m24 24 15 4q3 11-9 13l-6-17Z" fill="#6de7c6"/><path d="m24 24-4 15q-11 3-13-9l17-6Z" fill="#64c7ff"/><circle cx="24" cy="24" r="3.3" fill="#fff3e7"/>',
+  },
+  'lime-dice': {
+    top: '#bbef58',
+    side: '#66aa41',
+    ink: '#284f32',
+    motif:
+      '<rect x="10" y="10" width="29" height="29" rx="7" transform="rotate(-12 24 24)" fill="#58b47d"/><rect x="8" y="7" width="28" height="28" rx="7" transform="rotate(-12 22 21)" fill="#eeff9b"/><circle cx="15" cy="15" r="2.3" fill="#3e7b6d" stroke="none"/><circle cx="22" cy="21" r="2.3" fill="#3e7b6d" stroke="none"/><circle cx="29" cy="27" r="2.3" fill="#3e7b6d" stroke="none"/><path d="m39 9 1 3 3 1-3 1-1 3-1-3-3-1 3-1Z" fill="#fff7b8" stroke="none"/>',
+  },
+  'berry-roller': {
+    top: '#ff9ac9',
+    side: '#d74689',
+    ink: '#652448',
+    motif:
+      '<path d="M11 10h11l3 10q4 6 12 6h3v7H10l-2-6Z" fill="#ffedf4"/><path d="M10 17h12m-13 5h13" stroke="#f55f9c" stroke-width="3"/><path d="m24 23 5 3-3 4m-16 3h30v4H10Z" fill="#ffd477" stroke="#652448"/><circle cx="15" cy="38" r="4" fill="#9166e3"/><circle cx="34" cy="38" r="4" fill="#9166e3"/><path d="M33 12h7m-3-3v6" stroke="#fff4c6" stroke-width="2.6"/>',
+  },
+  'turquoise-splash': {
+    top: '#7ae8e0',
+    side: '#24a4b6',
+    ink: '#174e67',
+    motif:
+      '<path d="M11 31C5 23 10 16 16 20c1-8 8-13 11-6l-2 7c7-6 13-2 14 3-2 6-7 11-16 12-5 0-8-2-12-5Z" fill="#4cb8ed"/><path d="M11 26q5-2 7 2 5-5 9-3 5 3 10-2" fill="none" stroke="#ebfffc" stroke-width="2.4"/><path d="m28 9 4-4 2 5-4 3m9 4 6-1-1 5-5 1" fill="#e7fff6" stroke="#267eaa" stroke-width="1.5"/><circle cx="15" cy="11" r="2.1" fill="#f9eca2" stroke="none"/>',
+  },
 } satisfies Record<KeycapId, { top: string; side: string; ink: string; motif: string }>;

@@ -1,20 +1,17 @@
-<!-- 勋章墙：顶部「我的三枚得意章」展示板 + 徽章总览 + 出海图鉴 + 分类徽章墙 + 珊瑚礁画卷。Esc 回地图 -->
+<!-- 勋章墙：顶部「我的徽章展览」展示板 + 徽章总览 + 出海图鉴 + 分类徽章墙 + 珊瑚礁画卷。Esc 回地图 -->
 <script lang="ts">
-  import { SvelteMap } from 'svelte/reactivity';
   import { COLLECTIONS } from '../../activities/index';
   import PageHeader from '../components/PageHeader.svelte';
   import { monthDay } from '../../engine/time';
   import { BADGES, BADGE_GROUPS, type Badge, type BadgeGroup } from '../../content/badges';
-  import {
-    evaluateIslandBadges,
-    getBadgeStory,
-    ISLAND_BADGE_SET,
-  } from '../../content/island-badges';
+  import { evaluateIslandBadges, ISLAND_BADGE_SET } from '../../content/island-badges';
   import ReefScroll from '../../activities/reef/ReefScroll.svelte';
   import { app } from '../state.svelte';
   import Icon, { type IconName } from '../components/Icon.svelte';
   import IslandBadgeArt from '../components/IslandBadgeArt.svelte';
-  import BadgeShowcase, { type ShowcaseItem } from '../components/BadgeShowcase.svelte';
+  import BadgeShowcase from '../components/BadgeShowcase.svelte';
+  import { SHOWCASE_LIMIT } from '../../engine/member-appearance';
+  import { ownedShowcaseItems } from '../showcase';
   import BadgePostcard from '../components/BadgePostcard.svelte';
 
   const GROUP_ICON: Record<BadgeGroup, IconName> = {
@@ -55,36 +52,12 @@
     return `${d.month}月${d.day}日`;
   };
 
-  // 当前孩子已拥有的可展示项（徽章 + 出海图鉴藏品）
-  const ownedShowcaseMap = $derived.by(() => {
-    const map = new SvelteMap<string, ShowcaseItem>();
-    for (const b of BADGES) {
-      if (!Object.hasOwn(collected, b.id)) continue;
-      map.set(b.id, {
-        id: b.id,
-        title: b.title,
-        icon: b.icon,
-        story: getBadgeStory(b.id),
-        isIslandBadge: ISLAND_BADGE_SET.has(b.id),
-      });
-    }
-    for (const item of collection) {
-      map.set(item.key, {
-        id: item.key,
-        title: item.label,
-        icon: item.icon,
-        story: getBadgeStory(item.key),
-        isIslandBadge: false,
-        collectionInfo: '出海图鉴',
-      });
-    }
-    return map;
-  });
-
+  const ownedShowcaseMap = $derived(ownedShowcaseItems(collected));
   const selectedIds = $derived(
-    (app.profile?.showcase ?? []).filter((id) => ownedShowcaseMap.has(id)).slice(0, 3),
+    (app.profile?.showcase ?? []).filter((id) => ownedShowcaseMap.has(id)).slice(0, SHOWCASE_LIMIT),
   );
   const selectedItems = $derived(selectedIds.map((id) => ownedShowcaseMap.get(id)!));
+  const slotCount = $derived(Math.max(3, Math.min(SHOWCASE_LIMIT, selectedItems.length + 1)));
 
   let showcaseOpen = $state(false);
   let postcardOpen = $state(false);
@@ -178,8 +151,8 @@
       removeShowcase(id);
       return;
     }
-    if (selectedIds.length >= 3) {
-      showcaseNotice = '展示板已经放满 3 枚啦，先取下一枚再换上新的。';
+    if (selectedIds.length >= SHOWCASE_LIMIT) {
+      showcaseNotice = `展示板已经放满 ${SHOWCASE_LIMIT} 枚啦，先取下一枚再换上新的。`;
       return;
     }
     showcaseNotice = '';
@@ -203,17 +176,17 @@
   />
 
   <div class="pagecol stack">
-    <section class="cap pcard2 showcase-editor" aria-label="我的三枚得意章">
+    <section class="cap pcard2 showcase-editor" aria-label="我的徽章展览">
       <header>
         <span class="pbadge c-sun"><Icon name="star" size={22} /></span>
-        <div class="ttl">我的三枚得意章</div>
+        <div class="ttl">我的徽章展览</div>
         <span class="pill" class:ok={selectedItems.length > 0}>
-          已选 {selectedItems.length} / 3
+          已选 {selectedItems.length} / {SHOWCASE_LIMIT}
         </span>
       </header>
 
       <div class="showcase-selected-grid">
-        {#each [0, 1, 2] as slotIndex (slotIndex)}
+        {#each { length: slotCount } as _, slotIndex (slotIndex)}
           {@const item = selectedItems[slotIndex]}
           {#if item}
             <div class="showcase-slot-card">

@@ -451,6 +451,7 @@
     background-size: 240% 100%;
     background-clip: text;
     -webkit-text-fill-color: transparent;
+    -webkit-text-stroke: var(--nickname-outline, 0 transparent);
   }
   @media (prefers-reduced-motion: no-preference) {
     .member-name[data-gradient='moving'] {
@@ -460,6 +461,7 @@
   @media (forced-colors: active) {
     .member-name[data-gradient] {
       -webkit-text-fill-color: currentColor;
+      -webkit-text-stroke: 0;
     }
   }
 }

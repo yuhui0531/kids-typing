@@ -23,6 +23,7 @@
   import type { Badge } from '../../content/badges';
   import { dayStart } from '../../engine/time';
   import { coinsForRun } from '../../engine/combo';
+  import { SHOWCASE_LIMIT } from '../../engine/member-appearance';
   import { initialActive, snapshotActive } from '../../engine/active-intervals';
   import { ActiveSample } from '../../engine/rest';
   import { readStashedList } from '../../engine/stash';
@@ -951,13 +952,13 @@
         {#if summary?.newBadgeIds?.length}
           {@const firstNewId = summary.newBadgeIds[0]!}
           {@const alreadyPinned = (app.profile?.showcase ?? []).includes(firstNewId)}
-          {@const fullShowcase = (app.profile?.showcase ?? []).length >= 3}
+          {@const fullShowcase = (app.profile?.showcase ?? []).length >= SHOWCASE_LIMIT}
           <div class="new-badge-tip" role="status">
             <span>你得到了一枚新章</span>
             {#if showcaseAdded || alreadyPinned}
               <span class="badge-tip-done">已放到展示板</span>
             {:else if fullShowcase}
-              <span class="badge-tip-note">展示板已放满 3 枚，可在勋章墙更换</span>
+              <span class="badge-tip-note">展示板已放满 {SHOWCASE_LIMIT} 枚，可在勋章墙更换</span>
             {:else}
               <button
                 type="button"

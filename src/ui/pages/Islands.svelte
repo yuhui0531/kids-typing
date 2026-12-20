@@ -27,7 +27,11 @@
   import { treasureSvg, treasures } from '../art/island-stickers';
   import Avatar from '../components/Avatar.svelte';
   import MemberMenu from '../components/MemberMenu.svelte';
-  import { memberNameColor, memberNameGradient } from '../../engine/member-appearance';
+  import {
+    memberNameColor,
+    memberNameGradient,
+    memberNameOutline,
+  } from '../../engine/member-appearance';
   import Icon from '../components/Icon.svelte';
   import IslandScene from '../components/IslandScene.svelte';
   import { islandAppearance } from '../island-appearance';
@@ -463,6 +467,7 @@
                   : undefined}
                 style:color={memberNameColor(child.settings.nicknameColor)}
                 style:--nickname-gradient={gradient}
+                style:--nickname-outline={memberNameOutline(child.settings.nicknameColor)}
               >
                 {memberLabel(child, children)}
               </strong><small>

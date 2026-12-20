@@ -1,6 +1,7 @@
 // 冒烟测试：注册家庭 → 新建档案 → 走完 U0 → 完成 1-1 → 地图显示星级 → 刷新后数据仍在
 import { expect, test, type Page } from '@playwright/test';
 import { LESSONS } from '../src/content/lessons';
+import { individualKeycaps } from '../src/engine/individual-keycaps';
 import { emptyProgress } from '../src/engine/progress';
 
 const text = (id: string) => LESSONS.find((l) => l.id === id)!.text;
@@ -133,14 +134,14 @@ async function checkFitting(page: Page) {
       .toBeGreaterThanOrEqual(74);
   }
   await button('键盘').click();
-  // 方向键按货架顺序循环，个性键帽有独立的 30 款目录。
+  // 方向键按货架顺序循环，个性键帽有独立目录。
   await tab('键盘皮肤').press('ArrowLeft');
   await expect(tab('音效')).toBeFocused();
   await expect(button('水晶铃音')).toContainText('300');
   await tab('音效').press('ArrowLeft');
   await expect(tab('个性键帽')).toBeFocused();
   await expect(room.getByRole('tabpanel', { name: '个性键帽' }).getByRole('button')).toHaveCount(
-    30,
+    individualKeycaps.length,
   );
   await tab('个性键帽').press('ArrowLeft');
   await expect(tab('键帽')).toBeFocused();

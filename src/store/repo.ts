@@ -45,6 +45,7 @@ import {
 } from '../engine/combo';
 import { coralCorrect, CORAL_PASS } from '../engine/coral';
 import { isIme } from '../engine/metrics';
+import { SHOWCASE_LIMIT } from '../engine/member-appearance';
 import {
   isKeycapCode,
   keycapBadge,
@@ -464,7 +465,7 @@ export class Repo {
             ...new Set(
               remote.showcase.filter((x): x is string => typeof x === 'string' && x.length > 0),
             ),
-          ].slice(0, 3);
+          ].slice(0, SHOWCASE_LIMIT);
         }
         if (remote.showcaseAt !== undefined) local.showcaseAt = remote.showcaseAt;
       }
@@ -1474,7 +1475,7 @@ export class Repo {
     return profile;
   }
 
-  /** 保存展示板（最多 3 枚去重），独立时间戳同步。 */
+  /** 保存去重后的展示板，使用独立时间戳同步。 */
   async saveShowcase(profileId: string, showcase: readonly string[]): Promise<Profile> {
     const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
     const store = tx.objectStore('profiles');
@@ -1482,7 +1483,7 @@ export class Repo {
     if (!profile) throw new MissingProfileError();
     profile.showcase = [
       ...new Set(showcase.filter((item) => typeof item === 'string' && item.length > 0)),
-    ].slice(0, 3);
+    ].slice(0, SHOWCASE_LIMIT);
     profile.showcaseAt = Math.max(Date.now(), (profile.showcaseAt ?? 0) + 1);
     await store.put(normalizeProfileWear(profile));
     await markMember(tx.objectStore('meta'), profileId);

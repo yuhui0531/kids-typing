@@ -1,6 +1,7 @@
 <!-- 离线可打印徽章明信片：只印小八头像、已选的 1–3 枚徽章与故事，绝不含姓名/账号/家庭标识/精确日期。 -->
 <script lang="ts">
-  import type { ShowcaseItem } from './BadgeShowcase.svelte';
+  import { SHOWCASE_LIMIT } from '../../engine/member-appearance';
+  import type { ShowcaseItem } from '../showcase';
   import Icon from './Icon.svelte';
   import IslandBadgeArt from './IslandBadgeArt.svelte';
   import Mascot from './Mascot.svelte';
@@ -18,7 +19,7 @@
     onPrintStateChange?: (printing: boolean) => void;
   } = $props();
 
-  const visibleBadges = $derived(selectedBadges.slice(0, 3));
+  const visibleBadges = $derived(selectedBadges.slice(0, SHOWCASE_LIMIT));
 
   $effect(() => {
     if (!open || typeof window === 'undefined') return;

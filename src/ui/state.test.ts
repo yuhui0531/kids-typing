@@ -429,7 +429,7 @@ it('checkBadges 传入 memberId、routebook 家庭条目与变式曝光，支持
   }
 });
 
-it('addToShowcase、setReadingMode 与 dismissErrandToday 保持档案隔离且满 3 枚不顶掉已有项', async () => {
+it('addToShowcase、setReadingMode 与 dismissErrandToday 保持档案隔离且满 5 枚不顶掉已有项', async () => {
   const state = new AppState();
   const repo = new Repo(await openDb({}, 'showcase-isolation'));
   try {
@@ -443,8 +443,16 @@ it('addToShowcase、setReadingMode 与 dismissErrandToday 保持档案隔离且�
     expect(await state.addToShowcase('first-lesson')).toBe(true);
     expect(await state.addToShowcase('comeback')).toBe(true);
     expect(await state.addToShowcase('stars-30')).toBe(true);
-    expect(await state.addToShowcase('stars-100')).toBe(false);
-    expect(state.profile?.showcase).toEqual(['first-lesson', 'comeback', 'stars-30']);
+    expect(await state.addToShowcase('stars-100')).toBe(true);
+    expect(await state.addToShowcase('first-3star')).toBe(true);
+    expect(await state.addToShowcase('quiz-3star')).toBe(false);
+    expect(state.profile?.showcase).toEqual([
+      'first-lesson',
+      'comeback',
+      'stars-30',
+      'stars-100',
+      'first-3star',
+    ]);
 
     await state.setReadingMode('visual');
     await state.dismissErrandToday('milestone:shells');

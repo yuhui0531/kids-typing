@@ -6,6 +6,7 @@ export const individualKeycapGroups = [
   '星际未来',
   '甜点萌物',
   '复古像素',
+  '亮彩拼色',
 ] as const;
 
 export const individualKeycaps = [
@@ -39,6 +40,11 @@ export const individualKeycaps = [
   { id: 'color-tv', name: '雪花电视', price: 135, group: 4 },
   { id: 'camera', name: '胶片相机', price: 160, group: 4 },
   { id: 'pixel-treasure', name: '像素宝箱', price: 145, group: 4 },
+  { id: 'tangerine-bolt', name: '橘光闪电', price: 80, group: 5 },
+  { id: 'rainbow-pinwheel', name: '彩虹风车', price: 105, group: 5 },
+  { id: 'lime-dice', name: '青柠骰子', price: 65, group: 5 },
+  { id: 'berry-roller', name: '莓红轮滑', price: 130, group: 5 },
+  { id: 'turquoise-splash', name: '碧蓝水花', price: 95, group: 5 },
 ] as const;
 
 export type IndividualKeycap = (typeof individualKeycaps)[number];

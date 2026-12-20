@@ -6,6 +6,7 @@
     MAX_NICKNAME_LENGTH,
     memberNameColor,
     memberNameGradient,
+    memberNameOutline,
   } from '../../engine/member-appearance';
   import { app } from '../state.svelte';
   import { errorText } from '../../store/family';
@@ -218,6 +219,7 @@
                     : undefined}
                   style:color={memberNameColor(p.settings.nicknameColor)}
                   style:--nickname-gradient={gradient}
+                  style:--nickname-outline={memberNameOutline(p.settings.nicknameColor)}
                 >
                   {p.name ?? '小伙伴'}
                 </span>

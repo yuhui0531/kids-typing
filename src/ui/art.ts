@@ -2,7 +2,11 @@
 
 import type { Wear } from '../engine/combo';
 import { costumeItems, type CostumeItem } from '../engine/costume-items';
-import { memberAvatarIds, type MemberAvatarId } from '../engine/member-appearance';
+import {
+  featuredAppearance,
+  memberAvatarIds,
+  type MemberAvatarId,
+} from '../engine/member-appearance';
 import { islandCostumes } from './art/island-mascots';
 import { avatarPortraits } from './art/avatar-portraits';
 
@@ -142,7 +146,7 @@ type AvatarStyle = { label: string; bg: string } & (
       face: string;
       nose: string;
     }
-  | { portrait: string }
+  | { portrait: string; gradient?: readonly [string, string, string] }
 );
 
 export const AVATARS: Record<string, AvatarStyle> = {
@@ -155,18 +159,32 @@ export const AVATARS: Record<string, AvatarStyle> = {
 
 /** 收起时保留已选头像与两款常用样式，其余收进更多选项。 */
 export function featuredAvatarIds(selected: string) {
-  const ids: readonly string[] = memberAvatarIds;
-  const featured = ids.slice(0, 3);
-  if (ids.includes(selected) && !featured.includes(selected)) featured[2] = selected;
-  return featured;
+  return featuredAppearance<string>(memberAvatarIds, selected);
 }
 
 /** 老头像保留原画，新增头像用各自的轮廓和细节。 */
-export function avatarSvg(name: string): string {
+export function avatarSvg(name: string, instanceId: string): string {
   const a = Object.hasOwn(AVATARS, name) ? AVATARS[name]! : AVATARS.bear!;
-  if ('portrait' in a)
-    return `<circle cx="55" cy="55" r="52" fill="${a.bg}"/>
-      <g stroke="var(--ink)" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">${a.portrait}</g>`;
+  if ('portrait' in a) {
+    const gradientId = instanceId + '-portrait';
+    const portrait = a.gradient
+      ? a.portrait.replaceAll('url(#portrait-wash)', `url(#${gradientId})`)
+      : a.portrait;
+    const colors = a.gradient;
+    const wash = colors
+      ? `<defs><linearGradient id="${gradientId}" x1="0%" y1="0%" x2="100%" y2="100%">
+          ${colors
+            .map(
+              (color, i) =>
+                `<stop class="avatar-color-wave" offset="${i * 50}%" stop-color="${color}" style="--next-stop:${colors[(i + 1) % colors.length]}"/>`,
+            )
+            .join('')}
+        </linearGradient></defs>
+        <circle cx="55" cy="55" r="52" fill="url(#${gradientId})" opacity=".64"/>`
+      : '';
+    return `<circle cx="55" cy="55" r="52" fill="${a.bg}"/>${wash}
+      <g stroke="var(--ink)" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">${portrait}</g>`;
+  }
   const bear = a.shape === 'bear';
   const ears = bear
     ? `<circle cx="28" cy="28" r="14" fill="${a.face}" stroke="var(--ink)" stroke-width="3"/><circle cx="82" cy="28" r="14" fill="${a.face}" stroke="var(--ink)" stroke-width="3"/>`

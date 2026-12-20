@@ -1,5 +1,6 @@
 // 家庭成员外观选项，供成员表单、显示和家庭接口校验共用。by AI.Coding
 export const MAX_NICKNAME_LENGTH = 10;
+export const SHOWCASE_LIMIT = 5;
 
 export const nicknameColors = {
   default: { label: '默认', value: 'var(--ink)' },
@@ -28,6 +29,36 @@ export const nicknameColors = {
     value: '#40703b',
     gradient: '#386c3d, #8e481c, #a23561, #386c3d',
   },
+  'peach-sorbet': {
+    label: '蜜桃冰沙',
+    value: '#883e60',
+    gradient: '#f6a9c9, #ffc38b, #e88cae, #f6a9c9',
+    outline: '#883e60',
+  },
+  'mint-soda': {
+    label: '薄荷汽水',
+    value: '#286b68',
+    gradient: '#91e5bd, #aceda6, #80cddd, #91e5bd',
+    outline: '#286b68',
+  },
+  'lavender-candy': {
+    label: '薰衣草糖',
+    value: '#634a8e',
+    gradient: '#c8b2ff, #f3b6e6, #a8c8ff, #c8b2ff',
+    outline: '#634a8e',
+  },
+  'lemon-sun': {
+    label: '柠檬晴光',
+    value: '#805019',
+    gradient: '#ffe08a, #ffb873, #f49f99, #ffe08a',
+    outline: '#805019',
+  },
+  'sky-jelly': {
+    label: '晴空果冻',
+    value: '#355c91',
+    gradient: '#8bdaf3, #a5c4fb, #d3b7fc, #8bdaf3',
+    outline: '#355c91',
+  },
 } as const;
 
 export type NicknameColor = keyof typeof nicknameColors;
@@ -46,6 +77,21 @@ export const animatedAvatarIds = [
   'dandelion-hedgehog',
   'paperboat-crab',
   'stardust-puppy',
+  'peach-cloud-bee',
+  'mint-seahorse',
+  'berry-butterfly',
+  'silk-betta',
+  'gold-koi',
+  'bubble-puffer',
+  'silver-flyfish',
+  'teal-kingfisher',
+  'rosy-robin',
+  'sun-crown-hoopoe',
+  'lime-parrot',
+  'moonshadow-crow',
+  'trinket-crow',
+  'redberry-crow',
+  'frostwing-crow',
 ] as const;
 
 export const memberAvatarIds = [
@@ -121,4 +167,16 @@ export function memberNameColor(value: unknown) {
 export function memberNameGradient(value: unknown) {
   const tone = nicknameColors[isNicknameColor(value) ? value : 'default'];
   return 'gradient' in tone ? `linear-gradient(105deg, ${tone.gradient})` : undefined;
+}
+
+export function memberNameOutline(value: unknown) {
+  const tone = nicknameColors[isNicknameColor(value) ? value : 'default'];
+  return 'outline' in tone ? `0.65px ${tone.outline}` : undefined;
+}
+
+/** 收起时保留当前选项，其他位置沿用目录前几项。 */
+export function featuredAppearance<T>(options: readonly T[], selected: T) {
+  const featured = options.slice(0, 3);
+  if (!featured.includes(selected) && options.includes(selected)) featured[2] = selected;
+  return featured;
 }

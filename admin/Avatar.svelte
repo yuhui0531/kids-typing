@@ -2,6 +2,7 @@
   // 使用内置配色，SVG 节点直接渲染。by AI.Coding
   import { AVATARS, avatarSvg } from '../src/ui/art';
   let { name }: { name: string } = $props();
+  const id = $props.id();
   const style = $derived(Object.hasOwn(AVATARS, name) ? AVATARS[name]! : AVATARS.bear!);
 </script>
 
@@ -9,7 +10,7 @@
   {#if 'portrait' in style}
     <g style:--ink="#493f42">
       <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置头像插画 -->
-      {@html avatarSvg(name)}
+      {@html avatarSvg(name, id)}
     </g>
   {:else}
     <rect width="40" height="40" rx="12" fill={style.bg} />

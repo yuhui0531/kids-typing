@@ -9,18 +9,23 @@
     animatedAvatarFrames,
     animatedAvatarIds,
     avatarFrames,
+    featuredAppearance,
     isAvatarFrame,
     isNicknameColor,
     MAX_NICKNAME_LENGTH,
     memberNameColor,
     memberNameGradient,
+    memberNameOutline,
     nicknameColors,
+    SHOWCASE_LIMIT,
     type AvatarFrame,
     type MemberAppearancePatch,
     type NicknameColor,
   } from '../../engine/member-appearance';
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
+  import IslandBadgeArt from './IslandBadgeArt.svelte';
+  import { ownedShowcaseItems, type ShowcaseItem } from '../showcase';
 
   let {
     profile,
@@ -47,7 +52,21 @@
   let frame = $state<AvatarFrame>('none');
   let featured = $state(featuredAvatarIds(''));
   let moreAvatars = $state(false);
+  let featuredFrames = $state(featuredAppearance<AvatarFrame>(frames, 'none'));
+  let moreFrames = $state(false);
+  let featuredColors = $state(featuredAppearance<NicknameColor>(colors, 'default'));
+  let moreColors = $state(false);
   let color = $state<NicknameColor>('default');
+  let showcase = $state.raw<string[]>([]);
+  let originalShowcase = $state.raw<readonly string[]>([]);
+  let showcaseOpen = $state(false);
+  let showcaseNotice = $state('');
+  const ownedBadges = $derived(ownedShowcaseItems(profile.badges));
+  const shownBadges = $derived(showcase.flatMap((id) => ownedBadges.get(id) ?? []));
+  const badgeChanged = $derived(
+    showcase.length !== originalShowcase.length ||
+      showcase.some((id, index) => id !== originalShowcase[index]),
+  );
   let initial = $state.raw<Required<MemberAppearancePatch>>({
     avatar: '',
     nickname: '',
@@ -64,7 +83,7 @@
     ...(color !== initial.nicknameColor && { nicknameColor: color }),
     ...(frame !== initial.avatarFrame && { avatarFrame: frame }),
   });
-  const edited = $derived(Object.keys(patch).length > 0);
+  const edited = $derived(badgeChanged || Object.keys(patch).length > 0);
 
   /** 每次打开时读当前成员的已保存值。 */
   function open() {
@@ -76,6 +95,15 @@
     color = isNicknameColor(profile.settings.nicknameColor)
       ? profile.settings.nicknameColor
       : 'default';
+    featuredFrames = featuredAppearance(frames, frame);
+    featuredColors = featuredAppearance(colors, color);
+    moreFrames = moreColors = false;
+    originalShowcase = (profile.showcase ?? [])
+      .filter((id) => ownedBadges.has(id))
+      .slice(0, SHOWCASE_LIMIT);
+    showcase = [...originalShowcase];
+    showcaseOpen = false;
+    showcaseNotice = '';
     initial = { avatar, nickname: nickname.trim(), nicknameColor: color, avatarFrame: frame };
     message = '';
     picking = false;
@@ -88,6 +116,23 @@
     moreAvatars = !moreAvatars;
   }
 
+  function toggleMoreFrames() {
+    if (moreFrames) featuredFrames = featuredAppearance(frames, frame);
+    moreFrames = !moreFrames;
+  }
+
+  function toggleMoreColors() {
+    if (moreColors) featuredColors = featuredAppearance(colors, color);
+    moreColors = !moreColors;
+  }
+
+  function toggleBadge(id: string) {
+    showcaseNotice = '';
+    if (showcase.includes(id)) showcase = showcase.filter((badge) => badge !== id);
+    else if (showcase.length < SHOWCASE_LIMIT) showcase = [...showcase, id];
+    else showcaseNotice = `最多展示 ${SHOWCASE_LIMIT} 枚，请先取下一枚。`;
+  }
+
   /** 只保存本次编辑的外观项，防止覆盖其他设备更新的字段。 */
   async function save(event: SubmitEvent) {
     event.preventDefault();
@@ -95,7 +140,10 @@
     saving = true;
     message = '';
     try {
-      if (await app.setMemberAppearance(profile.id, patch)) dialog.close();
+      const memberId = profile.id;
+      if (Object.keys(patch).length && !(await app.setMemberAppearance(memberId, patch))) return;
+      if (badgeChanged && !(await app.setShowcase(showcase, memberId))) return;
+      dialog.close();
     } catch (error) {
       if (!(await app.onApiError(error))) message = errorText(error);
     } finally {
@@ -150,9 +198,18 @@
     data-gradient={gradient ? (motion ? 'moving' : 'still') : undefined}
     style:color={memberNameColor(tone)}
     style:--nickname-gradient={gradient}
+    style:--nickname-outline={memberNameOutline(tone)}
   >
     {text}
   </span>
+{/snippet}
+
+{#snippet miniBadge(item: ShowcaseItem)}
+  {#if item.isIslandBadge}
+    <IslandBadgeArt id={item.id} size={18} />
+  {:else}
+    <span aria-hidden="true">{item.icon}</span>
+  {/if}
 {/snippet}
 
 <dialog
@@ -165,11 +222,32 @@
   }}
 >
   <header>
-    <div class="identity">
-      <Avatar name={avatar || profile.avatar} {frame} size={50} />
-      <h2 id={titleId}>
-        {@render nameColor(nickname.trim() || displayName, color, profile.settings.animations)}
-      </h2>
+    <div class="identity-block">
+      <div class="identity">
+        <Avatar name={avatar || profile.avatar} {frame} size={50} />
+        <h2 id={titleId}>
+          {@render nameColor(nickname.trim() || displayName, color, profile.settings.animations)}
+        </h2>
+      </div>
+      <div class="mini-showcase" role="group" aria-label="徽章展览">
+        {#each shownBadges as item (item.id)}
+          <span class="mini-badge" role="img" aria-label={item.title} title={item.title}>
+            {@render miniBadge(item)}
+          </span>
+        {/each}
+        <button
+          class="showcase-edit"
+          type="button"
+          aria-label={showcaseOpen ? '收起徽章选择' : '编辑徽章展览'}
+          aria-expanded={showcaseOpen}
+          aria-controls={showcaseOpen ? titleId + '-badges' : undefined}
+          disabled={saving}
+          onclick={() => (showcaseOpen = !showcaseOpen)}
+        >
+          <span aria-hidden="true">{showcaseOpen ? '−' : '+'}</span>
+          {#if !shownBadges.length}徽章展览{/if}
+        </button>
+      </div>
     </div>
     <button
       class="cap ibtn flat"
@@ -185,6 +263,30 @@
   <form id={formId} onsubmit={save}>
     <div class="appearance-scroll">
       <fieldset class="appearance-fields" disabled={saving}>
+        {#if showcaseOpen}
+          <fieldset class="showcase-picker" id={titleId + '-badges'}>
+            <legend>
+              徽章展览 <span class="current-color">{showcase.length} / {SHOWCASE_LIMIT}</span>
+            </legend>
+            {#if ownedBadges.size}
+              <div class="badge-options">
+                {#each ownedBadges.values() as item (item.id)}
+                  <button
+                    type="button"
+                    aria-pressed={showcase.includes(item.id)}
+                    onclick={() => toggleBadge(item.id)}
+                  >
+                    <span class="mini-badge">{@render miniBadge(item)}</span>
+                    {item.title}
+                  </button>
+                {/each}
+              </div>
+              {#if showcaseNotice}<p class="showcase-notice" role="status">{showcaseNotice}</p>{/if}
+            {:else}
+              <p class="showcase-notice">获得徽章后，就可以摆在这里。</p>
+            {/if}
+          </fieldset>
+        {/if}
         <div class="identity-options">
           <label>
             昵称<input class="cap" maxlength={MAX_NICKNAME_LENGTH} bind:value={nickname} />
@@ -193,27 +295,47 @@
             <legend>
               昵称颜色 <span class="current-color">{nicknameColors[color].label}</span>
             </legend>
-            <div class="colors">
-              {#each colors as id (id)}
-                {@const tone = nicknameColors[id]}
-                <button
-                  type="button"
-                  aria-label={tone.label}
-                  title={tone.label}
-                  aria-pressed={color === id}
-                  onclick={() => (color = id)}
+            {#snippet colorOption(id: NicknameColor)}
+              {@const tone = nicknameColors[id]}
+              <button
+                type="button"
+                aria-label={tone.label}
+                title={tone.label}
+                aria-pressed={color === id}
+                onclick={() => (color = id)}
+              >
+                <span
+                  class:gradient={'gradient' in tone}
+                  style:background-image={memberNameGradient(id)}
+                  style:background-color={tone.value}
+                  style:color={'outline' in tone ? tone.outline : undefined}
+                  aria-hidden="true"
                 >
-                  <span
-                    class:gradient={'gradient' in tone}
-                    style:background-image={memberNameGradient(id)}
-                    style:background-color={tone.value}
-                    aria-hidden="true"
-                  >
-                    {#if color === id}<Icon name="check" size={13} />{/if}
-                  </span>
-                </button>
+                  {#if color === id}<Icon name="check" size={13} />{/if}
+                </span>
+              </button>
+            {/snippet}
+            <div class="colors">
+              {#each featuredColors as id (id)}
+                {@render colorOption(id)}
               {/each}
+              <button
+                class="color-more"
+                type="button"
+                aria-expanded={moreColors}
+                onclick={toggleMoreColors}
+              >
+                <b aria-hidden="true">{moreColors ? '−' : '+'}</b>
+                {moreColors ? '收起昵称颜色' : '更多昵称颜色'}
+              </button>
             </div>
+            {#if moreColors}
+              <div class="colors color-extras" role="group" aria-label="更多昵称色板">
+                {#each colors.filter((id) => !featuredColors.includes(id)) as id (id)}
+                  {@render colorOption(id)}
+                {/each}
+              </div>
+            {/if}
           </fieldset>
         </div>
 
@@ -258,27 +380,46 @@
 
         <fieldset class="frame-options">
           <legend>头像框</legend>
-          <div class="choices avatars frames">
-            {#each frames as id (id)}
-              <button
-                type="button"
-                aria-label={avatarFrames[id]}
-                aria-pressed={frame === id}
-                onclick={() => (frame = id)}
-              >
-                <Avatar
-                  name={avatar || profile.avatar}
-                  frame={id}
-                  size={46}
-                  animated={frame === id}
-                />
-                {avatarFrames[id]}
-                {#if Object.hasOwn(animatedAvatarFrames, id)}
-                  <span class="motion-label" aria-hidden="true">动态</span>
-                {/if}
-              </button>
+          {#snippet frameOption(id: AvatarFrame)}
+            <button
+              type="button"
+              aria-label={avatarFrames[id]}
+              aria-pressed={frame === id}
+              onclick={() => (frame = id)}
+            >
+              <Avatar
+                name={avatar || profile.avatar}
+                frame={id}
+                size={46}
+                animated={frame === id}
+              />
+              {avatarFrames[id]}
+              {#if Object.hasOwn(animatedAvatarFrames, id)}
+                <span class="motion-label" aria-hidden="true">动态</span>
+              {/if}
+            </button>
+          {/snippet}
+          <div class="choices avatars frames frame-featured">
+            {#each featuredFrames as id (id)}
+              {@render frameOption(id)}
             {/each}
+            <button
+              type="button"
+              class="more"
+              aria-expanded={moreFrames}
+              onclick={toggleMoreFrames}
+            >
+              <b aria-hidden="true">{moreFrames ? '−' : '＋'}</b>
+              <span class="choice-name">{moreFrames ? '收起头像框' : '更多头像框'}</span>
+            </button>
           </div>
+          {#if moreFrames}
+            <div class="choices avatars frames expanded" role="group" aria-label="更多头像框样式">
+              {#each frames.filter((id) => !featuredFrames.includes(id)) as id (id)}
+                {@render frameOption(id)}
+              {/each}
+            </div>
+          {/if}
         </fieldset>
       </fieldset>
     </div>
@@ -366,8 +507,76 @@
   }
   header {
     flex: none;
+    align-items: flex-start;
     justify-content: space-between;
     margin-bottom: 14px;
+  }
+  .identity-block {
+    min-width: 0;
+  }
+  .mini-showcase {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 4px 0 0 4px;
+  }
+  .mini-badge {
+    display: inline-grid;
+    flex: none;
+    width: 22px;
+    height: 22px;
+    place-items: center;
+    border: 1px solid #e3ce9e;
+    border-radius: 6px;
+    background: #fff3d3;
+    font-size: 13px;
+    line-height: 1;
+  }
+  .showcase-edit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0 5px;
+    border: 1px dashed #718a82;
+    border-radius: 6px;
+    background: #edf7f4;
+    color: #255e52;
+    font: 700 12px/1 var(--f-body);
+  }
+  .showcase-edit span {
+    font-size: 17px;
+  }
+  .badge-options {
+    display: flex;
+    max-height: 135px;
+    flex-wrap: wrap;
+    gap: 4px;
+    overflow-y: auto;
+    padding: 2px 3px 4px 1px;
+  }
+  .badge-options button {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 5px;
+    border: 1px solid #d6cfc1;
+    border-radius: 7px;
+    background: var(--paper);
+    color: var(--ink);
+    font: 650 12px/1.2 var(--f-body);
+  }
+  .badge-options button[aria-pressed='true'] {
+    border-color: #9b742f;
+    background: #ffdf8a;
+  }
+  .showcase-notice {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: var(--ink-soft);
   }
   h2 {
     margin: 0;
@@ -400,7 +609,7 @@
   .identity-options {
     display: grid;
     grid-template-columns: minmax(0, 360px) auto;
-    align-items: end;
+    align-items: start;
     gap: 20px;
   }
   label {
@@ -424,11 +633,16 @@
     gap: 7px;
   }
   .colors {
-    display: grid;
-    grid-template-columns: repeat(10, 29px);
+    display: flex;
     align-items: center;
     gap: 5px;
     min-height: 38px;
+  }
+  .color-extras {
+    display: grid;
+    grid-template-columns: repeat(8, 29px);
+    justify-content: start;
+    margin-top: 4px;
   }
   .current-color {
     margin-left: 4px;
@@ -449,6 +663,22 @@
   .colors button[aria-pressed='true'] {
     border: 2px solid var(--ink);
     background: #ffdf8a;
+  }
+  .colors .color-more {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: auto;
+    padding: 3px 7px;
+    border-style: dashed;
+    border-radius: 7px;
+    background: #edf7f4;
+    color: #255e52;
+    font: 700 0.78em/1.1 var(--f-body);
+    white-space: nowrap;
+  }
+  .color-more b {
+    font-size: 17px;
   }
   .colors button span {
     display: grid;
@@ -512,7 +742,8 @@
     font-size: 0.7em;
     line-height: 1.2;
   }
-  .avatar-options .avatars .more {
+  .avatar-options .avatars .more,
+  .frame-options .frames .more {
     background: #edf7f4;
     border-style: dashed;
   }
@@ -526,7 +757,7 @@
   .expanded {
     margin-top: 6px;
   }
-  .frames {
+  .frames:not(.frame-featured) {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
   .frames button {
@@ -575,7 +806,7 @@
   }
 
   @media (max-width: 800px) {
-    .frames {
+    .frames:not(.frame-featured) {
       grid-template-columns: repeat(5, minmax(0, 1fr));
     }
   }
@@ -587,12 +818,12 @@
     .avatar-options .avatars {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .frames {
+    .frames:not(.frame-featured) {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
   }
   @media (max-width: 440px) {
-    .colors {
+    .color-extras {
       grid-template-columns: repeat(5, 34px);
     }
     .dialog-actions > button {

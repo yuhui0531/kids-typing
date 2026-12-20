@@ -50,6 +50,7 @@ import {
   isMemberAvatar,
   isNicknameColor,
   MAX_NICKNAME_LENGTH,
+  SHOWCASE_LIMIT,
 } from '../src/engine/member-appearance';
 import { MAX_POSTURE_CHECKS } from '../src/engine/posture';
 import { BADGES } from '../src/content/badges';
@@ -1017,7 +1018,11 @@ export function createApp({
         settings.errandsAt = Math.max(settings.errandsAt ?? 0, incomingErrandsAt);
       }
     }
-    if (Array.isArray(s.showcase) && s.showcase.length <= 3 && Number.isInteger(s.showcaseAt)) {
+    if (
+      Array.isArray(s.showcase) &&
+      s.showcase.length <= SHOWCASE_LIMIT &&
+      Number.isInteger(s.showcaseAt)
+    ) {
       const incomingShowcaseAt = Math.min(s.showcaseAt, serverNow);
       if (incomingShowcaseAt > (settings.showcaseAt ?? 0)) {
         const cleanShowcase = [...new Set(s.showcase)];

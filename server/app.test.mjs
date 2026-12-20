@@ -1386,6 +1386,9 @@ describe('试衣间主题', () => {
     ['dandelion-hedgehog', 'honeycomb-glow'],
     ['paperboat-crab', 'moon-chart'],
     ['stardust-puppy', 'berry-fireflies'],
+    ['peach-cloud-bee', 'honeycomb-glow'],
+    ['mint-seahorse', 'moon-chart'],
+    ['berry-butterfly', 'kite-breeze'],
   ])('动态外观 %s / %s 可免 PIN 保存和从另一设备读取', async (avatar, avatarFrame) => {
     const f = await family();
     const child = client();
@@ -1402,6 +1405,65 @@ describe('试衣间主题', () => {
       avatar: patch.avatar,
       settings: { avatarFrame: patch.avatarFrame, nicknameColor: patch.nicknameColor },
     });
+  });
+
+  it('鱼、鸟、乌鸦和浅色昵称均通过家庭外观白名单', async () => {
+    const f = await family();
+    const child = client();
+    await child.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
+    const path = `/api/members/${f.member.id}/appearance`;
+    const avatars = [
+      'silk-betta',
+      'gold-koi',
+      'bubble-puffer',
+      'silver-flyfish',
+      'teal-kingfisher',
+      'rosy-robin',
+      'sun-crown-hoopoe',
+      'lime-parrot',
+      'moonshadow-crow',
+      'trinket-crow',
+      'redberry-crow',
+      'frostwing-crow',
+    ];
+    const tones = ['peach-sorbet', 'mint-soda', 'lavender-candy', 'lemon-sun', 'sky-jelly'];
+    for (const [index, avatar] of avatars.entries()) {
+      const nicknameColor = tones[index % tones.length];
+      const saved = await child.call('PATCH', path, { avatar, nicknameColor });
+      expect(saved.status).toBe(200);
+      expect(saved.body).toMatchObject({ avatar, settings: { nicknameColor } });
+    }
+    const pulled = (await f.c.call('GET', '/api/pull')).body.members[0];
+    expect(pulled).toMatchObject({ avatar: avatars.at(-1), settings: { nicknameColor: tones[1] } });
+  });
+
+  it('同步五枚已获徽章，并拒绝第六枚与未拥有的徽章', async () => {
+    const {
+      c,
+      member: { id },
+    } = await family();
+    const earned = [
+      'first-lesson',
+      'first-3star',
+      'stars-30',
+      'stars-100',
+      'quiz-3star',
+      'comeback',
+    ];
+    db.prepare('UPDATE members SET badges_json=? WHERE id=?').run(
+      JSON.stringify(Object.fromEntries(earned.map((key) => [key, T - 1000]))),
+      id,
+    );
+    const sync = (showcase, showcaseAt) =>
+      c.call('POST', '/api/sync', { members: [{ id, showcase, showcaseAt }] });
+    const selected = earned.slice(0, 5);
+    const accepted = await sync(selected, T - 30);
+    expect(accepted.body.members[0].showcase).toEqual(selected);
+    const tooMany = await sync(earned, T - 20);
+    expect(tooMany.body.members[0].showcase).toEqual(selected);
+    const notOwned = await sync(['streak-7'], T - 10);
+    expect(notOwned.body.members[0].showcase).toEqual(selected);
+    expect((await c.call('GET', '/api/pull')).body.members[0].showcase).toEqual(selected);
   });
 
   it('背景特效和音效独立购买和换装，服务端拒绝无购买记录的装备', async () => {
