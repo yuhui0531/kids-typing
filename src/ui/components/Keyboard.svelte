@@ -26,7 +26,7 @@
   import type { Wear } from '../../engine/combo';
   import type { IslandStyle } from '../../engine/island-style';
   import { keyboardSound } from '../../engine/keyboard-sounds';
-  import { heritageKeycaps, keyboardSkins } from '../../engine/keyboard-styles';
+  import { keyboardSkins, styledKeycaps } from '../../engine/keyboard-styles';
   import { islandAppearance } from '../island-appearance';
   import { keyboardDesigns } from '../art/keyboard-designs';
   import { app } from '../state.svelte';
@@ -95,7 +95,7 @@
         : app.profile?.settings.wear?.keyboard,
   );
   const skin = $derived(keyboardSkins.find((item) => item.id === skinId));
-  const cap = $derived(heritageKeycaps.find((item) => item.id === theme));
+  const cap = $derived(styledKeycaps.find((item) => item.id === theme));
   const skinArt = $derived(skin && keyboardDesigns[skin.design]);
   const capArt = $derived(cap && keyboardDesigns[cap.design]);
   const emblem = $derived(capArt ?? (theme ? undefined : skinArt));

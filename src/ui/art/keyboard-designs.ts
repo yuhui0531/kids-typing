@@ -1,4 +1,4 @@
-// 国潮和古风款共用配色及纹样，货架与实际练习键盘使用相同图案。by AI.Coding
+// 货架和练习键盘共用各款皮肤的配色和空格键纹样。by AI.Coding
 import type { KeyboardDesign } from '../../engine/keyboard-styles';
 
 export const keyboardDesigns = {
@@ -61,6 +61,60 @@ export const keyboardDesigns = {
       stroke="currentColor" fill="none" stroke-width="1.9" stroke-linecap="round"/>
       <path d="m8 3 1.4 3.1L13 7.5 9.4 9 8 12.5 6.5 9 3 7.5l3.5-1.4ZM39 2l1 2.4L43 6l-3 1.3-1 2.7-1.3-2.7L35 6l2.7-1.6Z"
       fill="currentColor"/>`,
+  },
+  enamel: {
+    rim: '#edc37d',
+    shell: '#754767',
+    base: '#442a48',
+    paper: '#f9e9f2',
+    accent: '#f4ca8c',
+    ink: '#482841',
+    ornament: '#8b466f',
+    radius: '12px',
+    pattern:
+      'repeating-conic-gradient(from 45deg, transparent 0 25%, #f9c4804d 0 50%) 0 0 / 10px 10px',
+    motif: `<path d="M26 2 39 12 26 22 13 12Z M8 6l6 6-6 6-6-6Zm36 0 6 6-6 6-6-6Z" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M26 7c-3-4-6 0-3 3-4 1-4 6 0 5-1 4 5 5 6 0 4 1 4-4 0-5 3-4-2-6-3-3Z" fill="currentColor"/>`,
+  },
+  aurora: {
+    rim: '#83e4dc',
+    shell: '#47518a',
+    base: '#242d62',
+    paper: '#e9fffd',
+    accent: '#a2dedc',
+    ink: '#1b3655',
+    ornament: '#486ba3',
+    radius: '6px',
+    pattern: 'linear-gradient(113deg, #89f6ce88, #a69ff869 35%, transparent 60%, #c6fff059 85%)',
+    motif: `<path d="M2 23 13 13l5 5 10-10 15 15H2Zm18-7 3 2 5-4 6 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M2 9Q12 2 27 4T49 2M4 13q12-6 22-5 14 2 24-2m-4 8v7m-3.5-3.5h7" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>`,
+  },
+  forest: {
+    rim: '#c5c78c',
+    shell: '#665236',
+    base: '#343b29',
+    paper: '#f0f1d2',
+    accent: '#bdcf95',
+    ink: '#303f27',
+    ornament: '#526730',
+    radius: '17px',
+    pattern: 'radial-gradient(#e5e5a36e 1px, transparent 2px) 0 0 / 8px 8px',
+    motif: `<path d="M4 20q19 0 33-15M20 17q-8-1-11-9m20 4q1-7 8-8M20 18q10 4 17-1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+      <path d="M6 4q10 1 13 12Q8 15 6 4m21 8Q30 1 43 2q-5 8-16 10m-4 6q10-7 22-3-9 9-22 3M48 21h2" fill="currentColor"/>`,
+  },
+  arcade: {
+    rim: '#f0b958',
+    shell: '#4b2a65',
+    base: '#29203e',
+    paper: '#eeeaff',
+    accent: '#a5e6ed',
+    ink: '#292445',
+    ornament: '#6f4b97',
+    radius: '5px',
+    pattern:
+      'repeating-linear-gradient(135deg, #ee729653 0 3px, transparent 3px 10px, #74e9f257 10px 12px, transparent 12px 19px)',
+    motif: `<path d="M9 2h8v4h4v5h-4v4h-3v4h10v4H2v-4h8v-4H6v-4H2V6h4V2h3Zm21 2h6v6h-6Zm9 6h6v6h-6Zm8-8h4v4h-4Zm0 17h4v4h-4Z"
+      fill="currentColor"/><path d="M28 19h7m-7 4h12" fill="none" stroke="currentColor" stroke-width="1.5"/>`,
   },
 } satisfies Record<
   KeyboardDesign,

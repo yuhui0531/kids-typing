@@ -10,9 +10,13 @@ export const keyboardSkins = [
     design: 'porcelain',
   },
   { id: 'keyboard-dunhuang', name: '敦煌飞天', slot: 'keyboard', price: 200, design: 'dunhuang' },
+  { id: 'keyboard-enamel', name: '珐琅花窗', slot: 'keyboard', price: 180, design: 'enamel' },
+  { id: 'keyboard-aurora', name: '极光冰原', slot: 'keyboard', price: 200, design: 'aurora' },
+  { id: 'keyboard-forest', name: '森林苔影', slot: 'keyboard', price: 150, design: 'forest' },
+  { id: 'keyboard-arcade', name: '像素街机', slot: 'keyboard', price: 190, design: 'arcade' },
 ] as const;
 
-export const heritageKeycaps = [
+export const styledKeycaps = [
   { id: 'keycap-red-cloud', name: '朱金云纹', slot: 'keycap', price: 80, design: 'cloud' },
   { id: 'keycap-ink-bamboo', name: '竹影宣纸', slot: 'keycap', price: 90, design: 'bamboo' },
   {
@@ -23,6 +27,10 @@ export const heritageKeycaps = [
     design: 'porcelain',
   },
   { id: 'keycap-dunhuang', name: '飞天彩砂', slot: 'keycap', price: 140, design: 'dunhuang' },
+  { id: 'keycap-enamel', name: '琉璃花格', slot: 'keycap', price: 120, design: 'enamel' },
+  { id: 'keycap-aurora', name: '冰晶极光', slot: 'keycap', price: 140, design: 'aurora' },
+  { id: 'keycap-forest', name: '苔绿叶脉', slot: 'keycap', price: 80, design: 'forest' },
+  { id: 'keycap-arcade', name: '霓虹像素', slot: 'keycap', price: 130, design: 'arcade' },
 ] as const;
 
 export type KeyboardDesign = (typeof keyboardSkins)[number]['design'];
