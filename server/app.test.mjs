@@ -1380,13 +1380,19 @@ describe('试衣间主题', () => {
     expect(pulled.settings.individualKeycaps).toEqual(stale.settings.individualKeycaps);
   });
 
-  it('新动态外观可免 PIN 保存和从另一设备读取', async () => {
+  it.each([
+    ['flame-phoenix', 'clockwork'],
+    ['whale-mail', 'kite-breeze'],
+    ['dandelion-hedgehog', 'honeycomb-glow'],
+    ['paperboat-crab', 'moon-chart'],
+    ['stardust-puppy', 'berry-fireflies'],
+  ])('动态外观 %s / %s 可免 PIN 保存和从另一设备读取', async (avatar, avatarFrame) => {
     const f = await family();
     const child = client();
     await child.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
     const patch = {
-      avatar: 'flame-phoenix',
-      avatarFrame: 'clockwork',
+      avatar,
+      avatarFrame,
       nicknameColor: 'tidal-jade',
     };
     const saved = await child.call('PATCH', `/api/members/${f.member.id}/appearance`, patch);

@@ -42,6 +42,10 @@ export const animatedAvatarIds = [
   'reef-turtle',
   'sprout-robot',
   'snow-ermine',
+  'whale-mail',
+  'dandelion-hedgehog',
+  'paperboat-crab',
+  'stardust-puppy',
 ] as const;
 
 export const memberAvatarIds = [
@@ -75,6 +79,10 @@ export const animatedAvatarFrames = {
   'snow-prism': '冰晶棱光',
   'reef-lights': '珊瑚浮灯',
   clockwork: '发条齿轮',
+  'kite-breeze': '纸鸢风铃',
+  'honeycomb-glow': '蜜光蜂巢',
+  'moon-chart': '月潮航图',
+  'berry-fireflies': '萤火莓藤',
 } as const;
 
 export const avatarFrames = {

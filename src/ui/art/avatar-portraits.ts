@@ -220,4 +220,82 @@ export const avatarPortraits = {
       <g class="avatar-spark" stroke="#fff" stroke-width="2.5"><path d="M18 18v14m-6-10 12 6m-12 0 12-6m66-4v14m-6-10 12 6m-12 0 12-6"/></g>
     `,
   },
+  'whale-mail': {
+    label: '鲸灯邮差',
+    bg: '#d5eff5',
+    portrait: `
+      <g class="avatar-float" stroke="#476984">
+        <path d="M78 61q13-20 25-16-1 9-10 13 6 0 9 6-11 7-24 3" fill="#82c3d9"/>
+        <path d="M12 65c0-22 16-35 38-35 16 0 27 7 34 20 8 15-7 32-29 35-26 4-43-3-43-20Z" fill="#87bce4"/>
+        <path d="M16 73q16 3 31-3 16-6 28 1-8 13-25 15-27 3-34-13Z" fill="#e4f5f5" stroke="none"/>
+        <path d="M60 68q11-4 9 6-2 7-13 5" fill="#76a9d8"/>
+        <path d="M29 58h.1m22 0h.1" stroke="#2b4056" stroke-width="6"/>
+        <path d="M37 64q3 5 7 0" fill="none"/>
+        <path d="M21 65h4m30 0h4" stroke="#e3a8b6" stroke-width="3.5"/>
+        <rect x="48" y="37" width="22" height="15" rx="3" fill="#fff1bf" stroke="#987453" stroke-width="2"/>
+        <path d="m49 40 10 6 10-6" fill="none" stroke="#987453" stroke-width="1.8"/>
+        <circle cx="59" cy="46" r="2.3" fill="#e5878e" stroke="none"/>
+      </g>
+      <g class="avatar-bubble" fill="#fff4be" stroke="#d0a167" stroke-width="1.7">
+        <path d="m36 16 3 5 5 3-5 2-3 5-3-5-5-2 5-3Z"/>
+        <circle cx="50" cy="17" r="2.5"/><circle cx="26" cy="32" r="2"/>
+      </g>
+    `,
+  },
+  'dandelion-hedgehog': {
+    label: '蒲公英刺猬',
+    bg: '#f1edcb',
+    portrait: `
+      <path d="m20 61-4-13 11 2-1-15 12 5 5-15 8 10 11-12 5 10 13-5 1 11 12 2-4 10 10 6-8 7 4 10-15 5-5 8H35C22 87 16 76 20 61Z" fill="#a5786a" stroke="#694f50"/>
+      <path d="M26 67q0-22 22-26c11-2 23 8 24 19 1 10-7 24-26 25-11 0-20-6-20-18Z" fill="#ffe5c0" stroke="#694f50"/>
+      <path d="M53 49q-5-9 2-10 8 1 5 11" fill="#f5bd9d" stroke="#694f50" stroke-width="2"/>
+      <path d="M38 60h.1m16 3h.1" stroke="#443946" stroke-width="5.7"/>
+      <path d="m27 63 8 3-4 4q-4 0-4-7Z" fill="#704d55" stroke="none"/>
+      <path d="M38 70q3 5 7 2m24 5 4 7m-32-1-2 4" fill="none" stroke="#694f50" stroke-width="2"/>
+      <g class="avatar-sway" fill="none" stroke="#74916d" stroke-width="2">
+        <path d="M67 77Q81 57 81 29m-7 37 12-6m-10 2-3-9"/>
+        <circle cx="81" cy="24" r="9" fill="#fff7dd" stroke="#d1b87c"/>
+        <path d="m75 18 6 6 6-6m-6 6v8m-8-8h16" stroke="#d2b67f" stroke-width="1.2"/>
+      </g>
+      <g class="avatar-bubble" fill="none" stroke="#c8a76c" stroke-width="1.5">
+        <path d="m94 20 3-5m-6-1 5 3 4-3M61 15l3-4m-6-1 5 3 4-3"/>
+      </g>
+    `,
+  },
+  'paperboat-crab': {
+    label: '纸舟小蟹',
+    bg: '#d9f1e7',
+    portrait: `
+      <g class="avatar-sway" stroke="#974d60">
+        <path d="M32 62 17 52 12 34m65 28 15-10 6-18" fill="none" stroke-width="5"/>
+        <path d="M12 42C4 38 3 28 9 23l5 9 7-8c7 7 5 16-1 20-3 2-5 0-8-2Zm86 0c8-4 9-14 3-19l-5 9-7-8c-7 7-5 16 1 20 3 2 5 0 8-2Z" fill="#f6938f"/>
+      </g>
+      <path d="m35 69-13 5 3 7m10-5-8 10m48-17 13 5-3 7m-10-5 8 10" fill="none" stroke="#ad6470" stroke-width="3"/>
+      <path d="M27 65q0-20 28-20t28 20q0 19-28 19T27 65Z" fill="#ffad9e" stroke="#974d60"/>
+      <path d="M43 60h.1m24 0h.1" stroke="#503c50" stroke-width="6.5"/>
+      <path d="M51 66q4 6 8 0" fill="none" stroke="#774451"/>
+      <path d="M35 67h4m32 0h4" stroke="#eb7c8c" stroke-width="3.5"/>
+      <path d="m30 39 15 4 10-14 10 14 15-4-10 13H40Z" fill="#fff1ca" stroke="#a27d63" stroke-width="2.1"/>
+      <path d="m45 43 10 6 10-6m-10-14v20" fill="none" stroke="#ddab82" stroke-width="1.5"/>
+      <path class="avatar-spark" d="M23 93q7 6 14 0m36 0q7 6 14 0" fill="none" stroke="#75b9ae" stroke-width="2.4"/>
+    `,
+  },
+  'stardust-puppy': {
+    label: '星尘小犬',
+    bg: '#e8e3fa',
+    portrait: `
+      <g class="avatar-sway">
+        <path d="M72 80q20-1 20-14c0-4 6-6 9-2 7 13-7 26-31 25Z" fill="#bcb0dc" stroke="#665678"/>
+        <path d="M93 65q5 0 8 4m-10 8q4 2 7 1" fill="none" stroke="#796796" stroke-width="2"/>
+      </g>
+      <path d="M36 33c-7-10-19-8-24 1-4 9-5 29 3 32 9 4 15-15 19-18m40-15c7-10 19-8 24 1 4 9 5 29-3 32-9 4-15-15-19-18" fill="#967dad" stroke="#605272"/>
+      <path d="M25 61q0-28 30-28t30 28q0 25-30 25T25 61Z" fill="#dfcaec" stroke="#605272"/>
+      <path d="M45 49q13-9 23-2 8 7 0 12-6 2-10 12-9 6-19 1-8-3-6-10 2-6 12-13Z" fill="#fff1e9" stroke="none"/>
+      <path d="M42 58h.1m26 0h.1" stroke="#46384e" stroke-width="6.5"/>
+      <path d="m50 65 5-2 5 2-5 5Z" fill="#765a83" stroke="none"/>
+      <path d="M55 70q-2 5-6 3m6-3q2 5 6 3" fill="none" stroke="#765a83" stroke-width="2"/>
+      <path d="M38 81q17 8 34 0l-2 7q-15 7-30 0Z" fill="#86b9d8" stroke="#605c83" stroke-width="2"/>
+      <path class="avatar-spark" d="m55 85 2 4 5 1-4 3 1 4-4-2-4 2 1-4-4-3 5-1ZM30 17l2 4 4 2-4 1-2 4-2-4-4-1 4-2Zm51-6 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#ffe8a3" stroke="none"/>
+    `,
+  },
 } as const;

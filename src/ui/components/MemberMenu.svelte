@@ -527,7 +527,7 @@
     margin-top: 6px;
   }
   .frames {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
   .frames button {
     background: linear-gradient(160deg, #fffcf3, #edf3f9);

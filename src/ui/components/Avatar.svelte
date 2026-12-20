@@ -144,6 +144,55 @@
         </g>
         <path d="M20 26l6 4m64-4-6 4M40 99l2-4m28 4-2-4" stroke="#fff0bc" stroke-width="2"/>`,
     },
+    'kite-breeze': {
+      light: '#fff0ba',
+      deep: '#74bac1',
+      line: '#487384',
+      details: `<path d="M12 75q9 24 35 26m17 0q25-1 34-25M22 18q13-9 28-10m12 0q17 2 27 11" stroke="#e6faf0" stroke-width="2.2" stroke-linecap="round"/>
+        <path d="M16 81q-5 10 12 9 5-1 3 5-1 3 8 6m49-80q10 1 11 12 0 5 4 5" fill="none" stroke="#f6deb0" stroke-width="1.5"/>
+        <g class="avatar-sway">
+          <path d="m17 63 9 9-8 12-9-11Z" fill="#facf87"/><path d="m17 63 1 21m-9-11 17-1" stroke="#c48e72"/>
+          <path d="m85 8 10 8-6 12-11-8Z" fill="#f6b5ab"/><path d="m85 8 4 20m-11-8 17-4" stroke="#bd7785"/>
+        </g>
+        <path class="avatar-spark" d="m52 101 3-5 3 5-3 5Z" fill="#fff0be"/>`,
+    },
+    'honeycomb-glow': {
+      light: '#fff0b9',
+      deep: '#c89050',
+      line: '#916449',
+      details: `<circle cx="55" cy="55" r="46.5" stroke="#ffebaa" stroke-dasharray="1 3" stroke-width="2.5"/>
+        <g fill="#efb765" stroke="#a8774d">
+          <path d="m16 22 5-3 5 3v6l-5 3-5-3Zm-5 9 5-3 5 3v6l-5 3-5-3Zm12 0 5-3 5 3v6l-5 3-5-3Z"/>
+          <path d="m79 80 5-3 5 3v6l-5 3-5-3Zm-6 9 5-3 5 3v6l-5 3-5-3Zm12 0 5-3 5 3v6l-5 3-5-3Z"/>
+        </g>
+        <g fill="#fff4ba" stroke="none">
+          <path class="avatar-spark" d="m83 15 2 5 5 2-5 1-2 5-1-5-5-1 5-2Z"/>
+          <path class="avatar-spark" style="animation-delay:-2s" d="m29 89 2 5 5 2-5 1-2 5-1-5-5-1 5-2Z"/>
+          <circle cx="98" cy="56" r="2.3"/><circle cx="54" cy="11" r="2.6"/>
+        </g>`,
+    },
+    'moon-chart': {
+      light: '#e1e5fd',
+      deep: '#8083bb',
+      line: '#4b527e',
+      details: `<circle class="avatar-shimmer" cx="55" cy="55" r="46.5" stroke="#edf2ff" stroke-dasharray="12 7 1 6" stroke-width="1.8"/>
+        <path d="m55 6 49 49-49 49L6 55Z" fill="none" stroke="#a6b8db" stroke-width=".9" stroke-dasharray="1 4"/>
+        <g class="avatar-orbit">
+          <path d="M63 10q-11 3-8 13-10-2-9-10 2-9 13-7Z" fill="#fff0ac" stroke="#7b7097"/>
+          <path d="m99 67 2 5 5 2-5 2-2 5-2-5-5-2 5-2Zm-70 25 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#e8e6ff" stroke="#788bb4"/>
+        </g>
+        <path d="m17 26 5 2-2 4m69 47 4 2-1 4" fill="none" stroke="#fff2b9"/>`,
+    },
+    'berry-fireflies': {
+      light: '#f3f4bd',
+      deep: '#78ab83',
+      line: '#4f775d',
+      details: `<path d="M17 73q4 23 27 26m49-26Q89 96 66 99M22 24q12-12 26-12m16 0q13 0 24 12" stroke="#426d62" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M21 80q-9-1-9-9 8 0 9 9Zm5 9q-1-8 7-12 1 8-7 12Zm63-9q9-1 9-9-8 0-9 9Zm-5 9q1-8-7-12-1 8 7 12Z" fill="#bcdb9d"/>
+        <path d="M38 97q7-9 17 1 10-10 17-1-6 8-17 2-11 6-17-2Z" fill="#91ba84"/>
+        <g fill="#e98d9f" stroke="#a25f7a"><circle cx="34" cy="92" r="3.7"/><circle cx="40" cy="95" r="3"/><circle cx="76" cy="92" r="3.7"/><circle cx="70" cy="95" r="3"/></g>
+        <g fill="#fff4a6" stroke="none"><circle class="avatar-spark" cx="21" cy="32" r="3.4"/><circle class="avatar-spark" style="animation-delay:-1.5s" cx="92" cy="42" r="3.7"/><circle class="avatar-spark" style="animation-delay:-3s" cx="59" cy="9" r="3"/></g>`,
+    },
   } satisfies Record<
     Exclude<AvatarFrame, 'none'>,
     { light: string; deep: string; line: string; details: string }
@@ -210,6 +259,11 @@
     .motion :global(.avatar-bubble) {
       animation: avatar-bubble 5.2s ease-in-out infinite;
     }
+    .motion :global(.avatar-sway) {
+      transform-box: fill-box;
+      transform-origin: 50% 80%;
+      animation: avatar-sway 4.2s ease-in-out infinite;
+    }
     .motion :global(.avatar-spark) {
       animation: avatar-spark 4.6s ease-in-out infinite;
     }
@@ -244,6 +298,14 @@
   @keyframes avatar-spark {
     55% {
       opacity: 0.42;
+    }
+  }
+  @keyframes avatar-sway {
+    25% {
+      transform: rotate(7deg);
+    }
+    75% {
+      transform: rotate(-7deg);
     }
   }
   @keyframes avatar-orbit {
