@@ -433,7 +433,7 @@
 
   <main inert={busy}>
     <div class="cap fitting-preview">
-      <div class="scene">
+      <div class="scene particle-container">
         <svg class="landscape" viewBox="0 0 960 308" preserveAspectRatio="none" aria-hidden="true">
           <rect width="960" height="308" fill={palette.sky} />
           <!-- eslint-disable-next-line svelte/no-at-html-tags -- 共用地图的内置天空和地平线 -->

@@ -1,4 +1,4 @@
-<!-- 关卡、整组奖励、练习进度均由父层传入，试穿和正式练习共用同一个场景。 -->
+<!-- 关卡、整组奖励、练习进度均由父层传入，试穿和正式练习共用同一个场景。by AI.Coding -->
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
   import { chest, scenery, spots, vessel } from '../art/island-art';
@@ -60,7 +60,7 @@
   }
 </script>
 
-<div class="scene" class:moving role="group" aria-label="海岛关卡">
+<div class="scene particle-container" class:moving role="group" aria-label="海岛关卡">
   <svg class="landscape" viewBox="0 0 960 308" preserveAspectRatio="none" aria-hidden="true">
     <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置场景，渐变标识来自组件本身 -->
     {@html scenery(island, sunsetId)}

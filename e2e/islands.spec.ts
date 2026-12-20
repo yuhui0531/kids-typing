@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { challengeTracks } from '../src/activities/islands/challenges';
 import { islandNames } from '../src/activities/islands/content';
 import { LESSONS } from '../src/content/lessons';
+import { backgroundEffects } from '../src/engine/background-effects';
 import { islandCostumes } from '../src/ui/art/island-mascots';
 import { islandPalette } from '../src/ui/art/island-palette';
 
@@ -265,6 +266,22 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await expect(page.locator('.quote')).toContainText(/还差\s*\d+\s*枚贝壳币/);
   await expect(button(page, '去练习攒币')).toBeVisible();
   await expect(button(page, /^(购买并应用|应用搭配)$/)).toHaveCount(0);
+  // 大图复用场景尺寸，货架缩略图仍按自己的尺寸静态绘制。只试穿，不应用。
+  await button(page, /^小岛$/).click();
+  await page.getByRole('tab', { name: '背景特效' }).click();
+  await expect(page.locator('.fitting-preview .particle-container')).toHaveCSS(
+    'container-type',
+    'size',
+  );
+  const preview = page.locator('.fitting-preview .scene > .background-effect');
+  for (const { id, name } of backgroundEffects) {
+    const item = page.getByRole('button', { name, exact: true });
+    await expect(item.locator('.background-effect.thumbnail')).toHaveCSS('container-type', 'size');
+    await item.click();
+    await expect(preview).toHaveAttribute('data-effect', id);
+    await expect(preview).toHaveCSS('container-type', 'normal');
+    await expect(preview).toHaveCSS('isolation', 'isolate');
+  }
   await button(page, /地图/).click();
   await expectMap(page, 0);
   await openFitting(page);
@@ -363,7 +380,13 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await pressed(page, '晴帆港');
   await pressed(page, '轻松');
   await expectSecondLevel(page, false);
+  // 选关和局内都必须提供横纵两个方向的尺寸，供全幅粒子的 cqw/cqh 使用。
+  await expect(page.locator('.scene-box > .particle-container')).toHaveCSS(
+    'container-type',
+    'size',
+  );
   await button(page, '开始闯关').click();
+  await expect(page.locator('.sea-view > .particle-container')).toHaveCSS('container-type', 'size');
   await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '1');
   await expect(keys).toHaveText([...easy.slice(0, 12)].map(label));
   await expectHands(page, 'KeyF');

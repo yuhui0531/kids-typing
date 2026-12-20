@@ -51,6 +51,11 @@
     pointer-events: none;
     --particle-size: clamp(6px, 1.6cqw, 18px);
   }
+  /* 仅当直接父级已是同尺寸的查询容器时复用它，保留粒子层独立的堆叠顺序。 */
+  :global(.particle-container) > .background-effect {
+    container-type: normal;
+    isolation: isolate;
+  }
   .thumbnail {
     position: relative;
     width: 95%;
