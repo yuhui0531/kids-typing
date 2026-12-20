@@ -61,6 +61,7 @@
   let originalShowcase = $state.raw<readonly string[]>([]);
   let showcaseOpen = $state(false);
   let showcaseNotice = $state('');
+  const showcaseEditLabel = $derived(showcaseOpen ? '收起徽章选择' : '编辑徽章展览');
   const ownedBadges = $derived(ownedShowcaseItems(profile.badges));
   const shownBadges = $derived(showcase.flatMap((id) => ownedBadges.get(id) ?? []));
   const badgeChanged = $derived(
@@ -222,31 +223,35 @@
   }}
 >
   <header>
-    <div class="identity-block">
-      <div class="identity">
+    <div class="identity">
+      <div class="identity-portrait">
         <Avatar name={avatar || profile.avatar} {frame} size={50} />
+      </div>
+      <div class="identity-label">
         <h2 id={titleId}>
           {@render nameColor(nickname.trim() || displayName, color, profile.settings.animations)}
         </h2>
-      </div>
-      <div class="mini-showcase" role="group" aria-label="徽章展览">
-        {#each shownBadges as item (item.id)}
-          <span class="mini-badge" role="img" aria-label={item.title} title={item.title}>
-            {@render miniBadge(item)}
-          </span>
-        {/each}
-        <button
-          class="showcase-edit"
-          type="button"
-          aria-label={showcaseOpen ? '收起徽章选择' : '编辑徽章展览'}
-          aria-expanded={showcaseOpen}
-          aria-controls={showcaseOpen ? titleId + '-badges' : undefined}
-          disabled={saving}
-          onclick={() => (showcaseOpen = !showcaseOpen)}
-        >
-          <span aria-hidden="true">{showcaseOpen ? '−' : '+'}</span>
-          {#if !shownBadges.length}徽章展览{/if}
-        </button>
+        <div class="mini-showcase" role="group" aria-label="徽章展览">
+          {#each shownBadges as item (item.id)}
+            <span class="mini-badge" role="img" aria-label={item.title} title={item.title}>
+              {@render miniBadge(item)}
+            </span>
+          {/each}
+          <button
+            class="showcase-edit"
+            class:bare={shownBadges.length > 0}
+            type="button"
+            aria-label={showcaseEditLabel}
+            title={showcaseEditLabel}
+            aria-expanded={showcaseOpen}
+            aria-controls={showcaseOpen ? titleId + '-badges' : undefined}
+            disabled={saving}
+            onclick={() => (showcaseOpen = !showcaseOpen)}
+          >
+            <span aria-hidden="true">{showcaseOpen ? '−' : '+'}</span>
+            {#if !shownBadges.length}徽章展览{/if}
+          </button>
+        </div>
       </div>
     </div>
     <button
@@ -511,15 +516,21 @@
     justify-content: space-between;
     margin-bottom: 14px;
   }
-  .identity-block {
+  .identity,
+  .identity-label {
     min-width: 0;
+  }
+  .identity-portrait {
+    flex: none;
+    display: grid;
+    place-items: center;
   }
   .mini-showcase {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 4px;
-    margin: 4px 0 0 4px;
+    margin-top: 2px;
   }
   .mini-badge {
     display: inline-grid;
@@ -532,6 +543,11 @@
     background: #fff3d3;
     font-size: 13px;
     line-height: 1;
+  }
+  .mini-showcase .mini-badge:not(:hover),
+  .showcase-edit.bare:not(:hover, :focus-visible, [aria-expanded='true']) {
+    border-color: transparent;
+    background: transparent;
   }
   .showcase-edit {
     display: inline-flex;
