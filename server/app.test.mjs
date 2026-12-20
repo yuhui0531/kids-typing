@@ -265,7 +265,9 @@ describe('账户', () => {
       account: f.account,
       password: 'wrongpass',
     });
-    expect(bad1).toEqual(bad2);
+    expect(bad1.status).toBe(401);
+    expect(bad1.status).toBe(bad2.status);
+    expect(bad1.body).toEqual(bad2.body);
     const r = await c.call('POST', '/api/auth/recover', {
       account: f.account,
       recoveryCode: f.recovery.toLowerCase(),
