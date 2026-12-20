@@ -684,6 +684,9 @@
   width: calc(100% + var(--key-gap));
   height: calc(5 * var(--row-step));
   overflow: visible;
+}
+/* 手影尚未取得有效尺寸时沿用原阴影；测量后由内部绘制组负责。by AI.Coding */
+.hands svg:not(.scoped-shadow) {
   filter: drop-shadow(3px 6px 2px rgb(42 40 56 / 13%));
 }
 .hands svg[data-hand='L'] {

@@ -4,7 +4,7 @@
   export const HAND_OVER_KEY_OPACITY = 0.25;
 </script>
 
-<!-- 键盘上方的两只手：静止时停在基准键，按键和演示时用 IK 姿态驱动（engine/fingerReach）。 -->
+<!-- 键盘上方的两只手：静止时停在基准键，按键和演示时用 IK 姿态驱动（engine/fingerReach）。by AI.Coding -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
@@ -88,6 +88,26 @@
   /** 同上，供遮罩使用：正在被按的键在释放前也保持局部透明 */
   let pressedCodes = $state.raw<string[]>([]);
 
+  /** 用已有测量把原阴影的 CSS 像素换到 SVG 坐标，兼容横纵缩放不同的键盘。 */
+  function shadowFor(bounds: Box | undefined) {
+    if (!bounds?.width || !bounds.height) return;
+    const sx = bounds.width / HAND_WIDTH;
+    const sy = bounds.height / HAND_HEIGHT;
+    // 袖口横段宽 291、纵深 253，腕部旋转 ±6° 时两轴仍至少覆盖 280、245。
+    // 用这个下界预留阴影偏移、模糊与箭头边距，无需逐帧读取实际绘制边界。
+    const padX = (100 * (18 / sx + 4)) / 280;
+    const padY = (100 * (21 / sy + 4)) / 245;
+    return {
+      dx: 3 / sx,
+      dy: 6 / sy,
+      deviation: `${2 / sx} ${2 / sy}`,
+      x: `-${padX}%`,
+      y: `-${padY}%`,
+      width: `${100 + 2 * padX}%`,
+      height: `${100 + 2 * padY}%`,
+    };
+  }
+
   function measure() {
     const keyboard = root.closest('.kb')!;
     const left = root.querySelector<SVGSVGElement>('svg[data-hand="L"]')!;
@@ -165,8 +185,9 @@
         keyEls.get(code)?.style.setProperty('--press', down.toFixed(3));
         pressed.add(code);
       }
-    const changed = [...pressed].sort().join();
-    if (changed !== pressedCodes.join()) pressedCodes = [...pressed].sort();
+    // 遮罩只在下压键集合变化时重算，保持原有键序与淡入状态。
+    if (pressed.size !== pressedCodes.length || pressedCodes.some((code) => !pressed.has(code)))
+      pressedCodes = [...pressed].sort();
     if (demoing && !hasStroke((s) => !!s.demo && !s.returning)) demoing = false;
     // 只剩按住不放的键（Shift 已按到底）时画面静止，停掉 rAF，等松键再唤醒。
     const moving = hasStroke((s) => !isHolding(s, now));
@@ -305,6 +326,9 @@
     };
   }
 
+  // 双手共用去重后的目标键集合，重叠的键仍按各自的坐标绘制。
+  const maskCodes = $derived(new Set([...targets, ...pressedCodes]));
+
   /** 方向提示：负责的手指离目标键超过半个键距时，从指尖画一条淡色弧线到键中心。 */
   const guides = $derived.by(() => {
     if (!boxes || !(atRest || demoing)) return [];
@@ -349,12 +373,36 @@
     {@const prefix = id + hand}
     {@const pose = poses[hand]}
     {@const a = aspect[hand]}
+    {@const shadow = shadowFor(boxes?.frames[hand])}
     {@const mirror = hand === 'R' ? 'translate(240 0) scale(-1 1)' : ''}
     {@const palm = pose
       ? `translate(${pose.palm.x} ${pose.palm.y}) scale(${1 / a} 1) rotate(${(pose.palm.angle * 180) / Math.PI} ${WRIST.x * a} ${WRIST.y}) scale(${a} 1)`
       : ''}
-    <svg data-hand={hand} viewBox="0 0 {HAND_WIDTH} {HAND_HEIGHT}" preserveAspectRatio="none">
+    <svg
+      data-hand={hand}
+      class:scoped-shadow={shadow}
+      viewBox="0 0 {HAND_WIDTH} {HAND_HEIGHT}"
+      preserveAspectRatio="none"
+    >
       <defs>
+        {#if shadow}
+          <filter
+            id="{prefix}-shadow"
+            x={shadow.x}
+            y={shadow.y}
+            width={shadow.width}
+            height={shadow.height}
+            color-interpolation-filters="sRGB"
+          >
+            <feDropShadow
+              dx={shadow.dx}
+              dy={shadow.dy}
+              stdDeviation={shadow.deviation}
+              flood-color="#2a2838"
+              flood-opacity="0.13"
+            />
+          </filter>
+        {/if}
         <linearGradient id="{prefix}-back" x1="0" y1="0" x2=".35" y2="1">
           <stop offset=".46" stop-color="var(--skin)" />
           <stop offset="1" stop-color="#ffd2b1" />
@@ -384,7 +432,7 @@
         >
           <rect x="-400" y="-400" width="1100" height="1200" fill="#fff" fill-opacity={opacity} />
           {#if boxes}
-            {#each [...new Set([...targets, ...pressedCodes])] as code (code)}
+            {#each maskCodes as code (code)}
               {@const key = boxes.keys.get(code)}
               {#if key}
                 {@const r = toSvg(key, hand)}
@@ -414,88 +462,91 @@
           <path d="M0 0 L10 5 L0 10z" fill="context-stroke" />
         </marker>
       </defs>
-      <g mask="url(#{prefix}-see)">
-        <g transform="{mirror} {palm}">
-          <!-- 手背两侧一直延伸到袖内；指缝的留白由上层手指的曲线勾出。 -->
-          <path
-            fill="url(#{prefix}-back)"
-            d="M-7 101 Q-6 85 2 72 L26 81 L80 79 L131 87 L151 100 L156 163 L178 146 L193 162 L205 184 L161 221 C140 232 120 249 102 257 Q88 263 80 275 L-27 225 Q-17 182 -14 145 Q-12 119 -7 101Z"
-          />
-          <path
-            class="skin-shade"
-            d="M76 271 Q85 250 107 242 C128 234 139 221 158 212 Q185 199 198 186 Q184 209 161 221 C140 232 120 249 102 257 Q88 263 80 275Z"
-          />
-          <path
-            class="hand-line"
-            d="M-27 225 Q-17 182 -14 145 Q-12 119 -7 101 M161 221 C140 232 120 249 102 257 Q88 263 80 275"
-          />
-
-          {#each artwork as f (f.kind)}
-            {@const stroke = strokes[hand].get(f.kind)}
-            {@const shape = f.poseAt(pose?.fingers[f.kind] ?? REST_FINGER, a)}
-            {@const hint = atRest && matches(finger, hand, f.kind)}
-            {@const active = !!stroke && !stroke.returning}
-            <g
-              class="fg"
-              class:on={hint}
-              class:striking={active}
-              class:soft={atRest && matches(soft, hand, f.kind)}
-              class:homekey={f.kind === 'index'}
-              style:--zone="var(--{f.kind})"
-            >
-              <defs>
-                <linearGradient
-                  id="{prefix}-{f.kind}"
-                  gradientUnits="userSpaceOnUse"
-                  x1={active ? shape.tip.x : f.fade[0]}
-                  y1={active ? shape.tip.y : f.fade[1]}
-                  x2={f.fade[2]}
-                  y2={f.fade[3]}
-                >
-                  <stop offset={active ? 0.65 : 0} stop-color="var(--finger-fill)" />
-                  <stop offset="1" stop-color="var(--skin)" />
-                </linearGradient>
-              </defs>
-              <path d={shape.contour} fill="url(#{prefix}-{f.kind})" />
-              <path class="skin-shade" d={shape.shade} />
-              <path class="nail" d={f.nail} transform={shape.padTransform} />
-              <path class="fold" d={shape.fold} />
-              <path class="hand-line finger-line" d={shape.contour} />
-              {#if hint}
-                <path
-                  class="tap-rays"
-                  transform="translate({f.tip[0]} {f.tip[1]})"
-                  d="M-4 -5 l-2 -4 M2 -6 l1 -6 M8 -3 l4 -3"
-                />
-              {/if}
-            </g>
-          {/each}
-
-          <!-- 指节处薄薄的暖色暗面。 -->
-          <path
-            class="knuckles"
-            d="M3 104 q4 -5 4 -1 q-1 5 -5 7 q-2 -1 1 -6Z M39 96 q4 -4 3 1 l-3 5 q-3 2 -2 -1Z M86 96 q4 -5 4 -1 q-1 5 -5 8 q-2 -2 1 -7Z M116 108 q5 -6 5 -1 q-1 6 -6 9 q-2 -2 1 -8Z"
-          />
-
-          <path d={cuff} fill="url(#{prefix}-wool)" />
-          <g clip-path="url(#{prefix}-cuff)">
-            <path class="cuff-edge" d="M-43 238 Q-36 213 -22 215 Q25 219 62 243" />
+      <!-- 阴影留在 SVG 绘制组内，仅覆盖手和方向提示，仍在透视遮罩之后合成。 -->
+      <g filter={shadow ? `url(#${prefix}-shadow)` : undefined}>
+        <g mask="url(#{prefix}-see)">
+          <g transform="{mirror} {palm}">
+            <!-- 手背两侧一直延伸到袖内；指缝的留白由上层手指的曲线勾出。 -->
             <path
-              class="rib"
-              d="M-24 210 Q-42 252 -72 326 L-129 466 M-5 213 Q-23 254 -50 326 L-103 466 M14 218 Q-2 259 -27 326 L-79 466 M33 224 Q19 263 -4 326 L-55 466 M51 232 Q39 267 20 326 L-25 466 M68 241 Q59 275 44 326 L3 466 M83 254 Q79 278 69 326 L40 466 M96 273 L81 466"
+              fill="url(#{prefix}-back)"
+              d="M-7 101 Q-6 85 2 72 L26 81 L80 79 L131 87 L151 100 L156 163 L178 146 L193 162 L205 184 L161 221 C140 232 120 249 102 257 Q88 263 80 275 L-27 225 Q-17 182 -14 145 Q-12 119 -7 101Z"
             />
+            <path
+              class="skin-shade"
+              d="M76 271 Q85 250 107 242 C128 234 139 221 158 212 Q185 199 198 186 Q184 209 161 221 C140 232 120 249 102 257 Q88 263 80 275Z"
+            />
+            <path
+              class="hand-line"
+              d="M-27 225 Q-17 182 -14 145 Q-12 119 -7 101 M161 221 C140 232 120 249 102 257 Q88 263 80 275"
+            />
+
+            {#each artwork as f (f.kind)}
+              {@const stroke = strokes[hand].get(f.kind)}
+              {@const shape = f.poseAt(pose?.fingers[f.kind] ?? REST_FINGER, a)}
+              {@const hint = atRest && matches(finger, hand, f.kind)}
+              {@const active = !!stroke && !stroke.returning}
+              <g
+                class="fg"
+                class:on={hint}
+                class:striking={active}
+                class:soft={atRest && matches(soft, hand, f.kind)}
+                class:homekey={f.kind === 'index'}
+                style:--zone="var(--{f.kind})"
+              >
+                <defs>
+                  <linearGradient
+                    id="{prefix}-{f.kind}"
+                    gradientUnits="userSpaceOnUse"
+                    x1={active ? shape.tip.x : f.fade[0]}
+                    y1={active ? shape.tip.y : f.fade[1]}
+                    x2={f.fade[2]}
+                    y2={f.fade[3]}
+                  >
+                    <stop offset={active ? 0.65 : 0} stop-color="var(--finger-fill)" />
+                    <stop offset="1" stop-color="var(--skin)" />
+                  </linearGradient>
+                </defs>
+                <path d={shape.contour} fill="url(#{prefix}-{f.kind})" />
+                <path class="skin-shade" d={shape.shade} />
+                <path class="nail" d={f.nail} transform={shape.padTransform} />
+                <path class="fold" d={shape.fold} />
+                <path class="hand-line finger-line" d={shape.contour} />
+                {#if hint}
+                  <path
+                    class="tap-rays"
+                    transform="translate({f.tip[0]} {f.tip[1]})"
+                    d="M-4 -5 l-2 -4 M2 -6 l1 -6 M8 -3 l4 -3"
+                  />
+                {/if}
+              </g>
+            {/each}
+
+            <!-- 指节处薄薄的暖色暗面。 -->
+            <path
+              class="knuckles"
+              d="M3 104 q4 -5 4 -1 q-1 5 -5 7 q-2 -1 1 -6Z M39 96 q4 -4 3 1 l-3 5 q-3 2 -2 -1Z M86 96 q4 -5 4 -1 q-1 5 -5 8 q-2 -2 1 -7Z M116 108 q5 -6 5 -1 q-1 6 -6 9 q-2 -2 1 -8Z"
+            />
+
+            <path d={cuff} fill="url(#{prefix}-wool)" />
+            <g clip-path="url(#{prefix}-cuff)">
+              <path class="cuff-edge" d="M-43 238 Q-36 213 -22 215 Q25 219 62 243" />
+              <path
+                class="rib"
+                d="M-24 210 Q-42 252 -72 326 L-129 466 M-5 213 Q-23 254 -50 326 L-103 466 M14 218 Q-2 259 -27 326 L-79 466 M33 224 Q19 263 -4 326 L-55 466 M51 232 Q39 267 20 326 L-25 466 M68 241 Q59 275 44 326 L3 466 M83 254 Q79 278 69 326 L40 466 M96 273 L81 466"
+              />
+            </g>
+            <path class="hand-line" d={cuff} />
           </g>
-          <path class="hand-line" d={cuff} />
         </g>
+        {#each guides.filter((g) => g.hand === hand) as g (g.kind)}
+          <path
+            class="guide"
+            style:--zone="var(--{g.kind})"
+            d={g.d}
+            marker-end="url(#{prefix}-arrow)"
+          />
+        {/each}
       </g>
-      {#each guides.filter((g) => g.hand === hand) as g (g.kind)}
-        <path
-          class="guide"
-          style:--zone="var(--{g.kind})"
-          d={g.d}
-          marker-end="url(#{prefix}-arrow)"
-        />
-      {/each}
     </svg>
   {/each}
 </div>

@@ -70,6 +70,47 @@ async function expectHands(page: Page, code: 'KeyF' | 'KeyJ') {
   await expect(keyboard.locator('.k.target')).toHaveAttribute('data-code', code);
 }
 
+/** 缩放前后校验双手阴影与透视遮罩；如有方向提示，需与手影共用阴影。 */
+async function expectHandShadows(page: Page) {
+  const hands = page.locator('.island-game .hands svg[data-hand]');
+  await expect
+    .poll(() =>
+      hands.evaluateAll((svgs) =>
+        svgs.map((svg) => {
+          const filter = svg.querySelector('defs > filter');
+          const shadow = filter?.firstElementChild;
+          const drawing = svg.querySelector(':scope > g[filter]');
+          if (
+            !filter ||
+            shadow?.localName !== 'feDropShadow' ||
+            !drawing ||
+            drawing.getAttribute('filter') !== `url(#${filter.id})` ||
+            !drawing.querySelector(':scope > g[mask]') ||
+            [...svg.querySelectorAll('.guide')].some((guide) => guide.parentElement !== drawing) ||
+            getComputedStyle(svg).filter !== 'none'
+          )
+            return null;
+          const { width, height } = svg.getBoundingClientRect();
+          const [blurX, blurY] = (shadow.getAttribute('stdDeviation') ?? '')
+            .split(/\s+/)
+            .map(Number);
+          const sx = width / 240;
+          const sy = height / 300;
+          return [
+            sx * Number(shadow.getAttribute('dx')),
+            sy * Number(shadow.getAttribute('dy')),
+            sx * blurX!,
+            sy * blurY!,
+          ].map((value) => Math.round(value * 1000) / 1000);
+        }),
+      ),
+    )
+    .toEqual([
+      [3, 6, 2, 2],
+      [3, 6, 2, 2],
+    ]);
+}
+
 /** 检查地图实际采用的配色，单独恢复原装也应保留关卡和入口。 */
 async function expectMap(page: Page, island: number | null) {
   await expect(page.locator('#map .node.cur')).toContainText('1-2');
@@ -390,6 +431,12 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '1');
   await expect(keys).toHaveText([...easy.slice(0, 12)].map(label));
   await expectHands(page, 'KeyF');
+  await expectHandShadows(page);
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 900, height: 640 });
+  await expectHandShadows(page);
+  await page.setViewportSize(viewport);
+  await expectHandShadows(page);
   // 轻松首关只用 F、J，尚未敲到的 J 也应提前准备，暂停时释放。
   const pressKeys = () =>
     page
