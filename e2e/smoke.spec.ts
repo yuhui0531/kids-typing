@@ -120,6 +120,18 @@ async function checkFitting(page: Page) {
   await expect(balance).toHaveText(/^\d+$/);
   await expect(room.locator('.balance .shell-coin')).toBeVisible();
   const before = Number(await balance.textContent());
+  // 多行饰品需要保留插画高度，不能被货架压缩成只有十来像素的图标。
+  await button('小八').click();
+  for (const [part, item] of [
+    ['领饰', '小围巾'],
+    ['手持', '星星魔杖'],
+  ] as const) {
+    await tab(part).click();
+    const art = button(item).locator('.art');
+    await expect
+      .poll(() => art.evaluate((node) => node.getBoundingClientRect().height))
+      .toBeGreaterThanOrEqual(74);
+  }
   await button('键盘').click();
   // 新增音效后，向左循环先到音效，再到键帽。
   await tab('键盘皮肤').press('ArrowLeft');

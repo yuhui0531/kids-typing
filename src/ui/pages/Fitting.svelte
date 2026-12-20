@@ -865,12 +865,13 @@
   }
   .worn {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
   .worn button {
-    width: 42px;
-    height: 30px;
-    padding: 1px;
+    width: 48px;
+    height: 42px;
+    padding: 2px;
     border: 1.5px solid #c7bfac;
     border-radius: 9px;
     background: #fffefa;
@@ -960,8 +961,9 @@
     gap: 4px;
   }
   .portrait {
-    width: 54px;
-    height: 41px;
+    width: 64px;
+    height: 54px;
+    flex: none;
     display: grid;
     align-items: center;
     line-height: 0;

@@ -1277,6 +1277,40 @@ export function createApp({
     return { body: memberOut(q('SELECT * FROM members WHERE id = ?').get(m.id)) };
   });
 
+  // 家庭会话只可自助更新这四项外观，独立校验每个传入字段。
+  route('PATCH', '/api/members/:id/appearance', ({ req, body, params }) => {
+    const ctx = familyAuth(req);
+    const m = ownMember(ctx, params.id);
+    const allowed = {
+      avatar: isMemberAvatar,
+      nickname: okNick,
+      nicknameColor: isNicknameColor,
+      avatarFrame: isAvatarFrame,
+    };
+    if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'bad input');
+    const fields = Object.entries(body);
+    if (
+      !fields.length ||
+      fields.some(([key, value]) => !Object.hasOwn(allowed, key) || !allowed[key](value))
+    )
+      fail(400, 'bad input');
+
+    const settings = memberSettings(m);
+    if (body.nicknameColor !== undefined) settings.nicknameColor = body.nicknameColor;
+    if (body.avatarFrame !== undefined) settings.avatarFrame = body.avatarFrame;
+    q(
+      'UPDATE members SET nickname=?, avatar=?, settings_json=?, edited_at=?, updated_at=? WHERE id=?',
+    ).run(
+      body.nickname === undefined ? m.nickname : body.nickname?.trim() || null,
+      body.avatar ?? m.avatar,
+      JSON.stringify(settings),
+      now(),
+      clock(),
+      m.id,
+    );
+    return { body: memberOut(q('SELECT * FROM members WHERE id = ?').get(m.id)) };
+  });
+
   route('PATCH', '/api/members/:id', ({ req, body, params }) => {
     const ctx = familyAuth(req);
     needPin(ctx);

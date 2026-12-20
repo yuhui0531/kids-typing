@@ -64,6 +64,7 @@ import {
   type FamilyInfo,
 } from '../store/family';
 import { MissingProfileError, Repo, type FittingChanges, type PracticeWrite } from '../store/repo';
+import type { MemberAppearancePatch } from '../engine/member-appearance';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
 import { CLOCK_TOO_FAR_AHEAD, dayStart, weekStart, ymd } from '../engine/time';
@@ -870,29 +871,17 @@ export class AppState {
     return this.patchMember(id, { settings: patch });
   }
 
-  /** 单独换当前成员的头像时使用只写头像的家庭接口。 */
-  async setMemberAvatar(id: string, avatar: string) {
+  /** 当前成员可直接保存昵称和头像外观。 */
+  async setMemberAppearance(id: string, patch: MemberAppearancePatch) {
     if (this.profile?.id !== id) return false;
-    return this.patchMember(id, { avatar }, '/avatar');
-  }
-
-  /** 当前成员的头像、昵称及外观选项一次保存，沿用家长 PIN。 */
-  async setMemberAppearance(
-    id: string,
-    nickname: string,
-    avatar: string,
-    nicknameColor: NonNullable<Profile['settings']['nicknameColor']>,
-    avatarFrame: NonNullable<Profile['settings']['avatarFrame']>,
-  ) {
-    if (this.profile?.id !== id) return false;
-    return this.patchMember(id, { nickname, avatar, settings: { nicknameColor, avatarFrame } });
+    return this.patchMember(id, patch, '/appearance');
   }
 
   /** 按最新服务端档案更新显示，保留本地尚未同步的练习与装扮。 */
   private async patchMember(
     id: string,
-    patch: { nickname?: string; avatar?: string; settings?: Partial<Profile['settings']> },
-    suffix: '' | '/avatar' = '',
+    patch: MemberAppearancePatch | { settings: Partial<Profile['settings']> },
+    suffix: '' | '/appearance' = '',
   ) {
     const repo = this.repo;
     if (!repo) return false;

@@ -40,6 +40,13 @@ export const avatarFrames = {
 
 export type AvatarFrame = keyof typeof avatarFrames;
 
+export interface MemberAppearancePatch {
+  avatar?: string;
+  nickname?: string;
+  nicknameColor?: NicknameColor;
+  avatarFrame?: AvatarFrame;
+}
+
 /** 档案中的颜色只接受目录中的标识。 */
 export function isNicknameColor(value: unknown): value is NicknameColor {
   return typeof value === 'string' && Object.hasOwn(nicknameColors, value);

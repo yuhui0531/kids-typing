@@ -12,6 +12,7 @@
     memberNameColor,
     nicknameColors,
     type AvatarFrame,
+    type MemberAppearancePatch,
     type NicknameColor,
   } from '../../engine/member-appearance';
   import Avatar from './Avatar.svelte';
@@ -42,17 +43,23 @@
   let featured = $state(featuredAvatarIds(''));
   let moreAvatars = $state(false);
   let color = $state<NicknameColor>('default');
-  let pin = $state('');
+  let initial = $state.raw<Required<MemberAppearancePatch>>({
+    avatar: '',
+    nickname: '',
+    nicknameColor: 'default',
+    avatarFrame: 'none',
+  });
   let message = $state('');
   let saving = $state(false);
   let picking = $state(false);
   const displayName = $derived(label ?? profile.name ?? '小伙伴');
-  const needsPin = $derived(
-    nickname.trim() !== (profile.name ?? '') ||
-      frame !== (profile.settings.avatarFrame ?? 'none') ||
-      color !== (profile.settings.nicknameColor ?? 'default'),
-  );
-  const edited = $derived(needsPin || avatar !== profile.avatar);
+  const patch = $derived<MemberAppearancePatch>({
+    ...(avatar !== initial.avatar && { avatar }),
+    ...(nickname.trim() !== initial.nickname && { nickname: nickname.trim() }),
+    ...(color !== initial.nicknameColor && { nicknameColor: color }),
+    ...(frame !== initial.avatarFrame && { avatarFrame: frame }),
+  });
+  const edited = $derived(Object.keys(patch).length > 0);
 
   /** 每次打开时读当前成员的已保存值。 */
   function open() {
@@ -64,7 +71,8 @@
     color = isNicknameColor(profile.settings.nicknameColor)
       ? profile.settings.nicknameColor
       : 'default';
-    pin = message = '';
+    initial = { avatar, nickname: nickname.trim(), nicknameColor: color, avatarFrame: frame };
+    message = '';
     picking = false;
     dialog.showModal();
   }
@@ -75,26 +83,17 @@
     moreAvatars = !moreAvatars;
   }
 
-  /** 单独换头像时直接保存，其他外观改动沿用家长 PIN。 */
+  /** 只保存本次编辑的外观项，防止覆盖其他设备更新的字段。 */
   async function save(event: SubmitEvent) {
     event.preventDefault();
     if (saving || !edited) return;
-    const id = profile.id;
-    const family = app.family?.id;
-    const guarded = needsPin;
     saving = true;
     message = '';
     try {
-      if (guarded && !app.pinOk) await app.verifyPin(pin);
-      if (app.family?.id !== family || app.profile?.id !== id) return;
-      const saved = guarded
-        ? await app.setMemberAppearance(id, nickname.trim(), avatar, color, frame)
-        : await app.setMemberAvatar(id, avatar);
-      if (saved) dialog.close();
+      if (await app.setMemberAppearance(profile.id, patch)) dialog.close();
     } catch (error) {
       if (!(await app.onApiError(error))) message = errorText(error);
     } finally {
-      pin = '';
       saving = false;
     }
   }
@@ -147,7 +146,6 @@
   oncancel={(event) => {
     if (saving) event.preventDefault();
   }}
-  onclose={() => (pin = '')}
 >
   <header>
     <div class="identity">
@@ -223,25 +221,8 @@
         </div>
       </fieldset>
 
-      {#if needsPin && !app.pinOk}
-        <label>
-          家长 PIN
-          <input
-            class="cap pin"
-            type="password"
-            inputmode="numeric"
-            maxlength="4"
-            autocomplete="off"
-            bind:value={pin}
-          />
-        </label>
-      {/if}
       {#if message}<p class="error" role="alert">{message}</p>{/if}
-      <button
-        class="cap btn primary save"
-        type="submit"
-        disabled={!edited || (needsPin && !app.pinOk && !/^\d{4}$/.test(pin))}
-      >
+      <button class="cap btn primary save" type="submit" disabled={!edited}>
         {saving ? '正在保存…' : '保存设置'}
       </button>
     </fieldset>
@@ -348,9 +329,6 @@
     width: 100%;
     padding: 7px 10px;
     font: inherit;
-  }
-  input.pin {
-    max-width: 120px;
   }
   .choices {
     display: grid;

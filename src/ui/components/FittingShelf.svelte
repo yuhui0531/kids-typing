@@ -246,7 +246,7 @@
       {#if worn.length}<button class="link" onclick={clear}>摘下全部单件</button>{/if}
     </h3>
     {#if owned.length}
-      <div class="owned-grid">
+      <div class="owned-grid owned-items">
         {#each owned as item (item.id)}{@render piece(item)}{/each}
       </div>
     {:else}
@@ -564,32 +564,36 @@
   .pieces {
     flex: 1;
     min-height: 0;
-    grid-template-rows: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(min-content, 1fr));
     align-content: start;
-  }
-  /* 超过两行的分类在货架内滚动，保留搭配操作区。 */
-  .pieces.scrollable {
-    grid-template-rows: none;
-    grid-auto-rows: minmax(92px, 1fr);
     overflow-y: auto;
     padding: 2px 3px 5px 2px;
     scrollbar-width: thin;
   }
-  .pieces .art {
-    padding: 0.38em;
+  /* 每张单件卡给插画留足高度，多出的行在货架内滚动。 */
+  .pieces.scrollable {
+    grid-template-rows: none;
+    grid-auto-rows: minmax(min-content, 1fr);
+  }
+  .item .art {
+    padding: 0.28em;
+    min-height: clamp(74px, 9.6vh, 100px);
     max-height: 8em;
     background: linear-gradient(150deg, #fff8ea, #f5f2ff);
     border-radius: 9px;
   }
-  .pieces .outfit {
+  .item {
     gap: 0.45em;
     padding: 0.46em;
   }
-  .pieces .outfit[aria-pressed='true'] .art {
+  .item[aria-pressed='true'] .art {
     background: #fff8e8;
   }
   .owned-grid {
     grid-auto-rows: clamp(80px, 11.4vh, 108px);
+  }
+  .owned-items {
+    grid-auto-rows: minmax(min-content, max-content);
   }
   .collection {
     flex: 1;
@@ -600,7 +604,7 @@
   }
   .wish {
     display: grid;
-    grid-template-columns: 3.4em minmax(0, 1fr) auto;
+    grid-template-columns: 4em minmax(0, 1fr) auto;
     padding: 0.7em;
     gap: 0.6em;
     border: 2px solid #e9b24b;
@@ -609,7 +613,7 @@
     align-items: center;
   }
   .portrait {
-    height: 3.4em;
+    height: 4em;
   }
   .wish-actions {
     display: grid;
