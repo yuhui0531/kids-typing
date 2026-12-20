@@ -6,6 +6,7 @@
   import { DEMO_DELAY_MS, DEMO_REPEAT_MS } from '../../engine/fingerReach';
   import { fingerFor, fingerIdFor, fingerName, keyFor } from '../../engine/fingers';
   import { rows } from '../../engine/layout';
+  import { pressCodesFor } from '../../ui/press-codes';
   import { classify, editableKey } from '../../input/keyboard';
   import { treasures, treasureSvg } from '../../ui/art/island-stickers';
   import Avatar from '../../ui/components/Avatar.svelte';
@@ -103,6 +104,8 @@
   const animated = $derived(
     !paused && profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
+  // 仅预备题面窗口内的键帽，覆盖刚敲完的回弹和后续按键，长关也最多提示 12 个键。
+  const pressCodes = $derived(animated ? pressCodesFor(sequence) : undefined);
   const targetCode = $derived(guided && !paused ? code : undefined);
   const handTargets = $derived(targetCode ? [targetCode] : []);
 
@@ -432,7 +435,7 @@
   </div>
 
   <div class="kb-wrap" class:still={!animated}>
-    <Keyboard {platform} {flash} {animated} target={targetCode}>
+    <Keyboard {platform} {flash} {animated} {pressCodes} target={targetCode}>
       {#snippet hands()}
         <Hands
           bind:this={handGuide}

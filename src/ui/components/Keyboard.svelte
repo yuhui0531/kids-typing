@@ -38,6 +38,7 @@
   let {
     platform,
     target = undefined,
+    pressCodes = undefined,
     shift = undefined,
     flash = undefined,
     shiftCue = undefined,
@@ -54,6 +55,8 @@
   }: {
     platform: Platform;
     target?: string;
+    /** 只为本关会下压的键帽提前准备变换，暂停或减弱动画时释放提示。 */
+    pressCodes?: ReadonlySet<string>;
     shift?: string;
     /** 按键反馈：n 变化时重新触发动画 */
     flash?: { code: string; ok: boolean; n: number; spark?: boolean };
@@ -195,6 +198,7 @@
           data-f={fingerAttr(k.code)}
           data-individual-keycap={art ? design : undefined}
           style:--w={k.w}
+          style:will-change={moving && pressCodes?.has(k.code) ? 'transform' : undefined}
           style:--custom-top={art ? art.top : undefined}
           style:--custom-side={art ? art.side : undefined}
           style:--custom-ink={art ? art.ink : undefined}

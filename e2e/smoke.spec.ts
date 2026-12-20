@@ -1,4 +1,4 @@
-// 冒烟测试：注册家庭 → 新建档案 → 走完 U0 → 完成 1-1 → 地图显示星级 → 刷新后数据仍在
+// 冒烟测试：注册家庭 → 新建档案 → 走完 U0 → 完成 1-1 → 地图显示星级 → 刷新后数据仍在。by AI.Coding
 import { expect, test, type Page } from '@playwright/test';
 import { LESSONS } from '../src/content/lessons';
 import { individualKeycaps } from '../src/engine/individual-keycaps';
@@ -249,6 +249,13 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await expect(replay.getByRole('button', { name: '进行打字' })).toBeVisible();
   await replay.getByRole('button', { name: '修补珊瑚' }).click();
   await startEnglish(page);
+  // 加练与正课共用键盘，暂停时撤销提示，继续时按原题恢复。
+  const practiceKey = page.locator('#practice .k[data-code="Space"]');
+  await expect(practiceKey).toHaveCSS('will-change', 'transform');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#practice .k[style*="will-change"]')).toHaveCount(0);
+  await page.getByRole('button', { name: '继续练习' }).click();
+  await expect(practiceKey).toHaveCSS('will-change', 'transform');
   expect((await typeExercise(page, HUMAN)).split(' ')).toHaveLength(6);
   await expect(page.locator('#result')).toContainText('珊瑚修好啦');
   await page.keyboard.press('Escape');

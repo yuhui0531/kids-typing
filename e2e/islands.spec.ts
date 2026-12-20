@@ -102,6 +102,9 @@ async function unlock(page: Page) {
   await page.keyboard.up('KeyJ');
   await expect(page.locator('#practice:not([inert])')).toBeVisible();
   await expect(page.locator('#practice .kb')).toHaveAttribute('data-mechanical', '0');
+  // 正课只为附近会用到的键帽准备变换。
+  await expect(page.locator('#practice .k.target')).toHaveCSS('will-change', 'transform');
+  await expect(page.locator('#practice .k[data-code="KeyQ"]')).toHaveCSS('will-change', 'auto');
   await expect(page.locator('#practice .stage .mascot')).toHaveCSS(
     '--mascot-body',
     islandCostumes[0]!.body,
@@ -364,9 +367,20 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await expect(page.locator('.kb')).toHaveAttribute('data-mechanical', '1');
   await expect(keys).toHaveText([...easy.slice(0, 12)].map(label));
   await expectHands(page, 'KeyF');
+  // 轻松首关只用 F、J，尚未敲到的 J 也应提前准备，暂停时释放。
+  const pressKeys = () =>
+    page
+      .locator('.island-game .k')
+      .evaluateAll((keys) =>
+        keys
+          .filter((key) => getComputedStyle(key).willChange === 'transform')
+          .map((key) => key.getAttribute('data-code')),
+      );
+  await expect.poll(pressKeys).toEqual(['KeyF', 'KeyJ']);
   await page.keyboard.type(easy[0]!, { delay: keyDelay });
   await expectHands(page, 'KeyJ');
   await button(page, '暂停并存档').click();
+  await expect.poll(pressKeys).toEqual([]);
   await button(page, '回海岛').click();
   await expect(button(page, /继续上次练习/)).toBeVisible();
   await switchChild(page, ids[1]!);
@@ -375,6 +389,7 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await button(page, /继续上次练习/).click();
   await expect(keys.nth(1)).toHaveAttribute('aria-current', 'step');
   await expectHands(page, 'KeyJ');
+  await expect.poll(pressKeys).toEqual(['KeyF', 'KeyJ']);
   await button(page, '这局重来').click();
   await button(page, '从头再来').click();
   await expect(keys.first()).toHaveAttribute('aria-current', 'step');

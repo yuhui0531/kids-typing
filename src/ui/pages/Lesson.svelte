@@ -33,6 +33,7 @@
   import { ActiveSample } from '../../engine/rest';
   import { app, drillRef, isMac, type Route } from '../state.svelte';
   import Keyboard from '../components/Keyboard.svelte';
+  import { pressCodesFor } from '../press-codes';
   import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
   import { DEMO_DELAY_MS, DEMO_REPEAT_MS } from '../../engine/fingerReach';
   import TextLine from '../components/TextLine.svelte';
@@ -197,6 +198,10 @@
   const after = <T,>(_: number, x: T) => x;
   const currentErrors = $derived(after(v, session.wrongsOnCurrent));
   const cursor = $derived(after(v, session.cursor));
+  // 正课和加练都按正文光标准备键帽，跨页不断开，暂停、重来或结算时释放。
+  const pressCodes = $derived(
+    phase === 'run' && feedback.animated ? pressCodesFor(text, cursor) : undefined,
+  );
   const expected = $derived(after(v, session.expected));
   const score = $derived(after(v, session.liveScore));
   const earned = new SvelteSet<number>();
@@ -881,6 +886,7 @@
     {#if demoing}<div class="cap demo-tag">看小手示范 👀</div>{/if}
     <Keyboard
       {platform}
+      {pressCodes}
       target={phase === 'warmup'
         ? warmupTarget?.code
         : highlight || demoing
