@@ -1296,6 +1296,24 @@ describe('试衣间主题', () => {
     throw new Error('测试课程不足');
   }
 
+  it('独立键盘和键帽可混搭，只有实付购买后才同步到家庭档案', async () => {
+    const {
+      c,
+      member: { id },
+    } = await family();
+    const path = `/api/members/${id}`;
+    const wear = { keyboard: 'keyboard-red-cloud', keycap: 'keycap-ink-bamboo' };
+    const badges = { 'own:keyboard-red-cloud': T, 'own:keycap-ink-bamboo': T };
+    expect((await c.call('PATCH', path, { settings: { wear } })).status).toBe(400);
+    const bought = await c.call('POST', '/api/sync', {
+      records: earn(id, 240),
+      members: [{ id, wear, wearAt: T, badges }],
+    });
+    expect(bought.body.members[0]).toMatchObject({ settings: { wear }, badges });
+    const synced = (await c.call('GET', '/api/pull')).body.members[0];
+    expect(synced).toMatchObject({ settings: { wear }, badges });
+  });
+
   it('背景特效和音效独立购买和换装，服务端拒绝无购买记录的装备', async () => {
     const {
       c,

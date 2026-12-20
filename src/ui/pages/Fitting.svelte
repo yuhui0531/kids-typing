@@ -8,6 +8,7 @@
   import { beep, previewSwitch, unlockAudio } from '../../audio/sound';
   import { SHOP, coinsFor, ownsShopItem } from '../../engine/combo';
   import { keyboardSound, keyboardSounds } from '../../engine/keyboard-sounds';
+  import { keyboardSkins } from '../../engine/keyboard-styles';
   import { fingerFor, fingerIdFor, fingerName } from '../../engine/fingers';
   import { rows } from '../../engine/layout';
   import { missingThemes, themePrices, themeSlots } from '../../engine/island-style';
@@ -73,6 +74,7 @@
     ...preview,
   });
   const activeSound = $derived(keyboardSound(wear.sound, style.sound));
+  const activeKeyboard = $derived(keyboardSkins.find((item) => item.id === wear.keyboard));
   const balance = $derived(records && coinsFor(records, owner, profile.badges));
   const cost = $derived(quote(profile, style, wear));
   const needed = $derived(cost.themes);
@@ -114,7 +116,7 @@
   );
   const summary = $derived(
     [
-      style.keyboard === undefined ? '原装键盘' : keys[style.keyboard],
+      activeKeyboard?.name ?? (style.keyboard === undefined ? '原装键盘' : keys[style.keyboard]),
       islandLabel,
       style.mascot === undefined ? '经典小八' : mascots[style.mascot],
     ].join('  /  '),
@@ -196,6 +198,12 @@
       return;
     }
     const remove = wear[item.slot] === item.id;
+    // 独立皮肤替换本次试穿的套装键盘，岛和小八仍按各自的试穿选择报价。
+    if (!remove && item.slot === 'keyboard' && preview?.keyboard !== undefined) {
+      const remaining = { ...preview };
+      delete remaining.keyboard;
+      preview = Object.keys(remaining).length ? remaining : undefined;
+    }
     accessories = { ...accessories, [item.slot]: remove ? null : item.id };
     note = remove ? '已摘下' + item.name + '，应用后生效' : '正在试穿' + item.name + '，应用后生效';
     if (!remove && item.slot !== 'effect') cheer++;
@@ -479,6 +487,7 @@
           {platform}
           {flash}
           stylePreview={style}
+          previewKeyboard={wear.keyboard}
           previewKeycap={wear.keycap}
           previewSound={wear.sound}
         >

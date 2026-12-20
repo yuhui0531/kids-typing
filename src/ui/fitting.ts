@@ -18,7 +18,7 @@ export function uncover(wear: Wear, patch: Outfit, clearAll = false): AccessoryP
   const changes: AccessoryPatch = {};
   for (const slot of Object.keys(wear) as (keyof Wear)[]) {
     const switching =
-      slot === 'keycap'
+      slot === 'keycap' || slot === 'keyboard'
         ? patch.keyboard !== undefined
         : ['head', 'face', 'neck', 'color'].includes(slot) && patch.mascot !== undefined;
     if (clearAll || switching) changes[slot] = null;

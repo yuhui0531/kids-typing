@@ -17,7 +17,18 @@ const run = (
 describe('衣橱', () => {
   it('各分类商品 ID 唯一，姿势、音效和背景特效各自符合定价', () => {
     expect(new Set(SHOP.map((item) => item.id)).size).toBe(SHOP.length);
-    const slots = ['head', 'face', 'neck', 'hand', 'color', 'keycap', 'pose', 'sound', 'effect'];
+    const slots = [
+      'head',
+      'face',
+      'neck',
+      'hand',
+      'color',
+      'keycap',
+      'keyboard',
+      'pose',
+      'sound',
+      'effect',
+    ];
     expect(new Set(SHOP.map((item) => item.slot))).toEqual(new Set(slots));
     for (const slot of slots) {
       expect(SHOP.filter((item) => item.slot === slot).length).toBeGreaterThanOrEqual(2);

@@ -26,7 +26,9 @@
   import type { Wear } from '../../engine/combo';
   import type { IslandStyle } from '../../engine/island-style';
   import { keyboardSound } from '../../engine/keyboard-sounds';
+  import { heritageKeycaps, keyboardSkins } from '../../engine/keyboard-styles';
   import { islandAppearance } from '../island-appearance';
+  import { keyboardDesigns } from '../art/keyboard-designs';
   import { app } from '../state.svelte';
   import './mechanical-keyboard.css';
 
@@ -40,6 +42,7 @@
     animated = true,
     heat = undefined,
     stylePreview = undefined,
+    previewKeyboard = undefined,
     previewKeycap = undefined,
     previewSound = undefined,
     silent = false,
@@ -56,6 +59,7 @@
     heat?: Record<string, number>;
     /** 试穿时整个替换当前档案的偏好，传 {} 即可预览原版。 */
     stylePreview?: IslandStyle;
+    previewKeyboard?: Wear['keyboard'];
     /** 试穿时叠加指定商店键帽。只传 stylePreview 则展示套装本身。 */
     previewKeycap?: Wear['keycap'];
     previewSound?: Wear['sound'];
@@ -77,13 +81,25 @@
     if (stylePreview !== undefined || !app.profile) return stylePreview;
     return islandAppearance(app.profile.islandStyle);
   });
-  // 主题决定外壳和键型，商店键帽只换颜色。热力图只用熟练度着色。
+  // 独立皮肤覆盖套装键盘，键帽可单独混搭，热力图沿用熟练度着色。
   const theme = $derived.by(() => {
     if (heat) return undefined;
     if (stylePreview !== undefined || previewKeycap !== undefined) return previewKeycap;
     return app.profile?.settings.wear?.keycap;
   });
-  const mechanical = $derived(preference?.keyboard);
+  const skinId = $derived(
+    heat
+      ? undefined
+      : stylePreview !== undefined || previewKeyboard !== undefined
+        ? previewKeyboard
+        : app.profile?.settings.wear?.keyboard,
+  );
+  const skin = $derived(keyboardSkins.find((item) => item.id === skinId));
+  const cap = $derived(heritageKeycaps.find((item) => item.id === theme));
+  const skinArt = $derived(skin && keyboardDesigns[skin.design]);
+  const capArt = $derived(cap && keyboardDesigns[cap.design]);
+  const emblem = $derived(capArt ?? (theme ? undefined : skinArt));
+  const mechanical = $derived(skinId ?? preference?.keyboard);
   const tone = $derived(
     preference?.tone !== undefined || mechanical !== undefined
       ? targetTones[preference?.tone ?? 0]
@@ -129,7 +145,20 @@
   class:frenzy
   data-keycap={theme}
   data-mechanical={mechanical}
+  data-skin={skinId}
   style:--target-tone={tone}
+  style:--rim={skinArt?.rim}
+  style:--case={skinArt?.shell}
+  style:--base={skinArt?.base}
+  style:--plastic={skinArt?.paper}
+  style:--letter={skinArt?.ink}
+  style:--pattern={skinArt?.pattern}
+  style:--cap-radius={skinArt?.radius}
+  style:--skin-accent={skinArt?.accent}
+  style:--cap-tint={capArt?.paper}
+  style:--cap-special={capArt?.accent}
+  style:--cap-letter={capArt?.ink}
+  style:--finger-share={capArt ? '14%' : undefined}
 >
   {#if frenzy && moving}
     <div class="glow" aria-hidden="true"><i></i><i></i></div>
@@ -165,6 +194,17 @@
               {k.label}
             {/if}
           </span>
+          {#if emblem && k.code === 'Space' && k.code !== target && shown?.code !== k.code}
+            <svg
+              class="key-motif"
+              viewBox="0 0 52 24"
+              style:color={emblem.ornament}
+              aria-hidden="true"
+            >
+              <!-- eslint-disable-next-line svelte/no-at-html-tags -- 内置空格键纹样 -->
+              {@html emblem.motif}
+            </svg>
+          {/if}
           {#if shownShift === k.code && shiftCue}
             {#key shiftCue.n}<span class="shift-cue" aria-hidden="true"></span>{/key}
           {/if}
@@ -214,12 +254,29 @@
   [data-keycap='rainbow-candy'] .k[data-f=''] {
     --finger-share: 20%;
   }
+  .kb[data-skin]:not([data-keycap]) .k:is(.mod, [data-code='Space']):not(.target, .hit, .wrong) {
+    --key: var(--skin-accent);
+  }
   .kb[data-keycap] .k:not(.target, .hit, .wrong) {
-    --key: color-mix(in srgb, var(--c) var(--finger-share, 28%), var(--cap-tint, #fff));
-    --lettering: #18253b;
+    --key: color-mix(
+      in srgb,
+      var(--c) var(--finger-share, 28%),
+      var(--key-tint, var(--cap-tint, #fff))
+    );
+    --lettering: var(--cap-letter, #18253b);
+  }
+  .kb[data-keycap] .k:is(.mod, [data-code='Space']) {
+    --key-tint: var(--cap-special, var(--cap-tint, #fff));
   }
   .kb[data-keycap]:not([data-mechanical]) .k:not(.target, .hit, .wrong) {
     background: var(--key);
+  }
+  .key-motif {
+    position: absolute;
+    inset: 10% 8% auto auto;
+    width: min(20%, 46px);
+    height: 60%;
+    pointer-events: none;
   }
   .kb.frenzy {
     position: relative;

@@ -2,6 +2,7 @@
 <script lang="ts">
   import type { Item } from '../fitting';
   import BackgroundEffect from './BackgroundEffect.svelte';
+  import KeyboardStyleArt from './KeyboardStyleArt.svelte';
   import Mascot from './Mascot.svelte';
   import WearIcon, { wearViewBoxes } from './WearIcon.svelte';
 
@@ -31,7 +32,9 @@
 </script>
 
 <div class="accessory-art" aria-hidden="true">
-  {#if item.slot === 'keycap'}
+  {#if item.slot === 'keyboard' || (item.slot === 'keycap' && 'design' in item)}
+    <KeyboardStyleArt design={item.design} caps={item.slot === 'keycap'} />
+  {:else if item.slot === 'keycap'}
     <span class="keys" data-keycap={item.id}><b>F</b><b>J</b></span>
   {:else if item.slot === 'color'}
     <Mascot portrait animated={false} previewWear={{ color: item.id }} />

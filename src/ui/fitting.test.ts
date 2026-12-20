@@ -52,6 +52,13 @@ describe('试衣间预览与报价', () => {
     expect(quote({ badges: { 'own:effect-snow': 0 } }, {}, wear).total).toBe(100);
     expect(quote({}, {}, tryOn(wear, { effect: null, sound: 'sound-original' })).total).toBe(0);
   });
+  it('独立键盘皮肤与键帽可混搭和独立报价，切回套装键盘展示原配', () => {
+    const wear = { keyboard: 'keyboard-red-cloud', keycap: 'keycap-ink-bamboo' } as const;
+    expect(quote({}, {}, wear)).toMatchObject({ total: 240, themes: [] });
+    expect(quote({ badges: { 'own:keyboard-red-cloud': 0 } }, {}, wear).total).toBe(90);
+    expect(tryOn(wear, uncover(wear, { island: 1 }))).toEqual(wear);
+    expect(tryOn(wear, uncover(wear, { keyboard: 1 }))).toEqual({});
+  });
   it('混搭只收未拥有的套装和单件，同一部位改选后只收最后试穿的那件', () => {
     const profile = { badges: { 'own:theme-3': 0, 'own:straw-hat': 0 } };
     const style = { keyboard: 2, island: 2, mascot: 3 };

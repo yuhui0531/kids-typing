@@ -3,6 +3,7 @@
   import ShellCoin from './ShellCoin.svelte';
   import { ownsShopItem, SHOP, shopItemAvailable, type Wear } from '../../engine/combo';
   import { keyboardSound } from '../../engine/keyboard-sounds';
+  import { keyboardSkins } from '../../engine/keyboard-styles';
   import { missingThemes, themePrices, themeSlots } from '../../engine/island-style';
   import { islandNames } from '../../activities/islands/content';
   import type { Profile } from '../../store/db';
@@ -81,7 +82,7 @@
   const choice = $derived(
     [
       style.keyboard === style.island && style.mascot === style.island ? style.island : -1,
-      style.keyboard,
+      wear.keyboard === undefined ? style.keyboard : undefined,
       style.island,
       style.mascot,
     ][tab === 4 ? 0 : tab],
@@ -278,7 +279,10 @@
     aria-labelledby={parts.length ? uid + '-part-' + part : undefined}
   >
     {#if part === 'base'}
-      <div class="outfits">
+      <div class="outfits" class:keyboard-catalog={tab === 1}>
+        {#if tab === 1}
+          {#each keyboardSkins as item (item.id)}{@render piece(item)}{/each}
+        {/if}
         {#each options[tab]! as _, i (i)}{@render setCard(i)}{/each}
       </div>
     {:else}
@@ -371,6 +375,14 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-template-rows: repeat(4, minmax(0, 1fr));
     gap: clamp(6px, 0.95vh, 12px);
+  }
+  /* 键盘皮肤和套装键盘共用货架，超出时滚动并保留清晰的插画。 */
+  .keyboard-catalog {
+    grid-template-rows: none;
+    grid-auto-rows: minmax(120px, max-content);
+    overflow-y: auto;
+    padding: 2px 3px 5px 2px;
+    scrollbar-width: thin;
   }
   .outfit {
     position: relative;

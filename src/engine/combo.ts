@@ -9,6 +9,7 @@ import { costumeItems } from './costume-items';
 import { themeItems, themePrices } from './island-style';
 import { mascotPoseItems } from './mascot-poses';
 import { keyboardSounds } from './keyboard-sounds';
+import { heritageKeycaps, keyboardSkins } from './keyboard-styles';
 import { backgroundEffects } from './background-effects';
 import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS } from '../content/lessons';
 import { accuracy, lessonStars, passLine } from './scoring';
@@ -318,6 +319,8 @@ export const SHOP = [
   { id: 'kelp-green', name: '海藻绿', slot: 'keycap', price: 120 },
   { id: 'glow-blue', name: '夜光蓝', slot: 'keycap', price: 120 },
   { id: 'rainbow-candy', name: '彩虹糖', slot: 'keycap', price: 150 },
+  ...heritageKeycaps,
+  ...keyboardSkins,
   { id: 'spring-flower', name: '春天小花', slot: 'hand', price: 45, season: 'spring' },
   { id: 'summer-shell', name: '浪花贝壳', slot: 'hand', price: 45, season: 'summer' },
   { id: 'autumn-lantern', name: '金叶灯笼', slot: 'hand', price: 45, season: 'autumn' },
