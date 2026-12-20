@@ -2,10 +2,8 @@
   import type { ShowcaseItem } from '../showcase';
   import IslandBadgeArt from './IslandBadgeArt.svelte';
 
-  let {
-    items,
-    decorative = false,
-  }: { items: readonly ShowcaseItem[]; decorative?: boolean } = $props();
+  let { items, decorative = false }: { items: readonly ShowcaseItem[]; decorative?: boolean } =
+    $props();
 </script>
 
 {#if items.length}
