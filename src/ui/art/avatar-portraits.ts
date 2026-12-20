@@ -1,5 +1,6 @@
 // 头像轮廓和表情为内置插画，沿用海岛的描边和柔和色板。by AI.Coding
 import { wildlifePortraits } from './wildlife-portraits';
+import { sceneryPortraits } from './scenery-portraits';
 
 export const avatarPortraits = {
   rabbit: {
@@ -362,4 +363,5 @@ export const avatarPortraits = {
     `,
   },
   ...wildlifePortraits,
+  ...sceneryPortraits,
 } as const;

@@ -1409,7 +1409,7 @@ describe('试衣间主题', () => {
     });
   });
 
-  it('鱼、鸟、乌鸦和浅色昵称均通过家庭外观白名单', async () => {
+  it('鱼、鸟、风景和浅色昵称均通过家庭外观白名单', async () => {
     const f = await family();
     const child = client();
     await child.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
@@ -1423,10 +1423,22 @@ describe('试衣间主题', () => {
       'rosy-robin',
       'sun-crown-hoopoe',
       'lime-parrot',
-      'moonshadow-crow',
-      'trinket-crow',
-      'redberry-crow',
-      'frostwing-crow',
+      'reef-clownfish',
+      'blue-lanternfish',
+      'kelp-ribbon-eel',
+      'paperwing-swallow',
+      'orange-hummingbird',
+      'indigo-tit',
+      'mist-pine-island',
+      'sunset-sail-cove',
+      'moonlit-snow-ridge',
+      'blossom-stone-bridge',
+      'rainy-lighthouse',
+      'aurora-ice-lake',
+      'golden-wind-hill',
+      'starlit-dunes',
+      'moss-waterfall',
+      'coral-sea-window',
     ];
     const tones = ['peach-sorbet', 'mint-soda', 'lavender-candy', 'lemon-sun', 'sky-jelly'];
     for (const [index, avatar] of avatars.entries()) {
@@ -1436,7 +1448,25 @@ describe('试衣间主题', () => {
       expect(saved.body).toMatchObject({ avatar, settings: { nicknameColor } });
     }
     const pulled = (await f.c.call('GET', '/api/pull')).body.members[0];
-    expect(pulled).toMatchObject({ avatar: avatars.at(-1), settings: { nicknameColor: tones[1] } });
+    expect(pulled).toMatchObject({
+      avatar: avatars.at(-1),
+      settings: { nicknameColor: tones[(avatars.length - 1) % tones.length] },
+    });
+  });
+
+  it('下架头像不能重新设置，仍允许编辑已经使用它的旧档案', async () => {
+    const f = await family();
+    const path = `/api/members/${f.member.id}`;
+    const retired = ['moonshadow-crow', 'trinket-crow', 'redberry-crow', 'frostwing-crow'];
+    for (const avatar of retired) {
+      expect((await f.c.call('PATCH', path + '/appearance', { avatar })).status).toBe(400);
+      expect((await f.c.call('PATCH', path, { avatar })).status).toBe(400);
+      expect((await f.c.call('POST', '/api/members', { avatar })).status).toBe(400);
+    }
+    db.prepare('UPDATE members SET avatar=? WHERE id=?').run(retired[0], f.member.id);
+    const edited = await f.c.call('PATCH', path + '/appearance', { nickname: '新的名字' });
+    expect(edited.status).toBe(200);
+    expect(edited.body).toMatchObject({ avatar: retired[0], name: '新的名字' });
   });
 
   it('同步五枚已获徽章，并拒绝第六枚与未拥有的徽章', async () => {

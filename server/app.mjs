@@ -109,7 +109,14 @@ const normAccount = (s) =>
     .trim()
     .toLowerCase();
 const okPassword = (p) => typeof p === 'string' && p.length >= 8 && p.length <= 128;
-const okAvatar = (a) => typeof a === 'string' && /^[a-z0-9_-]{1,32}$/i.test(a);
+const retiredAvatars = new Set([
+  'moonshadow-crow',
+  'trinket-crow',
+  'redberry-crow',
+  'frostwing-crow',
+]);
+const okAvatar = (a) =>
+  typeof a === 'string' && /^[a-z0-9_-]{1,32}$/i.test(a) && !retiredAvatars.has(a.toLowerCase());
 const okNick = (n) => n === undefined || n === null || str(n, 0, MAX_NICKNAME_LENGTH);
 const medalIds = new Set(BADGES.map((badge) => badge.id));
 const shopBadge = new Map(SHOP.map((item) => [`own:${item.id}`, item]));

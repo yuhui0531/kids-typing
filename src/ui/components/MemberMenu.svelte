@@ -25,7 +25,8 @@
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
   import IslandBadgeArt from './IslandBadgeArt.svelte';
-  import { ownedShowcaseItems, type ShowcaseItem } from '../showcase';
+  import MiniBadgeStrip from './MiniBadgeStrip.svelte';
+  import { ownedShowcaseItems, selectedShowcaseItems, type ShowcaseItem } from '../showcase';
 
   let {
     profile,
@@ -63,7 +64,7 @@
   let showcaseNotice = $state('');
   const showcaseEditLabel = $derived(showcaseOpen ? '收起徽章选择' : '编辑徽章展览');
   const ownedBadges = $derived(ownedShowcaseItems(profile.badges));
-  const shownBadges = $derived(showcase.flatMap((id) => ownedBadges.get(id) ?? []));
+  const shownBadges = $derived(selectedShowcaseItems(ownedBadges, showcase));
   const badgeChanged = $derived(
     showcase.length !== originalShowcase.length ||
       showcase.some((id, index) => id !== originalShowcase[index]),
@@ -231,12 +232,8 @@
         <h2 id={titleId}>
           {@render nameColor(nickname.trim() || displayName, color, profile.settings.animations)}
         </h2>
-        <div class="mini-showcase" role="group" aria-label="徽章展览">
-          {#each shownBadges as item (item.id)}
-            <span class="mini-badge" role="img" aria-label={item.title} title={item.title}>
-              {@render miniBadge(item)}
-            </span>
-          {/each}
+        <div class="mini-showcase">
+          <MiniBadgeStrip items={shownBadges} />
           <button
             class="showcase-edit"
             class:bare={shownBadges.length > 0}
@@ -435,19 +432,28 @@
     {#if picking}
       <div class="accounts" role="group" aria-label="家庭成员">
         {#each app.profiles.filter((person) => person.id !== profile.id) as person (person.id)}
+          {@const personName = memberLabel(person, app.profiles)}
+          {@const badges = selectedShowcaseItems(
+            ownedShowcaseItems(person.badges),
+            person.showcase,
+          )}
           <button
             class="cap btn"
             type="button"
             disabled={saving}
+            aria-label={personName}
             data-member-id={person.id}
             onclick={() => void select(person.id)}
           >
             <Avatar name={person.avatar} frame={person.settings.avatarFrame} size={30} />
-            {@render nameColor(
-              memberLabel(person, app.profiles),
-              person.settings.nicknameColor,
-              person.settings.animations,
-            )}
+            <span class="account-label">
+              {@render nameColor(
+                personName,
+                person.settings.nicknameColor,
+                person.settings.animations,
+              )}
+              <MiniBadgeStrip items={badges} decorative />
+            </span>
           </button>
         {/each}
       </div>
@@ -544,7 +550,6 @@
     font-size: 13px;
     line-height: 1;
   }
-  .mini-showcase .mini-badge:not(:hover),
   .showcase-edit.bare:not(:hover, :focus-visible, [aria-expanded='true']) {
     border-color: transparent;
     background: transparent;
@@ -814,7 +819,11 @@
     overflow-y: auto;
     padding-bottom: 6px;
   }
-  .accounts span {
+  .account-label {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    text-align: left;
     overflow-wrap: anywhere;
   }
   .switch :global(svg) {

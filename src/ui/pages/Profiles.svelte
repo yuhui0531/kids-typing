@@ -13,8 +13,10 @@
   import Avatar from '../components/Avatar.svelte';
   import Mascot from '../components/Mascot.svelte';
   import Icon from '../components/Icon.svelte';
+  import MiniBadgeStrip from '../components/MiniBadgeStrip.svelte';
   import SyncChip from '../components/SyncChip.svelte';
   import Account from './Account.svelte';
+  import { ownedShowcaseItems, selectedShowcaseItems } from '../showcase';
 
   let wantAdd = $state(false);
   // 还没有成员就直接选头像；新设备刚登录、正在拉别的设备上的成员时先别弹
@@ -201,6 +203,7 @@
         <div class="kids">
           {#each app.profiles as p, i (p.id)}
             {@const gradient = memberNameGradient(p.settings.nicknameColor)}
+            {@const badges = selectedShowcaseItems(ownedShowcaseItems(p.badges), p.showcase)}
             <button
               class="kid"
               disabled={entering}
@@ -224,6 +227,7 @@
                   {p.name ?? '小伙伴'}
                 </span>
               </span>
+              <MiniBadgeStrip items={badges} decorative />
             </button>
           {/each}
           <button

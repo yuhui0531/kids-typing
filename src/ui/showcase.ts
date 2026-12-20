@@ -1,6 +1,7 @@
 import { COLLECTIONS } from '../activities/index';
 import { BADGES } from '../content/badges';
 import { getBadgeStory, ISLAND_BADGE_SET } from '../content/island-badges';
+import { SHOWCASE_LIMIT } from '../engine/member-appearance';
 
 export interface ShowcaseItem {
   id: string;
@@ -38,4 +39,11 @@ export function ownedShowcaseItems(owned: Readonly<Record<string, number>> = {})
     });
   }
   return items;
+}
+
+export function selectedShowcaseItems(
+  owned: ReadonlyMap<string, ShowcaseItem>,
+  selected: readonly string[] = [],
+) {
+  return selected.flatMap((key) => owned.get(key) ?? []).slice(0, SHOWCASE_LIMIT);
 }

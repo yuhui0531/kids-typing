@@ -272,6 +272,12 @@
       transform-origin: center;
       animation: avatar-breathe 3.8s ease-in-out infinite;
     }
+    .motion :global(.avatar-drift) {
+      animation: avatar-drift 7s ease-in-out infinite alternate;
+    }
+    .motion :global(.avatar-fall) {
+      animation: avatar-fall 4.6s ease-in-out infinite;
+    }
     .motion :global(.avatar-spark) {
       animation: avatar-spark 4.6s ease-in-out infinite;
     }
@@ -324,6 +330,17 @@
   @keyframes avatar-breathe {
     50% {
       transform: scale(1.09);
+    }
+  }
+  @keyframes avatar-drift {
+    to {
+      transform: translateX(7px);
+    }
+  }
+  @keyframes avatar-fall {
+    65% {
+      transform: translate(2px, 6px);
+      opacity: 0.55;
     }
   }
   @keyframes avatar-orbit {

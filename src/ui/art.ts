@@ -146,7 +146,7 @@ type AvatarStyle = { label: string; bg: string } & (
       face: string;
       nose: string;
     }
-  | { portrait: string; gradient?: readonly [string, string, string] }
+  | { portrait: string; gradient?: readonly [string, string, string]; landscape?: boolean }
 );
 
 export const AVATARS: Record<string, AvatarStyle> = {
@@ -166,6 +166,13 @@ export function featuredAvatarIds(selected: string) {
 export function avatarSvg(name: string, instanceId: string): string {
   const a = Object.hasOwn(AVATARS, name) ? AVATARS[name]! : AVATARS.bear!;
   if ('portrait' in a) {
+    if (a.landscape) {
+      const clip = instanceId + '-scenery';
+      return `<defs><clipPath id="${clip}"><circle cx="55" cy="55" r="52"/></clipPath></defs>
+        <g clip-path="url(#${clip})" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="55" cy="55" r="52" fill="${a.bg}"/>${a.portrait}
+        </g>`;
+    }
     const gradientId = instanceId + '-portrait';
     const portrait = a.gradient
       ? a.portrait.replaceAll('url(#portrait-wash)', `url(#${gradientId})`)

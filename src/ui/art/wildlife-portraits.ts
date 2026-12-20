@@ -133,79 +133,108 @@ export const wildlifePortraits = {
       </g>
     `,
   },
-  'moonshadow-crow': {
-    label: '月影乌鸦',
-    bg: '#dddff6',
+  'reef-clownfish': {
+    label: '珊瑚小丑鱼',
+    bg: '#d1f3f1',
     portrait: `
-      <path d="M90 17C77 27 67 15 75 8 59 10 60 29 72 32q13 4 18-15Z" fill="#ffedb1" stroke="#a789a7" stroke-width="1.7"/>
-      <g class="avatar-float" stroke="#363b61">
-        <path d="M54 76 35 91l25-4 9-12" fill="#343a61"/>
-        <path d="M32 70q0-22 17-30 6-16 23-13 17 3 19 17 1 12-14 18-3 20-22 22-23-1-23-14Z" fill="#444a72"/>
-        <path d="m87 43 15 5-16 6" fill="#565777" stroke-width="2"/>
-        <path class="avatar-wing" d="M38 62q12-10 26-5 5 15-12 20-11 3-14-15Z" fill="#565989" stroke="#363b61"/>
-        <path d="m44 66 10-3m-7 8 10-4m1-32q7-5 16-1" stroke="#8581ac" fill="none" stroke-width="2"/>
-        <circle cx="77" cy="43" r="3.1" fill="#f8de9a" stroke="none"/>
-        <circle cx="78" cy="43" r="1.4" fill="#292944" stroke="none"/>
-      </g>
-      <path class="avatar-spark" d="m17 45 2 5 5 2-5 2-2 5-2-5-5-2 5-2Zm10-24 2 4 3 1-3 1-2 4-1-4-4-1 4-1Z" fill="#fff1b0" stroke="none"/>
-    `,
-  },
-  'trinket-crow': {
-    label: '拾光乌鸦',
-    bg: '#f1e5da',
-    portrait: `
-      <path d="M18 89q33-6 74-2" fill="none" stroke="#ad8778" stroke-width="3.5"/>
-      <path class="avatar-sway" d="m42 68-17 18 26-6 9-10" fill="#374b56" stroke="#384755"/>
-      <path d="M29 65q0-16 16-22 11-12 25-4 12 7 12 19-2 23-28 25-25-1-25-18Z" fill="#475d68" stroke="#384755"/>
-      <path d="M41 56q7-11 19-6 9 4 10 14-9 17-24 9-8-4-5-17Z" fill="#61878e" stroke="#384755"/>
-      <g class="avatar-sway" stroke="#384755">
-        <path d="M48 48q-2-14 8-22 13-11 25 1 9 9 2 20-6 13-21 12-12-1-14-11Z" fill="#4a626b"/>
-        <path d="m81 35 19 5-16 7" fill="#6c7484" stroke-width="2"/>
-        <circle cx="73" cy="38" r="3.1" fill="#f7ecd1" stroke="none"/>
-        <circle cx="74" cy="38" r="1.5" fill="#354151" stroke="none"/>
-      </g>
-      <g class="avatar-spark">
-        <path d="m93 47 5 5-5 6-5-6Z" fill="#ffdfa2" stroke="#aa8055" stroke-width="1.7"/>
-        <path d="M93 39v4m8 4 3-2m-5 15 3 3" stroke="#dab572" stroke-width="1.7"/>
-      </g>
-    `,
-  },
-  'redberry-crow': {
-    label: '红果乌鸦',
-    bg: '#f5dfeb',
-    portrait: `
-      <g class="avatar-float">
-        <path d="M38 75 19 89l23-4 8-9" fill="#584858" stroke="#514252"/>
-        <path d="M26 65q0-19 19-25 6-13 22-13 18 0 23 16 4 17-15 24-6 18-24 18-20 0-25-20Z" fill="#5c4c60" stroke="#494052"/>
-        <path class="avatar-wing" d="M35 62q14-11 28-6-4 17-20 18-7-1-8-12Z" fill="#806485" stroke="#514252"/>
-        <path d="m87 43 14 6-14 5" fill="#817287" stroke="#514252" stroke-width="2"/>
-        <circle cx="75" cy="43" r="3.7" fill="#ffe0d8" stroke="none"/>
-        <circle cx="76" cy="43" r="1.6" fill="#473a57" stroke="none"/>
-        <path d="M57 37q6-5 14-4m-36 41 13-8" fill="none" stroke="#9d7699" stroke-width="2.2"/>
-        <g class="avatar-sway" stroke="#7f6c58">
-          <path d="M94 51q4 7-3 11m4-12q7 0 8-6" fill="none" stroke="#70966c" stroke-width="2"/>
-          <circle cx="90" cy="65" r="4" fill="#f38596" stroke="#a75c73" stroke-width="1.6"/>
-          <circle cx="98" cy="60" r="3.5" fill="#ee758c" stroke="#a75c73" stroke-width="1.6"/>
+      <path d="M18 88v-11l-6-8m6 11 6-6m61 13V74l7-7m-7 13-7-7" fill="none" stroke="#db92a7" stroke-width="3"/>
+      <g class="avatar-float" stroke="#844f62">
+        <g class="avatar-sway">
+          <path d="M70 54q12-13 26-12-4 7-4 14t5 14q-16 1-28-11Z" fill="#ff955d"/>
+          <path d="M89 44q-6 10 0 24" fill="none" stroke="#fff2d6" stroke-width="4"/>
         </g>
+        <path d="M36 43q5-13 18-14l10 15m-28 20q8 13 19 11l4-10" fill="#ffb476"/>
+        <path d="M12 56q5-15 25-19 21-4 39 17-16 18-37 16-19-1-27-14Z" fill="#ffa66f"/>
+        <path d="M35 38q-6 14-2 30l9 2q-5-18 3-33Zm22 3q0 12-1 26l8-4 1-16Z" fill="#fff1da" stroke="#995970" stroke-width="1.7"/>
+        <path d="M45 51q9 1 11 7-3 6-12 5" fill="#ef7c57" stroke-width="1.9"/>
+        <circle cx="22" cy="52" r="3.3" fill="#493745" stroke="none"/>
+        <path d="M16 58q3 2 6 0" fill="none" stroke-width="1.6"/>
+      </g>
+      <g class="avatar-bubble" fill="#faffff" stroke="#80c7d4" stroke-width="1.6"><circle cx="16" cy="31" r="4"/><circle cx="26" cy="20" r="2.5"/><circle cx="82" cy="26" r="5"/></g>
+    `,
+  },
+  'blue-lanternfish': {
+    label: '蓝灯灯笼鱼',
+    bg: '#dae5ff',
+    portrait: `
+      <g class="avatar-float" stroke="#4b5e90">
+        <path d="M66 59q12-16 23-14-2 7-6 12l11 7q-12 7-31 3Z" fill="#8aabd9"/>
+        <path d="M49 44Q46 21 28 25q-7 2-8 9" fill="none" stroke-width="3"/>
+        <circle class="avatar-spark" cx="19" cy="35" r="5" fill="#fff0a4" stroke="#93a3c3"/>
+        <path d="M14 63q0-23 26-26 26-2 34 16 8 23-19 30-33 8-41-20Z" fill="#87a3e2"/>
+        <path d="M18 66q11 16 30 14 17-2 23-11-21 2-41-5Z" fill="#c8dcf8" stroke="none"/>
+        <path d="M42 58q13 2 16 10-9 8-18 2" fill="#7894d5" stroke-width="1.7"/>
+        <circle cx="28" cy="56" r="4" fill="#3c4972" stroke="none"/>
+        <path d="M18 63q5 4 11 1" fill="none" stroke-width="1.7"/>
+        <g class="avatar-spark" fill="#ecf2ba" stroke="none"><circle cx="64" cy="56" r="2"/><circle cx="64" cy="62" r="1.5"/><circle cx="55" cy="49" r="2"/></g>
+      </g>
+      <path d="M89 22v9m-4-4h8M15 78v9m-4-4h8" stroke="#9baad7" stroke-width="2"/>
+    `,
+  },
+  'kelp-ribbon-eel': {
+    label: '海藻丝带鳗',
+    bg: '#d9f3e5',
+    portrait: `
+      <path d="M18 92q8-14 0-29m10 26q-5-9 2-13m57 12q-5-14 5-26" fill="none" stroke="#94c6a7" stroke-width="3.6"/>
+      <g class="avatar-sway" stroke="#4f8a8a">
+        <path d="M42 53c19-8 45-13 52 4 5 14-15 18-30 14-14-4-24-1-25 5 0 10 24 9 30 3l4 7C62 95 29 93 29 77c0-15 22-19 37-14 11 3 23 1 21-4-3-8-22-5-41 1Z" fill="#87cfc2"/>
+        <path d="M59 51q22-10 32 3m-28 15q16 5 25 0m-44 17q12 2 21-1" fill="none" stroke="#d6f4d2" stroke-width="1.9"/>
+      </g>
+      <path d="M13 54q2-15 21-17 14-2 22 10 4 10-12 16-18 7-31-9Z" fill="#8fcfc2" stroke="#4f8a8a"/>
+      <path d="M16 55q14 9 29 0-4 12-19 10-8-2-10-10Z" fill="#d5ecd1" stroke="none"/>
+      <circle cx="26" cy="50" r="3.7" fill="#3b6467" stroke="none"/>
+      <path d="M19 56q3 2 6 0" stroke="#4f8a8a" fill="none" stroke-width="1.6"/>
+      <g class="avatar-bubble" fill="#f3fff2" stroke="#86c6b3" stroke-width="1.6"><circle cx="23" cy="25" r="4"/><circle cx="35" cy="16" r="2.7"/><circle cx="76" cy="25" r="5"/></g>
+    `,
+  },
+  'paperwing-swallow': {
+    label: '纸翼雨燕',
+    bg: '#dceafb',
+    portrait: `
+      <path d="M23 82q11 6 19 0m30 3q11 6 22-2M18 67h10" fill="none" stroke="#a7c7e8" stroke-width="2.4"/>
+      <g class="avatar-float" stroke="#546184">
+        <path d="m48 65-19 26 22-12 13 6-6-20Z" fill="#7d8ab4"/>
+        <g class="avatar-wing">
+          <path d="M49 52Q24 30 12 34q8 9 13 21l20 12m13-14q22-23 43-21-13 11-16 23L64 68" fill="#889ac7"/>
+          <path d="m19 37 17 13m58-15L72 51" fill="none" stroke="#c9dcf1" stroke-width="2"/>
+        </g>
+        <path d="M39 59q0-17 15-21 17-4 23 10 5 19-17 25-22 5-21-14Z" fill="#a5b9db"/>
+        <path d="M48 53q7-10 19-6 7 4 4 11-7 14-20 12-10-4-3-17Z" fill="#f5f3ed" stroke="none"/>
+        <path d="m74 46 13 3-11 4" fill="#f1bb91" stroke-width="1.9"/>
+        <circle cx="67" cy="48" r="3.1" fill="#45506f" stroke="none"/>
       </g>
     `,
   },
-  'frostwing-crow': {
-    label: '霜羽乌鸦',
-    bg: '#dbeef5',
+  'orange-hummingbird': {
+    label: '蜜橙蜂鸟',
+    bg: '#e7f3d6',
     portrait: `
-      <g class="avatar-float" stroke="#465775">
-        <path d="m41 74-12 22 24-12 9-12" fill="#4b5e7a"/>
-        <path class="avatar-wing" d="M51 54Q30 26 14 38q8 8 9 22l27 9m13-13q18-23 33-17-6 9-8 22l-23 8" fill="#687f9a"/>
-        <path d="M33 65q-3-20 15-27 6-15 22-15 16 0 21 15 5 17-15 25-3 20-22 23-19 0-21-21Z" fill="#566b86"/>
-        <path d="M54 53q13 8 24 3-3 23-22 29-9-4-10-14Z" fill="#c7dbe6" stroke="none"/>
-        <path d="m89 38 14 7-15 5" fill="#7b90a6" stroke-width="2"/>
-        <circle cx="78" cy="39" r="3.3" fill="#eaf7fb" stroke="none"/>
-        <circle cx="79" cy="39" r="1.5" fill="#35415c" stroke="none"/>
-        <path d="M60 32q8-5 15-3m-21 38q7 3 14-1" fill="none" stroke="#b2d2df" stroke-width="2.2"/>
+      <path d="M85 86q-2-16 8-24m0 13q-8 0-12-6" fill="none" stroke="#7fb78e" stroke-width="3.2"/>
+      <path class="avatar-sway" d="M92 62q-13-7-8-17 7-4 10 4 2-8 8-4 5 9-10 17Z" fill="#f3a4a9" stroke="#ac7483" stroke-width="2"/>
+      <g class="avatar-float" stroke="#6c856f">
+        <path d="m37 66-17 13 21-3 8-9" fill="#82c2a3"/>
+        <path class="avatar-wing" d="M50 52C29 19 18 25 24 39q8 17 26 23m-1-14q19-22 27-15 2 10-13 24" fill="#a4d3af"/>
+        <path d="M37 61q1-16 16-21 6-11 17-7 12 3 13 14-2 11-17 15-5 12-18 12-11-2-11-13Z" fill="#a8ce82"/>
+        <path d="M52 54q15-12 19-7 7 11-6 19-9 6-16 4-6-4 3-16Z" fill="#f6ae70" stroke="none"/>
+        <path d="m81 44 20-2-18 6" fill="#7b786d" stroke-width="1.5"/>
+        <circle cx="73" cy="42" r="3.2" fill="#4c615b" stroke="none"/>
       </g>
-      <g class="avatar-spark" fill="none" stroke="#f9feff" stroke-width="2.1">
-        <path d="M18 21v11m-5-8 10 5m-10 0 10-5m70 50v11m-5-8 10 5m-10 0 10-5"/>
+    `,
+  },
+  'indigo-tit': {
+    label: '蓝靛山雀',
+    bg: '#e9e5fa',
+    portrait: `
+      <path d="M23 88q26-5 66 1m-12-2 10-5m-58 6-8-6" fill="none" stroke="#a98c94" stroke-width="3"/>
+      <g class="avatar-float" stroke="#596683">
+        <path d="M48 76l-12 10 18-4m6 0 2 5m-12-5-2 5" fill="none" stroke-width="2.1"/>
+        <path d="M31 66q1-19 19-25 4-15 20-14 16 3 20 16 4 13-14 20-4 20-24 21-22 0-21-18Z" fill="#8c9ecb"/>
+        <path d="M53 57q12-8 25 1-5 24-24 25-13-6-1-26Z" fill="#f4e1ac" stroke="none"/>
+        <path d="M60 40q5-13 17-10 11 5 12 14-13-4-21 3Z" fill="#6378aa" stroke="none"/>
+        <path class="avatar-wing" d="M37 57q15-6 27 2-7 18-21 14-11-2-6-16Z" fill="#6f85b5" stroke-width="2"/>
+        <path d="m40 61 17 1m-18 5 11 1" fill="none" stroke="#c8d2e8" stroke-width="2.1"/>
+        <circle cx="78" cy="46" r="3.2" fill="#414962" stroke="none"/>
+        <path d="m88 46 12 4-12 4" fill="#e8ba81" stroke-width="1.8"/>
       </g>
     `,
   },
