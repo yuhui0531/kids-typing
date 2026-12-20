@@ -94,6 +94,56 @@
         <path d="m55 2 2.5 7 7 3-7 2.5-2.5 7-3-7-7-2.5 7-3Z" fill="#E1FBF1"/>
         <path d="m54 94 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#D5C5FF"/>`,
     },
+    'lantern-festival': {
+      light: '#ffe5a0',
+      deep: '#c6535b',
+      line: '#853c46',
+      details: `<circle cx="55" cy="55" r="46.5" stroke="#ffdb85" stroke-dasharray="2 3"/>
+        <g class="avatar-petal" fill="#eb7564">
+          <rect x="11" y="34" width="15" height="16" rx="6"/><rect x="84" y="34" width="15" height="16" rx="6"/>
+          <path d="M14 34h9m-9 16h9m-4 0v7m68-23h9m-9 16h9m-4 0v7" stroke="#ffe5a0"/>
+        </g>
+        <path d="M35 96q20 11 40 0M45 11q10-6 20 0" stroke="#ffdf8d" stroke-width="2.5"/>`,
+    },
+    'lotus-ripples': {
+      light: '#e2f3c1',
+      deep: '#55a49c',
+      line: '#3d716a',
+      details: `<circle class="avatar-shimmer" cx="55" cy="55" r="46.5" stroke="#e5ffea" stroke-dasharray="30 12 18 12" stroke-width="2.5"/>
+        <path d="M14 74q17 21 38 21m44-21Q79 95 58 95" fill="none" stroke="#c7eac4"/>
+        <path class="avatar-petal" d="M55 102q-15 0-19-11 9-4 16 5-7-10 3-17 10 7 3 17 7-9 16-5-4 11-19 11Z" fill="#ffbecb"/>
+        <circle cx="20" cy="31" r="3" fill="#fff8c9"/><circle cx="90" cy="31" r="3" fill="#fff8c9"/>`,
+    },
+    'snow-prism': {
+      light: '#edfcff',
+      deep: '#83a7d8',
+      line: '#51769d',
+      details: `<path d="m55 8 41 24v46l-41 24L14 78V32Z" stroke="#b9ecf8"/>
+        <g class="avatar-orbit" stroke="#effdff" stroke-width="2" stroke-linecap="round">
+          <path d="M55 4v16m-7-12 14 8m-14 0 14-8M18 75v14m-6-10 12 6m-12 0 12-6m68-4v14m-6-10 12 6m-12 0 12-6"/>
+        </g>
+        <path d="m29 19 3 4-3 4-3-4Zm52 0 3 4-3 4-3-4Z" fill="#e9dcff"/>`,
+    },
+    'reef-lights': {
+      light: '#ffdfd4',
+      deep: '#5e9cac',
+      line: '#49657b',
+      details: `<path d="M15 83V70m0 10-6-3m6 0 7-5m73 11V70m0 10 6-3m-6 0-7-5" stroke="#f49596" stroke-width="3" stroke-linecap="round"/>
+        <g class="avatar-bubble" fill="#ffe2bb"><circle cx="13" cy="59" r="4"/><circle cx="22" cy="48" r="3"/><circle cx="97" cy="59" r="4"/><circle cx="88" cy="48" r="3"/><circle cx="56" cy="97" r="3"/></g>
+        <path d="M33 96q22 9 44 0" stroke="#e7f4dc"/>`,
+    },
+    clockwork: {
+      light: '#f5dd9c',
+      deep: '#8b726b',
+      line: '#574751',
+      details: `<circle cx="55" cy="55" r="46.5" stroke="#714f49" stroke-dasharray="2 4" stroke-width="4"/>
+        <g class="avatar-orbit" fill="#ddaf70">
+          <path d="m52 5 6 0 1 4 4 1v6l-4 1-1 4h-6l-1-4-4-1v-6l4-1Z"/>
+          <path d="m80 89 6-1 2 3 4 1 1 6-4 2-1 4-6 1-2-3-4-1-1-6 4-2Z"/>
+          <circle cx="55" cy="13" r="2.5" fill="#644e5c"/><circle cx="84" cy="96" r="2.5" fill="#644e5c"/>
+        </g>
+        <path d="M20 26l6 4m64-4-6 4M40 99l2-4m28 4-2-4" stroke="#fff0bc" stroke-width="2"/>`,
+    },
   } satisfies Record<
     Exclude<AvatarFrame, 'none'>,
     { light: string; deep: string; line: string; details: string }

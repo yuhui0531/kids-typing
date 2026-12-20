@@ -149,4 +149,75 @@ export const avatarPortraits = {
       </g>
     `,
   },
+  'flame-phoenix': {
+    label: '丹羽凤凰',
+    bg: '#ffdfb5',
+    portrait: `
+      <g class="avatar-wing" stroke="#914854">
+        <path d="M43 68C20 72 11 53 11 36c8 9 13 6 19 0 1 11 5 14 18 17m19 15c23 4 32-15 32-32-8 9-13 6-19 0-1 11-5 14-18 17" fill="#ef876e"/>
+        <path d="M19 49q5 9 16 11m56-11q-5 9-16 11" fill="none" stroke="#ffdc97"/>
+      </g>
+      <path d="M48 74q-15 5-12 21 9-2 13-11 0 12 6 15 6-5 6-15 4 9 13 11 3-16-12-21" fill="#ed825c" stroke="#914854"/>
+      <path d="M37 43q-2-16 10-18-1-12 10-12 0 10 6 12 7-8 16-4l-7 10q15 10 11 29-5 20-28 21-24-1-27-20-2-11 9-18Z" fill="#ffbe74" stroke="#914854"/>
+      <path d="M41 54h.1m28 0h.1" stroke-width="7"/><path d="m49 60 6-5 6 5-6 6Z" fill="#ed875a"/>
+      <path class="avatar-spark" d="m19 17 3 6 6 3-6 2-3 6-2-6-6-2 6-3Zm70 54 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#fff3a2" stroke="none"/>
+    `,
+  },
+  'moon-rabbit': {
+    label: '捣药玉兔',
+    bg: '#dddaf6',
+    portrait: `
+      <path d="M90 32C76 39 67 19 80 12c-15-3-24 15-13 25 8 6 20 5 23-5Z" fill="#ffdf90" stroke="#957ca8"/>
+      <g class="avatar-float">
+        <path d="M35 54C24 45 13 17 25 14c10-3 22 20 21 34m12 3c-2-18 2-39 12-37 12 3 6 26-2 40" fill="#fff4e7" stroke="#79618d"/>
+        <path d="M39 45q-6-19-11-22m36 20q6-10 6-18" fill="none" stroke="#e9a8bd" stroke-width="4"/>
+        <path d="M21 67q0-24 32-24 31 0 31 24 0 22-31 22T21 67Z" fill="#fff4e7" stroke="#79618d"/>
+        <path d="M40 64h.1m27 0h.1" stroke-width="6"/><path d="m49 69 5-2 5 2-5 4Z" fill="#e7a0b0" stroke="#79618d"/>
+        <path d="M61 83h27l-4 11H66Z" fill="#9fcfc4" stroke="#527f81"/><path d="m75 85 9-13" stroke="#95684b" stroke-width="5"/>
+      </g>
+      <path class="avatar-spark" d="m16 70 2 5 5 2-5 2-2 5-2-5-5-2 5-2Zm77-21 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#fff7b2" stroke="none"/>
+    `,
+  },
+  'reef-turtle': {
+    label: '巡海小龟',
+    bg: '#c1ece5',
+    portrait: `
+      <g class="avatar-float">
+        <path d="M42 74q-13 22-24 14-6-8 10-20m33 8q20 16 29 7 5-9-12-15" fill="#73c3a0" stroke="#356f69"/>
+        <path d="M16 68q-2-29 32-30 32 0 37 29-6 14-33 14T16 68Z" fill="#70ae78" stroke="#356f69"/>
+        <path d="m26 63 10-11 11 4 7 12-10 8m3-20 14-6 11 11m-36-9-3-9m21 25 14 2" fill="none" stroke="#dbe89b"/>
+        <path d="M55 57q-1-22 20-25 21 0 23 19 1 19-22 21-20 1-21-15Z" fill="#a3dda6" stroke="#356f69"/>
+        <path d="M71 51h.1m15 0h.1" stroke-width="5"/><path d="M76 58q4 5 8 0" fill="none" stroke="#356f69"/>
+      </g>
+      <g class="avatar-bubble" fill="#e7fff6" stroke="#7ccac7" stroke-width="2"><circle cx="18" cy="30" r="5"/><circle cx="30" cy="18" r="3"/><circle cx="90" cy="20" r="6"/></g>
+    `,
+  },
+  'sprout-robot': {
+    label: '芽芽机器人',
+    bg: '#dfefd2',
+    portrait: `
+      <g class="avatar-float">
+        <path d="M55 40V26q-15 0-19-13 15-4 20 11 3-17 19-17-1 15-19 20" fill="#83ba76" stroke="#467564"/>
+        <rect x="17" y="53" width="14" height="21" rx="6" fill="#86a9bc"/><rect x="79" y="53" width="14" height="21" rx="6" fill="#86a9bc"/>
+        <rect x="26" y="38" width="58" height="49" rx="15" fill="#b9d2d4" stroke="#4f6974"/>
+        <rect x="35" y="48" width="40" height="27" rx="9" fill="#385861"/>
+        <path d="M44 58h.1m22 0h.1" stroke="#e0ffa7" stroke-width="6"/><path d="M51 64q4 5 8 0" fill="none" stroke="#e0ffa7"/>
+        <circle class="avatar-spark" cx="55" cy="81" r="2.8" fill="#fff1a3" stroke="none"/>
+      </g>
+      <path d="M11 35h10m-5-5v10m72 43h10m-5-5v10" stroke="#9ac17e"/>
+    `,
+  },
+  'snow-ermine': {
+    label: '雪原白鼬',
+    bg: '#d6ebf9',
+    portrait: `
+      <path d="M68 83q14-18 25-13 10 7-1 18-7 7-27 4" fill="#fff5ec" stroke="#617891"/>
+      <path d="M92 70q10-1 10 7-2 8-11 10-4-7 1-17Z" fill="#596782" stroke="none"/>
+      <circle cx="29" cy="39" r="12" fill="#fff5ec" stroke="#617891"/><circle cx="70" cy="38" r="11" fill="#fff5ec" stroke="#617891"/>
+      <path d="M19 63q0-25 31-26 27 0 29 24 0 24-28 26T19 63Z" fill="#fff7ef" stroke="#617891"/>
+      <path d="M39 58h.1m23 0h.1" stroke-width="6"/><path d="M46 65h9l-4 5Z" fill="#62718b"/><path d="M51 70q-2 5-6 3m6-3q2 5 6 3" fill="none"/>
+      <path d="M29 79q20 7 40-2l2 8q-23 11-44 2Z" fill="#82a9d0" stroke="#617891"/><path d="m66 82 6 13 8-4-8-12" fill="#93b6d7" stroke="#617891"/>
+      <g class="avatar-spark" stroke="#fff" stroke-width="2.5"><path d="M18 18v14m-6-10 12 6m-12 0 12-6m66-4v14m-6-10 12 6m-12 0 12-6"/></g>
+    `,
+  },
 } as const;

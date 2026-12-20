@@ -403,6 +403,26 @@ describe('PIN 与成员', () => {
     expect(reset.settings.avatarFrame).toBe('none');
   });
 
+  it('新增和修改昵称最多 10 个字符，原来较长的昵称仍可保存其他设置', async () => {
+    const f = await family();
+    const member = '/api/members/' + f.member.id;
+    const exact = '海'.repeat(10);
+    const long = exact + '岛';
+    expect(
+      (await f.c.call('POST', '/api/members', { avatar: 'bear', nickname: long })).status,
+    ).toBe(400);
+    expect((await f.c.call('PATCH', member, { nickname: long })).status).toBe(400);
+    expect((await f.c.call('PATCH', member + '/appearance', { nickname: long })).status).toBe(400);
+
+    db.prepare('UPDATE members SET nickname=? WHERE id=?').run(long, f.member.id);
+    const unchanged = await f.c.call('PATCH', member + '/appearance', { avatar: 'cat' });
+    expect(unchanged.body).toMatchObject({ name: long, avatar: 'cat' });
+    const accepted = await f.c.call('PATCH', member + '/appearance', {
+      nickname: ' ' + exact + ' ',
+    });
+    expect(accepted.body.name).toBe(exact);
+  });
+
   it('已登录家庭可免 PIN 保存四项外观，只更新请求中的外观字段', async () => {
     const f = await family();
     const child = client();
@@ -1312,6 +1332,70 @@ describe('试衣间主题', () => {
     expect(bought.body.members[0]).toMatchObject({ settings: { wear }, badges });
     const synced = (await c.call('GET', '/api/pull')).body.members[0];
     expect(synced).toMatchObject({ settings: { wear }, badges });
+  });
+
+  it('个性键帽逐键购买，重传不扣钱，无授权或过期穿戴不能覆盖已保存键位', async () => {
+    const {
+      c,
+      member: { id },
+    } = await family();
+    const design = 'pixel-heart';
+    const keyF = 'own:key-art:KeyF:pixel-heart';
+    const keyJ = 'own:key-art:KeyJ:pixel-heart';
+    const records = earn(id, 100);
+    const sync = async (individualKeycaps, badges = {}, incoming = []) =>
+      (
+        await c.call('POST', '/api/sync', {
+          records: incoming,
+          members: [{ id, individualKeycaps, badges }],
+        })
+      ).body.members[0];
+    const f = { design, at: T - 100 };
+    const j = { design, at: T - 80 };
+    expect(await sync({ KeyF: f }, { [keyF]: T - 100 })).toMatchObject({
+      settings: { individualKeycaps: {} },
+      badges: {},
+    });
+    expect(await sync({ KeyF: f, KeyJ: j }, { [keyF]: T - 100 }, records)).toMatchObject({
+      settings: { individualKeycaps: { KeyF: f } },
+      badges: { [keyF]: T - 100 },
+    });
+    const both = await sync({ KeyF: f, KeyJ: j }, { [keyF]: T - 100, [keyJ]: T - 80 }, records);
+    expect(both.settings.individualKeycaps).toEqual({ KeyF: f, KeyJ: j });
+    expect(Object.keys(both.badges)).toEqual([keyF, keyJ]);
+    expect(coinsFor(records, id, both.badges)).toBe(coinsFor(records, id) - 100);
+
+    const removeF = { design: null, at: T - 50 };
+    await sync({ KeyF: removeF });
+    const stale = await sync(
+      { KeyF: f, Escape: j, KeyC: j },
+      {
+        'own:key-art:Escape:pixel-heart': T - 30,
+        'own:key-art:KeyC:unknown': T - 30,
+      },
+    );
+    expect(stale.settings.individualKeycaps).toEqual({ KeyF: removeF, KeyJ: j });
+    expect(stale.badges).toEqual(both.badges);
+    const pulled = (await c.call('GET', '/api/pull')).body.members[0];
+    expect(pulled.settings.individualKeycaps).toEqual(stale.settings.individualKeycaps);
+  });
+
+  it('新动态外观可免 PIN 保存和从另一设备读取', async () => {
+    const f = await family();
+    const child = client();
+    await child.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
+    const patch = {
+      avatar: 'flame-phoenix',
+      avatarFrame: 'clockwork',
+      nicknameColor: 'tidal-jade',
+    };
+    const saved = await child.call('PATCH', `/api/members/${f.member.id}/appearance`, patch);
+    expect(saved.status).toBe(200);
+    const pulled = (await f.c.call('GET', '/api/pull')).body.members[0];
+    expect(pulled).toMatchObject({
+      avatar: patch.avatar,
+      settings: { avatarFrame: patch.avatarFrame, nicknameColor: patch.nicknameColor },
+    });
   });
 
   it('背景特效和音效独立购买和换装，服务端拒绝无购买记录的装备', async () => {

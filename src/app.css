@@ -445,6 +445,30 @@
     transform: translateX(6px) scale(1.18);
   }
 }
+@supports (background-clip: text) {
+  .member-name[data-gradient] {
+    background-image: var(--nickname-gradient);
+    background-size: 240% 100%;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .member-name[data-gradient='moving'] {
+      animation: member-name-gradient 5.5s ease-in-out infinite alternate;
+    }
+  }
+  @media (forced-colors: active) {
+    .member-name[data-gradient] {
+      -webkit-text-fill-color: currentColor;
+    }
+  }
+}
+@keyframes member-name-gradient {
+  to {
+    background-position: 100% 50%;
+  }
+}
+
 [data-keycap='coral-pink'] {
   --cap-tint: #ffc7d5;
 }

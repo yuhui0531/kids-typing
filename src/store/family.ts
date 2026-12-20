@@ -220,6 +220,7 @@ export async function pushOutbox(
       soundAt: p.soundAt ?? 0,
       wear: p.settings.wear,
       wearAt: p.wearAt,
+      individualKeycaps: p.settings.individualKeycaps,
       // 旧档案不发送试装状态，只有显式还原才上传空对象。
       ...(p.islandStyle !== undefined && {
         islandStyle: p.islandStyle,

@@ -2,7 +2,11 @@
 <script lang="ts">
   import { unlockAudio } from '../../audio/sound';
   import { AVATARS, featuredAvatarIds } from '../art';
-  import { memberNameColor } from '../../engine/member-appearance';
+  import {
+    MAX_NICKNAME_LENGTH,
+    memberNameColor,
+    memberNameGradient,
+  } from '../../engine/member-appearance';
   import { app } from '../state.svelte';
   import { errorText } from '../../store/family';
   import Avatar from '../components/Avatar.svelte';
@@ -171,7 +175,7 @@
         <div class="make">
           <label>
             名字（可不填）
-            <input class="cap name" maxlength="8" bind:value={name} />
+            <input class="cap name" maxlength={MAX_NICKNAME_LENGTH} bind:value={name} />
           </label>
           {#if !app.pinOk}
             <label>
@@ -195,6 +199,7 @@
       {:else}
         <div class="kids">
           {#each app.profiles as p, i (p.id)}
+            {@const gradient = memberNameGradient(p.settings.nicknameColor)}
             <button
               class="kid"
               disabled={entering}
@@ -203,8 +208,19 @@
               onclick={() => select(p)}
             >
               <Avatar name={p.avatar} frame={p.settings.avatarFrame} />
-              <span class="tag" style:color={memberNameColor(p.settings.nicknameColor)}>
-                {p.name ?? '小伙伴'}
+              <span class="tag">
+                <span
+                  class="member-name"
+                  data-gradient={gradient
+                    ? p.settings.animations
+                      ? 'moving'
+                      : 'still'
+                    : undefined}
+                  style:color={memberNameColor(p.settings.nicknameColor)}
+                  style:--nickname-gradient={gradient}
+                >
+                  {p.name ?? '小伙伴'}
+                </span>
               </span>
             </button>
           {/each}

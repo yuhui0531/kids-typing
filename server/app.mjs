@@ -35,12 +35,22 @@ import {
   wearSlotFor,
 } from '../src/engine/combo';
 import { CORAL_PASS } from '../src/engine/coral';
+import {
+  keycapBadge,
+  keycapPurchaseItem,
+  normalizeKeycaps,
+} from '../src/engine/individual-keycaps';
 import { POSTCARD } from '../src/engine/postcard';
 import { dayStart, parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 import { FINGER_IDS } from '../src/engine/fingers';
 import { isIslandStyle, missingThemes, themeItems } from '../src/engine/island-style';
-import { isAvatarFrame, isMemberAvatar, isNicknameColor } from '../src/engine/member-appearance';
+import {
+  isAvatarFrame,
+  isMemberAvatar,
+  isNicknameColor,
+  MAX_NICKNAME_LENGTH,
+} from '../src/engine/member-appearance';
 import { MAX_POSTURE_CHECKS } from '../src/engine/posture';
 import { BADGES } from '../src/content/badges';
 import {
@@ -99,7 +109,7 @@ const normAccount = (s) =>
     .toLowerCase();
 const okPassword = (p) => typeof p === 'string' && p.length >= 8 && p.length <= 128;
 const okAvatar = (a) => typeof a === 'string' && /^[a-z0-9_-]{1,32}$/i.test(a);
-const okNick = (n) => n === undefined || n === null || str(n, 0, 20);
+const okNick = (n) => n === undefined || n === null || str(n, 0, MAX_NICKNAME_LENGTH);
 const medalIds = new Set(BADGES.map((badge) => badge.id));
 const shopBadge = new Map(SHOP.map((item) => [`own:${item.id}`, item]));
 const themeBadge = new Map(themeItems.map((item) => [`own:${item.id}`, item]));
@@ -213,6 +223,8 @@ export { recordOut };
 function memberSettings(m) {
   const settings = JSON.parse(m.settings_json);
   if (settings.wear !== undefined) settings.wear = normalizeWear(settings.wear);
+  if (settings.individualKeycaps !== undefined)
+    settings.individualKeycaps = normalizeKeycaps(settings.individualKeycaps);
   return settings;
 }
 
@@ -861,6 +873,11 @@ export function createApp({
         return true;
       };
       for (const [k, t] of entries) {
+        const keycap = keycapPurchaseItem(k);
+        if (keycap) {
+          if (!Object.hasOwn(badges, k) && spend(keycap.price)) badges[k] = t;
+          continue;
+        }
         if (themeBadge.has(k)) {
           // 只在订单的首个新主题处扣费，避免余额不足时仅解锁半套搭配。
           const order = orders.get(t);
@@ -934,6 +951,15 @@ export function createApp({
         settings.wear = wear;
         wearAt = incomingWearAt;
       }
+    }
+    if (s.individualKeycaps !== undefined) {
+      const keycaps = settings.individualKeycaps ?? {};
+      for (const [code, state] of Object.entries(normalizeKeycaps(s.individualKeycaps))) {
+        if (state.at <= (keycaps[code]?.at ?? 0) || state.at > serverNow + 300000) continue;
+        if (state.design && !Object.hasOwn(badges, keycapBadge(code, state.design))) continue;
+        keycaps[code] = state;
+      }
+      if (Object.keys(keycaps).length) settings.individualKeycaps = keycaps;
     }
     // 只按本次结算后的拥有标记换装。老搭配沿用原部位，切走后再选也需要购买。
     if (Number.isSafeInteger(s.islandStyleAt) && isIslandStyle(s.islandStyle)) {
@@ -1021,6 +1047,9 @@ export function createApp({
       badges,
       settings: {
         wear: settings.wear,
+        ...((settings.individualKeycaps !== undefined || s.individualKeycaps !== undefined) && {
+          individualKeycaps: settings.individualKeycaps ?? {},
+        }),
         ...(settings.readingMode !== undefined && { readingMode: settings.readingMode }),
       },
       wearAt,

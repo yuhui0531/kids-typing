@@ -9,6 +9,7 @@
   import { SHOP, coinsFor, ownsShopItem } from '../../engine/combo';
   import { keyboardSound, keyboardSounds } from '../../engine/keyboard-sounds';
   import { keyboardSkins } from '../../engine/keyboard-styles';
+  import type { IndividualKeycap, KeycapId } from '../../engine/individual-keycaps';
   import { fingerFor, fingerIdFor, fingerName } from '../../engine/fingers';
   import { rows } from '../../engine/layout';
   import { missingThemes, themePrices, themeSlots } from '../../engine/island-style';
@@ -18,6 +19,7 @@
   import { islandIcon, islandPalette } from '../art/island-icons';
   import { landmarks, palm, skyline } from '../art/island-art';
   import FittingShelf from '../components/FittingShelf.svelte';
+  import KeycapPicker from '../components/KeycapPicker.svelte';
   import AccessoryArt from '../components/AccessoryArt.svelte';
   import BackgroundEffect from '../components/BackgroundEffect.svelte';
   import {
@@ -69,6 +71,7 @@
   type Order = ReturnType<typeof quote> & { member: string; balance: number; revision: string };
   const revision = $derived([profile.wearAt, profile.islandStyleAt].join('/'));
   let order = $state.raw<Order>();
+  let keycapChoice = $state.raw<IndividualKeycap>();
   const style = $derived<Outfit>({
     ...(restore ? {} : islandAppearance(profile.islandStyle)),
     ...preview,
@@ -270,6 +273,30 @@
     checkout?.close();
   }
 
+  function chooseKeycap(item: IndividualKeycap) {
+    if (busy || order || app.rest) return;
+    handGuide?.releaseAll();
+    keycapChoice = item;
+  }
+
+  async function applyKeycap(code: string, design: KeycapId | null, label: string) {
+    if (busy || app.rest || app.repo !== repo || app.profile?.id !== owner) return false;
+    busy = true;
+    try {
+      const spent = await app.applyIndividualKeycap(owner, code, design);
+      if (spent === undefined) return false;
+      note = design
+        ? `已为 ${label} 键装上${keycapChoice?.name ?? '键帽'}` +
+          (spent ? `，花费 ${spent} 枚贝壳币` : '')
+        : `已摘下 ${label} 键的个性键帽`;
+      cheer++;
+      return true;
+    } finally {
+      refresh++;
+      busy = false;
+    }
+  }
+
   async function review() {
     if (
       busy ||
@@ -324,6 +351,7 @@
         !(await app.updateIslandStyle(owner, preview ?? {}, restore, pending?.themes, {
           wear: accessories,
           purchase: pending?.items.map((i) => i.id) ?? [],
+          clearKeycaps: restore,
         }))
       ) {
         note = '档案已切换，请重新进入试衣间。';
@@ -347,6 +375,7 @@
       app.rest ||
       busy ||
       order ||
+      keycapChoice ||
       e.defaultPrevented ||
       e.isComposing ||
       e.repeat ||
@@ -489,6 +518,7 @@
           stylePreview={style}
           previewKeyboard={wear.keyboard}
           previewKeycap={wear.keycap}
+          previewIndividualKeycaps={restore ? {} : profile.settings.individualKeycaps}
           previewSound={wear.sound}
         >
           {#snippet hands()}
@@ -519,6 +549,7 @@
         {clear}
         {markWish}
         {earn}
+        {chooseKeycap}
       />
       <div
         class="quote"
@@ -654,6 +685,18 @@
       </div>
     {/if}
   </dialog>
+
+  {#if keycapChoice}
+    <KeycapPicker
+      item={keycapChoice}
+      {platform}
+      keycaps={profile.settings.individualKeycaps}
+      badges={profile.badges}
+      {balance}
+      apply={applyKeycap}
+      close={() => (keycapChoice = undefined)}
+    />
+  {/if}
 </section>
 
 <style>

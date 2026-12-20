@@ -46,6 +46,13 @@ import {
 import { coralCorrect, CORAL_PASS } from '../engine/coral';
 import { isIme } from '../engine/metrics';
 import {
+  isKeycapCode,
+  keycapBadge,
+  keycapItem,
+  normalizeKeycaps,
+  type KeycapId,
+} from '../engine/individual-keycaps';
+import {
   isIslandStyle,
   missingThemes,
   themeItems,
@@ -83,7 +90,7 @@ export type MemberStateAck = Pick<
   | 'readingModeAt'
   | 'variantExposure'
 > & {
-  settings: Pick<Profile['settings'], 'wear' | 'readingMode'>;
+  settings: Pick<Profile['settings'], 'wear' | 'readingMode' | 'individualKeycaps'>;
 };
 
 export interface FamilyItemAck {
@@ -97,6 +104,7 @@ export interface FamilyItemAck {
 export interface FittingChanges {
   wear: Partial<Record<keyof Wear, string | null>>;
   purchase: readonly string[];
+  clearKeycaps?: boolean;
 }
 
 /** 在等待数据库期间，确认清单和孩子刚选中的部位都不能被界面继续改写。 */
@@ -113,7 +121,7 @@ function fittingPicks(fitting: FittingChanges) {
     if (!item) throw new Error('装扮部位无效，请重新选择');
     return { slot: item.slot, item: id === null ? null : item };
   });
-  return { picks, purchase: [...fitting.purchase] };
+  return { picks, purchase: [...fitting.purchase], clearKeycaps: fitting.clearKeycaps === true };
 }
 
 export class MissingProfileError extends Error {
@@ -203,6 +211,9 @@ function normalizeProfileWear(profile: Profile): Profile {
   if (profile.settings.wear !== undefined) {
     profile.settings.wear = normalizeWear(profile.settings.wear);
   }
+  if (profile.settings.individualKeycaps !== undefined) {
+    profile.settings.individualKeycaps = normalizeKeycaps(profile.settings.individualKeycaps);
+  }
   if (profile.islandStyle !== undefined && !isIslandStyle(profile.islandStyle)) {
     delete profile.islandStyle;
     delete profile.islandStyleAt;
@@ -264,6 +275,10 @@ function mergeMember(local: Profile | undefined, remote: Profile): Profile {
         remote.settings.readingMode === undefined &&
         remote.readingModeAt === undefined));
   const mergedErrands = mergeErrands(local, remote);
+  const individualKeycaps = normalizeKeycaps(remote.settings.individualKeycaps);
+  for (const [code, state] of Object.entries(normalizeKeycaps(local?.settings.individualKeycaps))) {
+    if (state.at > (individualKeycaps[code]?.at ?? 0)) individualKeycaps[code] = state;
+  }
   const base: Profile = {
     ...remote,
     games,
@@ -272,6 +287,7 @@ function mergeMember(local: Profile | undefined, remote: Profile): Profile {
       ...remote.settings,
       ...(localSound && { sound: local.settings.sound }),
       ...(localWear && { wear: local.settings.wear }),
+      ...(Object.keys(individualKeycaps).length && { individualKeycaps }),
       ...(localReadingMode &&
         local.settings.readingMode !== undefined && { readingMode: local.settings.readingMode }),
     },
@@ -369,6 +385,23 @@ export class Repo {
       }
       for (const [key, at] of Object.entries(remote.badges ?? {})) {
         (local.badges ??= {})[key] = Math.min(local.badges[key] ?? at, at);
+      }
+      if (remote.settings.individualKeycaps !== undefined) {
+        const keycaps = normalizeKeycaps(remote.settings.individualKeycaps);
+        for (const [code, current] of Object.entries(
+          normalizeKeycaps(local.settings.individualKeycaps),
+        )) {
+          const previous = sent.settings.individualKeycaps?.[code];
+          const changed = current.at !== previous?.at || current.design !== previous.design;
+          if (!changed || current.at <= (keycaps[code]?.at ?? 0)) continue;
+          if (
+            current.design &&
+            !Object.hasOwn(local.badges ?? {}, keycapBadge(code, current.design))
+          )
+            continue;
+          keycaps[code] = current;
+        }
+        local.settings.individualKeycaps = keycaps;
       }
       if (local.wearAt === sent.wearAt) {
         local.settings.wear = remote.settings.wear;
@@ -1358,6 +1391,13 @@ export class Repo {
         profile.settings.wear = wear;
         profile.wearAt = Math.max(now, (profile.wearAt ?? 0) + 1);
       }
+      if (singles.clearKeycaps && profile.settings.individualKeycaps) {
+        const keycaps = normalizeKeycaps(profile.settings.individualKeycaps);
+        for (const [code, state] of Object.entries(keycaps)) {
+          if (state.design) keycaps[code] = { design: null, at: Math.max(now, state.at + 1) };
+        }
+        profile.settings.individualKeycaps = keycaps;
+      }
     }
     if (needed.length || items.length) {
       const records = await tx.objectStore('coinRecords').index('byProfile').getAll(id);
@@ -1383,6 +1423,41 @@ export class Repo {
     await markMember(tx.objectStore('meta'), id);
     await tx.done;
     return profile;
+  }
+
+  /** Buy and apply exactly one design to one physical key, or remove that key's decoration. */
+  async applyIndividualKeycap(id: string, code: string, design: KeycapId | null) {
+    const item = keycapItem(design);
+    if (!isKeycapCode(code) || (design !== null && !item)) throw new Error('键帽选项无效');
+    const tx = this.db.transaction(['profiles', 'coinRecords', 'meta'], 'readwrite');
+    const store = tx.objectStore('profiles');
+    const profile = await store.get(id);
+    if (!profile) throw new MissingProfileError();
+    const keycaps = normalizeKeycaps(profile.settings.individualKeycaps);
+    const previous = keycaps[code];
+    if ((previous?.design ?? null) === design) {
+      await tx.done;
+      return { profile, spent: 0 };
+    }
+
+    const now = Date.now();
+    let spent = 0;
+    if (item) {
+      const badge = keycapBadge(code, item.id);
+      if (!Object.hasOwn(profile.badges ?? {}, badge)) {
+        const records = await tx.objectStore('coinRecords').index('byProfile').getAll(id);
+        const balance = coinsFor(records, id, profile.badges);
+        if (balance < item.price) throw new Error(`还差 ${item.price - balance} 枚贝壳币`);
+        (profile.badges ??= {})[badge] = now;
+        spent = item.price;
+      }
+    }
+    keycaps[code] = { design, at: Math.max(now, (previous?.at ?? 0) + 1) };
+    profile.settings.individualKeycaps = keycaps;
+    await store.put(profile);
+    await markMember(tx.objectStore('meta'), id);
+    await tx.done;
+    return { profile, spent };
   }
 
   /** 同一成员只保留一件心愿。 */

@@ -11,7 +11,9 @@
     avatarFrames,
     isAvatarFrame,
     isNicknameColor,
+    MAX_NICKNAME_LENGTH,
     memberNameColor,
+    memberNameGradient,
     nicknameColors,
     type AvatarFrame,
     type MemberAppearancePatch,
@@ -35,6 +37,7 @@
   } = $props();
 
   const titleId = $props.id();
+  const formId = titleId + '-form';
   const colors = Object.keys(nicknameColors) as NicknameColor[];
   const frames = Object.keys(avatarFrames) as AvatarFrame[];
   const avatarIds = Object.keys(AVATARS);
@@ -127,7 +130,7 @@
   onclick={open}
 >
   <Avatar name={profile.avatar} frame={profile.settings.avatarFrame} {size} />
-  <span style:color={memberNameColor(profile.settings.nicknameColor)}>{displayName}</span>
+  {@render nameColor(displayName, profile.settings.nicknameColor, profile.settings.animations)}
   <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
     <path
       d="m4 6 4 4 4-4"
@@ -139,6 +142,18 @@
     />
   </svg>
 </button>
+
+{#snippet nameColor(text: string, tone: NicknameColor | undefined, motion: boolean)}
+  {@const gradient = memberNameGradient(tone)}
+  <span
+    class="member-name"
+    data-gradient={gradient ? (motion ? 'moving' : 'still') : undefined}
+    style:color={memberNameColor(tone)}
+    style:--nickname-gradient={gradient}
+  >
+    {text}
+  </span>
+{/snippet}
 
 <dialog
   class="cap member-sheet"
@@ -152,7 +167,9 @@
   <header>
     <div class="identity">
       <Avatar name={avatar || profile.avatar} {frame} size={50} />
-      <h2 id={titleId} style:color={memberNameColor(color)}>{nickname.trim() || displayName}</h2>
+      <h2 id={titleId}>
+        {@render nameColor(nickname.trim() || displayName, color, profile.settings.animations)}
+      </h2>
     </div>
     <button
       class="cap ibtn flat"
@@ -165,11 +182,42 @@
     </button>
   </header>
 
-  <form onsubmit={save}>
+  <form id={formId} onsubmit={save}>
     <div class="appearance-scroll">
       <fieldset class="appearance-fields" disabled={saving}>
-        <label>昵称<input class="cap" maxlength="20" bind:value={nickname} /></label>
-        <fieldset>
+        <div class="identity-options">
+          <label>
+            昵称<input class="cap" maxlength={MAX_NICKNAME_LENGTH} bind:value={nickname} />
+          </label>
+          <fieldset>
+            <legend>
+              昵称颜色 <span class="current-color">{nicknameColors[color].label}</span>
+            </legend>
+            <div class="colors">
+              {#each colors as id (id)}
+                {@const tone = nicknameColors[id]}
+                <button
+                  type="button"
+                  aria-label={tone.label}
+                  title={tone.label}
+                  aria-pressed={color === id}
+                  onclick={() => (color = id)}
+                >
+                  <span
+                    class:gradient={'gradient' in tone}
+                    style:background-image={memberNameGradient(id)}
+                    style:background-color={tone.value}
+                    aria-hidden="true"
+                  >
+                    {#if color === id}<Icon name="check" size={13} />{/if}
+                  </span>
+                </button>
+              {/each}
+            </div>
+          </fieldset>
+        </div>
+
+        <fieldset class="avatar-options">
           <legend>头像样式</legend>
           {#snippet avatarOption(id: string)}
             <button
@@ -179,7 +227,7 @@
               onclick={() => (avatar = id)}
             >
               <Avatar name={id} size={44} animated={avatar === id} />
-              {AVATARS[id]!.label}
+              <span class="choice-name">{AVATARS[id]!.label}</span>
               {#if animatedAvatarIds.some((animated) => animated === id)}
                 <span class="motion-label" aria-hidden="true">动态</span>
               {/if}
@@ -196,7 +244,7 @@
               onclick={toggleMoreAvatars}
             >
               <b aria-hidden="true">{moreAvatars ? '−' : '＋'}</b>
-              {moreAvatars ? '收起头像' : '更多头像'}
+              <span class="choice-name">{moreAvatars ? '收起头像' : '更多头像'}</span>
             </button>
           </div>
           {#if moreAvatars}
@@ -208,7 +256,7 @@
           {/if}
         </fieldset>
 
-        <fieldset>
+        <fieldset class="frame-options">
           <legend>头像框</legend>
           <div class="choices avatars frames">
             {#each frames as id (id)}
@@ -232,27 +280,12 @@
             {/each}
           </div>
         </fieldset>
-
-        <fieldset>
-          <legend>昵称颜色</legend>
-          <div class="choices colors">
-            {#each colors as id (id)}
-              {@const tone = nicknameColors[id]}
-              <button type="button" aria-pressed={color === id} onclick={() => (color = id)}>
-                <i style:background={tone.value}></i>{tone.label}
-              </button>
-            {/each}
-          </div>
-        </fieldset>
       </fieldset>
     </div>
-    {#if message}<p class="error" role="alert">{message}</p>{/if}
-    <button class="cap btn primary save" type="submit" disabled={saving || !edited}>
-      {saving ? '正在保存…' : '保存设置'}
-    </button>
   </form>
 
-  <div class="switcher">
+  <footer class="sheet-footer">
+    {#if message}<p class="error" role="alert">{message}</p>{/if}
     {#if picking}
       <div class="accounts" role="group" aria-label="家庭成员">
         {#each app.profiles.filter((person) => person.id !== profile.id) as person (person.id)}
@@ -264,17 +297,24 @@
             onclick={() => void select(person.id)}
           >
             <Avatar name={person.avatar} frame={person.settings.avatarFrame} size={30} />
-            <span style:color={memberNameColor(person.settings.nicknameColor)}>
-              {memberLabel(person, app.profiles)}
-            </span>
+            {@render nameColor(
+              memberLabel(person, app.profiles),
+              person.settings.nicknameColor,
+              person.settings.animations,
+            )}
           </button>
         {/each}
       </div>
     {/if}
-    <button class="cap btn switch" type="button" disabled={saving} onclick={switchAccount}>
-      切换账号 <Icon name="back" size={16} />
-    </button>
-  </div>
+    <div class="dialog-actions">
+      <button class="cap btn switch" type="button" disabled={saving} onclick={switchAccount}>
+        切换账号 <Icon name="back" size={16} />
+      </button>
+      <button class="cap btn primary save" type="submit" form={formId} disabled={saving || !edited}>
+        {saving ? '正在保存…' : '保存设置'}
+      </button>
+    </div>
+  </footer>
 </dialog>
 
 <style>
@@ -301,11 +341,11 @@
     position: fixed;
     inset: 0;
     margin: auto;
-    width: min(490px, calc(100vw - 24px));
+    width: min(820px, calc(100vw - 28px));
     height: fit-content;
     max-height: calc(100dvh - 32px);
     overflow: hidden;
-    padding: 18px;
+    padding: clamp(14px, 2.8vw, 24px);
     background: var(--card);
     color: var(--ink);
     border-radius: 21px;
@@ -344,7 +384,6 @@
   form {
     display: flex;
     flex-direction: column;
-    gap: 10px;
     min-height: 0;
   }
   .appearance-scroll {
@@ -353,13 +392,20 @@
     scrollbar-width: thin;
     padding: 4px 4px 8px;
   }
+  /* 选项各自占满一行，展开头像时后面的头像框整体下移。 */
   .appearance-fields {
     display: grid;
-    gap: 12px;
+    gap: 14px;
+  }
+  .identity-options {
+    display: grid;
+    grid-template-columns: minmax(0, 360px) auto;
+    align-items: end;
+    gap: 20px;
   }
   label {
     display: grid;
-    gap: 4px;
+    gap: 5px;
     font-weight: 800;
   }
   legend {
@@ -375,10 +421,46 @@
   .choices {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 6px;
+    gap: 7px;
   }
   .colors {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: grid;
+    grid-template-columns: repeat(10, 29px);
+    align-items: center;
+    gap: 5px;
+    min-height: 38px;
+  }
+  .current-color {
+    margin-left: 4px;
+    color: var(--ink-soft);
+    font-size: 0.85em;
+    font-weight: 600;
+  }
+  .colors button {
+    display: grid;
+    place-items: center;
+    width: 29px;
+    height: 29px;
+    border: 1.5px solid #d6cfc1;
+    border-radius: 50%;
+    padding: 3px;
+    background: var(--card);
+  }
+  .colors button[aria-pressed='true'] {
+    border: 2px solid var(--ink);
+    background: #ffdf8a;
+  }
+  .colors button span {
+    display: grid;
+    place-items: center;
+    width: 21px;
+    height: 21px;
+    border-radius: 50%;
+    color: white;
+  }
+  .colors button .gradient {
+    background-size: 120% 100%;
+    box-shadow: inset 0 0 0 1px #fff5;
   }
   .choices button {
     display: flex;
@@ -401,8 +483,23 @@
     position: relative;
     flex-direction: column;
     font-size: 0.88em;
-    padding: 6px 3px;
+    padding: 8px 3px;
     text-align: center;
+  }
+  .avatar-options .avatars button {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 7px;
+    min-height: 59px;
+    padding: 5px 9px;
+    text-align: left;
+  }
+  .avatar-options .avatars button :global(svg) {
+    flex: none;
+  }
+  .choice-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .motion-label {
     position: absolute;
@@ -415,20 +512,22 @@
     font-size: 0.7em;
     line-height: 1.2;
   }
-  .avatars .more {
+  .avatar-options .avatars .more {
     background: #edf7f4;
     border-style: dashed;
-    justify-content: center;
   }
   .more b {
-    font: 850 31px/1 var(--f-num);
+    flex: none;
+    width: 36px;
+    font: 850 29px/1 var(--f-num);
+    text-align: center;
     color: #236b59;
   }
   .expanded {
     margin-top: 6px;
   }
   .frames {
-    grid-template-columns: repeat(auto-fit, minmax(min(72px, 100%), 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
   }
   .frames button {
     background: linear-gradient(160deg, #fffcf3, #edf3f9);
@@ -436,26 +535,28 @@
   .frames button[aria-pressed='true'] {
     background: linear-gradient(150deg, #fff2be, #ffd880);
   }
-  .colors i {
-    width: 13px;
-    height: 13px;
-    border-radius: 50%;
-  }
   .error {
     color: #a4333e;
-    margin: 0;
+    margin: 0 0 8px;
   }
   .save,
   .switch {
-    flex: none;
-    width: 100%;
     justify-content: center;
+    white-space: nowrap;
   }
-  .switcher {
+  .save {
+    min-width: 184px;
+  }
+  .sheet-footer {
     flex: none;
     border-top: 1px solid #d9d3c2;
-    margin-top: 14px;
-    padding-top: 12px;
+    margin-top: 12px;
+    padding: 12px 4px 5px;
+  }
+  .dialog-actions {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
   }
   .accounts {
     display: grid;
@@ -471,5 +572,37 @@
   }
   .switch :global(svg) {
     rotate: 180deg;
+  }
+
+  @media (max-width: 800px) {
+    .frames {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 540px) {
+    .identity-options {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+    }
+    .avatar-options .avatars {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .frames {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 440px) {
+    .colors {
+      grid-template-columns: repeat(5, 34px);
+    }
+    .dialog-actions > button {
+      flex: 1;
+      min-width: 0;
+      padding: 9px 6px;
+      font-size: 16px;
+    }
+    .accounts {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

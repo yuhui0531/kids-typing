@@ -9,6 +9,7 @@
   import SegTabs from '../components/SegTabs.svelte';
   import { HAND_OPACITY } from '../components/Hands.svelte';
   import { GOAL_MINUTES } from '../../engine/goal';
+  import { MAX_NICKNAME_LENGTH } from '../../engine/member-appearance';
   import { isCleared } from '../../engine/progress';
   import { dayStart, weekReport } from '../../engine/stats';
   import { weekday } from '../../engine/time';
@@ -484,7 +485,7 @@
                   <div class="who2">
                     <input
                       class="nick"
-                      maxlength="8"
+                      maxlength={MAX_NICKNAME_LENGTH}
                       placeholder="（没起名）"
                       aria-label="孩子昵称"
                       value={p.name ?? ''}

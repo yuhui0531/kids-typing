@@ -13,6 +13,7 @@ import type {
 } from '../activities/types';
 import type { RainEvidence } from '../engine/rain';
 import { coinsForRun } from '../engine/combo';
+import type { KeycapId } from '../engine/individual-keycaps';
 import { summarizeConfusions } from './next-practice';
 import { AppRest } from '../engine/rest';
 import {
@@ -1326,6 +1327,17 @@ export class AppState {
     this.changes?.postMessage(true);
     this.requestSync(0);
     return this.profile?.id === memberId;
+  }
+
+  async applyIndividualKeycap(memberId: string, code: string, design: KeycapId | null) {
+    const repo = this.repo;
+    if (!repo || this.profile?.id !== memberId) return;
+    const { profile, spent } = await repo.applyIndividualKeycap(memberId, code, design);
+    if (repo !== this.repo) return;
+    this.showProfile(profile);
+    this.changes?.postMessage(true);
+    this.requestSync(0);
+    return spent;
   }
 
   /** 更新单件心愿，使用已有成员状态同步。 */

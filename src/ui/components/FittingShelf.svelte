@@ -4,6 +4,13 @@
   import { ownsShopItem, SHOP, shopItemAvailable, type Wear } from '../../engine/combo';
   import { keyboardSound } from '../../engine/keyboard-sounds';
   import { keyboardSkins } from '../../engine/keyboard-styles';
+  import {
+    individualKeycapGroups,
+    individualKeycaps,
+    keycapPurchaseItem,
+    type IndividualKeycap,
+    type KeycapId,
+  } from '../../engine/individual-keycaps';
   import { missingThemes, themePrices, themeSlots } from '../../engine/island-style';
   import { islandNames } from '../../activities/islands/content';
   import type { Profile } from '../../store/db';
@@ -13,6 +20,7 @@
   import { targetTones } from './Keyboard.svelte';
   import Icon from './Icon.svelte';
   import AccessoryArt from './AccessoryArt.svelte';
+  import IndividualKeycapArt from './IndividualKeycapArt.svelte';
 
   let {
     profile,
@@ -25,6 +33,7 @@
     clear,
     markWish,
     earn,
+    chooseKeycap,
   }: {
     profile: Profile;
     style: Outfit;
@@ -36,6 +45,7 @@
     clear: () => void;
     markWish: (item: Item) => void;
     earn: () => void;
+    chooseKeycap: (item: IndividualKeycap) => void;
   } = $props();
 
   const modes = ['套装', '键盘', '小岛', '小八', '我的收藏'];
@@ -53,6 +63,7 @@
   const keyboardParts = [
     ['base', '键盘皮肤'],
     ['keycap', '键帽'],
+    ['individual', '个性键帽'],
     ['sound', '音效'],
   ] as const;
   const islandParts = [
@@ -61,7 +72,7 @@
   ] as const;
   const uid = $props.id();
   let tab = $state(0);
-  let part = $state<keyof Wear | 'base'>('base');
+  let part = $state<keyof Wear | 'base' | 'individual'>('base');
   const parts = $derived(
     tab === 1 ? keyboardParts : tab === 2 ? islandParts : tab === 3 ? mascotParts : [],
   );
@@ -70,6 +81,14 @@
     part === 'sound' ? activeSound : SHOP.find((i) => i.slot === part && i.id === wear[i.slot]),
   );
   const owned = $derived(SHOP.filter((item) => ownsShopItem(item.id, profile.badges)));
+  const ownedKeycaps = $derived.by(() => {
+    const counts: Partial<Record<KeycapId, number>> = {};
+    for (const badge of Object.keys(profile.badges ?? {})) {
+      const item = keycapPurchaseItem(badge);
+      if (item) counts[item.id] = (counts[item.id] ?? 0) + 1;
+    }
+    return counts;
+  });
   const wish = $derived(
     SHOP.find(
       (item) =>
@@ -284,6 +303,31 @@
           {#each keyboardSkins as item (item.id)}{@render piece(item)}{/each}
         {/if}
         {#each options[tab]! as _, i (i)}{@render setCard(i)}{/each}
+      </div>
+    {:else if part === 'individual'}
+      <div class="individual-shelf">
+        {#each individualKeycapGroups as name, group (name)}
+          <h3>{name}</h3>
+          <div class="pieces">
+            {#each individualKeycaps.filter((item) => item.group === group) as item (item.id)}
+              <button
+                class="outfit item individual-card"
+                aria-label={item.name}
+                aria-haspopup="dialog"
+                onclick={() => chooseKeycap(item)}
+              >
+                <div class="art"><IndividualKeycapArt design={item.id} cap /></div>
+                <b>{item.name}</b>
+                <small class="price paid">
+                  <ShellCoin size={16} />{item.price}
+                  {#if ownedKeycaps[item.id]}
+                    <span class="keycap-owned">已购 {ownedKeycaps[item.id]} 键</span>
+                  {/if}
+                </small>
+              </button>
+            {/each}
+          </div>
+        {/each}
       </div>
     {:else}
       {@const pieces = SHOP.filter(
@@ -586,6 +630,27 @@
   .pieces.scrollable {
     grid-template-rows: none;
     grid-auto-rows: minmax(min-content, 1fr);
+  }
+  .individual-shelf {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .individual-shelf h3 {
+    margin: 10px 3px 6px;
+    font-size: 0.88em;
+  }
+  .individual-shelf h3:first-child {
+    margin-top: 2px;
+  }
+  .individual-card .art :global(svg) {
+    width: min(88%, 82px);
+  }
+  .keycap-owned {
+    margin-inline-start: 0.22em;
+    font-size: 0.76em;
+    color: #146155;
   }
   .item .art {
     padding: 0.28em;

@@ -13,6 +13,7 @@ import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { KeyStat } from '../engine/adaptive';
 import type { IslandStyle } from '../engine/island-style';
 import type { AvatarFrame, NicknameColor } from '../engine/member-appearance';
+import type { KeycapStates } from '../engine/individual-keycaps';
 import type { LessonProgress } from '../engine/progress';
 import type { Posture, PostureCheck } from '../engine/posture';
 import { isCoinCandidate, islandCoinStage, type CoinRecord, type Wear } from '../engine/combo';
@@ -43,6 +44,7 @@ export interface Profile {
     /** 双手不透明度 0.4~1（默认 0.75） */
     handOpacity?: number;
     wear?: Wear;
+    individualKeycaps?: KeycapStates;
     /** 默认开启，用于英文练习。 */
     startChord?: boolean;
     checkShiftSide?: boolean;

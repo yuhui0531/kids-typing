@@ -1,4 +1,6 @@
 // 家庭成员外观选项，供成员表单、显示和家庭接口校验共用。by AI.Coding
+export const MAX_NICKNAME_LENGTH = 10;
+
 export const nicknameColors = {
   default: { label: '默认', value: 'var(--ink)' },
   coral: { label: '珊瑚红', value: '#ad363d' },
@@ -6,6 +8,26 @@ export const nicknameColors = {
   ocean: { label: '海湾蓝', value: '#215ca4' },
   grape: { label: '葡萄紫', value: '#70389a' },
   amber: { label: '琥珀棕', value: '#88500f' },
+  'sunset-silk': {
+    label: '霞染织金',
+    value: '#963d41',
+    gradient: '#9c2f56, #a04b1b, #704287, #9c2f56',
+  },
+  'tidal-jade': {
+    label: '潮汐琉璃',
+    value: '#16675d',
+    gradient: '#126859, #235ba5, #6845a0, #126859',
+  },
+  'nebula-ink': {
+    label: '星河幻紫',
+    value: '#633c9a',
+    gradient: '#603799, #9a326d, #2d53a1, #603799',
+  },
+  'spring-rain': {
+    label: '春雨飞虹',
+    value: '#40703b',
+    gradient: '#386c3d, #8e481c, #a23561, #386c3d',
+  },
 } as const;
 
 export type NicknameColor = keyof typeof nicknameColors;
@@ -15,6 +37,11 @@ export const animatedAvatarIds = [
   'bubble-jelly',
   'star-ray',
   'lantern-moth',
+  'flame-phoenix',
+  'moon-rabbit',
+  'reef-turtle',
+  'sprout-robot',
+  'snow-ermine',
 ] as const;
 
 export const memberAvatarIds = [
@@ -43,6 +70,11 @@ export const animatedAvatarFrames = {
   'bubble-glass': '气泡琉璃',
   'petal-breeze': '花瓣微风',
   'aurora-glow': '极光流光',
+  'lantern-festival': '朱灯游园',
+  'lotus-ripples': '浮莲涟漪',
+  'snow-prism': '冰晶棱光',
+  'reef-lights': '珊瑚浮灯',
+  clockwork: '发条齿轮',
 } as const;
 
 export const avatarFrames = {
@@ -76,4 +108,9 @@ export function isAvatarFrame(value: unknown): value is AvatarFrame {
 /** 旧档案没有颜色偏好时使用主题文字颜色。 */
 export function memberNameColor(value: unknown) {
   return nicknameColors[isNicknameColor(value) ? value : 'default'].value;
+}
+
+export function memberNameGradient(value: unknown) {
+  const tone = nicknameColors[isNicknameColor(value) ? value : 'default'];
+  return 'gradient' in tone ? `linear-gradient(105deg, ${tone.gradient})` : undefined;
 }

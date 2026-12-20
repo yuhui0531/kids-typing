@@ -27,8 +27,11 @@
   import type { IslandStyle } from '../../engine/island-style';
   import { keyboardSound } from '../../engine/keyboard-sounds';
   import { keyboardSkins, styledKeycaps } from '../../engine/keyboard-styles';
+  import type { KeycapStates } from '../../engine/individual-keycaps';
   import { islandAppearance } from '../island-appearance';
   import { keyboardDesigns } from '../art/keyboard-designs';
+  import { individualKeycapArt } from '../art/individual-keycaps';
+  import IndividualKeycapArt from './IndividualKeycapArt.svelte';
   import { app } from '../state.svelte';
   import './mechanical-keyboard.css';
 
@@ -44,6 +47,7 @@
     stylePreview = undefined,
     previewKeyboard = undefined,
     previewKeycap = undefined,
+    previewIndividualKeycaps = undefined,
     previewSound = undefined,
     silent = false,
     hands,
@@ -62,6 +66,7 @@
     previewKeyboard?: Wear['keyboard'];
     /** 试穿时叠加指定商店键帽。只传 stylePreview 则展示套装本身。 */
     previewKeycap?: Wear['keycap'];
+    previewIndividualKeycaps?: KeycapStates;
     previewSound?: Wear['sound'];
     silent?: boolean;
     hands?: Snippet;
@@ -95,6 +100,9 @@
         : app.profile?.settings.wear?.keyboard,
   );
   const skin = $derived(keyboardSkins.find((item) => item.id === skinId));
+  const individual = $derived(
+    heat ? undefined : (previewIndividualKeycaps ?? app.profile?.settings.individualKeycaps),
+  );
   const cap = $derived(styledKeycaps.find((item) => item.id === theme));
   const skinArt = $derived(skin && keyboardDesigns[skin.design]);
   const capArt = $derived(cap && keyboardDesigns[cap.design]);
@@ -173,8 +181,11 @@
         : undefined}
     >
       {#each row as k (k.code)}
+        {@const design = individual?.[k.code]?.design}
+        {@const art = design && individualKeycapArt[design]}
         <div
           class="k"
+          class:custom={!!art}
           class:mod={k.mod}
           class:bump={k.code === 'KeyF' || k.code === 'KeyJ'}
           class:target={!heat && (k.code === target || k.code === shift)}
@@ -182,7 +193,11 @@
           class:wrong={shown && !shown.ok && shown.code === k.code}
           data-code={k.code}
           data-f={fingerAttr(k.code)}
+          data-individual-keycap={art ? design : undefined}
           style:--w={k.w}
+          style:--custom-top={art ? art.top : undefined}
+          style:--custom-side={art ? art.side : undefined}
+          style:--custom-ink={art ? art.ink : undefined}
           style:background={heat?.[k.code] !== undefined ? heatColor(heat[k.code]!) : undefined}
         >
           <span class="cap-face">
@@ -194,7 +209,11 @@
               {k.label}
             {/if}
           </span>
-          {#if emblem && k.code === 'Space' && k.code !== target && shown?.code !== k.code}
+          {#if design && art}
+            <span class="individual-motif" aria-hidden="true">
+              <IndividualKeycapArt {design} />
+            </span>
+          {:else if emblem && k.code === 'Space' && k.code !== target && shown?.code !== k.code}
             <svg
               class="key-motif"
               viewBox="0 0 52 24"
@@ -277,6 +296,35 @@
     width: min(20%, 46px);
     height: 60%;
     pointer-events: none;
+  }
+  .kb[data-mechanical] .k.custom:not(.target, .hit, .wrong) {
+    --key: var(--custom-top);
+    --lettering: var(--custom-ink);
+  }
+  .kb[data-mechanical] .k.custom:not(.target, .hit, .wrong)::before {
+    background: linear-gradient(var(--custom-top), var(--custom-side));
+  }
+  .kb:not([data-mechanical]) .k.custom:not(.target, .hit, .wrong) {
+    background: var(--custom-top);
+    color: var(--custom-ink);
+    box-shadow: 0 3px var(--custom-side);
+  }
+  .individual-motif {
+    position: absolute;
+    inset: 5% 5% auto auto;
+    width: min(50%, 27px);
+    height: 51%;
+    pointer-events: none;
+  }
+  .custom.mod .individual-motif {
+    width: min(24%, 24px);
+  }
+  .custom[data-code='Space'] .individual-motif {
+    width: min(35%, 44px);
+    height: 68%;
+  }
+  .custom:is(.target, .hit, .wrong) .individual-motif {
+    opacity: 0.45;
   }
   .kb.frenzy {
     position: relative;

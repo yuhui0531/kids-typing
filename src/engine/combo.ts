@@ -10,6 +10,7 @@ import { themeItems, themePrices } from './island-style';
 import { mascotPoseItems } from './mascot-poses';
 import { keyboardSounds } from './keyboard-sounds';
 import { keyboardSkins, styledKeycaps } from './keyboard-styles';
+import { keycapPurchaseItem } from './individual-keycaps';
 import { backgroundEffects } from './background-effects';
 import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS } from '../content/lessons';
 import { accuracy, lessonStars, passLine } from './scoring';
@@ -564,6 +565,7 @@ export function coinsFor(
   for (const { award } of coinAwards(records, memberId)) balance += award;
   for (const item of SHOP) if (badges[`own:${item.id}`] !== undefined) balance -= item.price;
   for (const item of themeItems) if (badges[`own:${item.id}`] !== undefined) balance -= item.price;
+  for (const badge of Object.keys(badges)) balance -= keycapPurchaseItem(badge)?.price ?? 0;
   return Math.max(0, balance);
 }
 

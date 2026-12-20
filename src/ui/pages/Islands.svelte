@@ -27,7 +27,7 @@
   import { treasureSvg, treasures } from '../art/island-stickers';
   import Avatar from '../components/Avatar.svelte';
   import MemberMenu from '../components/MemberMenu.svelte';
-  import { memberNameColor } from '../../engine/member-appearance';
+  import { memberNameColor, memberNameGradient } from '../../engine/member-appearance';
   import Icon from '../components/Icon.svelte';
   import IslandScene from '../components/IslandScene.svelte';
   import { islandAppearance } from '../island-appearance';
@@ -441,6 +441,7 @@
       <div class="roster">
         {#each lineup as child (child.id)}
           {@const ready = eligible.includes(child.id)}
+          {@const gradient = memberNameGradient(child.settings.nicknameColor)}
           <label class:locked={!ready}>
             <input
               type="checkbox"
@@ -453,7 +454,16 @@
             />
             <Avatar name={child.avatar} frame={child.settings.avatarFrame} size={38} />
             <span>
-              <strong style:color={memberNameColor(child.settings.nicknameColor)}>
+              <strong
+                class="member-name"
+                data-gradient={gradient
+                  ? child.settings.animations
+                    ? 'moving'
+                    : 'still'
+                  : undefined}
+                style:color={memberNameColor(child.settings.nicknameColor)}
+                style:--nickname-gradient={gradient}
+              >
                 {memberLabel(child, children)}
               </strong><small>
                 {loading

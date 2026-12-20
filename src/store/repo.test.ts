@@ -747,6 +747,57 @@ describe('试衣间主题购买', () => {
     return child;
   }
 
+  it('同款个性键帽按键位收费，跨标签页重买原键不扣币，余额不足时不更改键盘', async () => {
+    const child = await fund(100);
+    const other = new Repo(await openDb());
+    const attempts = await Promise.all([
+      repo.applyIndividualKeycap(child.id, 'KeyF', 'pixel-heart'),
+      other.applyIndividualKeycap(child.id, 'KeyF', 'pixel-heart'),
+    ]);
+    expect(attempts.map(({ spent }) => spent).sort()).toEqual([0, 50]);
+    expect((await repo.applyIndividualKeycap(child.id, 'KeyJ', 'pixel-heart')).spent).toBe(50);
+    await expect(repo.applyIndividualKeycap(child.id, 'KeyK', 'pixel-heart')).rejects.toThrow(
+      '还差 50',
+    );
+    await expect(repo.applyIndividualKeycap(child.id, 'Escape', 'pixel-heart')).rejects.toThrow(
+      '键帽选项无效',
+    );
+    await repo.applyIndividualKeycap(child.id, 'KeyF', null);
+    expect((await repo.applyIndividualKeycap(child.id, 'KeyF', 'pixel-heart')).spent).toBe(0);
+    const [profile] = await repo.listProfiles();
+    expect(profile?.settings.individualKeycaps).toEqual({
+      KeyF: { design: 'pixel-heart', at: expect.any(Number) },
+      KeyJ: { design: 'pixel-heart', at: expect.any(Number) },
+    });
+    expect(coinsFor(await repo.listCoinRecords(child.id), child.id, profile?.badges)).toBe(0);
+  });
+
+  it('同步拒购时恢复那个键，保留等待回执时在另一个键位的购买', async () => {
+    const child = await fund(100);
+    await repo.applyIndividualKeycap(child.id, 'KeyF', 'pixel-heart');
+    const sent = await repo.listDirtyMembers();
+    await repo.applyIndividualKeycap(child.id, 'KeyJ', 'pixel-heart');
+    await repo.confirmMemberState(sent, [
+      {
+        id: child.id,
+        badges: {},
+        settings: { individualKeycaps: {} },
+      },
+    ]);
+    const [retry] = await repo.listDirtyMembers();
+    expect(retry?.profile.settings.individualKeycaps).toEqual({
+      KeyJ: { design: 'pixel-heart', at: expect.any(Number) },
+    });
+    expect(retry?.profile.badges).toEqual({ 'own:key-art:KeyJ:pixel-heart': expect.any(Number) });
+    const reset = await repo.setIslandStyle(child.id, {}, undefined, {
+      wear: {},
+      purchase: [],
+      clearKeycaps: true,
+    });
+    expect(reset.settings.individualKeycaps?.KeyJ?.design).toBeNull();
+    expect(reset.badges).toEqual(retry?.profile.badges);
+  });
+
   it('前两套免费，主题按编号去重，旧版已穿部位可以保留但不能挪用', async () => {
     expect(themeItems.map((item) => item.price)).toEqual(themePrices.slice(2));
     expect(
