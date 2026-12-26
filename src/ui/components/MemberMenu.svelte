@@ -310,7 +310,7 @@
 {/snippet}
 
 <dialog
-  class="cap member-sheet"
+  class="popup-panel member-sheet"
   class:quick={picking}
   data-member-appearance
   bind:this={dialog}
@@ -349,7 +349,7 @@
       </div>
     </div>
     <button
-      class="cap ibtn flat"
+      class="popup-close"
       type="button"
       aria-label="关闭"
       disabled={saving}
@@ -615,7 +615,7 @@
 
 <!-- 始终由最上层弹窗接管 Esc。放弃试穿不扣币，也不提交当前搭配。 -->
 <dialog
-  class="cap discard"
+  class="popup-panel discard"
   data-member-appearance
   bind:this={discard}
   aria-labelledby={titleId + '-discard'}
@@ -729,17 +729,12 @@
     max-height: calc(100dvh - 32px);
     overflow: hidden;
     padding: clamp(14px, 2.8vw, 24px);
-    background: var(--card);
     color: var(--ink);
-    border-radius: 21px;
     text-align: left;
   }
   .member-sheet[open] {
     display: flex;
     flex-direction: column;
-  }
-  .member-sheet::backdrop {
-    background: #27233877;
   }
   .quick {
     width: min(530px, calc(100vw - 28px));
@@ -774,9 +769,6 @@
     margin: auto;
     padding: 20px;
     color: var(--ink);
-  }
-  .discard::backdrop {
-    background: #27233877;
   }
   .discard p {
     margin: 12px 0 18px;

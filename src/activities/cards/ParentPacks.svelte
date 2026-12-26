@@ -380,7 +380,7 @@
       {/each}
     </div>
   {/if}
-  <dialog bind:this={confirm} class="cap confirmation" aria-labelledby="pack-question">
+  <dialog bind:this={confirm} class="popup-panel confirmation" aria-labelledby="pack-question">
     <h3 id="pack-question">{deleting ? '删除家庭卡包？' : '已有草稿，怎么处理？'}</h3>
     {#if deleting}
       <p>
@@ -422,11 +422,7 @@
     margin: auto;
     padding: 22px;
     color: var(--ink);
-    background: var(--card);
     overflow-wrap: anywhere;
-  }
-  .confirmation::backdrop {
-    background: #24203670;
   }
   .confirmation p {
     margin: 14px 0;

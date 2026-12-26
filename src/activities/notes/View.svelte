@@ -4,6 +4,7 @@
   import { beep } from '../../audio/sound';
   import ActivityEmblem from '../ActivityEmblem.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
+  import DiscardDraftDialog from '../../ui/components/DiscardDraftDialog.svelte';
   import { AVATARS } from '../../ui/art';
   import { app, REST_AFTER_MS } from '../../ui/state.svelte';
   import type { ActivityViewProps, FamilyItem, Json } from '../types';
@@ -27,6 +28,7 @@
     Array<{ id: string; savedAt: number; title?: string; payload: Json }>
   >([]);
   let draftBoxOpen = $state(false);
+  let pendingNote = $state.raw<{ mode: Mode; id: string }>();
   const member = $derived(app.profile?.id ?? '');
   const draft = $derived((checkpoint as Draft | null) ?? empty);
   const source = $derived(items?.find(({ id }) => id === draft.id));
@@ -123,12 +125,14 @@
 
   /** 切换纸条时把焦点带到新标题或正在写的纸条。 */
   async function switchTo(mode: Mode, id = '', saved = false) {
-    if (
-      !saved &&
-      draft.text.trim() &&
-      !window.confirm('离开这张纸条会丢掉刚才写的内容，确定返回吗？')
-    )
+    if (!saved && draft.text.trim()) {
+      pendingNote = { mode, id };
       return;
+    }
+    await showNote(mode, id);
+  }
+
+  async function showNote(mode: Mode, id: string) {
     notice = '';
     pinMessage = '';
     pin = '';
@@ -630,6 +634,18 @@
     <p role="status">{notice}</p>
   </div>
 </section>
+
+<DiscardDraftDialog
+  open={!!pendingNote && !paused}
+  message="离开这张纸条后，刚才写的内容会丢失。"
+  onClose={() => (pendingNote = undefined)}
+  onDiscard={() => {
+    if (!pendingNote) return;
+    const { mode, id } = pendingNote;
+    pendingNote = undefined;
+    void showNote(mode, id);
+  }}
+/>
 
 <style>
   .note-mailroom {

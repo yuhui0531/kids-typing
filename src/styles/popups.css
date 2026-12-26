@@ -1,0 +1,87 @@
+/* 海浪标题和圆角外壳适用于原生弹框和现有的暂停、状态浮层。 */
+:is(.popup-panel, .veil > .sheet) {
+  --popup-water: color-mix(in srgb, var(--popup-sea, #6cc7df) 47%, #e8f8ff);
+  --popup-surface: color-mix(in srgb, var(--popup-sky, #c4effa) 46%, #f6fcff);
+  --popup-frame: color-mix(in srgb, var(--popup-sea, #6cc7df) 24%, #193a60);
+  --popup-rim: color-mix(in srgb, var(--popup-sea, #6cc7df) 44%, #e4f5ff);
+  --popup-secondary: color-mix(in srgb, var(--popup-foam, #79d2c5) 32%, #f3fcf7);
+  --popup-primary: color-mix(in srgb, var(--popup-sea, #6cc7df) 15%, #0954a5);
+  --popup-primary-top: color-mix(in srgb, var(--popup-sea, #6cc7df) 20%, #1061b8);
+  --popup-shadow: color-mix(in srgb, var(--popup-frame) 82%, #0b284e);
+  max-block-size: calc(100dvh - 28px);
+  border: 2px solid var(--popup-frame);
+  border-radius: 24px;
+  background:
+    url('../ui/art/popup-wave.svg'),
+    radial-gradient(ellipse at 88% 110%, var(--popup-water) 32%, transparent 65%),
+    linear-gradient(130deg, var(--popup-surface), var(--popup-water)) var(--card);
+  background-repeat: no-repeat;
+  background-size: 100% var(--popup-band, 84px);
+  color: var(--ink);
+  box-shadow:
+    inset 0 0 0 3px #ffffffa6,
+    0 5px 0 var(--popup-rim),
+    0 14px 32px #10234344;
+  overscroll-behavior: contain;
+}
+
+dialog.popup-panel,
+.veil > .sheet {
+  overflow-y: auto;
+}
+
+.veil > .sheet {
+  max-inline-size: min(620px, calc(100vw - 24px));
+}
+
+dialog.popup-panel::backdrop,
+.veil.on:has(> :is(.popup-panel, .sheet)),
+.veil.on.popup-veil {
+  background: #192b46a8;
+}
+
+:is(.popup-panel, .veil > .sheet) :is(button, input, select, textarea, a):focus-visible {
+  outline: 3px solid var(--action-blue);
+  outline-offset: 3px;
+}
+
+:is(.popup-panel, .veil > .sheet) :where(.cap.btn.primary:not(.danger)) {
+  border-color: var(--popup-shadow);
+  background: linear-gradient(140deg, var(--popup-primary-top), var(--popup-primary));
+  box-shadow: 0 4px var(--popup-shadow);
+  color: white;
+}
+
+:is(.popup-panel, .veil > .sheet) :where(.cap.btn.primary:not(.danger)):active {
+  transform: translateY(2px);
+  box-shadow: 0 2px var(--popup-shadow);
+}
+
+.popup-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1.5px solid var(--popup-frame);
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--popup-frame);
+  box-shadow: 0 2px var(--popup-rim);
+}
+
+.popup-close:hover:enabled {
+  background: var(--popup-surface);
+}
+
+.popup-close:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.popup-decisions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}

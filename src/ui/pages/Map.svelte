@@ -36,6 +36,8 @@
   import CourseVoyage from '../components/CourseVoyage.svelte';
   import CourseShore from '../components/CourseShore.svelte';
   import Mascot from '../components/Mascot.svelte';
+  import KeyboardStyleArt from '../components/KeyboardStyleArt.svelte';
+  import IndividualKeycapArt from '../components/IndividualKeycapArt.svelte';
   import { islandAppearance } from '../island-appearance';
   import { islandPalette } from '../art/island-palette';
 
@@ -565,87 +567,217 @@
 </section>
 
 <dialog
-  class="cap lesson-picker"
+  class="popup-panel lesson-picker"
   bind:this={picker}
   aria-labelledby={pickerTitle}
   onclose={() => (replayLesson = undefined)}
 >
   {#if replayLesson}
     {@const lesson = replayLesson}
-    <h2 id={pickerTitle}>{lesson.id} · {lesson.title}</h2>
+    <header class="picker-heading">
+      <h2 id={pickerTitle}>
+        <span class="lesson-number">{lesson.id}</span>
+        <span>{lesson.title}</span>
+      </h2>
+      <span class="picker-reef" aria-hidden="true">
+        <IndividualKeycapArt design="coral-reef" />
+      </span>
+    </header>
     <div class="practice-options">
       <button
         class="cap btn primary"
+        aria-labelledby={pickerTitle + '-practice'}
+        aria-describedby={pickerTitle + '-practice-detail'}
         onclick={() => {
           picker.close();
           startLesson(lesson.id);
         }}
       >
-        <Icon name="play" size={18} />进行打字
+        <span class="practice-icon" aria-hidden="true"><KeyboardStyleArt design="aurora" /></span>
+        <span class="practice-copy">
+          <span id={pickerTitle + '-practice'}>进行打字</span>
+          <small id={pickerTitle + '-practice-detail'}>完整练习本关</small>
+        </span>
+        <span class="practice-arrow"><Icon name="back" size={18} /></span>
       </button>
       <button
         class="cap btn coral-choice"
+        aria-labelledby={pickerTitle + '-coral'}
+        aria-describedby={pickerTitle + '-focus'}
         disabled={coralLoading}
         onclick={() => startCoral(lesson)}
       >
-        <Icon name="sparkles" size={18} />
-        <span>
-          修补珊瑚<small>
-            {coralLoading
-              ? '读取中…'
-              : missedWord
-                ? '练错词'
-                : coral?.weak.length
-                  ? '练错键 · ' + coral.weak.map((key) => key.toUpperCase()).join('、')
-                  : '练本课重点'}
+        <span class="practice-icon" aria-hidden="true">
+          <IndividualKeycapArt design="coral-reef" />
+        </span>
+        <span class="practice-copy">
+          <span id={pickerTitle + '-coral'}>修补珊瑚</span>
+          <small id={pickerTitle + '-focus'}>
+            {#if coralLoading}
+              读取中…
+            {:else if missedWord}
+              练错词
+            {:else if coral?.weak.length}
+              练错键
+              {#each coral.weak as key (key)}
+                <kbd>{key.toUpperCase()}</kbd>
+              {/each}
+            {:else}
+              练本课重点
+            {/if}
           </small>
         </span>
+        <span class="practice-arrow"><Icon name="back" size={18} /></span>
       </button>
     </div>
-    <button class="cap btn" onclick={() => picker.close()}>取消</button>
+    <button class="popup-close picker-close" aria-label="关闭" onclick={() => picker.close()}>
+      <Icon name="close" size={22} />
+    </button>
   {/if}
 </dialog>
 
 <style>
-  /* 同一网格中并列两个练习入口，键盘和触屏都能直接选择。 */
   .lesson-picker {
-    width: min(410px, calc(100vw - 28px));
+    --picker-gutter: clamp(14px, 4vw, 25px);
+    --popup-band: 110px;
+    width: min(500px, calc(100% - 28px));
     margin: auto;
-    padding: 22px;
-    background: var(--card);
-    color: var(--ink);
-    text-align: center;
+    padding: 0;
   }
-  .lesson-picker::backdrop {
-    background: #25223566;
+  .picker-heading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 104px;
+    padding: 16px 62px 16px var(--picker-gutter);
   }
   .lesson-picker h2 {
-    margin: 0;
-    font-size: clamp(21px, 4vw, 26px);
+    flex: 1;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(12px, 3vw, 17px);
+    font: 400 clamp(23px, 5vw, 30px) / 1.2 var(--f-head);
+  }
+  .picker-reef {
+    flex: 0 0 64px;
+    height: 64px;
+    margin-top: 14px;
+    transform: rotate(9deg);
+  }
+  .picker-close {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+  }
+  .lesson-number {
+    display: grid;
+    place-items: center;
+    min-width: 2.2em;
+    min-height: 2em;
+    padding: 0 0.26em;
+    border: 2px solid #be741a;
+    border-radius: 11px;
+    background: linear-gradient(#fff0b8, #ffd26d);
+    box-shadow:
+      inset 0 0 0 2px #ffffff70,
+      0 3px #bc741b;
+    font: 800 0.87em / 1 var(--f-num);
+    white-space: nowrap;
   }
   .practice-options {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-    margin: 18px 0 14px;
+    gap: 15px;
+    padding: 8px var(--picker-gutter) 25px;
   }
   .practice-options .btn {
-    min-height: 52px;
-    justify-content: center;
-    padding: 7px 4px;
-    gap: 5px;
-    font-size: clamp(15px, 3vw, 18px);
-    white-space: nowrap;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 12px;
+    min-height: 76px;
+    padding: 9px 13px;
+    border-width: 2px;
+    border-radius: 18px;
+    text-align: left;
+    font: 400 clamp(23px, 4.8vw, 27px) / 1.2 var(--f-head);
+  }
+  .practice-options .primary {
+    box-shadow:
+      inset 0 1px #ffffff50,
+      0 4px var(--popup-shadow);
+  }
+  .practice-icon {
+    display: grid;
+    place-items: center;
+    width: clamp(38px, 11vw, 62px);
+    aspect-ratio: 1;
+    transform: rotate(-8deg);
+  }
+  .practice-arrow {
+    display: grid;
+    transform: rotate(180deg);
   }
   .coral-choice {
-    background: #d7f4ed;
+    border-color: color-mix(in srgb, var(--popup-sea, #6cc7df) 50%, #467078);
+    background: var(--popup-secondary);
+    box-shadow: 0 4px var(--popup-rim);
+  }
+  .practice-copy {
+    display: grid;
+    gap: 4px;
+  }
+  .practice-copy small {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    font: 700 14px / 1.35 var(--f-body);
+    opacity: 1;
   }
   .coral-choice small {
-    display: block;
-    margin-top: 2px;
-    font-size: 13px;
-    font-weight: 600;
-    opacity: 1;
+    color: #365564;
+  }
+  .coral-choice kbd {
+    min-width: 22px;
+    padding: 0 4px;
+    border: 1px solid var(--popup-frame);
+    border-radius: 5px;
+    background: var(--card);
+    box-shadow: 0 2px var(--popup-rim);
+    color: var(--ink);
+    font: 700 14px / 19px var(--f-num);
+    text-align: center;
+  }
+  @media (max-width: 500px) {
+    .picker-reef {
+      display: none;
+    }
+  }
+  @media (max-height: 380px) {
+    .lesson-picker {
+      --popup-band: 85px;
+    }
+    .picker-heading {
+      min-height: 80px;
+      padding-block: 7px;
+    }
+    .picker-reef {
+      flex-basis: 48px;
+      height: 48px;
+      margin-top: 0;
+    }
+    .practice-options {
+      gap: 11px;
+      padding-block: 6px 15px;
+    }
+    .practice-icon {
+      width: min(49px, 11vw);
+    }
+  }
+  @media (hover: hover) {
+    .practice-options .btn:enabled:hover {
+      filter: brightness(0.96);
+    }
   }
   .sea {
     --sky-height: clamp(86px, 24vh - 88px, 212px);

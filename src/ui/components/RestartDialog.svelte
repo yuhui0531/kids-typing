@@ -126,7 +126,7 @@
         <button
           type="button"
           bind:this={closeBtn}
-          class="cap ibtn flat close-btn"
+          class="popup-close"
           aria-label="关闭"
           disabled={isBusy}
           onclick={handleCancel}
@@ -192,12 +192,6 @@
     font-size: 24px;
     font-weight: 400;
     line-height: 1.25;
-  }
-  .close-btn {
-    color: var(--ink-soft);
-    flex: none;
-    min-width: 40px;
-    min-height: 40px;
   }
   .restart-desc {
     margin: 0;

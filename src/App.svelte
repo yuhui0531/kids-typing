@@ -12,6 +12,11 @@
   import Result from './ui/pages/Result.svelte';
   import { focusControl } from './input/keyboard';
   import Mascot from './ui/components/Mascot.svelte';
+  import { islandPalette } from './ui/art/island-palette';
+  import { islandAppearance } from './ui/island-appearance';
+
+  const popupTheme = $derived(islandAppearance(app.profile?.islandStyle).island);
+  const popupPalette = $derived(popupTheme === undefined ? undefined : islandPalette(popupTheme));
   // 次要页面按需加载（PWA 已预缓存全部分片，离线可用）。
   const loadProgress = () => import('./ui/pages/Progress.svelte');
   const loadParent = () => import('./ui/pages/Parent.svelte');
@@ -57,7 +62,13 @@
     </button>
   </div>
 {:else if app.ready}
-  <div class="route-view" inert={!!app.rest?.ready}>
+  <div
+    class="route-view"
+    inert={!!app.rest?.ready}
+    style:--popup-sky={popupPalette?.sky}
+    style:--popup-sea={popupPalette?.sea}
+    style:--popup-foam={popupPalette?.foam}
+  >
     {#key app.route}
       <svelte:boundary>
         {@const r = app.route}
@@ -118,7 +129,15 @@
     {/key}
   </div>
   {#if app.rest?.ready}
-    <div class="veil on eye-rest" role="dialog" aria-modal="true" aria-labelledby="eye-rest-title">
+    <div
+      class="veil on eye-rest"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="eye-rest-title"
+      style:--popup-sky={popupPalette?.sky}
+      style:--popup-sea={popupPalette?.sea}
+      style:--popup-foam={popupPalette?.foam}
+    >
       <div class="cap sheet">
         <h2 id="eye-rest-title">休息一下，转转手腕</h2>
         <p>看看远处，让眼睛歇一会儿。</p>

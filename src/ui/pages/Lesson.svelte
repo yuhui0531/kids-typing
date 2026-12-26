@@ -965,7 +965,7 @@
 {/snippet}
 
 {#if phase === 'ready' && !restartOpen}
-  <div class="veil on ready-veil">
+  <div class="veil on ready-veil popup-veil">
     {#if requireChord}
       <div class="cap sheet chord-sheet" tabindex="-1" use:focusControl>
         {@render readyContent()}
@@ -1008,7 +1008,7 @@
       </div>
     {:else}
       <div class="ready-actions">
-        <button class="cap sheet" onclick={start} use:focusControl>
+        <button class="cap sheet popup-panel" onclick={start} use:focusControl>
           {@render readyContent()}
           <div class="big">
             放好了，就用大拇指按 <span class="kbd" style="padding:2px 40px">空格</span>

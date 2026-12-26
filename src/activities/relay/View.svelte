@@ -4,6 +4,7 @@
   import { beep } from '../../audio/sound';
   import { app, REST_AFTER_MS } from '../../ui/state.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
+  import DiscardDraftDialog from '../../ui/components/DiscardDraftDialog.svelte';
   import { AVATARS } from '../../ui/art';
   import type { ActivityViewProps, FamilyItem, Json } from '../types';
   import { books, chapterLength, CHAPTER_MAX, CHAPTER_MIN, readChapter, STARTERS } from './logic';
@@ -22,6 +23,7 @@
     Array<{ id: string; savedAt: number; title?: string; payload: Json }>
   >([]);
   let draftBoxOpen = $state(false);
+  let pendingPage = $state.raw<{ thread: string; pageId: string }>();
   const draft = $derived((checkpoint as Draft | null) ?? empty);
   const library = $derived(books(items ?? []));
   const pages = $derived(library.get(draft.thread) ?? []);
@@ -89,8 +91,14 @@
 
   /** 翻页后把焦点带回正文标题，屏幕阅读器也能接着读。 */
   async function read(thread: string, pageId = '') {
-    if (draft.writing && draft.text.trim() && !window.confirm('返回会丢掉这一页草稿，确定返回吗？'))
+    if (draft.writing && draft.text.trim()) {
+      pendingPage = { thread, pageId };
       return;
+    }
+    await showPage(thread, pageId);
+  }
+
+  async function showPage(thread: string, pageId: string) {
     error = '';
     update({ ...empty, thread, pageId }, true);
     await tick();
@@ -403,6 +411,18 @@
       </button>{/if}
   {/if}
 </section>
+
+<DiscardDraftDialog
+  open={!!pendingPage && !paused}
+  message="返回后，这一页的草稿会丢失。"
+  onClose={() => (pendingPage = undefined)}
+  onDiscard={() => {
+    if (!pendingPage) return;
+    const { thread, pageId } = pendingPage;
+    pendingPage = undefined;
+    void showPage(thread, pageId);
+  }}
+/>
 
 <style>
   .relay-library {

@@ -434,12 +434,13 @@
   </main>
   <dialog
     bind:this={modal}
+    class="popup-panel"
     aria-label={panel === 'relay' ? '家庭接力' : '贴纸册'}
     onclose={() => (panel = undefined)}
   >
     <div class="bar">
       <h2>{panel === 'relay' ? '家庭接力' : memberLabel(profile, children) + ' 的贴纸册'}</h2>
-      <button class="mix" aria-label="关闭" onclick={() => modal.close()}>
+      <button class="popup-close" aria-label="关闭" onclick={() => modal.close()}>
         <Icon name="close" size={20} />
       </button>
     </div>
@@ -532,18 +533,10 @@
 <style>
   dialog {
     margin: auto;
-    color: var(--ink);
-    background: var(--card);
-    border: 3px solid;
-    border-radius: 24px;
-    box-shadow: 0 7px var(--ink);
     padding: 24px;
     width: min(800px, 85vw);
     max-height: 88vh;
     overflow: auto;
-  }
-  dialog::backdrop {
-    background: #28283c77;
   }
   dialog p {
     margin: 12px 0 18px;
@@ -604,7 +597,6 @@
   .is-top,
   .segmented,
   .bar,
-  .mix,
   .sign,
   .sample,
   .roster label,
@@ -640,7 +632,6 @@
     white-space: nowrap;
   }
   .segmented,
-  .mix,
   .sign,
   .resume {
     background: var(--card);
@@ -879,9 +870,6 @@
   .collection i :global(svg) {
     display: block;
     width: 100%;
-  }
-  .mix {
-    padding: 7px;
   }
   @media (max-width: 1160px) {
     .segmented button {

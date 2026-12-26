@@ -424,7 +424,13 @@
   onblur={() => handGuide?.releaseAll()}
 />
 
-<section class="screen on fitting" aria-label="试衣间">
+<section
+  class="screen on fitting"
+  aria-label="试衣间"
+  style:--popup-sky={palette.sky}
+  style:--popup-sea={palette.sea}
+  style:--popup-foam={palette.foam}
+>
   <JourneyHeader>
     <button class="cap btn" disabled={busy} onclick={back}>
       <Icon name="back" size={18} />{{ map: '地图', islands: '海岛闯关' }[route.from]}
@@ -647,6 +653,7 @@
 
   <dialog
     bind:this={checkout}
+    class="popup-panel"
     aria-labelledby={sunset + '-order'}
     oncancel={(e) => {
       e.preventDefault();
@@ -1080,16 +1087,8 @@
   dialog {
     width: min(480px, 90vw);
     margin: auto;
-    border: var(--bw) solid var(--ink);
-    border-radius: 24px;
     padding: 24px;
-    background: var(--card);
-    color: var(--ink);
-    box-shadow: 0 7px var(--ink);
     font-size: 16px;
-  }
-  dialog::backdrop {
-    background: rgb(29 31 56 / 45%);
   }
   .buyer {
     gap: 8px;

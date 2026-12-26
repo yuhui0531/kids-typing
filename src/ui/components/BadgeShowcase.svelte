@@ -77,7 +77,7 @@
     }}
   >
     <div bind:this={stageEl} class="showcase-overlay">
-      <div class="showcase-bar">
+      <div class="popup-panel showcase-bar">
         <div class="showcase-brand">
           <span class="showcase-tag">小八打字岛 · 我的得意章</span>
           <p class="showcase-tip">点一枚徽章，看看我是怎么得到它的</p>
@@ -176,6 +176,8 @@
 
   .showcase-bar {
     width: min(980px, 100%);
+    max-block-size: none;
+    padding: 14px 18px;
     display: flex;
     align-items: center;
     justify-content: space-between;

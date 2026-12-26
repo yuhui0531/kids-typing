@@ -56,7 +56,7 @@
         </div>
         <button
           type="button"
-          class="cap ibtn flat close-btn"
+          class="popup-close"
           aria-label="关闭"
           disabled={busy}
           onclick={handleClose}
@@ -109,9 +109,5 @@
   .modal-head .muted {
     font-size: 14px;
     margin: 2px 0 0;
-  }
-  .close-btn {
-    color: var(--ink-soft);
-    flex: none;
   }
 </style>

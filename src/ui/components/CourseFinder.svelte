@@ -56,10 +56,15 @@
 <button class="cap find" aria-haspopup="dialog" onclick={open}>
   <Icon name="book" size={17} />找课
 </button>
-<dialog class="cap finder" bind:this={modal} aria-labelledby={uid} onclose={() => (opened = false)}>
+<dialog
+  class="popup-panel finder"
+  bind:this={modal}
+  aria-labelledby={uid}
+  onclose={() => (opened = false)}
+>
   <div class="lineup">
     <h2 id={uid}>找课</h2>
-    <button class="plain" aria-label="关闭找课" onclick={() => modal.close()}>
+    <button class="popup-close" aria-label="关闭找课" onclick={() => modal.close()}>
       <Icon name="close" size={20} />
     </button>
   </div>
@@ -121,11 +126,7 @@
     width: min(475px, calc(100vw - 28px));
     padding: 18px;
     color: var(--ink);
-    background: var(--card);
     white-space: normal;
-  }
-  .finder::backdrop {
-    background: #27233877;
   }
   .lineup,
   .result {

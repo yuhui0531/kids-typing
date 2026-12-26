@@ -1,6 +1,7 @@
 /* 视觉规范见 docs/design-system.md，令牌与基础控件拆至 src/styles/。by AI.Coding */
 @import './styles/tokens.css';
 @import './styles/primitives.css';
+@import './styles/popups.css';
 
 /* ---------- 选档案 ---------- */
 #profiles {

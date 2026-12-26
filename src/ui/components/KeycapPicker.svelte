@@ -60,7 +60,7 @@
 
 <dialog
   bind:this={dialog}
-  class="cap picker"
+  class="popup-panel picker"
   aria-labelledby={titleId}
   oncancel={(event) => {
     event.preventDefault();
@@ -141,10 +141,6 @@
     margin: auto;
     padding: clamp(12px, 3vw, 23px);
     color: var(--ink);
-    background: var(--card);
-  }
-  .picker::backdrop {
-    background: #27243586;
   }
   header,
   footer,

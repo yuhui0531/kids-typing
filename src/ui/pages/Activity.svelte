@@ -1179,7 +1179,7 @@
       {/key}
       {#if phase === 'paused' && !app.rest && !restartOpen}
         <div class="veil on paused" role="dialog" aria-label="已暂停">
-          <div class="paused-card">
+          <div class="popup-panel paused-card">
             <ActivityEmblem id={activity.id} size={56} />
             <h2>{pauseDialog.heading}</h2>
             {#if error}
@@ -1655,7 +1655,6 @@
     display: grid;
     place-items: center;
     padding: 20px;
-    background: color-mix(in srgb, var(--paper) 88%, transparent);
   }
   .paused-card {
     display: grid;
@@ -1663,10 +1662,7 @@
     gap: 10px;
     width: min(100%, 360px);
     padding: 26px 24px;
-    border: var(--bw) solid var(--ink);
-    border-radius: 26px;
-    background: var(--card);
-    box-shadow: 0 10px 0 var(--ink);
+    overflow-y: auto;
     animation: pop 0.3s cubic-bezier(0.2, 1.4, 0.4, 1) both;
   }
   .paused-card h2 {
