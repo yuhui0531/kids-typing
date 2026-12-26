@@ -26,6 +26,7 @@
     keys,
     mascots,
     quote,
+    removeSound,
     tryOn,
     uncover,
     type Outfit,
@@ -34,6 +35,7 @@
   } from '../fitting';
   import Avatar from '../components/Avatar.svelte';
   import MemberMenu from '../components/MemberMenu.svelte';
+  import JourneyHeader from '../components/JourneyHeader.svelte';
   import Icon from '../components/Icon.svelte';
   import Mascot from '../components/Mascot.svelte';
   import Keyboard, { targetTones } from '../components/Keyboard.svelte';
@@ -189,6 +191,7 @@
     note = Object.keys(removed).length ? '正在试穿主题原配，已购单件仍可在「我的收藏」里找到' : '';
   }
 
+  /** 货架保留重复试听，普通单件重复点击即可摘下。 */
   function toggle(item: Item) {
     if (busy || app.rest) return;
     // 同一音效可以反复试听，选「原音」即可切回普通击键声。
@@ -210,6 +213,14 @@
     accessories = { ...accessories, [item.slot]: remove ? null : item.id };
     note = remove ? '已摘下' + item.name + '，应用后生效' : '正在试穿' + item.name + '，应用后生效';
     if (!remove && item.slot !== 'effect') cheer++;
+  }
+
+  /** 底栏只操作选中的单件，不重置键盘、主题和其他正在试穿的部位。 */
+  function takeOff(item: Item) {
+    if (busy || app.rest) return;
+    if (item.slot !== 'sound') return toggle(item);
+    accessories = removeSound(accessories);
+    note = '已摘下' + item.name + '，应用后生效';
   }
 
   function clear() {
@@ -414,7 +425,7 @@
 />
 
 <section class="screen on fitting" aria-label="试衣间">
-  <header>
+  <JourneyHeader>
     <button class="cap btn" disabled={busy} onclick={back}>
       <Icon name="back" size={18} />{{ map: '地图', islands: '海岛闯关' }[route.from]}
     </button>
@@ -427,9 +438,9 @@
       </div>
     {/if}
     <div class="member">
-      <MemberMenu {profile} label={member} disabled={busy} onSwitch={switchTo} />
+      <MemberMenu {profile} label={member} disabled={busy} onSwitch={switchTo} trial={editing} />
     </div>
-  </header>
+  </JourneyHeader>
 
   <main inert={busy}>
     <div class="cap fitting-preview">
@@ -615,7 +626,7 @@
             title={'摘下' + item.name}
             aria-label={'摘下' + item.name}
             disabled={busy}
-            onclick={() => toggle(item)}
+            onclick={() => takeOff(item)}
           >
             <AccessoryArt {item} />
           </button>
@@ -710,10 +721,9 @@
     font-size: clamp(13px, 1.08vw, 17px);
     font-weight: 700;
   }
-  .fitting > :is(header, main, footer) {
-    width: clamp(940px, 100%, 1460px);
+  .fitting > :is(main, footer) {
+    width: min(100%, 1460px);
   }
-  header,
   .member,
   .balance,
   .quote,
@@ -730,10 +740,6 @@
   footer {
     display: flex;
     align-items: center;
-  }
-  header {
-    gap: var(--edge);
-    flex: none;
   }
   h1 {
     margin-right: auto;
@@ -969,6 +975,107 @@
   .summary {
     margin-right: auto;
     color: var(--ink);
+  }
+  /* 分屏时把预览挪到上方，货架内滚动，保留报价与应用按钮。 */
+  @media (max-width: 979px) {
+    .fitting {
+      padding: 12px 14px;
+      gap: 13px;
+      font-size: 14px;
+    }
+    main {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: clamp(175px, 27dvh, 264px) minmax(354px, 1fr);
+      min-height: calc(clamp(175px, 27dvh, 264px) + 366px);
+    }
+    .fitting-preview {
+      display: grid;
+      grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .scene {
+      grid-row: span 2;
+      border-bottom: 0;
+      border-right: var(--outline);
+    }
+    .model {
+      --mascot-size: min(48cqw, 57cqh);
+    }
+    .test-strip {
+      padding: 5px 10px 6px;
+      font-size: 12px;
+    }
+    .finger b {
+      height: 26px;
+      min-width: 27px;
+    }
+    .sign,
+    .undo {
+      padding: 4px 7px;
+      font-size: 12px;
+    }
+    .fitting-preview .kb-wrap {
+      --kh: clamp(16px, 2.65dvh, 27px);
+      --kp: 5px;
+      --key-gap: 3px;
+      margin: 0 8px;
+      padding-bottom: 0;
+    }
+    .fitting-preview :global(.kb .k) {
+      font-size: 12px;
+    }
+    .fitting-preview :global(.kb .k.mod) {
+      font-size: 10px;
+    }
+    .closet {
+      padding: 9px 13px;
+      gap: 7px;
+    }
+    .closet :global(.outfits),
+    .closet :global(.pieces),
+    .closet :global(.owned-grid) {
+      grid-template-columns: repeat(auto-fill, minmax(102px, 1fr));
+      grid-template-rows: none;
+      grid-auto-rows: 112px;
+      overflow-y: auto;
+      padding: 5px;
+    }
+    .closet :global(.item .art) {
+      min-height: 54px;
+    }
+    .summary {
+      display: none;
+    }
+    footer {
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      flex: none;
+    }
+    .worn button {
+      width: 38px;
+      height: 35px;
+    }
+    footer span {
+      white-space: normal;
+    }
+  }
+  @media (max-width: 650px) {
+    .test-strip small,
+    .sign :global(.icon),
+    .undo :global(.icon) {
+      display: none;
+    }
+    .undo {
+      top: auto;
+      bottom: 6%;
+    }
+    .fitting-preview {
+      grid-template-columns: minmax(106px, 30%) minmax(0, 1fr);
+    }
+    .closet :global(.parts) {
+      flex-wrap: wrap;
+    }
   }
   dialog {
     width: min(480px, 90vw);

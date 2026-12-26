@@ -8,6 +8,7 @@
   import { islandIcon } from '../../ui/art/island-icons';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Icon from '../../ui/components/Icon.svelte';
+  import ModalSheet from '../../ui/components/ModalSheet.svelte';
   import { challengeTracks } from './challenges';
   import { islandNames, tracks } from './content';
   import { earned, islandHome, islandRoute, memberLabel, readIslandHistory } from './history';
@@ -95,6 +96,7 @@
     difficulty: params.difficulty,
   });
   let switching = $state(false);
+  let waiting = $state(false);
   let error = $state('');
 
   $effect(() => {
@@ -116,13 +118,16 @@
     if (!legacy && !switching && app.repo === repo && app.profile?.id === run.profileId)
       app.route = islandRoute(p, from);
   }
+  /** 交棒只显示下一位的提示。等本人接棒后再切档开局，换座时间不计入练习。 */
   async function handOff() {
     if (
       !relay ||
       legacy ||
       !valid ||
       switching ||
+      (!last && !waiting) ||
       !success ||
+      app.rest ||
       app.repo !== repo ||
       app.profile?.id !== run.profileId
     )
@@ -130,6 +135,7 @@
     const person = last ? members[0] : next;
     if (!person) return;
     switching = true;
+    error = '';
     try {
       const route = last
         ? home
@@ -143,6 +149,7 @@
           );
       await app.selectProfile(person, route);
     } catch {
+      waiting = false;
       error = '切换成员没有成功，请返回海岛再试。';
     } finally {
       switching = false;
@@ -306,7 +313,14 @@
         {#if success}
           {@const person = last ? members[0] : next}
           {#if person}
-            <button class="cap btn sun" disabled={switching} onclick={handOff}>
+            <button
+              class="cap btn sun"
+              disabled={switching}
+              onclick={() => {
+                if (last) void handOff();
+                else waiting = true;
+              }}
+            >
               {last ? '回到' : '交给'}
               {memberLabel(person, app.profiles)}
               <Icon name="users" size={21} />
@@ -356,7 +370,40 @@
   </div>
 </div>
 
+{#if next && relay && valid && success && !legacy && !app.rest}
+  <ModalSheet
+    open={waiting}
+    title={`轮到${memberLabel(next, app.profiles)}了`}
+    subtitle={`家庭接力 · 第 ${relay.leg + 2} / ${members.length} 棒`}
+    busy={switching}
+    onClose={() => (waiting = false)}
+  >
+    <div class="handoff">
+      <Avatar name={next.avatar} frame={next.settings.avatarFrame} size={86} />
+      <p>坐好，摸到 F 和 J 上的凸点。接棒后才开始计时。</p>
+      <button
+        type="button"
+        class="cap btn sun"
+        data-modal-focus
+        disabled={switching}
+        onclick={handOff}
+      >
+        {switching ? '正在换人…' : '我准备好了，接棒'}
+        {#if !switching}<kbd class="shortcut">空格</kbd>{/if}
+      </button>
+    </div>
+  </ModalSheet>
+{/if}
+
 <style>
+  .handoff {
+    display: grid;
+    gap: 16px;
+    justify-items: center;
+    text-align: center;
+    font-weight: 700;
+    padding-bottom: 6px;
+  }
   :global(.activity-screen .stage):has(.logbook) {
     padding-block: clamp(3px, 1vh, 14px) 10px;
   }

@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DB_VERSION, openDb, type Profile, type SessionRec } from './db';
+import { prepareMemberArchive } from './member-archive';
 import { Repo, SNAPSHOT_KEEP } from './repo';
 import { coinsFor, SHOP } from '../engine/combo';
 import { missingThemes, themeItems, themePrices } from '../engine/island-style';
@@ -49,6 +50,43 @@ async function mk(avatar: string, name?: string): Promise<Profile> {
 beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
   repo = new Repo(await openDb());
+});
+
+describe('删除前的文件回读', () => {
+  it('只核对本次完整文件，隔离兄弟姐妹，待上传或草稿变化时中止', async () => {
+    const p = await mk('bear');
+    const sibling = await mk('cat');
+    await repo.db.add('sessions', session(p.id, 1));
+    await repo.db.add('sessions', session(sibling.id, 2));
+    const data = {
+      familyId: 'a',
+      profile: p,
+      progress: [],
+      keyStats: [],
+      sessions: [],
+      familyItems: [],
+    };
+    vi.stubGlobal('fetch', async () => Response.json({ revision: 'test', data }));
+    try {
+      const archive = await prepareMemberArchive(repo, 'a', p.id);
+      const text = await archive.file.text();
+      expect(text).not.toContain(sibling.id);
+      expect(archive.sessions).toBe(1);
+      expect(await archive.matches(new Blob([text]))).toBe(true);
+      expect(await archive.matches(new Blob([text.slice(0, -1)]))).toBe(false);
+      expect(await archive.matches(new Blob(['X' + text.slice(1)]))).toBe(false);
+      expect(await archive.revision()).toBe('test');
+      await repo.setMeta(`creative-drafts:${p.id}`, [
+        { id: 'a', title: '草稿', payload: {}, savedAt: 1 },
+      ]);
+      await expect(archive.revision()).rejects.toThrow('archive changed');
+      await repo.db.put('outbox', { memberId: p.id, clientId: 'pending', rec: {}, ver: 1 });
+      await expect(archive.revision()).rejects.toThrow('pending archive');
+      await expect(prepareMemberArchive(repo, 'b', p.id)).rejects.toThrow('archive changed');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('Repo', () => {

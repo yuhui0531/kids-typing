@@ -228,6 +228,14 @@ export function getXiaobaDraft(mapSeed: number): XiaobaBrokenRoute {
   return XIAOBA_BROKEN_ROUTES[index]!;
 }
 
+/** 只有预设错误仍是唯一差异时才推荐修改行。增删行或改动其他指令后仅展示实际轨迹。 */
+export function repairHintLine(draft: XiaobaBrokenRoute, lines: readonly string[]): number | null {
+  if (lines.length !== draft.solutionLines.length) return null;
+  const index = draft.brokenLines.findIndex((line, i) => line !== draft.solutionLines[i]);
+  if (index < 0 || lines[index] === draft.solutionLines[index]) return null;
+  return lines.every((line, i) => i === index || line === draft.solutionLines[i]) ? index : null;
+}
+
 function buildTransformedIsland(
   size: number,
   coords: readonly (readonly [number, number])[],

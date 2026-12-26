@@ -29,7 +29,7 @@
     type RainEvidence,
     type RainDrop,
   } from '../../engine/rain';
-  import { rainPauseHint, rainRemainingMs } from '../rain-play';
+  import { rainHasInput, rainPauseHint, rainRemainingMs } from '../rain-play';
 
   let { mode }: { mode: string } = $props();
 
@@ -78,6 +78,17 @@
   const saveKey = `rain:${app.profile!.id}:${game.id}` as const;
   const repo = app.repo!;
 
+  // 回放数据保持普通对象供本机存档使用，只把参与状态同步给界面。
+  let participated = $state(false);
+  const exitLabel = $derived(participated ? '结束并保存' : '回游戏大厅');
+
+  /** 顶栏和暂停页共用退出路径，空局返回大厅时不创建成绩。 */
+  function leaveGame() {
+    if (app.rest || restartOpen || (phase !== 'run' && phase !== 'paused')) return;
+    if (participated) void end(true);
+    else app.route = { name: 'games' };
+  }
+
   function say(t: string, ms = 1400) {
     banner = t;
     setTimeout(() => banner === t && (banner = ''), ms);
@@ -85,6 +96,7 @@
 
   /** 同步模拟状态，只由视图决定渲染时的比例。 */
   function render() {
+    participated = rainHasInput(evidence);
     drops = run.drops.map((drop) => ({ ...drop }));
     lockId = run.lockId;
     score = run.score;
@@ -102,6 +114,7 @@
     phase = 'paused';
     last = undefined;
     cancelAnimationFrame(raf);
+    if (!participated) return true;
     try {
       await repo.saveRainDraft(saveKey, {
         evidence,
@@ -186,16 +199,10 @@
     phase = 'ready';
   }
 
+  /** 重来会重置已经开始的掉落过程，仍按原规则确认。 */
   function requestRestart(source: 'bar' | 'pause') {
     if (!loaded || !canOpenRestart({ rest: app.rest, phase }) || restartOpen) return;
-    if (
-      !hasRainAction({
-        elapsed,
-        eventCount: evidence.events.length,
-        score,
-        missed,
-      })
-    ) {
+    if (!hasRainAction({ elapsed, eventCount: evidence.events.length, score, missed })) {
       resetRainState();
       return;
     }
@@ -234,10 +241,15 @@
   async function end(exit = false) {
     if (app.rest || phase === 'saving' || phase === 'over') return;
     if (phase === 'run') closeWindow();
+    cancelAnimationFrame(raf);
+    // 没有输入也可能自然耗尽爱心。允许再玩，跳过计局、成绩和奖励。
+    if (!participated) {
+      phase = 'over';
+      return;
+    }
     const myEpoch = restartEpoch;
     exitAfterSave = exit;
     phase = 'saving';
-    cancelAnimationFrame(raf);
     try {
       ({
         record,
@@ -335,7 +347,8 @@
     void repo
       .loadRainDraft(saveKey)
       .then((draft) => {
-        if (!live || restartEpoch !== mountEpoch || !draft) return;
+        // 旧版本只经过计时也会存档，忽略这种空局，避免每次进来都提示续玩。
+        if (!live || restartEpoch !== mountEpoch || !draft || !rainHasInput(draft.evidence)) return;
         run = new RainRun(game, draft.evidence.keys, draft.evidence.seed);
         for (const [at, key] of draft.evidence.events) {
           run.advance(at);
@@ -390,7 +403,9 @@
 >
   <div class="pbar pagecol">
     <div class="rain-nav">
-      <button type="button" class="cap btn small" onclick={() => end(true)}> ← 游戏 </button>
+      <button type="button" class="cap btn small" onclick={leaveGame}>
+        {exitLabel}
+      </button>
       <button
         type="button"
         class="cap btn small"
@@ -524,7 +539,9 @@
     >
       <Mascot cheer={0} size={84} dressed={false} />
       <div class="h2" id="rain-pause-title">{pauseHint || '休息一下'}</div>
-      <p class="pause-sub">先歇一会儿，随时可以接着玩</p>
+      <p class="pause-sub">
+        {participated ? '结束后会保存这局成绩，回到游戏大厅。' : '先歇一会儿，随时可以接着玩'}
+      </p>
       <div class="pause-actions">
         <button type="button" class="cap btn primary" onclick={start} use:focusControl>
           继续练习
@@ -532,18 +549,8 @@
         <button type="button" class="cap btn" onclick={() => requestRestart('pause')}>
           这局重来
         </button>
-        <button
-          type="button"
-          class="cap btn"
-          onclick={() => {
-            if (hasRainAction({ elapsed, eventCount: evidence.events.length, score, missed })) {
-              void end(true);
-            } else {
-              app.route = { name: 'games' };
-            }
-          }}
-        >
-          回游戏大厅
+        <button type="button" class="cap btn" onclick={leaveGame}>
+          {exitLabel}
         </button>
       </div>
     </div>
@@ -572,7 +579,9 @@
     <div class="cap sheet score-sheet">
       <Mascot {cheer} size={100} />
       {#if record}<span class="record-chip"><Icon name="trophy" size={16} />新纪录！</span>{/if}
-      <h2 class="h2" tabindex="-1" use:focusControl>到了第 {level} 关，得了 {score} 分</h2>
+      <h2 class="h2" tabindex="-1" use:focusControl>
+        {participated ? `到了第 ${level} 关，得了 ${score} 分` : '这局没有按键，未计入成绩'}
+      </h2>
       <div class="over-stats">
         <span><Icon name="flame" size={18} />最高连击 <b>{maxCombo}</b></span>
         {#if earned}<span class="coin">

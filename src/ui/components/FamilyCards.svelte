@@ -1,8 +1,11 @@
-<!-- 家长区的家庭账户卡：同步状态、密码、恢复码、PIN、退出、注销 -->
+<!-- 家长区的家庭账户卡：同步状态、密码、恢复码、PIN、退出、注销。by AI.Coding -->
 <script lang="ts">
   import { app } from '../state.svelte';
   import { api, errorText } from '../../store/family';
   import { copyText } from '../clipboard';
+  import ModalSheet from './ModalSheet.svelte';
+  import { tick } from 'svelte';
+  import PinField from './PinField.svelte';
   import Icon from './Icon.svelte';
   import SyncChip from './SyncChip.svelte';
 
@@ -25,20 +28,34 @@
 
   // ---- 账户 ----
   let recovery = $state('');
-  let panel = $state<'' | 'pin' | 'delete'>('');
+  let copyButton = $state<HTMLButtonElement>();
+  type Panel = '' | 'pin' | 'delete' | 'recovery';
+  let panel = $state<Panel>('');
+  /** 切换敏感表单时丢弃旧输入，防止登录密码在不同操作间复用。 */
+  function switchPanel(next: Panel) {
+    password = newPin = confirmName = msg = '';
+    panel = next;
+  }
+  /** 复制失败时显示可操作的替代方法。 */
+  async function copyRecovery() {
+    msg = (await copyText(recovery)) ? '已复制恢复码' : '未能复制，请选中恢复码手动复制';
+  }
   let password = $state('');
   let newPin = $state('');
   let confirmName = $state('');
 
+  /** 二次确认后再换码，保留展示直到家长明确记好。 */
   const newRecovery = () =>
     run(async () => {
       recovery = (await api<{ recoveryCode: string }>('POST', '/api/recovery-code')).recoveryCode;
+      await tick();
+      copyButton?.focus();
     });
+  /** 密码验证通过后沿用统一的 PIN 到期计时。 */
   const resetPin = () =>
     run(async () => {
       if (!/^\d{4}$/.test(newPin)) return void (msg = 'PIN 是 4 位数字');
-      const r = await api<{ pinUntil: number }>('PUT', '/api/pin', { pin: newPin, password });
-      app.pinUntil = r.pinUntil;
+      await app.verifyPin(newPin, password);
       panel = '';
       password = newPin = '';
       msg = 'PIN 改好了';
@@ -77,42 +94,93 @@
     >
       改密码
     </button>
-    <button class="cap btn small" disabled={busy || !online} onclick={newRecovery}>
+    <button
+      class="cap btn small"
+      disabled={busy || !online || !!recovery}
+      onclick={() => switchPanel('recovery')}
+    >
       换恢复码
     </button>
-    <button class="cap btn small" onclick={() => (panel = panel === 'pin' ? '' : 'pin')}>
+    <button
+      class="cap btn small"
+      disabled={busy}
+      onclick={() => switchPanel(panel === 'pin' ? '' : 'pin')}
+    >
       重设 PIN
     </button>
     <button class="cap btn small" onclick={() => app.logout()}>退出登录</button>
   </div>
-  {#if recovery}
-    <div class="confirm2">
-      新恢复码（旧的作废了），请抄下来：<b class="rc">{recovery}</b>
-      <div class="prow">
-        <button class="cap btn small" onclick={() => void copyText(recovery)}>复制</button>
-        <button class="cap btn small" onclick={() => (recovery = '')}>记好了</button>
-      </div>
-    </div>
-  {/if}
-  {#if panel === 'pin'}
-    <div class="confirm2">
-      <input class="cap" type="password" placeholder="登录密码" bind:value={password} />
+  {#if panel === 'recovery'}
+    <ModalSheet
+      open
+      title={recovery ? '保存新恢复码' : '要更换恢复码吗？'}
+      busy={busy || !!recovery}
+      onClose={() => switchPanel('')}
+    >
+      {#if recovery}
+        <p>旧码已失效。这是新码唯一一次显示，请抄下来并妥善保存。</p>
+        <b class="rc">{recovery}</b>
+        <div class="prow">
+          <button class="cap btn small" bind:this={copyButton} onclick={copyRecovery}>复制</button>
+          <button
+            class="cap btn small primary"
+            onclick={() => {
+              recovery = '';
+              switchPanel('');
+            }}
+          >
+            记好了
+          </button>
+        </div>
+      {:else}
+        <p>换码后旧码立即失效。新码只显示一次，请准备好保存。</p>
+        <div class="prow">
+          <button
+            data-modal-focus
+            class="cap btn small"
+            disabled={busy}
+            onclick={() => switchPanel('')}
+          >
+            取消
+          </button>
+          <button class="cap btn small danger" disabled={busy || !online} onclick={newRecovery}>
+            {busy ? '正在换码…' : '确认换码'}
+          </button>
+        </div>
+      {/if}
+      {#if msg}<div class="ptip" role="status">{msg}</div>{/if}
+    </ModalSheet>
+  {:else if panel === 'pin'}
+    <form
+      class="confirm2"
+      onsubmit={(event) => {
+        event.preventDefault();
+        void resetPin();
+      }}
+    >
       <input
         class="cap"
-        inputmode="numeric"
-        maxlength="4"
-        placeholder="新 PIN"
-        bind:value={newPin}
+        type="password"
+        placeholder="登录密码"
+        autocomplete="current-password"
+        aria-label="登录密码"
+        bind:value={password}
       />
-      <button class="cap btn small" disabled={busy} onclick={resetPin}>确定</button>
-    </div>
+      <PinField compact bind:value={newPin} disabled={busy} label="新 PIN" placeholder="新 PIN" />
+      <div class="prow">
+        <button class="cap btn small" type="button" disabled={busy} onclick={() => switchPanel('')}>
+          取消
+        </button>
+        <button class="cap btn small primary" disabled={busy || !online}>确认重设</button>
+      </div>
+    </form>
   {:else if panel === 'delete'}
     <div class="confirm2">
       注销后这个家庭的全部数据都会删掉，不能恢复。请输入家庭名称和登录密码：
       <input class="cap" placeholder={app.family!.name} bind:value={confirmName} />
       <input class="cap" type="password" placeholder="登录密码" bind:value={password} />
       <div class="prow">
-        <button class="cap btn small" onclick={() => (panel = '')}>取消</button>
+        <button class="cap btn small" disabled={busy} onclick={() => switchPanel('')}>取消</button>
         <button class="cap btn small danger" disabled={busy} onclick={deleteFamily}>
           永久注销
         </button>
@@ -120,12 +188,12 @@
     </div>
   {:else}
     <div class="danger-zone">
-      <button class="link" onclick={() => (panel = 'delete')}>
+      <button class="link" disabled={busy} onclick={() => switchPanel('delete')}>
         <Icon name="trash" size={16} /> 注销家庭账户
       </button>
     </div>
   {/if}
-  {#if msg}<div class="ptip">{msg}</div>{/if}
+  {#if msg && panel !== 'recovery'}<div class="ptip" role="status">{msg}</div>{/if}
 </section>
 
 <style>

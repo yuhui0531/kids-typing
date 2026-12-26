@@ -90,6 +90,11 @@
     mau: '本月 ' + ymd(monthStart(last)).slice(5) + ' 至 ' + ymd(last).slice(5),
   }}
   <p class="as-of">数据截至 <time>{stamp(d.asOf)}</time>（UTC+8）</p>
+  <!-- 沿用后台既有的统计范围，单列同一时段的活动记录。 -->
+  <p class="muted">
+    有效练习和活跃度只统计正式课程及加练。游戏与活动另列。
+    <a href={href('records', { kind: 'activity', ...range })}>查看期间活动记录 →</a>
+  </p>
   <div class="metric-groups">
     {#each groups as group (group.title)}
       <section class="metric-group" style:--metric-count={group.metrics.length}>
@@ -154,7 +159,7 @@
       ]}
     />
     <Chart
-      title="练习趋势"
+      title="练习趋势 · 课程及加练"
       labels={d.charts.practice.map((r) => ymd(r.day))}
       series={[
         { label: '练习次数', values: d.charts.practice.map((r) => r.n) },

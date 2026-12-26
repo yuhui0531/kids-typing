@@ -94,7 +94,7 @@
       <button type="button" class="cap btn small" onclick={onClose}>关闭</button>
       <button type="button" class="cap btn small primary" onclick={printPostcard}>
         <Icon name="download" size={18} />
-        打印明信片
+        打印
       </button>
     </div>
   </div>

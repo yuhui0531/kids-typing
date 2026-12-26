@@ -1,4 +1,4 @@
-// IndexedDB 封装（design.md 3.5）：本机小库 kids-typing 只记当前家庭和令牌；登录的家庭各用一个 kids-typing-f-<familyId>（family-design 1.5）。
+// IndexedDB 封装（design.md 3.5）：本机小库 kids-typing 只记当前家庭和令牌；登录的家庭各用一个 kids-typing-f-<familyId>（family-design 1.5）。by AI.Coding
 
 import type {
   ActivityEvidence,
@@ -213,6 +213,10 @@ export interface RainDraft {
 }
 
 export interface Meta {
+  /** 家庭库内按成员隔离。核对期间为有期限的占用，已删仅留 ID，防止迟到写入。 */
+  memberDeletions?: Record<string, 'removed' | { owner: string; until: number }>;
+  /** 离线交还孩子时先锁本机，恢复联网后撤销当前会话的家长授权。 */
+  pendingPinLock?: boolean;
   [coinRevision: `coin-revision:${string}`]: string | undefined;
   [rain: `rain:${string}`]: RainDraft | undefined;
   [activity: `activity:${string}`]: ActivityRun | undefined;
@@ -238,6 +242,8 @@ export interface Meta {
   /** 已把服务端没确认过的旧格式课程记录重新排队（见 Repo.requeueUnconfirmedLessons） */
   lessonRequeue?: boolean;
   lastMemberId?: string;
+  /** 仅当前设备的家庭库记住是否先选人，不参与家庭同步。 */
+  chooseMemberOnStart?: boolean;
   dirtyMembers?: string[] | Record<string, string>;
 }
 

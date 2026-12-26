@@ -1,5 +1,5 @@
 <!-- 游戏大厅：各种"雨"，学到对应单元就解锁；顶部推荐一局，下面是全部游戏和解锁进度。
-     数字键 1–6 直接开始，Esc 回地图 -->
+     数字键 1–6 直接开始，Esc 回地图。by AI.Coding -->
 <script lang="ts">
   import PageHeader from '../components/PageHeader.svelte';
   import GameEmblem, { gameLookOf } from '../components/GameEmblem.svelte';
@@ -7,7 +7,8 @@
   import MedalRow from '../components/MedalRow.svelte';
   import { GAMES, MEDALS } from '../../content/games';
   import { LESSONS } from '../../content/lessons';
-  import { isCleared } from '../../engine/progress';
+  import { isCleared, requiredProgress } from '../../engine/progress';
+  import { canUseShortcut } from '../../input/keyboard';
   import { unlockAudio } from '../../audio/sound';
   import { prefersReducedMotion } from 'svelte/motion';
   import { app } from '../state.svelte';
@@ -26,14 +27,14 @@
   const animated = $derived(
     app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
+  /** 与地图共用先修规则，跳过选做的小考。 */
   const unlockInfo = (id: string) => {
-    const idx = LESSONS.findIndex((l) => l.id === id);
-    const lesson = LESSONS[idx];
-    const done = LESSONS.slice(0, idx + 1).filter((l) => isCleared(app.progress[l.id])).length;
+    const lesson = LESSONS.find((l) => l.id === id);
+    const { total, left } = requiredProgress(id, LESSONS, app.progress);
     return {
       name: lesson ? `${lesson.id}「${lesson.title}」` : id,
-      done,
-      total: idx + 1,
+      done: total - left,
+      total,
     };
   };
   const unlocked = $derived(GAMES.filter((g) => open(g.unlockAfter)));
@@ -56,7 +57,9 @@
     app.route = { name: 'rain', mode: g.id };
   }
 
+  /** 数字直达仅响应普通按键，输入法和系统快捷键优先。 */
   function onkeydown(e: KeyboardEvent) {
+    if (!canUseShortcut(e)) return;
     if (e.key === 'Escape') app.route = { name: 'map' };
     else if (/^[1-9]$/.test(e.key)) play(+e.key - 1);
   }

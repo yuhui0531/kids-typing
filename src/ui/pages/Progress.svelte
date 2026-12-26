@@ -1,4 +1,4 @@
-<!-- 我的进步：读这个成员的全部记录交给 ProgressView。带 memberId 时是家长只读视角，返回家长区 -->
+<!-- 我的进步：按成员读取全部记录，家长查看时保留只读视角。by AI.Coding -->
 <script lang="ts">
   import PageHeader from '../components/PageHeader.svelte';
   import type { FamilyItem, VariantExposure } from '../../activities/types';
@@ -7,7 +7,6 @@
   import type { Profile, SessionRec } from '../../store/db';
   import { app } from '../state.svelte';
   import { fingeringLearned, suggestedFinger } from '../../content/fingering';
-  import FingerDrillButton from '../components/FingerDrillButton.svelte';
   import ProgressView from '../components/ProgressView.svelte';
 
   const route = $derived(
@@ -83,10 +82,8 @@
           fingeringLearned(data.progress),
           member.settings.postureChecks?.at(-1)?.fingers,
         )}
-    {#if finger}
-      <div class="pagecol"><FingerDrillButton {finger} sessions={data.sessions} /></div>
-    {/if}
     <ProgressView
+      {finger}
       progress={data.progress}
       keyStats={data.keyStats}
       sessions={data.sessions}

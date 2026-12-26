@@ -280,8 +280,21 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await page.keyboard.press('Space');
   const hud = page.locator('.pbar');
   await expect(hud.getByRole('img', { name: '还剩 5 颗心' })).toBeVisible();
+  // 只有时间流逝时，退出不能结算也不能留下暂停快照。
+  await expect(page.locator('.drop').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  const pause = page.getByRole('dialog', { name: '休息一下' });
+  await pause.getByRole('button', { name: '回游戏大厅' }).click();
+  await expect(page.getByText('还没玩过，来试试第一局！')).toBeVisible();
+  await page.getByRole('button', { name: /字母雨/ }).click();
+  await expect(page.getByText('准备好了按')).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(hud.getByRole('img', { name: '还剩 5 颗心' })).toBeVisible();
   await page.keyboard.press('x'); // 雨里没有 x
   await expect(hud.getByRole('img', { name: '还剩 5 颗心' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(pause.getByRole('button', { name: '结束并保存' })).toBeVisible();
+  await pause.getByRole('button', { name: '继续练习' }).click();
   for (let hit = 0; hit < 10;) {
     const d = page.locator('.drop:not(.pop)').first();
     await d.waitFor();

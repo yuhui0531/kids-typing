@@ -118,7 +118,11 @@
     </span>
   </header>
   <section class="panel">
-    <h2>练习概况</h2>
+    <h2>练习概况 · 课程及加练</h2>
+    <p class="muted">
+      游戏和活动不计入以下汇总。
+      <a href={href('records', { family: data.family.id, kind: 'activity' })}>单看家庭活动 →</a>
+    </p>
     <dl class="facts">
       <div>
         <dt>有效练习</dt>

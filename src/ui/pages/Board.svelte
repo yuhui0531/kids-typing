@@ -1,6 +1,6 @@
-<!-- 本周排行：家庭总览、各项领奖台、每人一周打卡。 -->
+<!-- 家庭总览、各项领奖台和每周打卡使用同一周次。by AI.Coding -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import { BOARD_MIN_CHARS, BOARD_MIN_SAMPLES, type BoardRow } from '../../engine/metrics';
   import { DAY, monthDay, weekStart, weekday, ymd } from '../../engine/time';
@@ -38,7 +38,14 @@
   });
   let msg = $state('');
   let retry = $state(0);
-  const week = $derived(weekStart(Date.now()) - back * 7 * DAY);
+  // 页面跨午夜仍指向对应的自然周。
+  let now = $state(Date.now());
+  onMount(() => {
+    const timer = setInterval(() => (now = Date.now()), 60000);
+    return () => clearInterval(timer);
+  });
+  const period = $derived(back ? '上周' : '本周');
+  const week = $derived(weekStart(now) - back * 7 * DAY);
   const compareWeek = $derived(back ? '前一周' : '上周');
   let firstLoad = true;
   let entrySync: Promise<void> | undefined;
@@ -74,7 +81,7 @@
       if (!live || repo !== app.repo) return;
       if (cached) set(cached.data, cached.at);
       if (!online) {
-        if (!cached && start === w) msg = '离线时可以看上次更新的排行。';
+        if (!cached && start === w) msg = `这台电脑还没保存${period}排行，联网后自动更新。`;
         return;
       }
       await entrySync;
@@ -126,7 +133,7 @@
   };
 
   // 新旧服务端共用领奖台，收到对应榜单才显示。
-  const rankedByScore = [
+  const rankedByScore = $derived([
     {
       key: 'score',
       t: '总分榜',
@@ -141,7 +148,7 @@
       t: '最长连击榜',
       icon: 'sparkle' as IconName,
       color: 'c-red',
-      hint: '这周哪一局连对最多',
+      hint: `${period}哪一局连对最多`,
       unit: '连',
       empty: '过一关就能上榜！',
     },
@@ -150,11 +157,11 @@
       t: '进步榜',
       icon: 'sprout' as IconName,
       color: 'c-green',
-      hint: '比这周以前多拿了几分',
+      hint: `${period}比旧纪录多拿了几分`,
       unit: '分',
       empty: '重玩以前过关的课，超过自己的纪录吧！',
     },
-  ] as const;
+  ] as const);
 
   const boards = $derived(
     board
@@ -185,8 +192,8 @@
                   t: '勤奋榜',
                   icon: 'flame' as IconName,
                   color: 'c-red',
-                  hint: '这周练了几节课',
-                  unit: '节',
+                  hint: `${period}有效练习次数`,
+                  unit: '次',
                   empty: '有 1 次有效练习就能上榜！',
                   rows: board.effort,
                   fmt: (v: number) => `${v}`,
@@ -240,7 +247,7 @@
       d: old && old[0]?.[k] !== undefined ? sum(rows, k) - sum(old, k) : null,
     });
     return [
-      item('count', '一共练了', '节课', 'book', 'c-sea'),
+      item('count', '有效练习', '次', 'book', 'c-sea'),
       item('minutes', '一起练了', '分钟', 'clock', 'c-violet'),
       item('chars', '打对了', '个字', 'keyboard', 'c-green'),
       {
@@ -283,11 +290,32 @@
     if (up) return `${up.r.nickname ?? '有人'}比${compareWeek}快了 ${up.dSpeed} 词/分，进步真大！`;
     if (fast)
       return `${fast.nickname ?? ''}${back ? '上周' : '这周'}打得最快：${Math.round(fast.value!)} 词/分！`;
-    if (hard) return `${hard.nickname ?? ''}最勤快，已经练了 ${hard.value} 节课！`;
+    if (hard)
+      return `${hard.nickname ?? '小伙伴'}最勤快，${period}完成了 ${hard.value} 次有效练习！`;
     return back ? '上周大家都在休息呢。' : '这周还没人上榜，一起去练一节吧！';
   });
 
-  const today = $derived(back ? 7 : weekday(Date.now()));
+  /** 上榜还同时受字符数限制，按当前平均长度估计的次数不能承诺一定够。 */
+  function waitingLabel(row: BoardRow) {
+    const samples = row.sampleCount;
+    const chars = row.sampleChars;
+    // 短词课每局字数少，达成次数后直接展示还差多少字符，避免建议再练十几局。
+    if (
+      samples !== undefined &&
+      chars !== undefined &&
+      samples >= BOARD_MIN_SAMPLES &&
+      chars < BOARD_MIN_CHARS
+    )
+      return back
+        ? `上周已计 ${samples} 次，共 ${chars} / ${BOARD_MIN_CHARS} 个目标字符`
+        : `已计 ${samples} 次，还差 ${BOARD_MIN_CHARS - chars} 个目标字符`;
+    const known = samples === undefined ? '' : `已计 ${samples} 次，`;
+    const estimated = samples === undefined || (row.need ?? 0) > BOARD_MIN_SAMPLES - samples;
+    return back
+      ? `上周${known}未达到完整练习门槛`
+      : `${known}${estimated ? '约' : '至少'}还需 ${row.need} 次符合条件的完整练习`;
+  }
+  const today = $derived(back ? 7 : weekday(now));
   const sign = (d: number) => (d > 0 ? `↑${d}` : d < 0 ? `↓${-d}` : '持平');
 </script>
 
@@ -295,7 +323,7 @@
 
 <section class="screen on content-screen" id="board">
   <PageHeader
-    title={back ? '上周排行' : '本周排行'}
+    title={period + '排行'}
     subtitle={label(week)}
     onBack={() => (app.route = { name: 'map' })}
   >
@@ -312,13 +340,14 @@
     {#if msg}
       <div class="cap pcard2 read-state">
         <p role="alert">{msg}</p>
-        <button class="cap btn small" onclick={() => retry++}>重试</button>
+        {#if app.online}<button class="cap btn small" onclick={() => retry++}>重试</button>{/if}
       </div>
     {:else if !board}
       <div class="cap pcard2 muted" role="status">正在读取排行…</div>
     {:else}
       {#if updated}<small class="muted" role="status">
-          更新于 {updatedLabel.format(updated)}{app.online ? '' : ' · 离线缓存'}
+          更新于 {ymd(updated)}
+          {updatedLabel.format(updated)}{app.online ? '' : ' · 离线缓存'}
         </small>{/if}
       <!-- 总览：小八播报 + 全家合计 -->
       <section class="cap pcard2 hero">
@@ -394,9 +423,11 @@
               </div>
             {:else}
               <EmptyState
-                title="领奖台还空着"
-                hint={b.empty ??
-                  `完成 ${BOARD_MIN_SAMPLES} 节课、打够 ${BOARD_MIN_CHARS} 个字就能上榜。`}
+                title={period + '领奖台还空着'}
+                hint={back && b.empty
+                  ? '上周没有符合条件的成绩。'
+                  : (b.empty ??
+                    `${period}完整练习至少 ${BOARD_MIN_SAMPLES} 次、共 ${BOARD_MIN_CHARS} 个目标字符。`)}
               >
                 {#snippet art()}
                   <svg
@@ -444,19 +475,28 @@
                         <b>{r.nickname ?? ''}</b>
                         <small>
                           {r.need
-                            ? `再练 ${r.need} 节上榜`
+                            ? waitingLabel(r)
                             : b.empty && b.t !== '勤奋榜'
-                              ? '还没上榜'
+                              ? period + '未上榜'
                               : r.speedSource
                                 ? speedSourceLabel[r.speedSource]
-                                : r.count
-                                  ? '还没有英文课速度'
-                                  : '还没开始练'}
+                                : b.t === '勤奋榜'
+                                  ? period + '暂无有效练习'
+                                  : r.count
+                                    ? '还没有英文课速度'
+                                    : '还没开始练'}
                         </small>
                       </div>
                       {#if r.need}
+                        {@const fraction =
+                          r.sampleChars === undefined
+                            ? samples / (samples + r.need)
+                            : Math.min(
+                                samples / BOARD_MIN_SAMPLES,
+                                r.sampleChars / BOARD_MIN_CHARS,
+                              )}
                         <div class="meter">
-                          <i style:width="{(samples / (samples + r.need)) * 100}%"></i>
+                          <i style:width="{fraction * 100}%"></i>
                         </div>
                       {/if}
                     </div>
@@ -476,7 +516,7 @@
           <header>
             <span class="pbadge c-sea"><Icon name="calendar" /></span>
             <div class="ttl">一周打卡</div>
-            <span class="pill">每天练了几节 · 和{compareWeek}比</span>
+            <span class="pill">每天有效练习次数 · 和{compareWeek}比</span>
           </header>
           <div class="grid" role="table">
             <div class="gh" role="row">
@@ -504,7 +544,7 @@
                       class:l3={n >= 3}
                       class:future={i > today}
                       class:today={i === today}
-                      title="周{d}：{n} 节"
+                      title="周{d} · {n} 次有效练习"
                     >
                       {n || ''}
                     </i>
@@ -523,7 +563,7 @@
                     </em>{/if}
                 </span>
                 <span class="m" role="cell" data-k="准确率">
-                  {p.acc !== null ? pct(p.acc) : '–'}<small>%</small>
+                  {p.acc !== null ? pct(p.acc) + '%' : '–'}
                   {#if p.dAcc !== null}<em class:up={p.dAcc > 0} class:down={p.dAcc < 0}>
                       {sign(p.dAcc)}
                     </em>{/if}
@@ -535,9 +575,9 @@
       {/if}
 
       <p class="ptip foot">
-        每周一 0 点重新开始。速度榜和准确率榜要完成 {BOARD_MIN_SAMPLES} 节课、打够 {BOARD_MIN_CHARS}
-        个字才上榜。勤奋榜练了就算。 总分榜把本周每课的最高分加起来；最长连击榜取本周通关局中最长的一次。
-        进步榜只算以前玩过的课，把本周超过旧纪录的分数加起来。
+        每周一 0 点重新开始。勤奋榜统计有目标的正式课、加练和合格出海活动，已完成或满 30
+        秒算一次。入门和游戏不计入。 速度榜和准确率榜只统计已完成且无异常的正式课和加练，至少 {BOARD_MIN_SAMPLES}
+        次、共 {BOARD_MIN_CHARS} 个目标字符。 英文速度不含中文课和邮局。总分榜累加{period}每课最高分，最长连击榜看{period}通关局，进步榜看{period}超过旧纪录的总分。
       </p>
     {/if}
   </div>
@@ -775,6 +815,7 @@
   }
   .wtop {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: 10px;
     font-size: 16px;
@@ -782,7 +823,7 @@
   .wtop small {
     color: var(--ink-soft);
     font-weight: 700;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .meter {
     height: 8px;

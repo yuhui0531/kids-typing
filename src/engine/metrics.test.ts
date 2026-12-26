@@ -84,6 +84,21 @@ it('周榜候场只用完成样本，邮局和中文课各自说明没有 WPM �
   });
 });
 
+it('短课上榜按目标字符累计，不能把估算的练习次数当成硬性要求', () => {
+  const runs = Array.from({ length: 3 }, () => ({
+    ...r({ refId: '10-2', targetChars: 16, firstTryCorrect: 13 }),
+    memberId: 'child',
+  }));
+  const board = leaderboard([{ id: 'child', avatar: 'cat' }], runs, monEarly);
+  expect(board.speed[0]).toMatchObject({
+    sampleCount: 3,
+    sampleChars: 48,
+    chars: 39,
+    need: 16,
+    value: null,
+  });
+});
+
 it('家庭挑战榜只排 UTC+8 当天每人最高过关分，珊瑚题不进入周榜', () => {
   const members = [
     { id: 'a', avatar: 'cat' },

@@ -1,4 +1,4 @@
-// 家庭平台：/api 接口调用，以及"上传队列 → 下载增量"的同步（family-design 3.2、4.1）。
+// 家庭平台：/api 接口调用，以及"上传队列 → 下载增量"的同步（family-design 3.2、4.1）。by AI.Coding
 
 import type { FamilyItem } from '../activities/types';
 import { CHALLENGE_ID } from '../content/lessons';
@@ -79,6 +79,9 @@ export function errorText(e: unknown): string {
     'wrong account or password': '账号或密码不对',
     'wrong account or code': '账号或恢复码不对',
     'wrong password': '密码不对',
+    'member missing': '此档案已变更，请先同步。',
+    'pending archive': '还有内容没同步。请联网完成同步，确认没有待保存成绩后再试。',
+    'archive changed': '孩子的数据刚刚有变化，保留了档案。请重新下载并核对文件。',
     'wrong pin': 'PIN 不对',
     'pin required': '请输入家长 PIN（10 分钟后要重新输入）',
     locked: '输错太多次，过一会儿再试',

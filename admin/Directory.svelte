@@ -258,7 +258,8 @@
       {@const expected = params.expected === 'null' ? null : Number(params.expected)}
       {#if metric === 'practice' || metric === 'cumPractice'}
         <p class="comparison">
-          正式课程和加练有练习目标，且已完成或练满 30 秒，就计入有效练习。可疑记录会单独标记。
+          正式课程及加练有练习目标，且已完成或练满 30
+          秒，就计入有效练习。入门、游戏与活动不计入。可疑记录会单独标记。
         </p>
       {/if}
       <p class="comparison">

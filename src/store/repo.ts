@@ -9,7 +9,7 @@ import {
 } from '../engine/stash';
 import type { ActivityRun, FamilyItem, Json, VariantExposure } from '../activities/types';
 import { ymd } from '../engine/time';
-import type { IDBPObjectStore } from 'idb';
+import type { IDBPObjectStore, IDBPTransaction } from 'idb';
 import { applyObservations, type KeyStat } from '../engine/adaptive';
 import type { KeyObservation } from '../engine/session';
 import {
@@ -26,6 +26,8 @@ import type {
   DB,
   Schema,
   Meta,
+  CachedBoard,
+  Snapshot,
   LocalFamilyItem,
   OutboxRec,
   Profile,
@@ -159,6 +161,61 @@ type MetaStore = IDBPObjectStore<Schema, StoreNames, 'meta', 'readwrite'>;
 type CoinStore = IDBPObjectStore<Schema, StoreNames, 'coinRecords', 'readwrite'>;
 
 type DirtyMember = { profile: Profile; revision: string };
+
+/** 成员锁挂在当前家庭库。写入前与业务数据共用事务，不能先读后开写事务。 */
+async function memberDeletions(meta: MetaStore) {
+  return ((await meta.get('memberDeletions')) as Meta['memberDeletions']) ?? {};
+}
+
+/** 保护期内允许稍后重试；只有已确认删除的档案才让旧窗口放弃待写记录。 */
+async function checkWritable(meta: MetaStore, id: string) {
+  const guard = (await memberDeletions(meta))[id];
+  if (guard === 'removed') throw new MissingProfileError();
+  if (guard && guard.until > Date.now()) throw new Error('家长正在处理这个档案，请稍后重试');
+}
+
+/** 档案和写入许可并行读取，正常练习、换装等不额外等待其他窗口。 */
+async function writableProfile(tx: IDBPTransaction<Schema, StoreNames, 'readwrite'>, id: string) {
+  const [profile] = await Promise.all([
+    tx.objectStore('profiles').get(id),
+    checkWritable(tx.objectStore('meta'), id),
+  ]);
+  if (!profile) throw new MissingProfileError();
+  return profile;
+}
+
+/** 成员草稿键统一为“类型:成员 ID[:活动 ID]”。 */
+function draftOwner(key: string) {
+  return /^(?:postcard|rain|activity|activity-stash|creative-drafts|variant-exposure|posture-tip):([^:]+)/.exec(
+    key,
+  )?.[1];
+}
+
+/** 兼容只有速度、准确率的旧周榜，其余榜单也可能单独包含成员。 */
+function boardMembers(data: CachedBoard): Set<string> {
+  const ids = new Set<string>();
+  for (const rows of Object.values(data)) {
+    if (Array.isArray(rows)) for (const row of rows) ids.add(row.memberId);
+  }
+  return ids;
+}
+
+/** 每份快照保留当时的其他成员和成绩，不用今天的进度覆盖历史备份。 */
+function withoutMember(snapshots: Snapshot[], id: string): Snapshot[] {
+  return snapshots.flatMap((snapshot) => {
+    try {
+      const data: ExportData = JSON.parse(snapshot.json);
+      data.profiles = data.profiles.filter((p) => p.id !== id);
+      data.progress = data.progress.filter((p) => p.profileId !== id);
+      data.sessions = data.sessions.filter((s) => s.profileId !== id);
+      data.keyStats = data.keyStats.filter((k) => k.profileId !== id);
+      return [{ ...snapshot, json: JSON.stringify(data) }];
+    } catch {
+      // 损坏的自动快照无法安全分离成员，仅淘汰该份，继续处理其他备份。
+      return [];
+    }
+  });
+}
 
 /** 老版本只存成员 ID，第一次确认时也能识别这批待上传状态。 */
 function dirtyRevisions(value: Meta['dirtyMembers']): Record<string, string> {
@@ -319,15 +376,22 @@ export class Repo {
   }
 
   async updateProfile(p: Profile): Promise<void> {
-    await this.db.put('profiles', normalizeProfileWear(p));
+    const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
+    await checkWritable(tx.objectStore('meta'), p.id);
+    await tx.objectStore('profiles').put(normalizeProfileWear(p));
+    await tx.done;
   }
 
   /** 家长区的 PATCH 只更新服务端档案字段，本机进度仍按拉取规则合并。 */
   async mergeProfile(remote: Profile) {
-    const tx = this.db.transaction('profiles', 'readwrite');
-    const local = await tx.store.get(remote.id);
+    const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
+    const store = tx.objectStore('profiles');
+    const local = await store.get(remote.id);
     const merged = local && mergeMember(local, remote);
-    if (merged) await tx.store.put(merged);
+    if (merged) {
+      await checkWritable(tx.objectStore('meta'), remote.id);
+      await store.put(merged);
+    }
     await tx.done;
     return merged;
   }
@@ -539,6 +603,7 @@ export class Repo {
   /** 按成员和本地练习日计数，同一局重试只占一次。 */
   async claimPostureTip(profileId: string, day: number, flag: 'hunt' | 'peek', runId: string) {
     const tx = this.db.transaction('meta', 'readwrite');
+    await checkWritable(tx.store, profileId);
     const key = `posture-tip:${profileId}` as const;
     const previous = (await tx.store.get(key)) as Meta[typeof key];
     const entry = previous?.day === day ? previous : { day, hunt: [], peek: [] };
@@ -613,6 +678,7 @@ export class Repo {
   async saveRainDraft(key: `rain:${string}`, draft: RainDraft) {
     const tx = this.db.transaction(['meta', 'sessions'], 'readwrite');
     const meta = tx.objectStore('meta');
+    await checkWritable(meta, draftOwner(key)!);
     const previous = (await meta.get(key)) as RainDraft | undefined;
     const session = await tx.objectStore('sessions').index('byClient').get(draft.runId);
     const newer =
@@ -629,6 +695,7 @@ export class Repo {
   async saveActivityDraft(key: `activity:${string}`, run: ActivityRun) {
     const tx = this.db.transaction(['meta', 'sessions'], 'readwrite');
     const meta = tx.objectStore('meta');
+    await checkWritable(meta, run.profileId);
     const previous = (await meta.get(key)) as ActivityRun | undefined;
     const session = await tx.objectStore('sessions').index('byClient').get(run.runId);
     const activeMs = (draft: ActivityRun) =>
@@ -653,6 +720,7 @@ export class Repo {
   ): Promise<{ ok: boolean; draft?: ActivityRun; stashedList: ActivityRun[] }> {
     const tx = this.db.transaction(['meta', 'sessions'], 'readwrite');
     const meta = tx.objectStore('meta');
+    await checkWritable(meta, targetRun.profileId);
     const session = await tx.objectStore('sessions').index('byClient').get(targetRun.runId);
     if (session?.complete) {
       await tx.done;
@@ -685,6 +753,7 @@ export class Repo {
   ): Promise<ActivityRun[]> {
     const tx = this.db.transaction('meta', 'readwrite');
     const meta = tx.objectStore('meta');
+    await checkWritable(meta, draftOwner(key)!);
     const current = (await meta.get(key)) as ActivityRun | undefined;
     let stashMap = (await meta.get(stashKey)) as ActivityStashMap | undefined;
     if (current && current.runId === expectedRunId) {
@@ -699,6 +768,7 @@ export class Repo {
   /** 只删除同一局，保留另一标签页已经开启的玩法。 */
   async clearActivityDraft(key: `activity:${string}`, runId: string) {
     const tx = this.db.transaction('meta', 'readwrite');
+    await checkWritable(tx.store, draftOwner(key)!);
     const current = (await tx.store.get(key)) as ActivityRun | undefined;
     if (current?.runId === runId) await tx.store.delete(key);
     await tx.done;
@@ -707,6 +777,7 @@ export class Repo {
   /** 仅当 meta[key]?.runId === runId 时删除雨滴草稿。 */
   async clearRainDraft(key: `rain:${string}`, runId: string): Promise<void> {
     const tx = this.db.transaction('meta', 'readwrite');
+    await checkWritable(tx.store, draftOwner(key)!);
     const current = (await tx.store.get(key)) as RainDraft | undefined;
     if (current?.runId === runId) await tx.store.delete(key);
     await tx.done;
@@ -718,6 +789,8 @@ export class Repo {
     const byClient = tx.objectStore('sessions').index('byClient');
     let hasComplete = false;
     let cursor = await byClient.openCursor(clientId);
+    const owner = cursor?.value.profileId ?? (draftKey && draftOwner(draftKey));
+    if (owner) await checkWritable(tx.objectStore('meta'), owner);
     while (cursor) {
       if (cursor.value.complete) hasComplete = true;
       else await cursor.delete();
@@ -745,6 +818,7 @@ export class Repo {
   ): Promise<Record<string, VariantExposure>> {
     const key = `variant-exposure:${profileId}` as const;
     const tx = this.db.transaction('meta', 'readwrite');
+    await checkWritable(tx.store, profileId);
     const current = ((await tx.store.get(key)) as Meta[typeof key]) ?? {};
     const prev = current[variantId];
     const nextEntry: VariantExposure = {
@@ -774,6 +848,7 @@ export class Repo {
   ): Promise<void> {
     const key = `creative-drafts:${profileId}:${activityId}` as const;
     const tx = this.db.transaction('meta', 'readwrite');
+    await checkWritable(tx.store, profileId);
     const prev = ((await tx.store.get(key)) as Meta[typeof key]) ?? [];
     const next = [entry, ...prev.filter((item) => item.id !== entry.id)]
       .sort((a, b) => b.savedAt - a.savedAt)
@@ -797,6 +872,7 @@ export class Repo {
   ): Promise<void> {
     const key = `creative-drafts:${profileId}:${activityId}` as const;
     const tx = this.db.transaction('meta', 'readwrite');
+    await checkWritable(tx.store, profileId);
     const prev = ((await tx.store.get(key)) as Meta[typeof key]) ?? [];
     const next = prev.filter((item) => item.id !== copyId);
     if (next.length) await tx.store.put(next, key);
@@ -823,9 +899,28 @@ export class Repo {
   }
 
   /** 本地改动使用同一个 ID 和递增版本；联网后由服务端按权限确认。 */
-  async saveFamilyItem(item: Omit<FamilyItem, 'ver' | 'createdAt' | 'updatedAt'>, parent = false) {
-    const tx = this.db.transaction('familyItems', 'readwrite');
-    const old = await tx.store.get(item.id);
+  async saveFamilyItem(
+    item: Omit<FamilyItem, 'ver' | 'createdAt' | 'updatedAt'>,
+    parent = false,
+    expectedVersion?: number,
+  ) {
+    const tx = this.db.transaction(['familyItems', 'meta'], 'readwrite');
+    const items = tx.objectStore('familyItems');
+    const old = await items.get(item.id);
+    // 家长代改时按原作者核验，不能将作品归属切换为当前选中的孩子。
+    await checkWritable(tx.objectStore('meta'), old?.memberId ?? item.memberId);
+    // 与写入共用事务，覆盖确认框打开期间其他窗口的改动和后台拉到的新版本。
+    if (
+      expectedVersion !== undefined &&
+      (!old ||
+        old.deleted ||
+        old.ver !== expectedVersion ||
+        old.remote?.deleted ||
+        (old.remote?.ver ?? 0) > expectedVersion)
+    ) {
+      await tx.done;
+      throw new Error('家庭内容有变化，请同步后重新选择。');
+    }
     if (
       old?.deleted ||
       (old &&
@@ -862,7 +957,7 @@ export class Repo {
           } satisfies FamilyItem,
         }),
     };
-    await tx.store.put(next);
+    await items.put(next);
     await tx.done;
     return next;
   }
@@ -908,6 +1003,7 @@ export class Repo {
       ['sessions', 'progress', 'keyStats', 'outbox', 'coinRecords', 'meta'],
       'readwrite',
     );
+    await checkWritable(tx.objectStore('meta'), profileId);
     const ops: Promise<unknown>[] = [];
     if (r.outbox) ops.push(tx.objectStore('outbox').put(r.outbox));
     const sid = r.session ? tx.objectStore('sessions').put(r.session) : undefined;
@@ -1054,7 +1150,18 @@ export class Repo {
     const pending = new Set((await tx.objectStore('outbox').getAll()).map((o) => o.memberId));
     const profiles = tx.objectStore('profiles');
     const meta = tx.objectStore('meta');
+    const guards = await memberDeletions(meta);
+    let skipped = false;
+    // 旧窗口可能最后才收到删除前的增量。已删数据永久跳过，核对中的数据稍后重拉。
+    const protectedMember = (id: string) => {
+      const guard = guards[id];
+      if (guard === 'removed') return true;
+      if (!guard || guard.until <= Date.now()) return false;
+      skipped = true;
+      return true;
+    };
     for (const m of p.members) {
+      if (protectedMember(m.id)) continue;
       await profiles.put(mergeMember(await profiles.get(m.id), m));
       if (m.variantExposure && typeof m.variantExposure === 'object') {
         const expKey = `variant-exposure:${m.id}` as const;
@@ -1064,9 +1171,9 @@ export class Repo {
       }
     }
     // 跳过了的进度：游标不前进，下次还会再拉到
-    let skipped = false;
     let changed = p.members.length > 0 || p.deleted.length > 0;
     for (const x of p.progress) {
+      if (protectedMember(x.profileId)) continue;
       if (pending.has(x.profileId)) skipped = true;
       else {
         await tx.objectStore('progress').put(x);
@@ -1074,6 +1181,7 @@ export class Repo {
       }
     }
     for (const x of p.keyStats) {
+      if (protectedMember(x.profileId)) continue;
       if (pending.has(x.profileId)) skipped = true;
       else {
         await tx.objectStore('keyStats').put(x);
@@ -1083,6 +1191,7 @@ export class Repo {
     const byClient = tx.objectStore('sessions').index('byClient');
     const fresh: Record<string, number> = {};
     for (const { memberId, ...r } of p.records) {
+      if (protectedMember(memberId)) continue;
       const cur = await byClient.get(r.clientId!);
       if (cur && (cur.ver ?? 0) > (r.ver ?? 0)) continue;
       if (r.complete && !cur?.complete) fresh[memberId] = (fresh[memberId] ?? 0) + 1;
@@ -1098,6 +1207,7 @@ export class Repo {
     }
     const items = tx.objectStore('familyItems');
     for (const item of p.familyItems ?? []) {
+      if (protectedMember(item.memberId)) continue;
       const local = await items.get(item.id);
       const next: LocalFamilyItem | undefined =
         local?.pending && !item.deleted
@@ -1116,8 +1226,40 @@ export class Repo {
     return changed ? fresh : undefined;
   }
 
+  /** 最终复核到删除期间只占用当前成员。网络请求不持有数据库事务，崩溃后最长一分钟恢复。 */
+  async deleteAfterConfirmation(id: string, confirm: (until: number) => Promise<boolean>) {
+    const tx = this.db.transaction('meta', 'readwrite');
+    const guards = await memberDeletions(tx.store);
+    const previous = guards[id];
+    if (previous === 'removed') throw new MissingProfileError();
+    if (previous && previous.until > Date.now()) throw new Error('其他窗口正在处理这个档案');
+    const owner = crypto.randomUUID();
+    const until = Date.now() + 60000;
+    await tx.store.put({ ...guards, [id]: { owner, until } }, 'memberDeletions');
+    await tx.done;
+    let removed = false;
+    try {
+      if (!(await confirm(until))) return false;
+      await this.dropProfile(id, owner);
+      removed = true;
+      return true;
+    } finally {
+      if (!removed) {
+        // 取消、复核失败和网络中断只释放本次占用，不影响接手的窗口或已确认的删除。
+        const release = this.db.transaction('meta', 'readwrite');
+        const current = await memberDeletions(release.store);
+        const guard = current[id];
+        if (guard && guard !== 'removed' && guard.owner === owner) {
+          delete current[id];
+          await release.store.put(current, 'memberDeletions');
+        }
+        await release.done;
+      }
+    }
+  }
+
   /** 删掉一个成员在本机的全部数据（家庭模式：服务端已删除） */
-  async dropProfile(id: string): Promise<void> {
+  async dropProfile(id: string, owner?: string): Promise<void> {
     const stores = [
       'profiles',
       'progress',
@@ -1130,15 +1272,38 @@ export class Repo {
     ] as const;
     const tx = this.db.transaction(stores, 'readwrite');
     const range = IDBKeyRange.bound([id, ''], [id, '￿']);
-    await tx.objectStore('profiles').delete(id);
     const meta = tx.objectStore('meta');
+    const guards = await memberDeletions(meta);
+    const guard = guards[id];
+    if (
+      owner &&
+      guard !== 'removed' &&
+      (!guard || guard.owner !== owner || guard.until <= Date.now())
+    )
+      throw new Error('删除确认已过期，请同步确认档案状态');
+    await meta.put({ ...guards, [id]: 'removed' }, 'memberDeletions');
+    await tx.objectStore('profiles').delete(id);
     const coins = tx.objectStore('coinRecords');
     for (const key of await coins.index('byProfile').getAllKeys(id)) await coins.delete(key);
     await meta.put(crypto.randomUUID(), `coin-revision:${id}`);
     this.coinCache.delete(id);
     await meta.delete(`postcard:${id}`);
     await meta.delete(`variant-exposure:${id}`);
+    if ((await meta.get('lastMemberId')) === id) await meta.delete('lastMemberId');
+    const snapshots = (await meta.get('snapshots')) as Meta['snapshots'];
+    if (snapshots?.length) {
+      const kept = withoutMember(snapshots, id);
+      await meta.put(kept, 'snapshots');
+      if (kept[0]) await meta.put(kept[0].at, 'lastSnapshotAt');
+      else await meta.delete('lastSnapshotAt');
+    }
     for (const key of await meta.getAllKeys()) {
+      if (key.startsWith('board:')) {
+        // 删除一个名次会改变整周排名，相关周榜需要联网重算。
+        const board = (await meta.get(key)) as Meta[`board:${string}`];
+        if (board && boardMembers(board.data).has(id)) await meta.delete(key);
+        continue;
+      }
       if (
         key.startsWith(`activity:${id}:`) ||
         key.startsWith(`rain:${id}:`) ||
@@ -1194,8 +1359,7 @@ export class Repo {
     // A synchronous clone/quota failure must abort writes already queued in this transaction.
     try {
       const profiles = tx.objectStore('profiles');
-      const profile = await profiles.get(profileId);
-      if (!profile) throw new MissingProfileError();
+      const profile = await writableProfile(tx, profileId);
       normalizeProfileWear(profile);
       const sessions = tx.objectStore('sessions');
       const clientId = session.clientId ?? session.runId ?? crypto.randomUUID();
@@ -1321,8 +1485,7 @@ export class Repo {
   async patchSettings(id: string, patch: Partial<Profile['settings']>) {
     const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
     const store = tx.objectStore('profiles');
-    const profile = await store.get(id);
-    if (!profile) throw new MissingProfileError();
+    const profile = await writableProfile(tx, id);
     profile.settings = { ...profile.settings, ...patch };
     profile.editedAt = Date.now();
     if (patch.sound !== undefined) profile.soundAt = profile.editedAt;
@@ -1349,8 +1512,7 @@ export class Repo {
     const singles = fitting && fittingPicks(fitting);
     const tx = this.db.transaction(['profiles', 'coinRecords', 'meta', 'progress'], 'readwrite');
     const store = tx.objectStore('profiles');
-    const profile = await store.get(id);
-    if (!profile) throw new MissingProfileError();
+    const profile = await writableProfile(tx, id);
     const previous = profile.islandStyle;
     const next = typeof style === 'function' ? style(previous && { ...previous }) : style;
     // 只换单件时跳过主题写入，未设置主题与主动还原为 {} 的档案应保持区别。
@@ -1432,8 +1594,7 @@ export class Repo {
     if (!isKeycapCode(code) || (design !== null && !item)) throw new Error('键帽选项无效');
     const tx = this.db.transaction(['profiles', 'coinRecords', 'meta'], 'readwrite');
     const store = tx.objectStore('profiles');
-    const profile = await store.get(id);
-    if (!profile) throw new MissingProfileError();
+    const profile = await writableProfile(tx, id);
     const keycaps = normalizeKeycaps(profile.settings.individualKeycaps);
     const previous = keycaps[code];
     if ((previous?.design ?? null) === design) {
@@ -1465,8 +1626,7 @@ export class Repo {
   async setWish(id: string, wish: string | undefined) {
     const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
     const store = tx.objectStore('profiles');
-    const profile = await store.get(id);
-    if (!profile) throw new MissingProfileError();
+    const profile = await writableProfile(tx, id);
     profile.wish = wish;
     profile.wishAt = Math.max(Date.now(), (profile.wishAt ?? 0) + 1);
     await store.put(profile);
@@ -1479,8 +1639,7 @@ export class Repo {
   async saveShowcase(profileId: string, showcase: readonly string[]): Promise<Profile> {
     const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
     const store = tx.objectStore('profiles');
-    const profile = await store.get(profileId);
-    if (!profile) throw new MissingProfileError();
+    const profile = await writableProfile(tx, profileId);
     profile.showcase = [
       ...new Set(showcase.filter((item) => typeof item === 'string' && item.length > 0)),
     ].slice(0, SHOWCASE_LIMIT);
@@ -1498,8 +1657,7 @@ export class Repo {
   ): Promise<Profile> {
     const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
     const store = tx.objectStore('profiles');
-    const profile = await store.get(profileId);
-    if (!profile) throw new MissingProfileError();
+    const profile = await writableProfile(tx, profileId);
     const prev = profile.errands ?? {};
     const done = { ...prev.done };
     const dismissedDay = { ...prev.dismissedDay };
@@ -1536,8 +1694,7 @@ export class Repo {
   async buyItem(id: string, item: (typeof SHOP)[number]) {
     const tx = this.db.transaction(['profiles', 'coinRecords', 'meta', 'progress'], 'readwrite');
     const profiles = tx.objectStore('profiles');
-    const profile = await profiles.get(id);
-    if (!profile) throw new MissingProfileError();
+    const profile = await writableProfile(tx, id);
     normalizeProfileWear(profile);
     const key = `own:${item.id}`;
     if (!ownsShopItem(item.id, profile.badges)) {
@@ -1566,8 +1723,7 @@ export class Repo {
   async toggleWear(id: string, item?: (typeof SHOP)[number]) {
     const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
     const profiles = tx.objectStore('profiles');
-    const profile = await profiles.get(id);
-    if (!profile) throw new MissingProfileError();
+    const profile = await writableProfile(tx, id);
     if (item && !ownsShopItem(item.id, profile.badges)) {
       await tx.done;
       return undefined;
@@ -1589,8 +1745,7 @@ export class Repo {
   async awardBadges(id: string, ids: string[]) {
     const tx = this.db.transaction(['profiles', 'meta'], 'readwrite');
     const store = tx.objectStore('profiles');
-    const p = await store.get(id);
-    if (!p) throw new MissingProfileError();
+    const p = await writableProfile(tx, id);
     normalizeProfileWear(p);
     const fresh = ids.filter((key) => p.badges?.[key] === undefined);
     if (fresh.length) {
@@ -1605,11 +1760,15 @@ export class Repo {
 
   /** 每个家庭库保留最近八周，断线后仍能翻看。 */
   async cacheBoard(key: `board:${string}`, value: NonNullable<Meta[typeof key]>) {
-    const tx = this.db.transaction('meta', 'readwrite');
-    const old = (await tx.store.get(key)) as Meta[typeof key];
-    if (!old || old.at <= value.at) await tx.store.put(value, key);
-    const keys = (await tx.store.getAllKeys()).filter((entry) => entry.startsWith('board:')).sort();
-    for (const entry of keys.slice(0, -8)) await tx.store.delete(entry);
+    const tx = this.db.transaction(['meta', 'profiles'], 'readwrite');
+    const meta = tx.objectStore('meta');
+    // 删除前发出的排行请求可能更晚返回，不让已删成员再次进入离线缓存。
+    const members = new Set(await tx.objectStore('profiles').getAllKeys());
+    if ([...boardMembers(value.data)].some((id) => !members.has(id))) return tx.done;
+    const old = (await meta.get(key)) as Meta[typeof key];
+    if (!old || old.at <= value.at) await meta.put(value, key);
+    const keys = (await meta.getAllKeys()).filter((entry) => entry.startsWith('board:')).sort();
+    for (const entry of keys.slice(0, -8)) await meta.delete(entry);
     await tx.done;
   }
 
@@ -1619,18 +1778,26 @@ export class Repo {
   }
 
   async setMeta<K extends keyof Meta>(k: K, v: Meta[K]): Promise<void> {
-    await this.db.put('meta', v, k);
+    const id = k === 'lastMemberId' && typeof v === 'string' ? v : draftOwner(k);
+    if (!id) {
+      await this.db.put('meta', v, k);
+      return;
+    }
+    const tx = this.db.transaction('meta', 'readwrite');
+    await checkWritable(tx.store, id);
+    await tx.store.put(v, k);
+    await tx.done;
   }
 
-  // ---- 导出 ----
-  async exportAll(): Promise<ExportData> {
-    const tx = this.db.transaction(['profiles', 'progress', 'sessions', 'keyStats'], 'readonly');
+  /** 导出和自动备份复用同一数据格式，由调用方决定事务何时结束。 */
+  private async readExport(
+    tx: IDBPTransaction<Schema, StoreNames, 'readonly' | 'readwrite'>,
+  ): Promise<ExportData> {
     const [profiles, progress, sessions, keyStats] = await Promise.all([
       tx.objectStore('profiles').getAll(),
       tx.objectStore('progress').getAll(),
       tx.objectStore('sessions').getAll(),
       tx.objectStore('keyStats').getAll(),
-      tx.done,
     ]);
     return {
       app: EXPORT_APP,
@@ -1643,15 +1810,27 @@ export class Repo {
     };
   }
 
+  /** 家长主动导出只读当前家庭库。 */
+  async exportAll(): Promise<ExportData> {
+    const tx = this.db.transaction(['profiles', 'progress', 'sessions', 'keyStats'], 'readonly');
+    const [data] = await Promise.all([this.readExport(tx), tx.done]);
+    return data;
+  }
+
   /** 自动快照：保留最近 SNAPSHOT_KEEP 份 */
   async snapshot(): Promise<void> {
-    const json = JSON.stringify(await this.exportAll());
-    const at = Date.now();
-    const tx = this.db.transaction('meta', 'readwrite');
+    // 读档与落盘必须在同一事务里，避免跨窗口删除后又写回旧快照。
+    const tx = this.db.transaction(
+      ['profiles', 'progress', 'sessions', 'keyStats', 'meta'],
+      'readwrite',
+    );
     try {
-      const previous = (await tx.store.get('snapshots')) as Meta['snapshots'];
-      await tx.store.put([{ at, json }, ...(previous ?? [])].slice(0, SNAPSHOT_KEEP), 'snapshots');
-      await tx.store.put(at, 'lastSnapshotAt');
+      const meta = tx.objectStore('meta');
+      const json = JSON.stringify(await this.readExport(tx));
+      const at = Date.now();
+      const previous = (await meta.get('snapshots')) as Meta['snapshots'];
+      await meta.put([{ at, json }, ...(previous ?? [])].slice(0, SNAPSHOT_KEEP), 'snapshots');
+      await meta.put(at, 'lastSnapshotAt');
       await tx.done;
     } catch (error) {
       try {

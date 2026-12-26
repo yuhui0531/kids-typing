@@ -1745,6 +1745,89 @@ describe('试衣间主题', () => {
   });
 });
 
+describe('家长交还和删除前核对', () => {
+  it('锁定只撤销本次登录，另一设备不受影响，密码仍可重设 PIN', async () => {
+    const f = await family();
+    const other = client();
+    await other.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
+    await other.call('POST', '/api/pin/verify', { pin: '1234' });
+    const path = '/api/members/' + f.member.id + '/archive';
+    expect((await f.c.call('POST', '/api/pin/lock', {})).status).toBe(204);
+    expect((await f.c.call('GET', '/api/me')).body.pinUntil).toBe(0);
+    expect((await f.c.call('GET', path)).status).toBe(403);
+    expect((await other.call('GET', path)).status).toBe(200);
+    expect((await f.c.call('PUT', '/api/pin', { password: 'password1', pin: '5678' })).status).toBe(
+      200,
+    );
+    expect((await other.call('GET', path)).status).toBe(403);
+  });
+  it.each(['verify', 'reset'])(
+    '验证散列期间交还，迟到的 %s 不会恢复权限或改掉 PIN',
+    async (mode) => {
+      const f = await family();
+      const prepare = db.prepare.bind(db);
+      const prior = prepare('SELECT pin_hash FROM families WHERE id=?').get(f.id);
+      let locked = false;
+      const spy = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+        if (!locked && sql.startsWith('UPDATE logins SET expires_at')) {
+          locked = true;
+          // 在读出会话之后、异步校验完成之前重现另一次锁定写入。
+          queueMicrotask(() =>
+            prepare('UPDATE logins SET pin_epoch=pin_epoch+1,pin_until=0 WHERE family_id=?').run(
+              f.id,
+            ),
+          );
+        }
+        return prepare(sql);
+      });
+      try {
+        const response =
+          mode === 'verify'
+            ? await f.c.call('POST', '/api/pin/verify', { pin: '1234' })
+            : await f.c.call('PUT', '/api/pin', { pin: '5678', password: 'password1' });
+        expect(locked).toBe(true);
+        expect(response.status).toBe(403);
+        expect((await f.c.call('GET', '/api/me')).body.pinUntil).toBe(0);
+        expect(prepare('SELECT pin_hash FROM families WHERE id=?').get(f.id)).toEqual(prior);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+  it('文件包含单个成员的进度、练习与作品。下载后更新会阻止旧版本删除', async () => {
+    const f = await family();
+    const second = await f.c.call('POST', '/api/members', { avatar: 'cat', nickname: '小林' });
+    const id = f.member.id;
+    const path = '/api/members/' + id;
+    const other = await family();
+    expect((await other.c.call('GET', path + '/archive')).status).toBe(404);
+    const record = rec(id);
+    await f.c.call('POST', '/api/sync', { records: [record, rec(second.body.id)] });
+    const put = db.prepare(
+      'INSERT INTO family_items (id,family_id,member_id,type,json,ver,created_at,updated_at,deleted) VALUES(?,?,?,?,?,?,?,?,?)',
+    );
+    for (const mid of [id, second.body.id])
+      put.run(randomUUID(), f.id, mid, 'note', '{"text":"测试"}', 1, T, T, 0);
+    const archive = (await f.c.call('GET', path + '/archive')).body;
+    expect(archive.data.profile.id).toBe(id);
+    expect(archive.data.sessions).toMatchObject([{ memberId: id, clientId: record.clientId }]);
+    expect(archive.data.familyItems).toMatchObject([{ memberId: id, json: { text: '测试' } }]);
+    expect(archive.data.progress).toMatchObject([{ profileId: id, lessonId: '1-1' }]);
+    expect(archive.data.keyStats.length).toBeGreaterThan(0);
+    await f.c.call('PATCH', path, { nickname: '新名字' });
+    expect((await f.c.call('DELETE', path, { archiveRevision: archive.revision })).status).toBe(
+      409,
+    );
+    const fresh = (await f.c.call('GET', path + '/archive')).body;
+    expect(fresh.data.profile.name).toBe('新名字');
+    T += 200;
+    expect((await f.c.call('DELETE', path, { archiveRevision: fresh.revision })).status).toBe(204);
+    expect((await f.c.call('GET', path + '/archive')).status).toBe(404);
+    expect((await f.c.call('GET', '/api/pull')).body.deleted).toContain(id);
+    expect((await f.c.call('POST', '/api/sync', { records: [record] })).body.gone).toContain(id);
+  });
+});
+
 describe('删除', () => {
   it('删除成员：之后上传这个成员被拒（gone），墓碑写进日志', async () => {
     const f = await family();

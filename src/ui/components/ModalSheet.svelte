@@ -1,13 +1,15 @@
-<!-- 通用模态弹窗：统一遮罩、Esc/点遮罩关闭、标题栏与关闭按钮 -->
+<!-- 通用模态弹窗：统一遮罩、焦点与关闭操作。by AI.Coding -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { modalFocus } from '../modal';
   import Icon from './Icon.svelte';
 
+  const uid = $props.id();
   let {
     open,
     title,
     subtitle,
-    titleId = 'modal-sheet-title',
+    titleId = uid + '-title',
     busy = false,
     onClose,
     children,
@@ -20,30 +22,30 @@
     onClose: () => void;
     children: Snippet;
   } = $props();
+  let backdropPointer: number | undefined;
 
+  /** 仅读取静止状态下的关闭请求，提交中不销毁表单。 */
   function handleClose() {
     if (!busy) onClose();
   }
 </script>
 
-<svelte:window
-  onkeydown={(e) => {
-    if (open && e.key === 'Escape') handleClose();
-  }}
-/>
-
 {#if open}
-  <div
+  <dialog
+    use:modalFocus
     class="veil on"
-    role="dialog"
     aria-modal="true"
     aria-labelledby={titleId}
-    tabindex="-1"
-    onclick={(e) => {
-      if (e.target === e.currentTarget) handleClose();
+    onpointerdown={(e) => {
+      backdropPointer = e.target === e.currentTarget && e.button === 0 ? e.pointerId : undefined;
     }}
-    onkeydown={(e) => {
-      if (e.key === 'Escape') handleClose();
+    onpointerup={(e) => {
+      if (e.target === e.currentTarget && backdropPointer === e.pointerId) handleClose();
+      backdropPointer = undefined;
+    }}
+    oncancel={(e) => {
+      e.preventDefault();
+      handleClose();
     }}
   >
     <div class="cap sheet modal-sheet">
@@ -64,10 +66,23 @@
       </header>
       {@render children()}
     </div>
-  </div>
+  </dialog>
 {/if}
 
 <style>
+  dialog.veil {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    padding: 0;
+    color: var(--ink);
+  }
+  dialog::backdrop {
+    background: transparent;
+  }
   .modal-sheet {
     width: min(560px, calc(100vw - 24px));
     max-height: calc(100dvh - 32px);

@@ -1,6 +1,7 @@
-<!-- 「给朋友看」全屏展示徽章与背后的故事，隐藏个人账号和练习记录。 -->
+<!-- 「给朋友看」全屏展示徽章与背后的故事，隐藏个人账号和练习记录。by AI.Coding -->
 <script lang="ts">
   import { SHOWCASE_LIMIT } from '../../engine/member-appearance';
+  import { modalFocus } from '../modal';
   import type { ShowcaseItem } from '../showcase';
   import Icon from './Icon.svelte';
   import BadgeArt from './BadgeArt.svelte';
@@ -16,28 +17,26 @@
   } = $props();
 
   let stageEl = $state<HTMLDivElement>();
-  let closeBtnEl = $state<HTMLButtonElement>();
   let flippedId = $state<string | null>(null);
   let isFullscreen = $state(false);
 
   const visibleBadges = $derived(selectedBadges.slice(0, SHOWCASE_LIMIT));
 
   $effect(() => {
-    if (open) {
-      flippedId = null;
-      queueMicrotask(() => closeBtnEl?.focus());
-    }
+    if (open) flippedId = null;
   });
 
   $effect(() => {
-    if (!open || typeof document === 'undefined') return;
+    const stage = stageEl;
+    if (!open || !stage || typeof document === 'undefined') return;
+    // 关闭展示卡只退出它自己请求的全屏，保留打开之前的窗口状态。
     const onFsChange = () => {
-      isFullscreen = Boolean(document.fullscreenElement);
+      isFullscreen = document.fullscreenElement === stage;
     };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => {
       document.removeEventListener('fullscreenchange', onFsChange);
-      if (document.fullscreenElement && document.exitFullscreen) {
+      if (document.fullscreenElement === stage && document.exitFullscreen) {
         void document.exitFullscreen().catch(() => {});
       }
       isFullscreen = false;
@@ -47,7 +46,7 @@
   async function toggleFullscreen() {
     if (typeof document === 'undefined' || !stageEl) return;
     try {
-      if (document.fullscreenElement) {
+      if (document.fullscreenElement === stageEl) {
         await document.exitFullscreen?.();
         isFullscreen = false;
         return;
@@ -62,101 +61,101 @@
     }
   }
 
-  function handleWindowKey(e: KeyboardEvent) {
-    if (!open || e.key !== 'Escape') return;
-    if (typeof document !== 'undefined' && document.fullscreenElement) return;
-    e.preventDefault();
-    onClose();
-  }
-
   function toggleCard(id: string) {
     flippedId = flippedId === id ? null : id;
   }
 </script>
 
-<svelte:window onkeydown={handleWindowKey} />
-
 {#if open && visibleBadges.length > 0}
-  <div
-    bind:this={stageEl}
-    class="showcase-overlay"
-    role="dialog"
+  <dialog
+    use:modalFocus
     aria-modal="true"
     aria-label="我的徽章展示卡"
+    oncancel={(event) => {
+      event.preventDefault();
+      if (document.fullscreenElement !== stageEl) onClose();
+    }}
   >
-    <div class="showcase-bar">
-      <div class="showcase-brand">
-        <span class="showcase-tag">小八打字岛 · 我的得意章</span>
-        <p class="showcase-tip">点一枚徽章，看看我是怎么得到它的</p>
+    <div bind:this={stageEl} class="showcase-overlay">
+      <div class="showcase-bar">
+        <div class="showcase-brand">
+          <span class="showcase-tag">小八打字岛 · 我的得意章</span>
+          <p class="showcase-tip">点一枚徽章，看看我是怎么得到它的</p>
+        </div>
+        <div class="showcase-actions">
+          <button
+            type="button"
+            class="cap btn small"
+            aria-pressed={isFullscreen}
+            onclick={() => void toggleFullscreen()}
+          >
+            <Icon name="expand" size={18} />
+            {isFullscreen ? '退出全屏' : '全屏展示'}
+          </button>
+          <button data-modal-focus type="button" class="cap btn small primary" onclick={onClose}>
+            <Icon name="close" size={18} />
+            收起展示
+          </button>
+        </div>
       </div>
-      <div class="showcase-actions">
-        <button
-          type="button"
-          class="cap btn small"
-          aria-pressed={isFullscreen}
-          onclick={() => void toggleFullscreen()}
-        >
-          <Icon name="expand" size={18} />
-          {isFullscreen ? '退出全屏' : '全屏展示'}
-        </button>
-        <button
-          bind:this={closeBtnEl}
-          type="button"
-          class="cap btn small primary"
-          onclick={onClose}
-        >
-          <Icon name="close" size={18} />
-          收起展示
-        </button>
-      </div>
-    </div>
 
-    <div class="showcase-cloth" data-count={visibleBadges.length}>
-      {#each visibleBadges as item, idx (item.id)}
-        {@const flipped = flippedId === item.id}
-        {@const artSize = visibleBadges.length === 1 ? 124 : visibleBadges.length === 2 ? 96 : 84}
-        <button
-          type="button"
-          class="cap showcase-pin"
-          class:flipped
-          style:--pin-delay="{idx * 0.06}s"
-          aria-pressed={flipped}
-          aria-label={flipped
-            ? `${item.title}，点按返回正面`
-            : `${item.title}，点按查看得到它的故事`}
-          onclick={() => toggleCard(item.id)}
-        >
-          <span class="pin-rivet" aria-hidden="true"></span>
-          {#if flipped}
-            <div class="pin-back">
-              <span class="pin-back-kicker">我是怎么得到它的</span>
-              <h3 class="pin-title">{item.title}</h3>
-              <p class="pin-story">{item.story}</p>
-              <span class="pin-hint">再点一下翻回正面</span>
-            </div>
-          {:else}
-            <div class="pin-front">
-              <div class="pin-art" class:single={visibleBadges.length === 1}>
-                {#if !item.collectionInfo}
-                  <BadgeArt id={item.id} size={artSize} />
-                {:else}
-                  <span class="pin-emoji" aria-hidden="true">{item.icon}</span>
-                {/if}
+      <div class="showcase-cloth" data-count={visibleBadges.length}>
+        {#each visibleBadges as item, idx (item.id)}
+          {@const flipped = flippedId === item.id}
+          {@const artSize = visibleBadges.length === 1 ? 124 : visibleBadges.length === 2 ? 96 : 84}
+          <button
+            type="button"
+            class="cap showcase-pin"
+            class:flipped
+            style:--pin-delay="{idx * 0.06}s"
+            aria-pressed={flipped}
+            aria-label={flipped
+              ? `${item.title}，点按返回正面`
+              : `${item.title}，点按查看得到它的故事`}
+            onclick={() => toggleCard(item.id)}
+          >
+            <span class="pin-rivet" aria-hidden="true"></span>
+            {#if flipped}
+              <div class="pin-back">
+                <span class="pin-back-kicker">我是怎么得到它的</span>
+                <h3 class="pin-title">{item.title}</h3>
+                <p class="pin-story">{item.story}</p>
+                <span class="pin-hint">再点一下翻回正面</span>
               </div>
-              <h3 class="pin-title">{item.title}</h3>
-              {#if item.collectionInfo}
-                <span class="pill">{item.collectionInfo}</span>
-              {/if}
-              <span class="pin-hint">点我看故事</span>
-            </div>
-          {/if}
-        </button>
-      {/each}
+            {:else}
+              <div class="pin-front">
+                <div class="pin-art" class:single={visibleBadges.length === 1}>
+                  {#if !item.collectionInfo}
+                    <BadgeArt id={item.id} size={artSize} />
+                  {:else}
+                    <span class="pin-emoji" aria-hidden="true">{item.icon}</span>
+                  {/if}
+                </div>
+                <h3 class="pin-title">{item.title}</h3>
+                {#if item.collectionInfo}
+                  <span class="pill">{item.collectionInfo}</span>
+                {/if}
+                <span class="pin-hint">点我看故事</span>
+              </div>
+            {/if}
+          </button>
+        {/each}
+      </div>
     </div>
-  </div>
+  </dialog>
 {/if}
 
 <style>
+  dialog {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    color: var(--ink);
+    background: var(--paper);
+  }
   .showcase-overlay {
     position: fixed;
     inset: 0;

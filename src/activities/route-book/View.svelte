@@ -19,6 +19,7 @@
     lineEditDistance,
     readRouteBook,
     readRouteBookReceipt,
+    repairHintLine,
     ROUTE_MAX_ITEMS,
     ROUTE_MAX_LINE_CHARS,
     ROUTE_MAX_LINES,
@@ -181,9 +182,27 @@
     buildRouteMap(currentEditor.mapSeed, currentEditor.mapKind, ROUTE_RULES_VER),
   );
   const activeTrace = $derived(traceRouteBook(activeIsland, currentEditor.lines));
-  const activeXiaoba = $derived(
-    currentEditor.mapKind === 'fix-xiaoba' ? getXiaobaDraft(currentEditor.mapSeed) : null,
+  // 家人的修订版也能沿用同一张海图，不能把它当作小八的原始错题。
+  const activeXiaoba = $derived.by(() => {
+    if (currentEditor.mode !== 'repair' || currentEditor.mapKind !== 'fix-xiaoba') return null;
+    const original = getXiaobaDraft(currentEditor.mapSeed);
+    return currentEditor.repairedFrom &&
+      lineEditDistance(currentEditor.repairedFrom, original.brokenLines) === 0
+      ? original
+      : null;
+  });
+  const hintLine = $derived(
+    activeXiaoba && !activeTrace.reachedGoal
+      ? repairHintLine(activeXiaoba, currentEditor.lines)
+      : null,
   );
+  // 地图、回放和行内反馈都保留碰撞位置，同时指出该检查的指令。
+  const repairGuidance = $derived.by(() => {
+    const impact = activeTrace.deviatedLine;
+    if (!activeXiaoba || hintLine === null || impact === null || impact === hintLine) return null;
+    const detail = activeXiaoba.solutionLines[hintLine]?.startsWith('turn') ? '转向' : '步数';
+    return `走到第 ${impact + 1} 行时撞礁。先检查第 ${hintLine + 1} 行的${detail}。`;
+  });
 
   let items = $state.raw<(FamilyItem & { pending?: boolean })[]>([]);
   let itemsLoaded = $state(false);
@@ -498,7 +517,8 @@
         statusNotice = '从起点出发，小八顺利到港啦！';
       } else if (activeTrace.deviatedLine !== null) {
         beep('bad');
-        statusNotice = `回放到第 ${activeTrace.deviatedLine + 1} 行偏航：${activeTrace.error}`;
+        statusNotice =
+          repairGuidance ?? `回放到第 ${activeTrace.deviatedLine + 1} 行偏航：${activeTrace.error}`;
       } else {
         beep('pop');
         statusNotice = `已走完 ${activeTrace.reachedStep} 步，离港口还差一点点。`;
@@ -527,7 +547,9 @@
           statusNotice = '从同一起点重放完毕：小八安全抵达港口！';
         } else if (activeTrace.deviatedLine !== null) {
           beep('bad');
-          statusNotice = `小八走到第 ${activeTrace.deviatedLine + 1} 行停住啦：${activeTrace.error}`;
+          statusNotice =
+            repairGuidance ??
+            `小八走到第 ${activeTrace.deviatedLine + 1} 行停住啦：${activeTrace.error}`;
         } else {
           beep('pop');
           statusNotice = `已重放完 ${activeTrace.reachedStep} 条指令，再加几步就能到港。`;
@@ -539,10 +561,10 @@
     }, 320);
   }
 
-  /** 将焦点精准移至偏航那一行，帮助孩子“只改这一条”。 */
-  async function focusDeviatedLine() {
-    if (activeTrace.deviatedLine === null) return;
-    const idx = activeTrace.deviatedLine;
+  /** 撞礁的位置和需要检查的转向可能相差一行。 */
+  async function focusRouteLine() {
+    const idx = hintLine ?? activeTrace.deviatedLine;
+    if (idx === null) return;
     focusedLine = idx;
     await tick();
     const el = lineInputs[idx];
@@ -1290,7 +1312,7 @@
         {/if}
 
         <p class="rb-place" class:err={activeTrace.deviatedLine !== null} role="status">
-          {describeTraceStatus(activeIsland, activeTrace)}
+          {repairGuidance ?? describeTraceStatus(activeIsland, activeTrace)}
         </p>
       </section>
 
@@ -1322,7 +1344,13 @@
 
         {#if activeXiaoba}
           <div class="rb-xiaoba-clue">
-            <p>{activeXiaoba.hint}</p>
+            <p>
+              {activeTrace.reachedGoal
+                ? '小八安全到港了！'
+                : hintLine !== null
+                  ? activeXiaoba.hint
+                  : '路线已改动，重放看看小八走到了哪里。'}
+            </p>
             <button
               type="button"
               class="cap btn small rb-mini-btn"
@@ -1400,14 +1428,26 @@
 
               {#if isDeviated}
                 <div class="rb-deviated-bar" role="status">
-                  <span>第 {idx + 1} 行偏航：{stepTrace?.error ?? '这里走不通'}</span>
+                  <span>
+                    {#if repairGuidance}
+                      {repairGuidance}
+                    {:else}
+                      第 {idx + 1} 行{stepTrace?.status === 'syntax-error'
+                        ? '有误'
+                        : '偏航'}。{stepTrace?.error ?? '这里走不通'}
+                    {/if}
+                  </span>
                   <button
                     type="button"
                     class="cap btn small rb-fix-focus"
                     disabled={paused || busy}
-                    onclick={() => void focusDeviatedLine()}
+                    onclick={() => void focusRouteLine()}
                   >
-                    只改这一条
+                    {hintLine !== null
+                      ? '检查第 ' + (hintLine + 1) + ' 行'
+                      : stepTrace?.status === 'syntax-error'
+                        ? '查看错误指令'
+                        : '查看偏航位置'}
                   </button>
                 </div>
               {/if}
@@ -1441,7 +1481,7 @@
         {:else if hasSyntaxError}
           <p class="rb-save-hint err">先把标红或空白的那一行指令改对再保存。</p>
         {:else if currentEditor.mode === 'repair' && !activeTrace.reachedGoal}
-          <p class="rb-save-hint">把偏航的那一条改对，让小八从起点走到港口旗帜就能保存。</p>
+          <p class="rb-save-hint">重放检查路线，修改 1–2 行让小八到达港口旗帜就能保存。</p>
         {:else if currentEditor.mode === 'repair' && repairDiff > 2}
           <p class="rb-save-hint err">修理模式一次最多改 2 行哦（当前改了 {repairDiff} 行）。</p>
         {/if}

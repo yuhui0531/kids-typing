@@ -1,7 +1,9 @@
-<!-- 勋章墙：顶部「我的徽章展览」展示板 + 徽章总览 + 出海图鉴 + 分类徽章墙 + 珊瑚礁画卷。Esc 回地图 -->
+<!-- 勋章墙：展示板、徽章总览、出海图鉴、分类徽章墙与珊瑚礁画卷。by AI.Coding -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import { COLLECTIONS } from '../../activities/index';
   import PageHeader from '../components/PageHeader.svelte';
+  import { canUseShortcut } from '../../input/keyboard';
   import { monthDay } from '../../engine/time';
   import { BADGES, BADGE_GROUPS, type Badge, type BadgeGroup } from '../../content/badges';
   import { evaluateIslandBadges } from '../../content/island-badges';
@@ -11,7 +13,7 @@
   import BadgeArt from '../components/BadgeArt.svelte';
   import BadgeShowcase from '../components/BadgeShowcase.svelte';
   import { SHOWCASE_LIMIT } from '../../engine/member-appearance';
-  import { ownedShowcaseItems } from '../showcase';
+  import { moveShowcaseItem, ownedShowcaseItems } from '../showcase';
   import BadgePostcard from '../components/BadgePostcard.svelte';
 
   const GROUP_ICON: Record<BadgeGroup, IconName> = {
@@ -32,6 +34,7 @@
   };
 
   const collected = $derived(app.profile?.badges ?? {});
+  const memberId = $derived(app.profile?.id);
   const got = $derived(
     Object.fromEntries(
       BADGES.filter((b) => Object.hasOwn(collected, b.id)).map((b) => [b.id, collected[b.id]]),
@@ -62,6 +65,10 @@
   let showcaseOpen = $state(false);
   let postcardOpen = $state(false);
   let showcaseNotice = $state('');
+  let saving = $state(false);
+  let dragging = $state.raw<{ from: number; ids: readonly string[] }>();
+  let over = $state<number>();
+  let slots: HTMLDivElement;
   let values = $state<Record<string, number>>({});
 
   $effect(() => {
@@ -111,7 +118,9 @@
   });
 
   $effect(() => {
-    void app.profile?.id;
+    // 同一成员的后台同步不能把正在查看的预览关掉。
+    void memberId;
+    cancelDrag();
     showcaseOpen = false;
     postcardOpen = false;
     showcaseNotice = '';
@@ -132,20 +141,71 @@
   const R = 40;
   const C = 2 * Math.PI * R;
 
-  function moveShowcase(index: number, delta: -1 | 1) {
-    const target = index + delta;
-    if (target < 0 || target >= selectedIds.length) return;
-    const next = [...selectedIds];
-    [next[index], next[target]] = [next[target]!, next[index]!];
+  /** 所有编辑均等待同一笔本机保存完成，防止重复点击互相覆盖。 */
+  async function saveShowcase(ids: string[]) {
+    if (saving) return false;
+    saving = true;
     showcaseNotice = '';
-    void app.setShowcase(next);
+    try {
+      return await app.setShowcase(ids);
+    } catch {
+      showcaseNotice = '展示板暂时没存好，请再试一次。';
+      return false;
+    } finally {
+      saving = false;
+    }
   }
 
+  /** 顺移后让键盘焦点跟随原展品，移到边界时改选仍可用的方向。 */
+  async function moveShowcase(from: number, to: number, trigger?: HTMLButtonElement) {
+    const next = moveShowcaseItem(selectedIds, from, to);
+    if (!next || !(await saveShowcase(next)) || !trigger) return;
+    await tick();
+    if (document.activeElement !== trigger && document.activeElement !== document.body) return;
+    const row = slots?.children[to];
+    const direction = to > from ? '.slot-next-icon' : '.slot-prev-icon';
+    const control =
+      row?.querySelector<HTMLButtonElement>(direction + ':enabled') ??
+      row?.querySelector<HTMLButtonElement>('.slot-controls button:enabled');
+    control?.focus();
+  }
+
+  /** 只允许本展示板的拖动，跨档案或同步期间改变的展位不得继续写回。 */
+  function startDrag(event: DragEvent, from: number) {
+    if (!event.dataTransfer || saving || selectedIds.length < 2) return event.preventDefault();
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('application/x-showcase-position', String(from));
+    dragging = { from, ids: selectedIds };
+  }
+
+  /** 只在有展品的位置显示落点。 */
+  function dragOver(event: DragEvent, to: number) {
+    if (!dragging || dragging.from === to) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    over = to;
+  }
+
+  /** 无效落点和 Esc 均恢复原始展示。 */
+  function cancelDrag() {
+    dragging = undefined;
+    over = undefined;
+  }
+
+  /** 仅在松手时写入，悬停期间只预览位置。 */
+  function dropBadge(event: DragEvent, to: number) {
+    if (!dragging) return;
+    event.preventDefault();
+    if (dragging.ids === selectedIds) void moveShowcase(dragging.from, to);
+    cancelDrag();
+  }
+
+  /** 取下时保留其他展品的相对次序。 */
   function removeShowcase(id: string) {
-    showcaseNotice = '';
-    void app.setShowcase(selectedIds.filter((item) => item !== id));
+    void saveShowcase(selectedIds.filter((item) => item !== id));
   }
 
+  /** 已选则取下，未选则按顺序追加到下一个空展位。 */
   function toggleShowcase(id: string) {
     if (selectedIds.includes(id)) {
       removeShowcase(id);
@@ -155,16 +215,16 @@
       showcaseNotice = `展示板已经放满 ${SHOWCASE_LIMIT} 枚啦，先取下一枚再换上新的。`;
       return;
     }
-    showcaseNotice = '';
-    void app.setShowcase([...selectedIds, id]);
+    void saveShowcase([...selectedIds, id]);
   }
 </script>
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === 'Escape' && !showcaseOpen && !postcardOpen) {
-      app.route = { name: 'map' };
-    }
+    if (e.key !== 'Escape' || !canUseShortcut(e) || app.rest || showcaseOpen || postcardOpen)
+      return;
+    if (dragging) cancelDrag();
+    else app.route = { name: 'map' };
   }}
 />
 
@@ -185,21 +245,50 @@
         </span>
       </header>
 
-      <div class="showcase-selected-grid">
+      <div class="showcase-selected-grid" bind:this={slots} aria-busy={saving}>
         {#each { length: slotCount } as _, slotIndex (slotIndex)}
           {@const item = selectedItems[slotIndex]}
           {#if item}
-            <div class="showcase-slot-card">
+            <div
+              class="showcase-slot-card"
+              role="group"
+              aria-label={`第 ${slotIndex + 1} 枚 · ${item.title}`}
+              class:dragged={dragging?.from === slotIndex}
+              class:insert-before={over === slotIndex && dragging && dragging.from > slotIndex}
+              class:insert-after={over === slotIndex && dragging && dragging.from < slotIndex}
+              ondragover={(event) => dragOver(event, slotIndex)}
+              ondragleave={(event) => {
+                if (
+                  over === slotIndex &&
+                  !(
+                    event.relatedTarget instanceof Node &&
+                    event.currentTarget.contains(event.relatedTarget)
+                  )
+                )
+                  over = undefined;
+              }}
+              ondrop={(event) => dropBadge(event, slotIndex)}
+            >
               <div class="slot-head">
-                <span class="slot-index">第 {slotIndex + 1} 枚</span>
+                <span
+                  class="slot-index"
+                  aria-hidden="true"
+                  draggable={selectedItems.length > 1 && !saving}
+                  title={selectedItems.length > 1 ? '拖动调整位置，也可以点左右箭头' : undefined}
+                  ondragstart={(event) => startDrag(event, slotIndex)}
+                  ondragend={cancelDrag}
+                >
+                  第 {slotIndex + 1} 枚
+                </span>
                 <div class="slot-controls">
                   <button
                     type="button"
-                    class="cap btn small slot-icon-btn"
+                    class="cap btn small slot-icon-btn slot-prev-icon"
                     disabled={slotIndex === 0}
                     aria-label="把 {item.title} 向左移"
                     title="左移"
-                    onclick={() => moveShowcase(slotIndex, -1)}
+                    onclick={(event) =>
+                      void moveShowcase(slotIndex, slotIndex - 1, event.currentTarget)}
                   >
                     <Icon name="back" size={16} />
                   </button>
@@ -209,7 +298,8 @@
                     disabled={slotIndex === selectedItems.length - 1}
                     aria-label="把 {item.title} 向右移"
                     title="右移"
-                    onclick={() => moveShowcase(slotIndex, 1)}
+                    onclick={(event) =>
+                      void moveShowcase(slotIndex, slotIndex + 1, event.currentTarget)}
                   >
                     <Icon name="back" size={16} />
                   </button>
@@ -266,7 +356,7 @@
             }}
           >
             <Icon name="download" size={18} />
-            打印明信片
+            预览明信片
           </button>
           <button
             type="button"
@@ -342,6 +432,7 @@
                 type="button"
                 class="cap btn small tile-pin-btn"
                 aria-pressed={pinned}
+                aria-label={(pinned ? '已在展示板，点击取下 ' : '放到展示板 ') + item.label}
                 onclick={() => toggleShowcase(item.key)}
               >
                 {pinned ? '已在展示板' : '放到展示板'}
@@ -375,6 +466,7 @@
                   type="button"
                   class="cap btn small tile-pin-btn"
                   aria-pressed={pinned}
+                  aria-label={(pinned ? '已在展示板，点击取下 ' : '放到展示板 ') + b.title}
                   onclick={() => toggleShowcase(b.id)}
                 >
                   {pinned ? '已在展示板' : '放到展示板'}
@@ -425,6 +517,7 @@
   }
 
   .showcase-slot-card {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -486,6 +579,39 @@
     font-size: 12px;
     font-weight: 800;
     color: var(--ink);
+    white-space: nowrap;
+  }
+  .slot-index[draggable='true'] {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding-block: 6px;
+    cursor: grab;
+  }
+  .slot-index[draggable='true']::before {
+    content: '';
+    width: 9px;
+    height: 15px;
+    background: radial-gradient(circle, var(--ink) 1.2px, transparent 1.5px) 0 0 / 4.5px 5px;
+  }
+  .showcase-slot-card.dragged {
+    opacity: 0.5;
+  }
+  .insert-before::before,
+  .insert-after::after {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    width: 5px;
+    border-radius: 8px;
+    background: var(--index);
+    pointer-events: none;
+  }
+  .insert-before::before {
+    left: -12px;
+  }
+  .insert-after::after {
+    right: -12px;
   }
 
   .slot-main {
@@ -571,12 +697,25 @@
     border-color: var(--ink);
   }
 
-  @media (max-width: 860px) {
+  @media (max-width: 940px) {
     .showcase-selected-grid {
       grid-template-columns: minmax(0, 1fr);
     }
     .showcase-slot-empty {
       min-height: 104px;
+    }
+    .insert-before::before,
+    .insert-after::after {
+      inset-inline: 0;
+      width: auto;
+      height: 5px;
+    }
+    .insert-before::before {
+      top: -10px;
+    }
+    .insert-after::after {
+      top: auto;
+      bottom: -14px;
     }
     .showcase-actions-row {
       justify-content: stretch;

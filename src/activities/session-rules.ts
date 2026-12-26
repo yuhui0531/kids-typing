@@ -1,6 +1,11 @@
 // 共用活动外壳的取时和浏览存档规则。by AI.Coding
 import { getXiaobaDraft } from './route-book/logic';
-import type { Json } from './types';
+import { TEMPOS } from './beat/content';
+import { STORY_SCRIPTS } from '../content/packs/stories';
+import { hasActivityAction } from '../engine/restart';
+import type { MailDraft } from '../engine/postcard';
+import type { ActivityRun, Json } from './types';
+import { ACTIVITIES } from './index';
 
 /** 用单调时钟在两个界面刷新之间取按键时刻。 */
 export function activityTime(elapsed: number, lastTick: number, now: number, limit: number) {
@@ -59,4 +64,48 @@ export function shouldSaveActivityDraft(id: string | undefined, payload: Json) {
   if (id === 'relay') return data?.writing === true && Boolean(data.text);
   if (id === 'route-book') return data ? hasRouteBookDraftEdits(data) : false;
   return id !== 'lighthouse';
+}
+
+/** 保留可恢复状态与推荐续玩分开。不能从旧载荷判断的内容仍可由玩法入口打开。 */
+export function hasHarborProgress(id: string, payload: Json): boolean {
+  const activity = ACTIVITIES.get(id);
+  if (!activity || !shouldSaveActivityDraft(id, payload) || id === 'seasons') return false;
+  if (id === 'route-book' || id === 'notes' || id === 'relay') return true;
+  // 默认频道和待选速度只在组件内部展示。存档出现这些值代表孩子主动选过。
+  if (id === 'story' && isPlainObj(payload) && STORY_SCRIPTS.some((s) => s.id === payload.scriptId))
+    return true;
+  if (id === 'beat' && isPlainObj(payload) && TEMPOS.some((t) => t.id === payload.tempo))
+    return true;
+  if (id === 'paper' && isPlainObj(payload)) {
+    // 小报即使未写正文，主动换过版式也算创作。
+    return (
+      hasActivityAction(activity, payload) ||
+      (typeof payload.frame === 'string' && payload.frame !== 'wave') ||
+      (typeof payload.stamp === 'string' && payload.stamp !== 'harbor') ||
+      (Array.isArray(payload.stickers) && !sameStringList(payload.stickers, ['octo']))
+    );
+  }
+  return hasActivityAction(activity, payload);
+}
+
+/** 旧版存档按有效内容识别，新版另记录明确点击「暂停并存档」。 */
+export function canRecommendDraft(run: ActivityRun) {
+  return !!run.lastActionAt || hasHarborProgress(run.id, run.payload);
+}
+
+/** 同一成员按最后操作时间排序，旧存档回退到开局时间。 */
+export function sortHarborDrafts(runs: readonly ActivityRun[], profileId: string) {
+  return runs
+    .filter((run) => run.profileId === profileId && canRecommendDraft(run))
+    .sort((a, b) => (b.lastActionAt ?? b.startedAt) - (a.lastActionAt ?? a.startedAt));
+}
+
+/** 邮局离开页面也会保存，优先使用三段最后一次上屏的时刻，避免空看刷新排序。 */
+export function lastMailAction(mail: MailDraft | undefined) {
+  if (!mail || mail.step === 'cover' || mail.step === 'delivered') return 0;
+  const at = Math.max(0, ...Object.values(mail.inputs ?? {}).map((list) => list.at(-1)?.[0] ?? 0));
+  if (at) return at;
+  return Object.values(mail.parts).some((part) => part.chars || part.extra)
+    ? mail.run.startedAt
+    : 0;
 }

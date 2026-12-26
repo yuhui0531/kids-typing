@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { activityBadges, COLLECTIONS } from '../src/activities/index';
-import { familyItemStore } from './family-items.mjs';
+import { familyItemOut, familyItemStore } from './family-items.mjs';
 import { tx } from './db.mjs';
 import {
   LIMITS,
@@ -370,6 +370,11 @@ export function createApp({
   }
   function needPin(ctx) {
     if (ctx.login.pin_until <= now()) fail(403, 'pin required');
+  }
+  /** 异步校验期间发生了交还、注销或重置，旧请求不得再授予家长权限。 */
+  function checkPinEpoch(ctx) {
+    const current = q('SELECT pin_epoch FROM logins WHERE token_hash=?').get(ctx.tokenHash);
+    if (current?.pin_epoch !== ctx.login.pin_epoch) fail(403, 'pin required');
   }
   /** 本家庭的成员；跨家庭或不存在一律 404 */
   function ownMember(ctx, id) {
@@ -1177,6 +1182,7 @@ export function createApp({
     );
     if (!ok) fail(403, 'wrong password');
     const h = await hashSecret(body.new);
+    checkPinEpoch(ctx);
     tx(db, () => {
       q(
         'UPDATE families SET pw_hash=?, must_change_pw=0, temp_until=NULL, updated_at=? WHERE id=?',
@@ -1219,11 +1225,10 @@ export function createApp({
     const ctx = familyAuth(req);
     needPin(ctx);
     const recovery = newCode();
-    q('UPDATE families SET recovery_hash=?, updated_at=? WHERE id=?').run(
-      await hashSecret(normCode(recovery)),
-      now(),
-      ctx.fam.id,
-    );
+    const hash = await hashSecret(normCode(recovery));
+    checkPinEpoch(ctx);
+    needPin(ctx);
+    q('UPDATE families SET recovery_hash=?, updated_at=? WHERE id=?').run(hash, now(), ctx.fam.id);
     return { body: { recoveryCode: recovery } };
   });
 
@@ -1240,16 +1245,25 @@ export function createApp({
       );
       if (!ok) fail(403, 'wrong password');
     }
-    q('UPDATE families SET pin_hash=?, updated_at=? WHERE id=?').run(
-      await hashSecret(body.pin),
-      now(),
-      ctx.fam.id,
-    );
-    lim.reset('pin', [ctx.fam.id]);
-    q('UPDATE logins SET pin_until = 0 WHERE family_id = ?').run(ctx.fam.id);
+    const hash = await hashSecret(body.pin);
     const until = now() + PIN_MS;
-    q('UPDATE logins SET pin_until=? WHERE token_hash=?').run(until, ctx.tokenHash);
+    tx(db, () => {
+      checkPinEpoch(ctx);
+      q('UPDATE families SET pin_hash=?, updated_at=? WHERE id=?').run(hash, now(), ctx.fam.id);
+      q('UPDATE logins SET pin_until=0, pin_epoch=pin_epoch+1 WHERE family_id=?').run(ctx.fam.id);
+      q('UPDATE logins SET pin_until=? WHERE token_hash=?').run(until, ctx.tokenHash);
+    });
+    lim.reset('pin', [ctx.fam.id]);
     return { body: { pinUntil: until } };
+  });
+
+  // 交还电脑只撤销这个登录会话的家长权限，保留孩子的登录和其他设备的会话。
+  route('POST', '/api/pin/lock', ({ req }) => {
+    const ctx = familyAuth(req);
+    q('UPDATE logins SET pin_until = 0, pin_epoch=pin_epoch+1 WHERE token_hash = ?').run(
+      ctx.tokenHash,
+    );
+    return { status: 204 };
   });
 
   route('POST', '/api/pin/verify', async ({ req, body }) => {
@@ -1259,6 +1273,7 @@ export function createApp({
       verifySecret(String(body.pin ?? ''), ctx.fam.pin_hash),
     );
     if (!ok) fail(403, 'wrong pin');
+    checkPinEpoch(ctx);
     const until = now() + PIN_MS;
     q('UPDATE logins SET pin_until=? WHERE token_hash=?').run(until, ctx.tokenHash);
     return { body: { pinUntil: until } };
@@ -1275,6 +1290,8 @@ export function createApp({
       () => verifySecret(String(body.password ?? ''), ctx.fam.pw_hash),
     );
     if (!ok) fail(403, 'wrong password');
+    checkPinEpoch(ctx);
+    needPin(ctx);
     deleteFamily(ctx.fam.id, { type: 'family', id: ctx.fam.id });
     return { status: 204 };
   });
@@ -1424,10 +1441,13 @@ export function createApp({
     });
   });
 
-  route('DELETE', '/api/members/:id', ({ req, params }) => {
+  // 新版客户端在文件回读后提交版本，避免在下载期间删除另一设备刚同步的内容。
+  route('DELETE', '/api/members/:id', ({ req, params, body }) => {
     const ctx = familyAuth(req);
     needPin(ctx);
     const m = ownMember(ctx, params.id);
+    if (body?.archiveRevision !== undefined && body.archiveRevision !== memberArchive(m).revision)
+      fail(409, 'archive changed');
     deleteMember(ctx.fam.id, m.id, { type: 'family', id: ctx.fam.id });
     return { status: 204 };
   });
@@ -1438,6 +1458,37 @@ export function createApp({
     const m = ownMember(ctx, params.id);
     return { body: exportMember(m) };
   });
+
+  // 删前存档另走一个接口，保留旧版练习导出文件及其调用方的格式。
+  route('GET', '/api/members/:id/archive', ({ req, params }) => {
+    const ctx = familyAuth(req);
+    needPin(ctx);
+    return { body: memberArchive(ownMember(ctx, params.id)) };
+  });
+
+  /** 一次同步读取单个孩子的可见内容，不导出家庭凭据、已删除作品或其他成员的记录。 */
+  function memberArchive(m) {
+    const data = {
+      familyId: m.family_id,
+      profile: memberOut(m),
+      ...learningSummary(m.id),
+      sessions: q(`SELECT r.*, k.per_key_json FROM records r
+        LEFT JOIN record_keys k ON r.member_id=k.member_id AND r.client_id=k.client_id
+        WHERE r.member_id = ? ORDER BY r.started_at, r.client_id`)
+        .all(m.id)
+        .map((r) => ({
+          ...recordOut(r),
+          ...(r.per_key_json && { perKey: JSON.parse(r.per_key_json) }),
+        })),
+      familyItems: q(
+        'SELECT * FROM family_items WHERE member_id=? AND family_id=? AND deleted=0 ORDER BY id',
+      )
+        .all(m.id, m.family_id)
+        .map(familyItemOut),
+    };
+    // 时间戳不参与比对，否则即使数据没变化第二次读取也会不一致。
+    return { data, revision: sha256(JSON.stringify(data)) };
+  }
 
   function learningSummary(id) {
     return {

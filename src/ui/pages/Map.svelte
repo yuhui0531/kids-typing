@@ -1,14 +1,16 @@
 <!-- 课程地图：每个单元一座岛，空格 / 回车继续上课。by AI.Coding -->
 <script lang="ts">
   import ShellCoin from '../components/ShellCoin.svelte';
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { buildDrill, drillWeakKeys } from '../../engine/adaptive';
   import { detectWeakHand } from '../../engine/stats';
   import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
   import { lessonBestsById, unitCleared } from '../../engine/metrics';
   import { weekStart, DAY } from '../../engine/time';
-  import { isCleared } from '../../engine/progress';
+  import { isCleared, prerequisite } from '../../engine/progress';
+  import { canUseShortcut } from '../../input/keyboard';
+  import { guideMessage, lessonHint } from '../map-courses';
   import { CHALLENGE_UNIT, ISLES, LESSONS, materialFor, type Lesson } from '../../content/lessons';
   import { ACTIVITIES } from '../../activities/index';
   import { GAMES } from '../../content/games';
@@ -29,6 +31,7 @@
   import Icon from '../components/Icon.svelte';
   import SyncChip from '../components/SyncChip.svelte';
   import CourseSea from '../components/CourseSea.svelte';
+  import CourseFinder from '../components/CourseFinder.svelte';
   import BackgroundEffect from '../components/BackgroundEffect.svelte';
   import CourseVoyage from '../components/CourseVoyage.svelte';
   import CourseShore from '../components/CourseShore.svelte';
@@ -47,22 +50,79 @@
   const spots = (n: number) =>
     Array.from({ length: n }, (_, j) => [j % 2 ? 73 : 27, n > 1 ? 11 + (j * 78) / (n - 1) : 50]);
 
-  const now = Date.now();
-  const weekFrom = weekStart(now);
+  // 常驻地图跨日后刷新目标、周练习和限时心愿，不改变正在浏览的岛。
+  let now = $state(Date.now());
+  onMount(() => {
+    const timer = setInterval(() => (now = Date.now()), 60_000);
+    return () => clearInterval(timer);
+  });
+  const weekFrom = $derived(weekStart(now));
   const goal = $derived(today(app.sessions, now));
   const week = $derived(weekMinutes(app.sessions, now));
+  const days = $derived(daysPracticed(week));
+  const intro = $derived(guideMessage(app.progress, days));
+  const islandsOpen = $derived(isCleared(app.progress['1-1']));
   const cur = $derived(app.currentLesson);
   const pickerTitle = $props.id();
   let picker: HTMLDialogElement;
   let replayLesson = $state.raw<Lesson>();
+  let previous = $state.raw<SessionRec>();
   let coralLoading = $state(false);
+  const weakHand = $derived(detectWeakHand(app.keyStats)?.hand);
+  const coral = $derived(
+    replayLesson && !coralLoading
+      ? buildCoral(replayLesson, [], undefined, weakHand, previous?.perKey)
+      : undefined,
+  );
+  // 只有实际抽中的词含上次打错的字，才说明是练错词。满分和无明细时练本课重点。
+  const missedWord = $derived(
+    coral?.ime?.some((word) =>
+      [...word.hanzi].some((key) => (previous?.perKey?.[key]?.err ?? 0) > 0),
+    ),
+  );
   const bests = $derived(lessonBestsById(app.scoredLessons, app.profile?.id ?? ''));
   let firstUnit = $state(app.mapUnit);
   const page = $derived(Math.floor(firstUnit / perPage));
+  const away = $derived(page !== Math.floor(cur.unit / perPage));
+  let focused = $state.raw<Lesson>();
+  let hovered = $state.raw<Lesson>();
+  const preview = $derived(hovered ?? focused);
   const completed = $derived(LESSONS.filter((l) => isCleared(app.progress[l.id])).length);
   function pageRange(index: number) {
     const islands = ISLES.slice(index * perPage, (index + 1) * perPage);
     return islands.length > 1 ? `${islands[0]!.name} — ${islands.at(-1)!.name}` : islands[0]?.name;
+  }
+
+  /** 找课和回到当前课只定位，不开课；未解锁节点仍保持禁用。 */
+  async function locate(lesson: Lesson) {
+    firstUnit = lesson.unit;
+    hovered = undefined;
+    await tick();
+    const node = document.getElementById('course-' + lesson.id);
+    if (!node) return;
+    const target = node.matches(':disabled') ? node.parentElement : node;
+    target?.focus({ preventScroll: true });
+    node.scrollIntoView({ block: 'nearest' });
+    focused = lesson;
+  }
+
+  /** 翻岛只切视野，底栏和空格仍指向当前进度。 */
+  function turn(index: number) {
+    firstUnit = index * perPage;
+    focused = hovered = undefined;
+  }
+
+  /** 快速换人沿用档案加载、待传队列与同名档案 ID 校验。 */
+  async function switchTo(id: string) {
+    const person = app.profiles.find((p) => p.id === id);
+    if (!person || person.id === app.profile?.id) return;
+    const entry = app.route;
+    try {
+      await app.selectProfile(person);
+    } catch {
+      // 加载失败由档案层返回选人页，切换期间已离开此地图则不打扰新页面。
+      if (app.route === entry) app.route = { name: 'profiles' };
+    }
   }
   // 弱项加练：U1 完成后开放
   const drillOpen = $derived(isCleared(app.progress['1-6']));
@@ -70,7 +130,6 @@
   const unlockedGames = $derived(
     GAMES.filter((g) => isCleared(app.progress[g.unlockAfter])).length,
   );
-  const weakHand = $derived(detectWeakHand(app.keyStats)?.hand);
   const weak = $derived(drillWeakKeys(app.keyStats, app.learnedKeys, weakHand).slice(0, 2));
   let coinHistory = $state.raw<readonly CoinRow[]>();
   const balance = $derived(
@@ -101,7 +160,7 @@
   const unlockedActivities = $derived(
     [...ACTIVITIES.values()].filter((a) => a.unlock(app.activityContext)).length,
   );
-  const harborOpen = $derived(unlockedActivities > 0 || app.activityContext.cleared('1-1'));
+  const harborOpen = $derived(unlockedActivities > 0 || islandsOpen);
   const badgeCount = $derived(
     BADGES.filter((b) => Object.hasOwn(app.profile?.badges ?? {}, b.id)).length,
   );
@@ -139,15 +198,7 @@
       startLesson(lesson.id);
       return;
     }
-    replayLesson = lesson;
-    await tick();
-    if (picker?.isConnected && !picker.open) picker.showModal();
-  }
-
-  /** 重进珊瑚时优先复习上次通过这课的错键，旧记录缺失时练本课重点。 */
-  async function startCoral(lesson: Lesson) {
-    if (coralLoading) return;
-    unlockAudio();
+    // 先用最近的成绩显示错键，旧记录才按需读取本人的完整历史。
     const member = app.profile?.id;
     const repo = app.repo;
     const lastPass = (sessions: readonly SessionRec[]) =>
@@ -155,30 +206,35 @@
         (entry) =>
           entry.kind === 'lesson' && entry.refId === lesson.id && isGamificationPass(entry),
       );
-    let previous = lastPass(app.sessions);
-    if (!previous && member && repo) {
-      coralLoading = true;
+    previous = lastPass(app.sessions);
+    replayLesson = lesson;
+    coralLoading = !previous && !!member && !!repo;
+    await tick();
+    if (!picker?.isConnected || picker.open) return;
+    picker.showModal();
+    if (coralLoading && member && repo) {
       try {
-        previous = lastPass(await repo.listSessions(member));
+        const older = lastPass(await repo.listSessions(member));
+        if (replayLesson === lesson && app.profile?.id === member && app.repo === repo)
+          previous = older;
       } catch {
         // 成绩明细读取失败仍能用本课重点开始练习。
+        if (replayLesson === lesson) previous = undefined;
       } finally {
-        coralLoading = false;
+        if (replayLesson === lesson) coralLoading = false;
       }
     }
-    if (
-      !picker?.isConnected ||
-      !picker.open ||
-      replayLesson !== lesson ||
-      app.profile?.id !== member ||
-      app.repo !== repo
-    )
-      return;
+  }
+
+  /** 直接使用窗口展示的同一组错键，避免二次抽题。 */
+  function startCoral(lesson: Lesson) {
+    if (!picker.open || replayLesson !== lesson || !coral || !app.isUnlocked(lesson.id)) return;
+    unlockAudio();
     picker.close();
     app.route = {
       name: 'drill',
       coralFor: lesson.id,
-      ...buildCoral(lesson, [], undefined, weakHand, previous?.perKey),
+      ...coral,
     };
   }
   function startDrill() {
@@ -195,19 +251,14 @@
     else startLesson(cur.id);
   }
 
+  /** 不占用系统快捷键，也不从找课、换人等弹层透传按键。 */
   function onkeydown(e: KeyboardEvent) {
     if (
-      e.defaultPrevented ||
-      picker?.open ||
-      e.isComposing ||
-      e.ctrlKey ||
-      e.metaKey ||
-      e.altKey ||
-      (e.target instanceof Element &&
-        e.target.closest('button, a, input, select, textarea, [contenteditable]'))
+      !canUseShortcut(e) ||
+      (e.target instanceof Element && e.target.closest('button, a, select, .nodes'))
     )
       return;
-    if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+    if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
       continueFromMap();
     }
@@ -218,14 +269,28 @@
 
 <section class="screen on" id="map">
   <header class="top pagecol">
-    {#if app.profile}<MemberMenu profile={app.profile} size={48} prominent />{/if}
+    {#if app.profile}<MemberMenu
+        profile={app.profile}
+        size={48}
+        prominent
+        onSwitch={switchTo}
+      />{/if}
     <div class="goal">
       <GoalRing minutes={goal.minutes} goal={GOAL_MINUTES} met={goal.met} />
       <div class="t">
-        <b>{goal.met ? '今天的目标完成啦！' : `今日目标 · 1 节课或 ${GOAL_MINUTES} 分钟`}</b>
+        <b>
+          {intro && isCleared(app.progress['0-3'])
+            ? '入门完成！'
+            : goal.met
+              ? '今天的目标完成啦！'
+              : `今日目标 · 1 节课或 ${GOAL_MINUTES} 分钟`}
+        </b>
         <div class="week">
-          <span>本周练了 {daysPracticed(week)} 天</span>
-          {#each week as m, i (i)}<i class:y={m > 0}></i>{/each}
+          {#if intro}<span>{intro}</span>
+          {:else}
+            <span>本周练了 {days} 天</span>
+            {#each week as m, i (i)}<i class:y={m > 0}></i>{/each}
+          {/if}
         </div>
       </div>
     </div>
@@ -285,10 +350,16 @@
         <span class="captain"><Mascot size={90} /></span>
         <span class="sail-copy">
           <strong>海岛闯关</strong>
-          <span>12 座岛 · 收集贴纸</span>
+          <span>{islandsOpen ? '12 座岛 · 收集贴纸' : '完成 1-1 开放'}</span>
         </span>
-        <span class="launch"><Icon name="play" size={20} /></span>
+        <span class="launch"><Icon name={islandsOpen ? 'play' : 'lock'} size={20} /></span>
       </button>
+      <div class="map-tools">
+        <CourseFinder {locate} />
+        {#if away}
+          <button class="back-course" onclick={() => locate(cur)}>回到 {cur.id}</button>
+        {/if}
+      </div>
     </div>
     <!-- 岛和岛之间的航线 -->
     <svg class="searoute" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -316,7 +387,13 @@
               </span>{/if}{isle.name}
           </div>
           <div class="sub">{isle.sub}</div>
-          <div class="nodes">
+          <div
+            class="nodes"
+            tabindex="-1"
+            role="group"
+            aria-label={isle.name}
+            onfocusout={() => (focused = undefined)}
+          >
             <!-- 岛上的小路：按顺序连起每一课，走过的路变实线 -->
             <svg class="trail" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
               {#each ls.slice(1) as l, j (l.id)}
@@ -335,8 +412,11 @@
               {@const isCur = l.id === cur.id}
               {@const best = bests.get(l.id)}
               {@const stars = l.kind === 'guide' ? undefined : p?.stars}
+              {@const hint = lessonHint(l, app.progress)}
               <button
+                id={'course-' + l.id}
                 class="node"
+                class:found={focused === l}
                 class:done={!isCur && isCleared(p)}
                 class:cur={isCur}
                 class:lock={!open}
@@ -347,10 +427,16 @@
                 style:top="{POS[j]![1]}%"
                 aria-current={isCur ? 'step' : undefined}
                 disabled={!open}
-                title={l.title}
+                aria-label={`${l.id} · ${l.title} · ${hint}${best ? ' · 最佳 ' + best.score + ' 分' : ''}`}
+                onpointerenter={() => (hovered = l)}
+                onpointerleave={() => (hovered = undefined)}
+                onfocus={() => (focused = l)}
                 onclick={() => chooseLesson(l)}
               >
-                <span class="node-label">{l.kind === 'quiz' ? '考' : l.id}</span>
+                <span class="node-label">
+                  {l.kind === 'quiz' ? (open && !isCleared(p) ? '可挑战' : '考') : l.id}
+                </span>
+                {#if !open}<span class="lock-sign"><Icon name="lock" size={12} /></span>{/if}
                 {#if best}
                   <span class="best" title="个人最佳 {best.score} 分">
                     {shortScore(best.score)}
@@ -376,27 +462,28 @@
           </div>
           {#if !locked}<div class="isle-count">{cleared} / {ls.length}</div>
           {:else}
-            {@const gate = LESSONS.findLast((l) => l.unit === u - 1)}
+            {@const gate = prerequisite(ls[0]!.id, LESSONS)}
             <div class="isle-gate">
               <Icon name="sail" size={14} />
-              {gate
-                ? gate.kind === 'quiz'
-                  ? `过了${ISLES[u - 1]?.name ?? ''}小考就起航`
-                  : `通关 ${gate.id} 就起航`
-                : '即将开放'}
+              {gate ? `完成 ${gate.id} 开放` : '即将开放'}
             </div>
           {/if}
         </div>
       {/each}
+      {#if preview && Math.floor(preview.unit / perPage) === page}
+        <span class="lesson-preview" aria-hidden="true">
+          {preview.id} · {preview.title} · {lessonHint(preview, app.progress)}
+        </span>
+      {/if}
     </div>
     {#if page > 0}
-      <button class="cap btn turn prev" onclick={() => (firstUnit = (page - 1) * perPage)}>
+      <button class="cap btn turn prev" onclick={() => turn(page - 1)}>
         <Icon name="back" size={20} />
         <span>前面的岛<small>{pageRange(page - 1)}</small></span>
       </button>
     {/if}
     {#if page < pages - 1}
-      <button class="cap btn turn next" onclick={() => (firstUnit = (page + 1) * perPage)}>
+      <button class="cap btn turn next" onclick={() => turn(page + 1)}>
         <span>后面的岛<small>{pageRange(page + 1)}</small></span>
         <Icon name="back" size={20} />
       </button>
@@ -501,7 +588,18 @@
         disabled={coralLoading}
         onclick={() => startCoral(lesson)}
       >
-        <Icon name="sparkles" size={18} />修补珊瑚
+        <Icon name="sparkles" size={18} />
+        <span>
+          修补珊瑚<small>
+            {coralLoading
+              ? '读取中…'
+              : missedWord
+                ? '练错词'
+                : coral?.weak.length
+                  ? '练错键 · ' + coral.weak.map((key) => key.toUpperCase()).join('、')
+                  : '练本课重点'}
+          </small>
+        </span>
       </button>
     </div>
     <button class="cap btn" onclick={() => picker.close()}>取消</button>
@@ -541,6 +639,13 @@
   }
   .coral-choice {
     background: #d7f4ed;
+  }
+  .coral-choice small {
+    display: block;
+    margin-top: 2px;
+    font-size: 13px;
+    font-weight: 600;
+    opacity: 1;
   }
   .sea {
     --sky-height: clamp(86px, 24vh - 88px, 212px);
@@ -676,10 +781,10 @@
   }
   @media (max-width: 979px) {
     .top {
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
     }
     .goal {
-      grid-column: span 3;
+      grid-column: span 4;
     }
     .top :global(.member-trigger.prominent) {
       grid-column: span 2;
@@ -687,7 +792,15 @@
   }
   @media (max-width: 700px) {
     .top {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       grid-template-rows: minmax(78px, auto);
+    }
+    .goal {
+      grid-column: 1 / -1;
+    }
+    #map .sea {
+      flex: 1 0 auto;
+      min-height: auto;
     }
   }
   @media (max-width: 360px) {
@@ -708,10 +821,31 @@
   .departure {
     height: var(--sky-height);
     flex: none;
-    display: grid;
-    place-items: center;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 14px;
+    padding-left: 44px;
     position: relative;
     z-index: 1;
+  }
+  .map-tools {
+    display: grid;
+    justify-items: stretch;
+    gap: 5px;
+    min-width: 88px;
+  }
+  .back-course {
+    background: #fff8e6;
+    color: var(--ink);
+    padding: 4px 7px;
+    border: 1.5px solid var(--ink);
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .map-tools :global(button:hover) {
+    background: #ffedb9;
   }
   .sea .turn,
   .embark {
@@ -913,9 +1047,48 @@
   .nodes {
     margin-bottom: 6px;
   }
+  /* 在航线与岛名之间留出说明，悬停和键盘聚焦都不遮临近的课程。 */
+  .lesson-preview {
+    position: absolute;
+    top: -8px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
+    padding: 3px 12px;
+    background: var(--ink);
+    color: white;
+    border-radius: 12px;
+    font: 600 14px/1.3 var(--f-body);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .nodes:focus {
+    outline: none;
+  }
   .node {
     align-content: center;
     line-height: 1;
+  }
+  .node:enabled:hover,
+  .node.found {
+    outline: 3px solid #1559af;
+    outline-offset: 3px;
+  }
+  .node.quiz:enabled:not(.has-stars) .node-label {
+    font: 700 12px/1 var(--f-body);
+    letter-spacing: -0.7px;
+  }
+  .lock-sign {
+    position: absolute;
+    right: -4px;
+    bottom: -2px;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #e1e4e6;
+    color: #565367;
   }
   /* 从路外指向当前关，避开上一关下方的星级。 */
   .node.cur::before {
@@ -980,11 +1153,11 @@
     border-color: color-mix(in srgb, var(--ink) 55%, transparent);
     box-shadow: 0 4px 0 color-mix(in srgb, var(--ink) 40%, transparent);
   }
-  .isle.lock .node {
+  .isle .node.lock {
     background: #f6f2ea;
-    color: color-mix(in srgb, var(--ink-soft) 80%, transparent);
+    color: var(--ink-soft);
     border-color: color-mix(in srgb, var(--ink) 40%, transparent);
-    box-shadow: 0 4px 0 color-mix(in srgb, var(--ink) 30%, transparent);
+    box-shadow: none;
   }
   .isle.lock :global(.trail line) {
     stroke: #cdb68a;
@@ -1208,6 +1381,10 @@
     }
   }
   @media (max-width: 700px) {
+    .lesson-preview {
+      top: 62px;
+      font-size: 12px;
+    }
     .trophy {
       width: 18px;
       height: 18px;

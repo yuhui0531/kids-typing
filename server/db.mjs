@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS families (
 CREATE INDEX IF NOT EXISTS families_created ON families(created_at);
 CREATE TABLE IF NOT EXISTS logins (
   token_hash TEXT PRIMARY KEY, family_id TEXT NOT NULL, created_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL, pin_until INTEGER NOT NULL DEFAULT 0
+  expires_at INTEGER NOT NULL, pin_until INTEGER NOT NULL DEFAULT 0, pin_epoch INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS logins_family ON logins(family_id);
 CREATE TABLE IF NOT EXISTS members (
@@ -118,6 +118,13 @@ export function openDb(path) {
     db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     tx(db, () => {
       db.exec(SCHEMA);
+      if (
+        !db
+          .prepare('PRAGMA table_info(logins)')
+          .all()
+          .some((c) => c.name === 'pin_epoch')
+      )
+        db.exec('ALTER TABLE logins ADD COLUMN pin_epoch INTEGER NOT NULL DEFAULT 0');
       const columns = new Set(
         db
           .prepare('PRAGMA table_info(records)')

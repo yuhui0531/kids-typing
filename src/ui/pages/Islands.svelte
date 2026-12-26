@@ -27,6 +27,7 @@
   import { treasureSvg, treasures } from '../art/island-stickers';
   import Avatar from '../components/Avatar.svelte';
   import MemberMenu from '../components/MemberMenu.svelte';
+  import JourneyHeader from '../components/JourneyHeader.svelte';
   import {
     memberNameColor,
     memberNameGradient,
@@ -263,7 +264,7 @@
 
 <svelte:window onkeydown={press} />
 <section class="screen on lobby" aria-label="海岛闯关">
-  <header class="is-top">
+  <JourneyHeader>
     <button class="cap btn small" disabled={busy} onclick={() => (app.route = { name: from })}>
       <Icon name="back" size={18} />{from === 'harbor' ? '码头' : '地图'}
     </button>
@@ -271,40 +272,42 @@
       <h1>海岛闯关</h1>
       <small>{labels[difficulty]}航线 · {progress.completed} / 144 关</small>
     </div>
-    <div class="member">
-      <MemberMenu
-        {profile}
-        label={memberLabel(profile, children)}
-        disabled={busy}
-        onSwitch={switchTo}
-      />
-    </div>
-    <div class="segmented">
-      {#each labels as label, i (label)}<button
+    <div class="is-top">
+      <div class="member">
+        <MemberMenu
+          {profile}
+          label={memberLabel(profile, children)}
           disabled={busy}
-          aria-pressed={difficulty === i}
-          onclick={() => setDifficulty(i)}
+          onSwitch={switchTo}
+        />
+      </div>
+      <div class="segmented">
+        {#each labels as label, i (label)}<button
+            disabled={busy}
+            aria-pressed={difficulty === i}
+            onclick={() => setDifficulty(i)}
+          >
+            {label}
+          </button>{/each}
+      </div>
+      {#if children.length > 1}
+        <button
+          class="cap btn small relay"
+          disabled={busy || !playable}
+          onclick={() => openPanel('relay')}
         >
-          {label}
-        </button>{/each}
-    </div>
-    {#if children.length > 1}
-      <button
-        class="cap btn small relay"
-        disabled={busy || !playable}
-        onclick={() => openPanel('relay')}
-      >
-        <Icon name="users" size={20} />家庭接力
-      </button>
-    {/if}
+          <Icon name="users" size={20} />家庭接力
+        </button>
+      {/if}
 
-    <button class="cap btn small album" disabled={busy} onclick={() => openPanel('album')}>
-      <Icon name="book" size={19} />贴纸册 {stickerCount}/36
-    </button>
-    <button class="cap btn small fitting-link" disabled={busy || reading} onclick={fit}>
-      <Icon name="shirt" size={19} />试衣间
-    </button>
-  </header>
+      <button class="cap btn small album" disabled={busy} onclick={() => openPanel('album')}>
+        <Icon name="book" size={19} />贴纸册 {stickerCount}/36
+      </button>
+      <button class="cap btn small fitting-link" disabled={busy || reading} onclick={fit}>
+        <Icon name="shirt" size={19} />试衣间
+      </button>
+    </div>
+  </JourneyHeader>
 
   <main class="voyages" inert={busy}>
     <div class="cap chart">
@@ -595,8 +598,8 @@
     font-weight: 700;
     font-size: clamp(14px, 1.1vw, 18px);
   }
-  .lobby > :is(header, main) {
-    width: clamp(950px, 100%, 1460px);
+  .lobby > main {
+    width: min(100%, 1460px);
   }
   .is-top,
   .segmented,
@@ -612,6 +615,8 @@
   }
   .is-top {
     gap: clamp(8px, 1vw, 18px);
+    flex-wrap: wrap;
+    min-width: 0;
   }
   h1,
   h2 {
@@ -888,6 +893,84 @@
     }
     .harbor {
       padding: 4px 7px;
+    }
+  }
+  /* 分屏时保留返回和标题，切换成员、难度和收藏操作在下一行。 */
+  @media (max-width: 979px) {
+    .lobby {
+      padding: 12px 14px;
+      --gap: 14px;
+    }
+    .is-top {
+      flex-basis: 100%;
+    }
+    .member {
+      margin-right: auto;
+      max-width: clamp(126px, 22vw, 180px);
+    }
+    .voyages {
+      grid-template-rows: minmax(310px, 1fr) auto auto;
+      min-height: min-content;
+    }
+    .mission {
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      gap: 8px 14px;
+      padding-block: 10px;
+    }
+    .sample {
+      grid-column: 1 / -1;
+      grid-row: 1;
+    }
+    .sample kbd {
+      height: 30px;
+      min-width: 29px;
+    }
+    .sign {
+      gap: 7px;
+      padding: 4px 9px;
+    }
+    .route-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-rows: repeat(3, minmax(62px, 8dvh));
+    }
+    .stamp {
+      max-width: 60px;
+    }
+    .routes {
+      flex-wrap: wrap;
+    }
+    .routes h2 {
+      flex: none;
+    }
+    .resume {
+      max-width: 100%;
+    }
+    .collection {
+      grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+    }
+  }
+  @media (max-width: 640px) {
+    .mission {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .mission .btn {
+      grid-column: 1 / -1;
+      justify-self: stretch;
+      justify-content: center;
+    }
+    .voyages {
+      grid-template-rows: minmax(352px, 1fr) auto auto;
+    }
+    .route-grid {
+      grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
+      grid-template-rows: none;
+      grid-auto-rows: 62px;
+    }
+    .sign span {
+      display: none;
+    }
+    .roster {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

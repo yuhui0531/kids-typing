@@ -117,6 +117,86 @@ const child = {
   settings: { sound: true, voice: false, animations: true },
 };
 
+it('换人读取失败不能让下一位成员留在上一位的界面中', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'selection-failure'));
+  state.repo = repo;
+  state.route = { name: 'map' };
+  state.profile = { ...child, id: 'old' };
+  await repo.updateProfile(child);
+  await repo.setMeta('lastMemberId', 'old');
+  vi.spyOn(repo, 'getProgress').mockRejectedValueOnce(new Error('read failed'));
+  await expect(state.selectProfile(child)).rejects.toThrow('read failed');
+  expect(state.profile).toBeNull();
+  expect(state.route.name).toBe('profiles');
+  expect(await repo.getMeta('lastMemberId')).toBe('old');
+  repo.db.close();
+});
+
+it('主动交还时本机立即锁定，离线重载先补发锁定，不采纳旧会话解锁状态', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'handoff-offline'));
+  const fam = { id: 'f', name: '测试家庭', account: 'demo' };
+  state.repo = state.localRepo = repo;
+  state.family = fam;
+  state.online = false;
+  state.pinUntil = Date.now() + 60_000;
+  await state.lockParent();
+  expect(state.pinOk).toBe(false);
+  expect(await repo.getMeta('pendingPinLock')).toBe(true);
+  state.online = true;
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json({ family: fam, pinUntil: 0, pinSet: true }));
+  vi.stubGlobal('fetch', fetcher);
+  vi.spyOn(state, 'syncNow').mockResolvedValue();
+  try {
+    await state.checkSession();
+    expect(fetcher.mock.calls[0]![0]).toContain('/api/pin/lock');
+    expect(state.pinOk).toBe(false);
+    expect(await repo.getMeta('pendingPinLock')).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+    repo.db.close();
+  }
+});
+
+it('服务器暂时无法锁定时，在线刷新也不能采用过时授权', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'handoff-unavailable'));
+  const family = { id: 'test', name: '测试家庭', account: 'demo' };
+  state.repo = state.localRepo = repo;
+  state.family = family;
+  state.online = true;
+  const pinUntil = Date.now() + 30_000;
+  state.pinUntil = pinUntil;
+  const failed = () => Response.json({ error: 'temporarily unavailable' }, { status: 503 });
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(failed())
+    .mockResolvedValueOnce(failed())
+    .mockResolvedValueOnce(Response.json({ family, pinUntil, pinSet: true }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json({ family, pinUntil: 0, pinSet: true }));
+  vi.stubGlobal('fetch', fetcher);
+  vi.spyOn(state, 'syncNow').mockResolvedValue();
+  try {
+    await state.lockParent();
+    await state.checkSession();
+    expect(state.pinLockPending).toBe(true);
+    expect(state.pinOk).toBe(false);
+    expect(await repo.getMeta('pendingPinLock')).toBe(true);
+    await state.checkSession();
+    expect(state.pinLockPending).toBe(false);
+    expect(state.pinOk).toBe(false);
+    expect(await repo.getMeta('pendingPinLock')).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+    repo.db.close();
+  }
+});
+
 it('加载档案期间收到同步刷新或切走时，不沿用旧进度发勋章或拉回地图', async () => {
   const state = new AppState();
   const repo = new Repo(await openDb({}, 'selection-test'));

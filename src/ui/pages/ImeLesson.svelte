@@ -6,7 +6,12 @@
   import { Session } from '../../engine/session';
   import { CORAL_QUESTIONS } from '../../engine/coral';
   import { focusControl } from '../../input/keyboard';
-  import { ImeField, preventTextTransfer } from '../../input/ime-field';
+  import {
+    ImeField,
+    imeLessonCommand,
+    imeWordHint,
+    preventTextTransfer,
+  } from '../../input/ime-field';
   import { beep, playSwitch, unlockAudio } from '../../audio/sound';
   import { keyboardSound } from '../../engine/keyboard-sounds';
   import type { Lesson } from '../../content/lessons';
@@ -25,6 +30,7 @@
   const L = lesson;
   // svelte-ignore state_referenced_locally
   const rescue = drill;
+  const review = !!rescue?.reviewFor;
   // 每次随机出题
   const words = rescue?.ime ?? L.gen?.().ime ?? L.ime!;
   const hasPhrases = words.some((word) => word.hanzi.length > 1);
@@ -59,8 +65,10 @@
     );
   }
 
+  /** 短练照常逐字校验，但不产生本局分数。 */
   function createSession() {
-    return new Session(text, { unit: L.unit, ime: words.map((word) => word.hanzi.length) });
+    const ime = words.map((word) => word.hanzi.length);
+    return new Session(text, { unit: L.unit, ime, scored: !review });
   }
   let session = createSession();
   const refId = rescue ? drillRef(rescue) : L.id;
@@ -74,7 +82,7 @@
         !!entry.coral === !!rescue?.coralFor,
     )
     .at(-1);
-  let showPreviousNote = $state(Boolean(previous && !previous.complete));
+  let showPreviousNote = $state(Boolean(!review && previous && !previous.complete));
   let run = app.newRun();
   let finishing = $state(false);
   let saveError = $state('');
@@ -96,6 +104,9 @@
   const after = <T,>(_: number, x: T) => x;
   const cursor = $derived(after(v, session.cursor));
   const curWord = $derived(starts.findLastIndex((s) => s <= cursor));
+  // 上屏可能跨词，取最新光标定位，不把已经写对的字再次列入提示。
+  const offset = $derived(cursor - starts[curWord]!);
+  const hint = $derived(imeWordHint(words[curWord], offset));
   const accuracy = $derived(after(v, session.liveAccuracy));
   const score = $derived(after(v, session.liveScore));
   const elapsed = $derived(after(v, session.activeMs(now)));
@@ -197,11 +208,12 @@
     if (!restartFromPause) void start();
   }
 
+  /** 错词短练没有待清理的练习记录。 */
   async function confirmRestart() {
     restartError = '';
     const oldRunId = run.runId;
     try {
-      await app.repo?.discardIncompleteAttempt(oldRunId);
+      if (!review) await app.repo?.discardIncompleteAttempt(oldRunId);
     } catch {
       restartError = '清理刚才这局记录失败，请再试一次。';
       return;
@@ -261,7 +273,7 @@
       if (res.type === 'wrong') {
         if (res.firstMiss) missed.add(res.index);
         wrong = true;
-        tip = '这个字不对，再选一次';
+        tip = hint?.correction ?? '这个字不对，再选一次';
         break;
       }
       tip = '';
@@ -286,27 +298,21 @@
 
   const active = new ActiveSample();
   onMount(() => {
+    // 刚在中文课选择了错词短练，自动聚焦输入框。
+    if (review) void start();
     const tick = setInterval(() => {
       now = performance.now();
       app.activeTick(active.sample(now, phase === 'run' && document.visibilityState === 'visible'));
     }, 200);
+    /** 候选窗优先处理 Esc。按钮保留原生空格和回车激活。 */
     const onKey = (e: KeyboardEvent) => {
-      if (
-        app.rest ||
-        leaving ||
-        saveError ||
-        restartOpen ||
-        imeField.composing ||
-        e.isComposing ||
-        e.key === 'Process' ||
-        e.keyCode === 229
-      )
-        return;
-      if ((phase === 'ready' || phase === 'paused') && (e.key === 'Enter' || e.key === ' ')) {
-        if (e.target instanceof HTMLButtonElement) return;
-        e.preventDefault();
-        start();
-      }
+      if (app.rest || leaving || saveError || restartOpen) return;
+      const command = imeLessonCommand(e, phase, imeField.composing);
+      if (!command || (command === 'start' && e.target instanceof HTMLButtonElement)) return;
+      e.preventDefault();
+      if (command === 'back') void back();
+      else if (command === 'pause') pause();
+      else void start();
     };
     const onBlur = () => pause();
     const onVis = () => document.visibilityState === 'hidden' && pause();
@@ -349,7 +355,9 @@
     title={rescue?.coralFor
       ? `修补珊瑚 · 第 ${curWord + 1}/${CORAL_QUESTIONS} 题`
       : rescue
-        ? '中文加练 · 练习刚才的错字词'
+        ? review
+          ? '错词短练 · 不计分'
+          : '中文加练 · 练习刚才的错字词'
         : `${L.id}  ${L.title}`}
     progress={cursor / text.length}
     {accuracy}
@@ -374,13 +382,17 @@
       animated={feedback.animated}
       size={88}
     />
-    <div class="bubble" id="ime-feedback">
+    <div class="bubble" id="ime-feedback" role="status">
       {#if tip}
         {tip}
-      {:else if words[curWord]?.pinyin}
-        打 <b>{words[curWord]!.pinyin.replaceAll(' ', '')}</b>，按空格选字
-      {:else if words[curWord]}
-        按 <b>{PUNCT_KEY[words[curWord]!.hanzi]}</b> 打出「{words[curWord]!.hanzi}」
+      {:else if hint?.pinyin && !offset}
+        打 <b>{hint.pinyin}</b>，按空格选字
+      {:else if hint?.pinyin}
+        接着打 {hint.remaining} · <b>{hint.pinyin}</b>
+      {:else if hint && PUNCT_KEY[hint.next]}
+        按 <b>{PUNCT_KEY[hint.next]}</b> 打出「{hint.next}」
+      {:else if hint}
+        接着打「{hint.next}」
       {:else}
         真棒！
       {/if}
@@ -396,7 +408,11 @@
           <span>
             {#each [...w.hanzi] as c, j (j)}
               {@const k = starts[i]! + j}
-              <b class:ok={k < cursor && !missed.has(k)} class:miss={k < cursor && missed.has(k)}>
+              <b
+                class:current={k === cursor}
+                class:ok={k < cursor && !missed.has(k)}
+                class:miss={k < cursor && missed.has(k)}
+              >
                 {c}
               </b>
             {/each}
@@ -424,7 +440,7 @@
       oninput={(e) => take('isComposing' in e ? e.isComposing === true : imeField.composing)}
     />
     <div class="ime-hint muted">
-      用中文输入法打拼音，按 <kbd class="kbd">空格</kbd> 或数字键选字。{hasPhrases
+      用中文输入法打拼音，按 <kbd class="kbd">空格</kbd> 或数字键选字。{hasPhrases && !offset
         ? '整个词一起打也可以。'
         : ''}
     </div>
@@ -433,13 +449,18 @@
 
 {#if phase === 'ready' && !restartOpen}
   <div class="veil on">
-    <button class="cap sheet" onclick={start} use:focusControl>
-      {#if showPreviousNote}<div>上次练了一部分，这次从头开始。</div>{/if}
-      <div class="h2">用输入法打汉字</div>
-      <div class="big">
-        先打开<b>中文输入法</b>，<br />准备好了按 <kbd class="kbd">回车</kbd>，或点这里
-      </div>
-    </button>
+    <div class="ime-ready">
+      <button class="cap sheet" onclick={start} use:focusControl>
+        {#if showPreviousNote}<div>上次练了一部分，这次从头开始。</div>{/if}
+        <div class="h2">用输入法打汉字</div>
+        <div class="big">
+          先打开<b>中文输入法</b>，<br />准备好了按 <kbd class="kbd">回车</kbd>，或点这里
+        </div>
+      </button>
+      <button class="cap btn small" aria-keyshortcuts="Escape" onclick={back}>
+        回地图 <kbd class="shortcut" aria-hidden="true">Esc</kbd>
+      </button>
+    </div>
   </div>
 {:else if phase === 'paused' && !restartOpen}
   <div class="veil on">
@@ -451,6 +472,7 @@
     >
       <div class="h2" id="ime-pause-title">休息一下 ☕</div>
       <div class="big">先歇一会儿，随时可以接着练</div>
+      {#if cursor > 0}<p class="muted">回地图后，下次会从头开始。</p>{/if}
       <div class="pause-actions">
         <button type="button" class="cap btn primary" onclick={start} use:focusControl>
           继续练习
@@ -464,7 +486,7 @@
   </div>
 {/if}
 
-{#if finishing || leaving || saveError}
+{#if saveError || (!review && (finishing || leaving))}
   <div class="veil on">
     <div class="cap sheet" role={saveError ? 'alert' : 'status'}>
       <div class="big">
@@ -503,6 +525,11 @@
 />
 
 <style>
+  .ime-ready {
+    display: grid;
+    gap: 18px;
+    justify-items: center;
+  }
   .ime-stage {
     width: min(860px, 100%);
     margin: 4px auto auto;

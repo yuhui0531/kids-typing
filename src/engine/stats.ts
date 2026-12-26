@@ -1,10 +1,19 @@
-// 「我的进步」页的统计：都从练习记录和按键统计实时算出来。
+// 「我的进步」与家长周报从练习记录和按键统计实时计算。by AI.Coding
+import { LESSONS } from '../content/lessons';
 import type { KeyStat } from './adaptive';
 import { fingerFor, keyFor, type FingerKind, type Hand } from './fingers';
 import { handOf } from './hand-balance';
 import { weekMinutes, type SessionLite } from './goal';
 import { hintLevel } from './mastery';
-import { accuracy, inRange, isEffective as played, wpm, type RecLite } from './metrics';
+import {
+  accuracy,
+  inRange,
+  isEffective as played,
+  isSample,
+  MIN_EFFECTIVE_MS,
+  wpm,
+  type RecLite,
+} from './metrics';
 import { DAY, dayStart, weekStart } from './time';
 
 export { dayStart };
@@ -44,6 +53,30 @@ export function minutesByKind(sessions: readonly SessionLite[]) {
   const out = { lesson: 0, drill: 0, game: 0, activity: 0 };
   for (const s of sessions) if (s.kind === 'game' || played(s)) out[s.kind] += s.durationMs / 60000;
   return out;
+}
+
+/** 先合计原始时长再显示，短练习不会被折成零分钟。 */
+export function formatPracticeTime(minutes: number) {
+  const seconds = Math.round(minutes * 60);
+  if (!seconds) return minutes > 0 ? '不足 1 秒' : '0 秒';
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.floor(seconds / 60) % 60;
+  const secs = seconds % 60;
+  return [
+    hours && `${hours} 小时`,
+    mins && `${mins} ${hours || secs ? '分' : '分钟'}`,
+    secs && `${secs} 秒`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** 日历和明细使用同一个有效时间口径，游戏和未计入记录仍允许查看。 */
+export function practiceDay<T extends SessionLite>(sessions: readonly T[], date: number) {
+  const start = dayStart(date);
+  const rows = inRange(sessions, start, start + DAY).sort((a, b) => b.startedAt - a.startedAt);
+  const kinds = minutesByKind(rows);
+  return { rows, kinds, minutes: kinds.lesson + kinds.drill + kinds.activity };
 }
 
 export const FINGERS: { hand: Hand; kind: FingerKind; name: string }[] = [
@@ -128,6 +161,40 @@ export interface StatsSessionLike {
 
 export interface FeedbackStatsOptions {
   alwaysHint?: boolean;
+}
+
+/** 合并本周有逐键证据的完整练习，排除未学键与偶发误触。 */
+export function weeklyConfusion(
+  sessions: readonly (RecLite & StatsSessionLike)[],
+  now: number,
+  learned: readonly string[],
+) {
+  const keys = new Set(learned.filter((key) => handOf(key)));
+  const stats = new Map<string, { n: number; pairs: Map<string, number> }>();
+  for (const row of inRange(sessions, weekStart(now), now + 1)) {
+    if (!isSample(row) || row.syncRejection || !row.perKey || !row.sessionConfusions) continue;
+    for (const [key, { n }] of Object.entries(row.perKey)) {
+      if (!keys.has(key) || n <= 0) continue;
+      const stat = stats.get(key) ?? { n: 0, pairs: new Map<string, number>() };
+      stat.n += n;
+      for (const [other, count] of Object.entries(row.sessionConfusions[key] ?? {})) {
+        // 同一物理键的大小写差异不能生成「把 D 按成 D」的两键练习。
+        if (keys.has(other) && keyFor(other)?.code !== keyFor(key)?.code)
+          stat.pairs.set(other, (stat.pairs.get(other) ?? 0) + count);
+      }
+      stats.set(key, stat);
+    }
+  }
+  let best: { key: string; other: string; count: number } | null = null;
+  // 沿用进步提示的样本和错键次数门槛，按实际发生次数排序。
+  for (const [key, { n, pairs }] of stats) {
+    if (n < 10) continue;
+    for (const [other, count] of pairs) {
+      if (count >= 3 && count / n > 0.08 && (!best || count > best.count))
+        best = { key, other, count };
+    }
+  }
+  return best;
 }
 
 export const UNHINTED_MIN_SAMPLES = 10;
@@ -359,17 +426,48 @@ export function progressHighlights(
   return out.slice(0, 3);
 }
 
-/** 家长区「这周练得怎样」：一个孩子一份周报 */
+// 引导课单独展示完成数，与正式课程的达标、有效练习分别计算。
+export const guideLessons = LESSONS.filter((lesson) => lesson.kind === 'guide');
+
+/** 只有无其他学习证据且实际玩过游戏时才归为只玩游戏。 */
+function practiceStage(sessions: readonly RecLite[], opened: number, guides: number, last: number) {
+  if (last) return 'effective';
+  if (opened) return 'archive';
+  const active = sessions.filter((s) => s.durationMs > 0);
+  if (
+    active.some(
+      (s) =>
+        (s.kind === 'drill' || (s.kind === 'lesson' && !s.refId.startsWith('0-'))) &&
+        !s.complete &&
+        s.durationMs < MIN_EFFECTIVE_MS,
+    )
+  )
+    return 'short';
+  if (guides >= guideLessons.length) return 'introDone';
+  if (guides || active.some((s) => s.kind === 'lesson' && s.refId.startsWith('0-'))) return 'intro';
+  if (active.some((s) => s.kind !== 'game')) return 'other';
+  return active.length ? 'games' : 'empty';
+}
+
+/** 家长区「这周练得怎样」：一个孩子一份周报，兼容只有通关进度的旧档案。 */
 export function weekReport(
   sessions: readonly (RecLite & StatsSessionLike)[],
   keyStats: Readonly<Record<string, KeyStat>>,
   opened: number,
   now: number,
-  options?: FeedbackStatsOptions,
+  options?: FeedbackStatsOptions & { guides?: number },
 ) {
   const week = weekMinutes(sessions, now);
   const last = Math.max(0, ...sessions.filter(played).map((s) => s.startedAt));
   const w0 = weekStart(now);
+  const completed = new Set(
+    sessions.filter((s) => s.kind === 'lesson' && s.complete).map((s) => s.refId),
+  );
+  const guides = Math.max(
+    options?.guides ?? 0,
+    guideLessons.filter((l) => completed.has(l.id)).length,
+  );
+  const stage = practiceStage(sessions, opened, guides, last);
   const weak = Object.entries(keyStats)
     .filter(([k, s]) => k !== ' ' && s.n >= 10 && s.emaErr > 0.05)
     .sort((a, b) => b[1].emaErr - a[1].emaErr)
@@ -381,7 +479,9 @@ export function weekReport(
     days: week.filter((m) => m > 0).length,
     streak: streak(sessions, now),
     lastAt: last || null,
-    onlyGames: !last && sessions.some((s) => s.durationMs > 0),
+    stage,
+    guides,
+    onlyGames: stage === 'games',
     /** 近 14 天准确率（和进步页同一口径） */
     accuracy: accuracy(inRange(sessions, now - 14 * DAY, now + 1)),
     /** 本周速度 */

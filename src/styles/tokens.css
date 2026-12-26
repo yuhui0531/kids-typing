@@ -1,4 +1,4 @@
-/* 全站视觉设计令牌（海岛键帽手绘风格） */
+/* 全站视觉设计令牌（海岛键帽手绘风格）。by AI.Coding */
 :root {
   /* 所有页面内容统一的最大宽度 */
   --page: 1600px;
@@ -12,6 +12,11 @@
   --middle: #3fbf84;
   --index: #3a9bef;
   --thumb: #ae95f0;
+  /* 操作和状态文字单独取色，保留键帽、手指和练习分区的原色。 */
+  --action-blue: #1968c2;
+  --good-ink: #177044;
+  --bad-ink: #b32b3c;
+  --warn-ink: #815100;
   --good: #2fae6b;
   --bad: #ee4b55;
   --sea: #bfe6f2;

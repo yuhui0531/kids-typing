@@ -30,6 +30,14 @@ export function tryOn(saved: Wear | undefined, patch: AccessoryPatch): Wear {
   return normalizeWear({ ...saved, ...patch });
 }
 
+/** 撤销正在试听的音效时回到已保存的选择。摘下已经应用的音效则恢复默认。 */
+export function removeSound(patch: AccessoryPatch): AccessoryPatch {
+  const next = { ...patch };
+  if (next.sound) delete next.sound;
+  else next.sound = null;
+  return next;
+}
+
 export function quote(profile: Pick<Profile, 'islandStyle' | 'badges'>, style: Outfit, wear: Wear) {
   const themes = missingThemes(style, profile.badges, profile.islandStyle);
   const items = SHOP.filter(

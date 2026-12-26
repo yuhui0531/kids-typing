@@ -1,4 +1,4 @@
-<!-- 知识卡包闯关界面：英语拼写、百科判断、古诗/成语（IME）及家长自定义卡包。 -->
+<!-- 知识卡包闯关界面：英语拼写、百科判断、古诗/成语（IME）及家长自定义卡包。by AI.Coding -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
@@ -9,13 +9,13 @@
   import { limitedJson } from '../../engine/bounded-json';
   import ActivityEmblem from '../ActivityEmblem.svelte';
   import { ACTIVITY_MAX_BYTES } from '../types';
-  import type { ActivityViewProps, FamilyItem, Json } from '../types';
+  import type { ActivityViewProps, Json } from '../types';
   import {
     BUILTIN_PACKS,
     CARD_MS,
     MAX_EVENTS,
     compactCardAttempt,
-    isValidPackJson,
+    familyPackShelf,
     matchesCard,
     parseTfAnswer,
     replayCards,
@@ -65,7 +65,9 @@
   let shake = $state(false);
   let flipping = $state(false);
   let pickerOpen = $state(false);
-  let customPacks = $state.raw<FamilyItem[]>([]);
+  let customPacks = $state.raw<ReturnType<typeof familyPackShelf>>([]);
+  let loadError = $state(false);
+  let refresh = $state(0);
   let imeBox = $state<HTMLInputElement>();
   const imeField = new ImeField();
 
@@ -73,14 +75,19 @@
   $effect(() => {
     const repo = app.repo;
     void app.dataRev;
+    void refresh;
     if (!repo) return;
     let live = true;
     void repo
       .listFamilyItems('pack')
       .then((list) => {
-        if (live) customPacks = list.filter((it) => !it.deleted && isValidPackJson(it.json));
+        if (!live) return;
+        customPacks = familyPackShelf(list, app.family?.id ?? '', app.activityContext);
+        loadError = false;
       })
-      .catch(() => {});
+      .catch(() => {
+        if (live) loadError = true;
+      });
     return () => (live = false);
   });
 
@@ -475,6 +482,13 @@
         </div>
       </div>
 
+      {#if loadError}
+        <p role="alert">
+          家庭卡包暂时读不出来。<button class="cap btn small" onclick={() => refresh++}>
+            重试
+          </button>
+        </p>
+      {/if}
       <div class="c-pack-shelf">
         {#each BUILTIN_PACKS as pack (pack.id)}
           {@const locked = pack.requiresIme && !imeUnlocked}
@@ -520,22 +534,19 @@
           </button>
         {/each}
 
-        {#each customPacks as item (item.id)}
-          {@const json = item.json as { title: string; cards: unknown[]; mode?: string }}
-          {@const needIme =
-            json.mode === 'zh' ||
-            json.cards.some((c) =>
-              /[\u4e00-\u9fff]/.test(typeof c === 'string' ? c : (c as { a: string }).a),
-            )}
-          {@const locked = needIme && !imeUnlocked}
-          {@const active = cardsTask.kind === 'custom' && cardsTask.packId === item.id}
+        {#each customPacks as item (item.params.packId)}
+          {@const locked = !!item.locked}
+          {@const active =
+            cardsTask.kind === 'custom' &&
+            cardsTask.packId === item.params.packId &&
+            cardsTask.ver === item.params.ver}
           <button
             type="button"
             class="cap c-pack-box c-pack-custom"
             class:active
             class:locked
             disabled={locked}
-            onclick={() => switchPack({ kind: 'custom', packId: item.id, ver: item.ver })}
+            onclick={() => switchPack(item.params)}
           >
             <span class="c-box-flap" aria-hidden="true">
               <span class="c-box-notch"></span>
@@ -543,9 +554,9 @@
             </span>
             <span class="c-box-body">
               <span class="c-box-art">{@render packArtwork('custom')}</span>
-              <b>{json.title}</b>
+              <b>{item.title}</b>
               <small>
-                {locked ? '含汉字，通关 10-1 后开放' : `家长自制 · ${json.cards.length} 张卡`}
+                {item.locked || `家长自制 · ${item.count} 张卡`}
               </small>
             </span>
             <span class="c-shelf-ledge" aria-hidden="true"></span>

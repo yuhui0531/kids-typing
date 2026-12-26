@@ -1,5 +1,13 @@
+// 练习按键、焦点交接和页面快捷键的边界。by AI.Coding
 import { describe, expect, it, vi } from 'vitest';
-import { classify, editableKey, shouldPreventDefault, type KeyEventLike } from './keyboard';
+import {
+  attachKeyboard,
+  canUseShortcut,
+  classify,
+  editableKey,
+  shouldPreventDefault,
+  type KeyEventLike,
+} from './keyboard';
 
 const ev = (o: Partial<KeyEventLike> & { caps?: boolean }): KeyEventLike => ({
   key: 'a',
@@ -103,6 +111,172 @@ it('全局监听保留编辑控件和组合输入的默认行为', () => {
     expect(editableKey({ isComposing: false, target: new Editable('span', true) })).toBe(true);
     expect(editableKey({ isComposing: false, target: new Editable('button') })).toBe(false);
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  { key: ' ', isComposing: true },
+  { key: 'Process' },
+  { key: '/', keyCode: 229 },
+  { key: 'Process', keyCode: 229, isComposing: true },
+])('英文正文收到 $key 输入法事件只提示一次，原生候选操作不被拦截', (patch) => {
+  // 通过实际挂载的监听器分派事件，覆盖 classify 之前的焦点检查。
+  class Control extends EventTarget {
+    constructor(
+      readonly kind: string,
+      readonly isContentEditable = false,
+    ) {
+      super();
+    }
+    matches(selector: string) {
+      return selector.split(', ').includes(this.kind);
+    }
+  }
+  class Button extends Control {}
+  const win = new EventTarget();
+  const target = new Control('section');
+  const doc = Object.assign(new EventTarget(), { activeElement: target });
+  vi.stubGlobal('window', win);
+  vi.stubGlobal('document', doc);
+  vi.stubGlobal('Element', Control);
+  vi.stubGlobal('HTMLElement', Control);
+  vi.stubGlobal('HTMLButtonElement', Button);
+  const receive = vi.fn();
+  const down = vi.fn();
+  const detach = attachKeyboard(receive, {
+    answerTarget: () => target as unknown as HTMLElement,
+    onPhysicalKey: down,
+  });
+  /** 每次用新的事件，防止先前的 preventDefault 影响后续断言。 */
+  const send = (repeat = false) => {
+    const { timeStamp: _, ...data } = ev({ ...patch, repeat });
+    const event = Object.assign(new Event('keydown', { cancelable: true }), data);
+    expect(win.dispatchEvent(event)).toBe(true);
+    expect(event.defaultPrevented).toBe(false);
+  };
+  try {
+    for (const field of [
+      new Control('input'),
+      new Control('textarea'),
+      new Control('span', true),
+    ]) {
+      doc.activeElement = field;
+      send();
+    }
+    expect(receive).not.toHaveBeenCalled();
+    doc.activeElement = target;
+    send();
+    send(true);
+    expect(receive).toHaveBeenCalledExactlyOnceWith({ type: 'ime' });
+    expect(down).not.toHaveBeenCalled();
+  } finally {
+    detach();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('页面快捷键让位给编辑、组合、修饰键、自动重复和弹层', () => {
+  // 模拟非浏览器环境的焦点和弹层，快捷键不需要加载页面组件。
+  class Field extends EventTarget {
+    matches() {
+      return true;
+    }
+  }
+  const doc = { activeElement: null as Field | null, querySelector: vi.fn() };
+  vi.stubGlobal('Element', Field);
+  vi.stubGlobal('document', doc);
+  const key = (patch: Partial<KeyboardEvent> = {}) =>
+    canUseShortcut({ ...ev({}), ...patch } as KeyboardEvent);
+  try {
+    expect(key()).toBe(true);
+    for (const change of [
+      { metaKey: true },
+      { ctrlKey: true },
+      { altKey: true },
+      { repeat: true },
+      { defaultPrevented: true },
+      { isComposing: true },
+      { keyCode: 229 },
+      { key: 'Process' },
+      { target: new Field() },
+    ])
+      expect(key(change)).toBe(false);
+    doc.activeElement = new Field();
+    expect(key()).toBe(false);
+    doc.activeElement = null;
+    doc.querySelector.mockReturnValue({});
+    expect(key()).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('Tab 到地图后，直接空格仍激活按钮，敲字后空格随练习计分且只回焦一次', () => {
+  class Control extends EventTarget {
+    matches() {
+      return false;
+    }
+    readonly isContentEditable = false;
+  }
+  class Button extends Control {}
+  const win = new EventTarget();
+  const button = new Button();
+  const doc = Object.assign(new EventTarget(), { activeElement: button as Control });
+  const screen = Object.assign(new Control(), { focus: vi.fn(), contains: vi.fn() });
+  screen.focus.mockImplementation(() => {
+    doc.activeElement = screen;
+  });
+  screen.contains.mockImplementation((node) => node === button || node === screen);
+  vi.stubGlobal('window', win);
+  vi.stubGlobal('document', doc);
+  vi.stubGlobal('Element', Control);
+  vi.stubGlobal('HTMLElement', Control);
+  vi.stubGlobal('HTMLButtonElement', Button);
+  const events: string[] = [];
+  const down = vi.fn();
+  const up = vi.fn();
+  // 在计分回调中也检查已回焦，防止按空格时仍误点导航。
+  const detach = attachKeyboard(
+    (event) => {
+      if (event.type === 'key') {
+        expect(doc.activeElement).toBe(screen);
+        events.push(event.key);
+      }
+    },
+    {
+      answerTarget: () => screen as unknown as HTMLElement,
+      onPhysicalKey: down,
+      onPhysicalKeyUp: up,
+    },
+  );
+  const press = (key: string, patch: Partial<KeyEventLike> = {}) => {
+    const { timeStamp: _, ...data } = ev({ key, code: key === ' ' ? 'Space' : 'KeyK', ...patch });
+    const event = Object.assign(new Event('keydown', { cancelable: true }), data);
+    win.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  try {
+    for (const k of [' ', 'Enter', 'Tab']) expect(press(k)).toBe(false);
+    expect(press('k', { repeat: true })).toBe(false);
+    expect(press('k', { isComposing: true })).toBe(false);
+    expect(press('/', { altKey: true })).toBe(false);
+    expect(doc.activeElement).toBe(button);
+    down.mockClear();
+    for (const key of 'kkk ') {
+      expect(press(key)).toBe(true);
+      win.dispatchEvent(
+        Object.assign(new Event('keyup'), { code: key === ' ' ? 'Space' : 'KeyK' }),
+      );
+    }
+    expect(events.join('')).toBe('kkk ');
+    expect(down).toHaveBeenCalledTimes(4);
+    expect(up).toHaveBeenCalledTimes(4);
+    expect(screen.focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+    doc.activeElement = button;
+    expect(press(' ')).toBe(false);
+  } finally {
+    detach();
     vi.unstubAllGlobals();
   }
 });

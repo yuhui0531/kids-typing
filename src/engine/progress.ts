@@ -1,4 +1,4 @@
-// 解锁、失败兜底、待回炉。规则见 design.md 2.2。
+// 解锁、失败兜底、待回炉。规则见 design.md 2.2。by AI.Coding
 
 export type LessonKind = 'guide' | 'lesson' | 'quiz';
 
@@ -90,21 +90,40 @@ export function isClearedAt(p: LessonProgress | undefined, at: number): boolean 
   );
 }
 
-/**
- * lessons 按课程顺序排列。第一课总是解锁；之后每课要求前一节"非小考"课已打通。
- * 小考自己也需要前一课打通才能进，但没过不挡下一单元。
- */
+/** 先修课只沿必修主线回溯。指名某次小考时，小考仍然是目标。 */
+export function prerequisite(lessonId: string, lessons: readonly LessonRef[]) {
+  const index = lessons.findIndex((lesson) => lesson.id === lessonId);
+  for (let i = index - 1; i >= 0; i--) {
+    if (lessons[i]!.kind !== 'quiz') return lessons[i];
+  }
+  return undefined;
+}
+
+/** 游戏解锁进度。到达过的必修课可作为起点，不追补有缺项的历史记录。 */
+export function requiredProgress(
+  lessonId: string,
+  lessons: readonly LessonRef[],
+  progress: Readonly<Record<string, LessonProgress | undefined>>,
+) {
+  let total = 0;
+  let left = 0;
+  let reached = false;
+  let current = lessons.find((lesson) => lesson.id === lessonId);
+  while (current) {
+    total++;
+    reached ||= isCleared(progress[current.id]);
+    if (!reached) left++;
+    current = prerequisite(current.id, lessons);
+  }
+  return { total, left };
+}
+
+/** 第一课总是解锁；小考也需要前一课打通，但没过不挡下一单元。 */
 export function isUnlocked(
   lessonId: string,
   lessons: readonly LessonRef[],
   progress: Readonly<Record<string, LessonProgress | undefined>>,
 ): boolean {
-  const i = lessons.findIndex((l) => l.id === lessonId);
-  if (i < 0) return false;
-  for (let j = i - 1; j >= 0; j--) {
-    const prev = lessons[j]!;
-    if (prev.kind === 'quiz') continue;
-    return isCleared(progress[prev.id]);
-  }
-  return true;
+  const prev = prerequisite(lessonId, lessons);
+  return prev ? isCleared(progress[prev.id]) : lessons.some((lesson) => lesson.id === lessonId);
 }

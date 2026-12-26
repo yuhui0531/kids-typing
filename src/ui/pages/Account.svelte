@@ -1,8 +1,9 @@
-<!-- 家庭账户（家长用）：登录 / 注册（→ 设 PIN → 记下恢复码）/ 用恢复码重置密码 / 必须改密码 -->
+<!-- 家庭账户（家长用）：登录 / 注册（→ 设 PIN → 记下恢复码）/ 用恢复码重置密码 / 必须改密码。by AI.Coding -->
 <script lang="ts">
   import { focusControl } from '../../input/keyboard';
   import { app } from '../state.svelte';
   import { api, errorText, type FamilyInfo } from '../../store/family';
+  import PinField from '../components/PinField.svelte';
   import { copyText } from '../clipboard';
   import Icon from '../components/Icon.svelte';
   import Mascot from '../components/Mascot.svelte';
@@ -27,6 +28,11 @@
   let busy = $state(false);
   /** 注册 / 恢复后要家长抄下来的恢复码；注册时还要接着设 PIN */
   let recovery = $state('');
+  let copyStatus = $state('');
+  /** 只在复制成功时确认，失败则保留可选中的恢复码。 */
+  async function copyRecovery() {
+    copyStatus = (await copyText(recovery)) ? '已复制恢复码' : '未能复制，请选中恢复码手动复制';
+  }
   let step = $state<'form' | 'pin' | 'code'>('form');
   let fam: FamilyInfo | null = null;
   let pinUntil = 0;
@@ -98,8 +104,8 @@
         step = 'code';
       } else if (mode === 'pin') {
         if (!/^\d{4}$/.test(pin)) return void (msg = 'PIN 是 4 位数字');
-        const r = await api<{ pinUntil: number }>('PUT', '/api/pin', { pin, password });
-        app.pinUntil = r.pinUntil;
+        await app.verifyPin(pin, password);
+        pin = password = '';
         app.route = { name: 'profiles' };
         void app.syncNow();
       } else {
@@ -120,6 +126,7 @@
       if (!/^\d{4}$/.test(pin)) return void (msg = 'PIN 是 4 位数字');
       const r = await api<{ pinUntil: number }>('PUT', '/api/pin', { pin, password });
       pinUntil = r.pinUntil;
+      pin = password = password2 = '';
       step = 'code';
     });
 
@@ -162,6 +169,7 @@
 
   function go(m: Mode) {
     mode = m;
+    pin = password = password2 = oldPassword = code = copyStatus = '';
     msg = '';
   }
 </script>
@@ -178,22 +186,16 @@
   >
     {#if step === 'pin'}
       <p>设一个 4 位家长 PIN。加成员、改设置时要输入，别让孩子知道。</p>
-      <input
-        class="cap name"
-        inputmode="numeric"
-        maxlength="4"
-        autocomplete="off"
-        placeholder="4 位数字"
-        bind:value={pin}
-      />
+      <PinField bind:value={pin} disabled={busy} initialFocus />
       <button class="cap btn primary" disabled={busy}>下一步</button>
     {:else if step === 'code'}
       <p>这是恢复码。忘了密码时用它重置，只显示这一次，请抄下来或存好。</p>
       <div class="code">{recovery}</div>
       <div class="row">
-        <button type="button" class="cap btn" onclick={() => void copyText(recovery)}>复制</button>
+        <button type="button" class="cap btn" onclick={copyRecovery}>复制</button>
         <button class="cap btn primary" disabled={busy}>我记好了</button>
       </div>
+      {#if copyStatus}<span role="status">{copyStatus}</span>{/if}
     {:else}
       {#if tabs}
         <SegTabs
@@ -208,16 +210,7 @@
       {/if}
       {#if mode === 'pin'}
         <p>加成员、改设置时要输入家长 PIN，别让孩子知道。设之前请输入登录密码。</p>
-        <label>
-          4 位家长 PIN
-          <input
-            class="cap name"
-            inputmode="numeric"
-            maxlength="4"
-            autocomplete="off"
-            bind:value={pin}
-          />
-        </label>
+        <PinField bind:value={pin} disabled={busy} label="4 位家长 PIN" />
       {/if}
       {#if mode === 'register'}
         <label>家庭名称<input class="cap name" maxlength="30" bind:value={familyName} /></label>

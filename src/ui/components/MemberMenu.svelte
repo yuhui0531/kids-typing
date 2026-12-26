@@ -1,5 +1,6 @@
-<!-- 家庭成员头像入口，外观用当前档案保存，底部沿用家庭成员切换流程。by AI.Coding -->
+<!-- 多人家庭先选成员，再按需编辑当前档案的外观。by AI.Coding -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import { AVATARS, featuredAvatarIds } from '../art';
   import { app } from '../state.svelte';
   import { memberLabel } from '../../activities/islands/history';
@@ -36,6 +37,7 @@
     disabled = false,
     size = 34,
     prominent = false,
+    trial = false,
     onSwitch,
   }: {
     profile: Profile;
@@ -43,6 +45,7 @@
     disabled?: boolean;
     size?: number;
     prominent?: boolean;
+    trial?: boolean;
     onSwitch?: (id: string) => Promise<void>;
   } = $props();
 
@@ -83,7 +86,13 @@
   let message = $state('');
   let saving = $state(false);
   let picking = $state(false);
-  const displayName = $derived(label ?? profile.name ?? '小伙伴');
+  let chooseOnStart = $state<boolean>();
+  let savingStartup = $state(false);
+  let discard: HTMLDialogElement;
+  let pendingAction = $state<'profiles' | 'pick' | 'close'>('close');
+  let pendingMember = $state('');
+  const multiple = $derived(app.profiles.length > 1);
+  const displayName = $derived(label ?? memberLabel(profile, app.profiles));
   const patch = $derived<MemberAppearancePatch>({
     ...(avatar !== initial.avatar && { avatar }),
     ...(nickname.trim() !== initial.nickname && { nickname: nickname.trim() }),
@@ -98,9 +107,8 @@
       (patch.nicknameColor !== undefined && occupied.nicknameColor.has(patch.nicknameColor)),
   );
 
-  /** 每次打开时读当前成员的已保存值。 */
-  function open() {
-    app.syncIfStale();
+  /** 重读本人已保存的外观，放弃修改后不将草稿带入下一次编辑。 */
+  function readAppearance() {
     nickname = profile.name ?? '';
     avatar = visibleMemberAvatar(profile.avatar);
     frame = isAvatarFrame(profile.settings.avatarFrame) ? profile.settings.avatarFrame : 'none';
@@ -120,8 +128,47 @@
     showcaseNotice = '';
     initial = { avatar, nickname: nickname.trim(), nicknameColor: color, avatarFrame: frame };
     message = '';
-    picking = false;
+  }
+
+  /** 多人家庭直接显示同一家庭的其他头像。设备偏好只读当前家庭的本机库。 */
+  async function open() {
+    app.syncIfStale();
+    readAppearance();
+    picking = multiple;
+    chooseOnStart = undefined;
+    await tick();
+    if (!dialog?.isConnected || dialog.open) return;
     dialog.showModal();
+    const repo = app.repo;
+    if (!repo || !multiple) return;
+    dialog.querySelector<HTMLButtonElement>('.accounts button')?.focus();
+    try {
+      const value = await repo.getMeta('chooseMemberOnStart');
+      if (repo === app.repo) chooseOnStart = !!value;
+    } catch {
+      message = '暂时读不到这台电脑的选人设置，请重新打开头像试试。';
+    }
+  }
+
+  /** 设备偏好立即保存，不改动云端的家庭成员设置。 */
+  async function setStartup(input: HTMLInputElement) {
+    const repo = app.repo;
+    if (!repo || savingStartup) {
+      input.checked = !!chooseOnStart;
+      return;
+    }
+    const next = input.checked;
+    savingStartup = true;
+    message = '';
+    try {
+      await repo.setMeta('chooseMemberOnStart', next);
+      if (repo === app.repo) chooseOnStart = next;
+    } catch {
+      input.checked = !!chooseOnStart;
+      message = '选人设置未保存，请重试。';
+    } finally {
+      savingStartup = false;
+    }
   }
 
   /** 收起后仍可从前三张卡片看到刚选的头像。 */
@@ -148,8 +195,8 @@
   }
 
   /** 只保存本次编辑的外观项，防止覆盖其他设备更新的字段。 */
-  async function save(event: SubmitEvent) {
-    event.preventDefault();
+  async function save(event?: SubmitEvent) {
+    event?.preventDefault();
     if (saving || !edited || unavailable) return;
     saving = true;
     message = '';
@@ -157,7 +204,8 @@
       const memberId = profile.id;
       if (Object.keys(patch).length && !(await app.setMemberAppearance(memberId, patch))) return;
       if (badgeChanged && !(await app.setShowcase(showcase, memberId))) return;
-      dialog.close();
+      if (event) dialog.close();
+      else await finishAction();
     } catch (error) {
       if (error instanceof ApiError && error.code === 'appearance in use') app.requestSync(0);
       if (!(await app.onApiError(error))) message = errorText(error);
@@ -166,21 +214,46 @@
     }
   }
 
-  /** 试衣间和海岛能在原页面切换，地图沿用既有选人页。 */
-  function switchAccount() {
-    if (onSwitch && app.profiles.some((person) => person.id !== profile.id)) {
-      picking = !picking;
-      return;
-    }
-    dialog.close();
-    app.requestSync(0);
-    app.route = { name: 'profiles' };
+  /** 只有真正有改动时才询问。未应用的试穿不能代替购买或应用确认。 */
+  function requestAction(action: typeof pendingAction, id = '') {
+    if (saving) return;
+    pendingAction = action;
+    pendingMember = id;
+    if ((!picking && edited) || (trial && (id || action === 'profiles'))) discard.showModal();
+    else void finishAction();
   }
 
-  /** 关闭当前成员的设置后再读取选中成员的档案。 */
-  async function select(id: string) {
-    dialog.close();
-    await onSwitch?.(id);
+  /** 按档案 ID 切换，读取完成前保持遮罩，防止误开下一人的课程。 */
+  async function finishAction() {
+    discard?.close();
+    if (pendingMember && onSwitch) {
+      saving = true;
+      try {
+        await onSwitch(pendingMember);
+      } finally {
+        saving = false;
+        dialog?.close();
+      }
+    } else if (pendingAction === 'pick') {
+      readAppearance();
+      picking = true;
+      await tick();
+      dialog.querySelector<HTMLButtonElement>('.accounts button')?.focus();
+    } else {
+      dialog.close();
+      if (pendingAction === 'profiles') {
+        app.requestSync(0);
+        app.route = { name: 'profiles' };
+      }
+    }
+  }
+
+  /** 从换人页进入外观表单后，让键盘从新面板的首个控件开始。 */
+  async function editAppearance() {
+    readAppearance();
+    picking = false;
+    await tick();
+    dialog.querySelector<HTMLInputElement>('input[type="text"],input:not([type])')?.focus();
   }
 </script>
 
@@ -238,11 +311,13 @@
 
 <dialog
   class="cap member-sheet"
+  class:quick={picking}
   data-member-appearance
   bind:this={dialog}
   aria-labelledby={titleId}
   oncancel={(event) => {
-    if (saving) event.preventDefault();
+    event.preventDefault();
+    requestAction('close');
   }}
 >
   <header>
@@ -278,7 +353,7 @@
       type="button"
       aria-label="关闭"
       disabled={saving}
-      onclick={() => dialog.close()}
+      onclick={() => requestAction('close')}
     >
       <Icon name="close" size={18} />
     </button>
@@ -466,6 +541,7 @@
       <p class="error" role="alert">{message || '刚选的样式已被家人使用，请换一个。'}</p>
     {/if}
     {#if picking}
+      <h3>换人练习</h3>
       <div class="accounts" role="group" aria-label="家庭成员">
         {#each app.profiles.filter((person) => person.id !== profile.id) as person (person.id)}
           {@const personName = memberLabel(person, app.profiles)}
@@ -479,7 +555,7 @@
             disabled={saving}
             aria-label={personName}
             data-member-id={person.id}
-            onclick={() => void select(person.id)}
+            onclick={() => requestAction('pick', person.id)}
           >
             <Avatar name={person.avatar} frame={person.settings.avatarFrame} size={30} />
             <span class="account-label">
@@ -493,21 +569,79 @@
           </button>
         {/each}
       </div>
+      {#if multiple}
+        <label class="shared">
+          <input
+            type="checkbox"
+            disabled={saving || chooseOnStart === undefined}
+            aria-busy={savingStartup}
+            onclick={(e) => {
+              if (savingStartup) e.preventDefault();
+            }}
+            checked={!!chooseOnStart}
+            onchange={(e) => setStartup(e.currentTarget)}
+          />
+          这台电脑每次先选人
+        </label>
+      {/if}
     {/if}
     <div class="dialog-actions">
-      <button class="cap btn switch" type="button" disabled={saving} onclick={switchAccount}>
-        切换账号 <Icon name="back" size={16} />
-      </button>
       <button
-        class="cap btn primary save"
-        type="submit"
-        form={formId}
-        disabled={saving || !edited || unavailable}
+        class="cap btn switch"
+        type="button"
+        disabled={saving}
+        onclick={() => requestAction(multiple && !picking ? 'pick' : 'profiles')}
       >
-        {saving ? '正在保存…' : '保存设置'}
+        {multiple && !picking ? '返回选人' : '切换账号'}
+        <Icon name="back" size={16} />
       </button>
+      {#if picking}
+        <button class="cap btn" type="button" disabled={saving} onclick={editAppearance}>
+          <Icon name="edit" size={18} />编辑外观
+        </button>
+      {:else}
+        <button
+          class="cap btn primary save"
+          type="submit"
+          form={formId}
+          disabled={saving || !edited || unavailable}
+        >
+          {saving ? '正在保存…' : '保存设置'}
+        </button>
+      {/if}
     </div>
   </footer>
+</dialog>
+
+<!-- 始终由最上层弹窗接管 Esc。放弃试穿不扣币，也不提交当前搭配。 -->
+<dialog
+  class="cap discard"
+  data-member-appearance
+  bind:this={discard}
+  aria-labelledby={titleId + '-discard'}
+>
+  <h3 id={titleId + '-discard'}>{edited ? '外观修改还没保存' : '试穿的搭配还没应用'}</h3>
+  <p>{edited ? '要保存刚才的修改吗？' : '换人后这套试穿会取消，已保存的搭配不变。'}</p>
+  <div class="dialog-actions">
+    <button class="cap btn small" onclick={() => discard.close()}>
+      {edited ? '继续编辑' : '先不换人'}
+    </button>
+    <button class="cap btn small" onclick={finishAction}>
+      {edited ? '放弃修改' : '放弃试穿并换人'}
+    </button>
+    {#if edited}
+      <button
+        class="cap btn small primary"
+        disabled={unavailable}
+        onclick={() => {
+          discard.close();
+          void save();
+        }}
+      >
+        保存修改
+      </button>
+    {/if}
+  </div>
 </dialog>
 
 <style>
@@ -606,6 +740,49 @@
   }
   .member-sheet::backdrop {
     background: #27233877;
+  }
+  .quick {
+    width: min(530px, calc(100vw - 28px));
+    overflow-y: auto;
+  }
+  .quick .mini-showcase,
+  .quick form {
+    display: none;
+  }
+  .quick header {
+    margin-bottom: 0;
+  }
+  .quick h3 {
+    font-size: 17px;
+    margin-bottom: 10px;
+  }
+  .shared {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 0 18px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .shared input {
+    width: 18px;
+    height: 18px;
+    accent-color: #1666b3;
+  }
+  .discard {
+    width: min(450px, calc(100vw - 28px));
+    margin: auto;
+    padding: 20px;
+    color: var(--ink);
+  }
+  .discard::backdrop {
+    background: #27233877;
+  }
+  .discard p {
+    margin: 12px 0 18px;
+  }
+  .discard .dialog-actions {
+    flex-wrap: wrap;
   }
   header,
   .identity {

@@ -26,7 +26,7 @@ async function switchChild(page: Page, memberId: string) {
   await expect(child).toBeEnabled();
   if ((await child.getAttribute('data-member-id')) !== memberId) {
     await child.click();
-    await button(page, /^切换账号$/).click();
+    // 多人家庭在头像第一层直接选人，无需先进入外观编辑。
     await otherMembers(page).locator(`button[data-member-id="${memberId}"]`).click();
   }
   await expect(child).toHaveAttribute('data-member-id', memberId);
@@ -292,7 +292,6 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   const child = memberMenu(page);
   await expect(child).toHaveAttribute('data-member-id', ids[2]!);
   await child.click();
-  await button(page, /^切换账号$/).click();
   const options = otherMembers(page).getByRole('button');
   await expect(options).toHaveCount(2);
   expect(
@@ -510,6 +509,20 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
     expect(difficulty).toBe(member === ids[2] ? '进阶' : '轻松');
     team.push(member);
     await button(page, leg === 3 ? /回到.*小海/ : /交给.*小海/).click();
+    if (leg < 3) {
+      // 交给下一位时仍停留在成绩页，接棒空格只用于确认，不进入按键记录。
+      const ready = button(page, /我准备好了，接棒/);
+      await expect(ready).toBeFocused();
+      await expect(activeKey(page)).toHaveCount(0);
+      if (leg === 1) {
+        await page.keyboard.press('Escape');
+        await expect(ready).toHaveCount(0);
+        await button(page, /交给.*小海/).click();
+        await expect(ready).toBeFocused();
+      }
+      await page.keyboard.press('Space');
+      await expect(sequence(page).first()).toHaveAttribute('aria-current', 'step');
+    }
   }
   expect(team[0]).toBe(ids[0]);
   expect(new Set(team)).toEqual(new Set(ids));

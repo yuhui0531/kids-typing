@@ -1,13 +1,17 @@
+// 周报分类、日历和按键证据的展示口径。by AI.Coding
 import { describe, expect, it } from 'vitest';
 import {
   calendar,
   detectWeakHand,
   findConqueredPair,
   fingerStats,
+  formatPracticeTime,
   minutesByKind,
+  practiceDay,
   progressHighlights,
   streak,
   weekReport,
+  weeklyConfusion,
 } from './stats';
 import { weekday } from './time';
 
@@ -33,6 +37,73 @@ const s = (
 
 describe('stats', () => {
   const now = at(2026, 11, 26, 18); // 周四
+
+  it('周报区分无记录、入门、游戏、短练、历史进度和有效练习', () => {
+    const game = s(now, 1, 'game');
+    const guides = ['0-1', '0-2', '0-3'].map((refId) => ({ ...s(now, 0.2), refId }));
+    const short = { ...s(now), complete: false, durationMs: 29000 };
+    expect(weekReport([], {}, 0, now).stage).toBe('empty');
+    expect(weekReport([game], {}, 0, now).onlyGames).toBe(true);
+    expect(weekReport(guides.slice(0, 1), {}, 0, now).stage).toBe('intro');
+    expect(weekReport([...guides, game], {}, 0, now)).toMatchObject({
+      stage: 'introDone',
+      onlyGames: false,
+      accuracy: null,
+      days: 0,
+    });
+    expect(weekReport([game, short], {}, 0, now).stage).toBe('short');
+    expect(weekReport([{ ...short, durationMs: 30000 }], {}, 0, now)).toMatchObject({
+      stage: 'effective',
+      accuracy: null,
+      days: 1,
+    });
+    expect(weekReport([s(now, 0.1)], {}, 1, now).stage).toBe('effective');
+    expect(weekReport([], {}, 2, now).stage).toBe('archive');
+    expect(weekReport([], {}, 0, now, { guides: 3 }).stage).toBe('introDone');
+  });
+
+  it('日期按 UTC+8 切分，短时长按秒显示，游戏不计入合计', () => {
+    const rows = [
+      s(now, 1 / 3),
+      s(now, 1 / 3, 'drill'),
+      s(now, 1, 'game'),
+      { ...s(now, 1 / 3), complete: false },
+      s(now + 86400000, 5),
+    ];
+    const day = practiceDay(rows, now);
+    expect(day.rows).toHaveLength(4);
+    expect(formatPracticeTime(day.minutes)).toBe('40 秒');
+    expect(formatPracticeTime(day.kinds.lesson)).toBe('20 秒');
+    expect(formatPracticeTime(day.kinds.drill)).toBe('20 秒');
+    expect(formatPracticeTime(day.kinds.game)).toBe('1 分钟');
+    expect(formatPracticeTime(0)).toBe('0 秒');
+    expect(formatPracticeTime(0.0001)).toBe('不足 1 秒');
+    expect(formatPracticeTime(61.25)).toBe('1 小时 1 分 15 秒');
+  });
+
+  it('推荐错键只引用本周已学且样本充分的练习，排除可疑、未完成、过期记录', () => {
+    const pair = {
+      ...s(now),
+      perKey: { d: { n: 10, err: 3 } },
+      sessionConfusions: { d: { k: 3 } },
+    };
+    const learned = ['d', 'k'];
+    expect(weeklyConfusion([pair], now, learned)).toEqual({ key: 'd', other: 'k', count: 3 });
+    expect(weeklyConfusion([pair], now, ['d'])).toBeNull();
+    expect(
+      weeklyConfusion([{ ...pair, sessionConfusions: { d: { D: 3 } } }], now, ['d', 'D']),
+    ).toBeNull();
+    for (const row of [
+      { ...pair, complete: false },
+      { ...pair, suspicious: true },
+      { ...pair, syncRejection: 'rejected' },
+      { ...pair, startedAt: now - 7 * 86400000 },
+      { ...pair, perKey: { d: { n: 9, err: 3 } } },
+      { ...pair, sessionConfusions: { d: { k: 1 } } },
+      { ...pair, refId: '0-2' },
+    ])
+      expect(weeklyConfusion([row], now, learned)).toBeNull();
+  });
 
   it('连续天数：今天没练从昨天数，断一天就停', () => {
     expect(streak([s(at(2026, 11, 25)), s(at(2026, 11, 24)), s(at(2026, 11, 22))], now)).toBe(2);

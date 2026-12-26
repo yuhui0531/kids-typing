@@ -81,6 +81,7 @@
         : r.text
       : (lesson!.gen?.(seeded(seed), weakHand).text ?? lesson!.text) || ' ';
   const coralWords = r.name === 'drill' && r.coralFor ? wordRanges(text) : [];
+  const review = r.name === 'drill' && !!r.reviewFor;
   const title =
     r.name === 'drill'
       ? r.challenge
@@ -89,7 +90,9 @@
           ? '修补珊瑚'
           : r.finger
             ? `${fingerName(r.finger)}加练`
-            : `加练 · ${r.weak.map((k) => k.toUpperCase()).join(' ')}`
+            : review
+              ? '短练 · 不计分'
+              : `加练 · ${r.weak.map((k) => k.toUpperCase()).join(' ')}`
       : `${lesson!.id}  ${lesson!.title}`;
   const isQuiz = lesson?.kind === 'quiz';
   const isPostureOnly = lesson?.id === '0-1';
@@ -102,7 +105,7 @@
   const refId = r.name === 'drill' ? drillRef(r) : r.lessonId;
   const source = lesson ?? LESSONS.find((l) => l.id === refId);
   const unit = source?.unit ?? CHALLENGE_UNIT;
-  const scored = lesson?.kind !== 'guide';
+  const scored = !review && lesson?.kind !== 'guide';
   function createSession() {
     return new Session(text, {
       unit,
@@ -123,7 +126,7 @@
         !!entry.coral === (r.name === 'drill' && !!r.coralFor),
     )
     .at(-1);
-  let showPreviousNote = $state(Boolean(previous && !previous.complete));
+  let showPreviousNote = $state(Boolean(!review && previous && !previous.complete));
   let finishing = $state(false);
   let saveError = $state('');
   let restSaving = $state(false);
@@ -545,11 +548,12 @@
     if (!restartFromPause) void resume();
   }
 
+  /** 短练从未暂存，重新开始时无需访问练习库。 */
   async function confirmRestart() {
     restartError = '';
     const oldRunId = run.runId;
     try {
-      await app.repo?.discardIncompleteAttempt(oldRunId);
+      if (!review) await app.repo?.discardIncompleteAttempt(oldRunId);
     } catch {
       restartError = '清理刚才这局记录失败，请再试一次。';
       return;
@@ -625,7 +629,8 @@
       return;
     }
     if (phase === 'ready') {
-      if (i.key === 'Escape' && requireChord) return useSpaceStart();
+      // 首次 Esc 保留双键降级，已经是空格起手时允许未开始就退出。
+      if (i.key === 'Escape') return requireChord ? useSpaceStart() : void back();
       if (requireChord) chordDown(i.code);
       else if (i.key === ' ' || i.key === 'Enter') void start();
       return;
@@ -688,9 +693,20 @@
   const active = new ActiveSample();
 
   onMount(() => {
+    // 结算页已经主动选择短练，直接接题，不再多按一次起手键。
+    if (review) void start();
     // 正文保留大写课程的规则；手影要明确练小写和对侧 Shift。
     const detach = attachKeyboard(onInput, {
       capsMatters: () => lowercaseOnly || (!started && beforeStart === 'warmup'),
+      // 只有正常答题时才从工具栏收回焦点，准备、暂停和保存弹层自行处理按键。
+      answerTarget: () =>
+        (phase === 'run' || phase === 'warmup') &&
+        !app.rest &&
+        !restartOpen &&
+        !leaving &&
+        !saveError
+          ? screen
+          : undefined,
       onPhysicalKey: (code) => {
         if (phase === 'run' && (code === 'ShiftLeft' || code === 'ShiftRight'))
           shiftsHeld.add(code);
@@ -776,6 +792,7 @@
 <section
   class="screen on"
   id="practice"
+  aria-label={`${title} · 打字练习区`}
   class:rehearsal={phase === 'warmup'}
   bind:this={screen}
   tabindex="-1"
@@ -868,6 +885,7 @@
           <small class="shift-tip" role="status">用另一只手的 Shift</small>
         {/if}
       </div>
+      {#if demoing}<div class="cap demo-tag">看小手示范 👀</div>{/if}
     </div>
     {#if scored}<ComboEffects {feedback} />{/if}
     <div class="textarea">
@@ -878,12 +896,12 @@
         {bounty}
         {earned}
         animated={feedback.animated}
-        errN={feedback.animated ? currentErrors : 0}
+        errN={Math.min(currentErrors, 1)}
       />
     </div>
   {/if}
   <div class="kb-wrap">
-    {#if demoing}<div class="cap demo-tag">看小手示范 👀</div>{/if}
+    {#if demoing && phase === 'warmup'}<div class="cap demo-tag">看小手示范 👀</div>{/if}
     <Keyboard
       {platform}
       {pressCodes}
@@ -979,8 +997,13 @@
             <button class="cap btn small" onclick={() => setWarmup(true)}>再看一遍手影</button>
           {/if}
         </div>
-        <button class="space-start" class:visible={showStartFallback} onclick={useSpaceStart}>
-          按不了？用空格开始
+        <button
+          class="space-start"
+          class:encourage={showStartFallback}
+          aria-keyshortcuts="Escape"
+          onclick={useSpaceStart}
+        >
+          {showStartFallback ? '按不了？' : ''}按 Esc 切换为空格开局
         </button>
       </div>
     {:else}
@@ -991,14 +1014,14 @@
             放好了，就用大拇指按 <span class="kbd" style="padding:2px 40px">空格</span>
           </div>
         </button>
-        {#if spaceStart || warmup.length}
-          <div class="ready-actions">
-            {#if spaceStart}<button class="cap btn small" onclick={back}>回地图</button>{/if}
-            {#if warmup.length}
-              <button class="cap btn small" onclick={() => setWarmup(true)}>再看一遍手影</button>
-            {/if}
-          </div>
-        {/if}
+        <div class="ready-actions">
+          <button class="cap btn small" aria-keyshortcuts="Escape" onclick={back}>
+            回地图 <kbd class="shortcut" aria-hidden="true">Esc</kbd>
+          </button>
+          {#if warmup.length}
+            <button class="cap btn small" onclick={() => setWarmup(true)}>再看一遍手影</button>
+          {/if}
+        </div>
       </div>
     {/if}
   </div>
@@ -1012,6 +1035,7 @@
     >
       <div class="h2" id="lesson-pause-title">休息一下 ☕</div>
       <div class="big">先歇一会儿，随时可以接着练</div>
+      {#if cursor > 0}<p class="muted">回地图后，下次会从头开始。</p>{/if}
       <div class="pause-actions">
         <button type="button" class="cap btn primary" onclick={resume} use:focusControl>
           继续练习
@@ -1041,7 +1065,7 @@
 {/if}
 {#if toast}<div class="cap toast on">{toast}</div>{/if}
 
-{#if finishing || leaving || restSaving || saveError}
+{#if saveError || (!review && (finishing || leaving || restSaving))}
   <div class="veil on">
     <div class="cap sheet" role={saveError ? 'alert' : 'status'}>
       <div class="big">
@@ -1177,8 +1201,7 @@
     margin-top: 0.2rem;
     font-size: 0.75em;
   }
-  .rehearsal :global(.pbar .progress),
-  .rehearsal :global(.pbar .acc) {
+  .rehearsal :global(.pbar .metrics) {
     display: none;
   }
   .ready-veil {
@@ -1286,26 +1309,21 @@
     }
   }
   .space-start {
-    padding: 0.2rem;
+    padding: 0.4rem 0.8rem;
     border: 0;
+    border-radius: 8px;
     background: transparent;
     color: var(--ink-soft);
     font: inherit;
     font-size: 0.85rem;
     text-decoration: underline;
     cursor: pointer;
-    opacity: 0;
-    pointer-events: none;
   }
-  .space-start.visible,
+  .space-start.encourage,
+  .space-start:hover,
   .space-start:focus-visible {
-    opacity: 1;
-    pointer-events: auto;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .space-start.visible {
-      transition: opacity 0.25s ease;
-    }
+    color: var(--ink);
+    background: var(--paper-2);
   }
   @keyframes hold-half {
     to {

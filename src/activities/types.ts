@@ -77,6 +77,8 @@ export interface ActivityRun extends ActivityEvidence {
   runId: string;
   profileId: string;
   startedAt: number;
+  /** 码头按最近有效操作排序，仅存本机草稿，不参与判题和计时。 */
+  lastActionAt?: number;
   elapsedMs: number;
   activeIntervals?: ActiveInterval[];
 }

@@ -1,4 +1,4 @@
-/* 全站基础布局、键帽原子、吉祥物气泡、浮层及公共内容卡片控件 */
+/* 全站基础布局、键帽原子、吉祥物气泡、浮层及公共内容卡片控件。by AI.Coding */
 * {
   box-sizing: border-box;
   margin: 0;
@@ -64,7 +64,7 @@ button {
     box-shadow 0.08s;
 }
 :where(.screen, .veil) :is(button, input, summary, select, a):focus-visible {
-  outline: 3px solid var(--index);
+  outline: 3px solid var(--action-blue);
   outline-offset: 3px;
 }
 button.cap:active,
@@ -74,6 +74,7 @@ button.cap:active,
 }
 .btn {
   padding: 12px 22px;
+  font-family: var(--f-body);
   font-size: 20px;
   font-weight: 700;
   display: inline-flex;
@@ -81,7 +82,7 @@ button.cap:active,
   gap: 10px;
 }
 .btn.primary {
-  background: var(--index);
+  background: var(--action-blue);
   color: #fff;
 }
 .btn.sun {
@@ -262,6 +263,12 @@ body:has(.veil.on) :not(.veil, .veil *, :has(.veil.on)) {
   font-size: 17px;
   cursor: default;
 }
+/* 只读信息区不沿用可按键帽的厚底，内部按钮仍保留原来的触感。 */
+.cap.pcard2:not(button) {
+  border-width: 2px;
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--ink) 28%, transparent);
+  transition: none;
+}
 .read-state {
   align-items: flex-start;
 }
@@ -319,19 +326,19 @@ body:has(.veil.on) :not(.veil, .veil *, :has(.veil.on)) {
 }
 .pill.ok {
   background: color-mix(in srgb, var(--good) 16%, white);
-  color: var(--good);
+  color: var(--good-ink);
 }
 .pill.bad {
   background: color-mix(in srgb, var(--bad) 14%, white);
-  color: var(--bad);
+  color: var(--bad-ink);
 }
 .pill.warn {
   background: color-mix(in srgb, var(--ring) 35%, white);
-  color: #a86a00;
+  color: var(--warn-ink);
 }
 .pill.busy {
   background: color-mix(in srgb, var(--index) 15%, white);
-  color: var(--index);
+  color: var(--action-blue);
 }
 .pill.busy .icon {
   animation: spin 1s linear infinite;
@@ -342,15 +349,15 @@ body:has(.veil.on) :not(.veil, .veil *, :has(.veil.on)) {
   color: var(--ink-soft);
 }
 .ptip.ok {
-  color: var(--good);
+  color: var(--good-ink);
   font-weight: 700;
 }
 .ptip.bad {
-  color: var(--bad);
+  color: var(--bad-ink);
   font-weight: 700;
 }
 .ptip.warn {
-  color: #a86a00;
+  color: var(--warn-ink);
 }
 .prow {
   display: flex;
@@ -372,14 +379,14 @@ button.ibtn.cap:active {
   transform: translateY(3px);
 }
 .ibtn.del:hover {
-  background: var(--bad);
+  background: var(--bad-ink);
   color: #fff;
 }
 .ibtn.flat {
   border: none;
   background: transparent;
   box-shadow: none;
-  color: var(--index);
+  color: var(--action-blue);
   width: 40px;
   height: 40px;
   border-radius: 10px;
@@ -399,8 +406,8 @@ button.ibtn.cap:active {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.link:hover {
-  color: var(--bad);
+.link:is(:hover, :focus-visible) {
+  color: var(--action-blue);
 }
 .switch {
   display: inline-flex;
@@ -442,7 +449,7 @@ button.ibtn.cap:active {
   transform: translateX(20px);
 }
 .switch input:focus-visible + .track {
-  outline: 3px solid color-mix(in srgb, var(--index) 45%, transparent);
+  outline: 3px solid var(--action-blue);
   outline-offset: 2px;
 }
 .confirm2 {

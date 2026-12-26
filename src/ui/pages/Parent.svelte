@@ -1,6 +1,10 @@
-<!-- 家长区：家长 PIN → 家庭账户 / 备份 / 档案。三张卡片，像一个给家长的小工具箱 -->
+<!-- 家长区：家长 PIN → 家庭账户 / 备份 / 档案。家庭工具箱。by AI.Coding -->
 <script lang="ts">
-  import { focusControl } from '../../input/keyboard';
+  import { tick } from 'svelte';
+  import PinField from '../components/PinField.svelte';
+  import MemberDeletion from '../components/MemberDeletion.svelte';
+  import { newPackDraft } from '../../activities/cards/parse';
+  import { downloadFile } from '../../store/member-archive';
   import PageHeader from '../components/PageHeader.svelte';
   import { app } from '../state.svelte';
   import Avatar from '../components/Avatar.svelte';
@@ -11,7 +15,7 @@
   import { GOAL_MINUTES } from '../../engine/goal';
   import { MAX_NICKNAME_LENGTH } from '../../engine/member-appearance';
   import { isCleared } from '../../engine/progress';
-  import { dayStart, weekReport } from '../../engine/stats';
+  import { dayStart, formatPracticeTime, guideLessons, weekReport } from '../../engine/stats';
   import { weekday } from '../../engine/time';
   import type { KeyStat } from '../../engine/adaptive';
   import type { Profile, SessionRec } from '../../store/db';
@@ -63,6 +67,19 @@
   const back = () => (app.route = { name: from });
   const unlocked = $derived(app.pinOk);
   let pin = $state('');
+  let resetting = $state(false);
+  let loginPassword = $state('');
+  let packDraft = $state(newPackDraft());
+  let nameDraft = $state<Record<string, string>>({});
+  let downloading = $state(false);
+  let exportStatus = $state('');
+  /** 锁屏保留非敏感的编辑草稿，关闭所有尚未确认的危险操作。 */
+  $effect(() => {
+    if (!unlocked) {
+      confirmDelete = null;
+      exportStatus = '';
+    }
+  });
   let msg = $state('');
   let lastExportAt = $state<number | undefined>();
   let confirmDelete = $state<string | null>(null);
@@ -73,12 +90,44 @@
     lastExportAt === undefined ? null : Math.floor((Date.now() - lastExportAt) / 86400000),
   );
 
-  // ---- 这周练得怎样：每个孩子一份周报 ----
+  // 每个孩子一份周报，入门和正式课程分别展示。by AI.Coding
   const DAYS = ['一', '二', '三', '四', '五', '六', '日'];
   const real = LESSONS.filter((l) => l.kind !== 'guide');
   type Report = ReturnType<typeof weekReport>;
-  type Raw = { ss: SessionRec[]; ks: Record<string, KeyStat>; opened: number; learned: string[] };
+  type Raw = {
+    ss: SessionRec[];
+    ks: Record<string, KeyStat>;
+    opened: number;
+    guides: number;
+    learned: string[];
+  };
   let raw = $state<Record<string, Raw>>({});
+  let reportFailed = $state<Record<string, boolean>>({});
+  let reportEpoch = 0;
+  /** 单人读取失败只重试该成员，旧请求不能覆盖解锁或同步后的新结果。 */
+  async function readReport(id: string) {
+    const epoch = reportEpoch;
+    reportFailed[id] = false;
+    try {
+      const [ss, ks, pr] = await Promise.all([
+        repo.listSessions(id),
+        repo.getKeyStats(id),
+        repo.getProgress(id),
+      ]);
+      if (epoch !== reportEpoch) return;
+      raw[id] = {
+        ss,
+        ks,
+        opened: real.filter((l) => isCleared(pr[l.id])).length,
+        guides: guideLessons.filter((l) => isCleared(pr[l.id])).length,
+        learned: fingeringLearned(pr),
+      };
+    } catch {
+      if (epoch !== reportEpoch) return;
+      delete raw[id];
+      reportFailed[id] = true;
+    }
+  }
   // 页面开着跨过 0 点时，"今天"跟着变
   let now = $state(Date.now());
   $effect(() => {
@@ -89,22 +138,10 @@
   $effect(() => {
     if (!unlocked) return;
     void app.dataRev; // 同步拉到新数据时重读
-    let stale = false;
-    for (const p of app.profiles)
-      void Promise.all([
-        repo.listSessions(p.id),
-        repo.getKeyStats(p.id),
-        repo.getProgress(p.id),
-      ]).then(([ss, ks, pr]) => {
-        if (stale) return;
-        raw[p.id] = {
-          ss,
-          ks,
-          opened: real.filter((l) => isCleared(pr[l.id])).length,
-          learned: fingeringLearned(pr),
-        };
-      });
-    return () => (stale = true);
+    for (const p of app.profiles) void readReport(p.id);
+    return () => {
+      reportEpoch++;
+    };
   });
   const reports = $derived(
     Object.fromEntries(
@@ -112,7 +149,10 @@
         const profile = app.profiles.find((p) => p.id === id);
         return [
           id,
-          weekReport(r.ss, r.ks, r.opened, now, { alwaysHint: profile?.settings.alwaysHint }),
+          weekReport(r.ss, r.ks, r.opened, now, {
+            alwaysHint: profile?.settings.alwaysHint,
+            guides: r.guides,
+          }),
         ];
       }),
     ) as Record<string, Report>,
@@ -121,17 +161,26 @@
   /** 离上次练习过了几天；没练过为 null */
   const daysSince = (t: number | null) =>
     t ? Math.round((dayStart(now) - dayStart(t)) / 86400000) : null;
-  function lastText(t: number | null) {
-    const d = daysSince(t);
-    return d === null ? '还没练过' : d === 0 ? '今天练过' : d === 1 ? '昨天练过' : `${d} 天没练了`;
+  /** 无正式记录时优先说明已完成的入门和其他学习活动。 */
+  function lastText(r: Report) {
+    const d = daysSince(r.lastAt);
+    if (d !== null) return d === 0 ? '今天练过' : d === 1 ? '昨天练过' : `${d} 天没练了`;
+    if (r.stage === 'archive') return '暂无练习明细';
+    if (r.stage === 'short') return '有短时练习';
+    if (r.stage === 'introDone' || r.stage === 'intro')
+      return `入门 ${r.guides}/${guideLessons.length}`;
+    if (r.stage === 'games') return '玩过游戏';
+    return r.stage === 'other' ? '暂无有效练习' : '还没开始';
   }
   /** 给家长的一句话建议 */
   function advice(r: Report) {
-    if (!r.lastAt && r.opened) return '已打通的课程都在，可以从地图继续练习。';
-    if (!r.lastAt)
-      return r.onlyGames
-        ? '只玩过游戏，还没上过课，陪孩子从第一节课开始吧。'
-        : '还没开始，陪孩子做完第一节引导课吧。';
+    if (r.stage === 'archive') return '已打通的课程都在，可以从地图继续练习。';
+    if (r.stage === 'short') return '孩子试练过，未完成且未满 30 秒，暂未计入周报。';
+    if (r.stage === 'introDone') return '已完成入门，下一课练 F 和 J。';
+    if (r.stage === 'intro') return '已经开始入门，跟着小八继续练习吧。';
+    if (r.stage === 'games') return '只玩过游戏，还没上过课，陪孩子从第一节课开始吧。';
+    if (r.stage === 'other') return '已有活动记录，暂时没有符合统计条件的练习。';
+    if (r.stage === 'empty') return '还没开始，陪孩子做完第一节引导课吧。';
     if (r.days === 0) return '这周还没练，每天 10 分钟就够，慢慢来。';
     if (r.conqueredPair && !r.weak.length) {
       const pair = `${r.conqueredPair.key.toUpperCase()} 按成 ${r.conqueredPair.other.toUpperCase()}`;
@@ -165,6 +214,14 @@
 
   let checkingPin = $state(false);
   let pinInput = $state<HTMLInputElement>();
+  /** 切换找回入口后不再保留上次表单中的密码和提示。 */
+  function switchPinForm() {
+    resetting = !resetting;
+    pin = msg = loginPassword = '';
+    pinInput?.focus();
+  }
+
+  /** 忘记 PIN 时使用现有的家庭登录密码校验，不降低家长权限要求。 */
   async function submitPin() {
     if (checkingPin) return;
     if (!/^\d{4}$/.test(pin)) {
@@ -174,11 +231,14 @@
     }
     checkingPin = true;
     try {
-      await app.verifyPin(pin);
-      pin = msg = '';
+      await app.verifyPin(pin, resetting ? loginPassword : undefined);
+      pin = loginPassword = msg = '';
+      resetting = false;
     } catch (e) {
       if (!(await app.onApiError(e))) {
         msg = errorText(e);
+        checkingPin = false;
+        await tick();
         pinInput?.focus();
         pinInput?.select();
       }
@@ -188,14 +248,23 @@
   }
 
   /** 家庭模式改成员：要 PIN、要联网 */
+  let savingNames = $state<Record<string, boolean>>({});
   async function patchMember(id: string, body: { nickname?: string }) {
+    if (!app.pinOk || savingNames[id]) return;
+    savingNames[id] = true;
     try {
       const p = await api<import('../../store/db').Profile>('PATCH', `/api/members/${id}`, body);
+      if (app.repo !== repo) return;
       await repo.mergeProfile(p);
-      app.profiles = await repo.listProfiles();
+      const profiles = await repo.listProfiles();
+      if (app.repo !== repo) return;
+      app.profiles = profiles;
+      if (nameDraft[id]?.trim() === body.nickname) delete nameDraft[id];
       if (app.profile?.id === id) app.profile = app.profiles.find((x) => x.id === id) ?? null;
     } catch (e) {
       if (!(await app.onApiError(e))) msg = errorText(e);
+    } finally {
+      savingNames[id] = false;
     }
   }
 
@@ -224,69 +293,55 @@
     }
   }
 
-  async function exportMember(id: string) {
-    try {
-      const data = await api('GET', `/api/members/${id}/export`);
-      const url = URL.createObjectURL(
-        new Blob([JSON.stringify(data)], { type: 'application/json' }),
-      );
-      const a = Object.assign(document.createElement('a'), {
-        href: url,
-        download: `kids-typing-${id.slice(0, 8)}-${stamp()}.json`,
-      });
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (e) {
-      if (!(await app.onApiError(e))) msg = errorText(e);
-    }
-  }
-
-  async function download(name: string) {
-    let data: Awaited<ReturnType<typeof repo.exportAll>>;
-    try {
-      data = await repo.exportAll();
-    } catch {
-      msg = '本机数据暂时读不出来，请重试导出。';
-      return false;
-    }
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: name });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    const at = Date.now();
-    try {
-      await repo.setMeta('lastExportAt', at);
-      lastExportAt = at;
-    } catch {
-      msg = '备份文件已开始下载。本机空间不足，无法记录这次导出时间。';
-    }
-    return true;
-  }
   const stamp = () => new Date().toISOString().slice(0, 10);
-
-  async function doDelete(id: string) {
-    // 删除前自动导出一份备份
-    if (!(await download(`kids-typing-删除前备份-${stamp()}.json`))) return;
+  /** 区分单人云端导出和本机全家记录，不承诺已落盘或支持恢复。 */
+  async function download(id?: string) {
+    if (downloading || !app.pinOk) return;
+    downloading = true;
+    exportStatus = msg = '';
     try {
-      await api('DELETE', `/api/members/${id}`);
-    } catch (e) {
-      if (!(await app.onApiError(e))) msg = errorText(e);
-      return;
+      const data = id ? await api('GET', '/api/members/' + id + '/export') : await repo.exportAll();
+      if (!app.pinOk || repo !== app.repo || app.route.name !== 'parent') return;
+      const scope = id ? id.slice(0, 8) : '本机练习记录';
+      downloadFile(
+        new Blob([JSON.stringify(data)], { type: 'application/json' }),
+        'kids-typing-' + scope + '-' + stamp() + '.json',
+      );
+      exportStatus = '已发起下载，请检查文件。';
+      if (!id) {
+        lastExportAt = Date.now();
+        await repo.setMeta('lastExportAt', lastExportAt).catch(() => {
+          exportStatus += '本机未能记录本次下载时间。';
+        });
+      }
+    } catch (error) {
+      if (!(await app.onApiError(error)))
+        msg = id ? errorText(error) : '本机数据暂时读不出来，请重试导出。';
+    } finally {
+      downloading = false;
     }
-    await repo.dropProfile(id);
-    app.profiles = await repo.listProfiles();
-    app.requestSync();
-    confirmDelete = null;
-    if (app.profile?.id === id) {
-      app.profile = null;
-      app.route = { name: 'profiles' };
-    }
+  }
+
+  /** 明确交还与短暂返回分开。离线锁定后会在联网时补发撤销请求。 */
+  function handBack() {
+    void app.lockParent();
+    back();
   }
 </script>
 
 <section class="screen on content-screen" id="parent">
   {#if unlocked}
-    <PageHeader title="家长区" subtitle="孩子的数据都在这里" backLabel="返回" onBack={back} />
+    <PageHeader
+      title="家长区"
+      subtitle={'已解锁至 ' +
+        new Date(app.pinUntil).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+      backLabel="返回"
+      onBack={back}
+    >
+      <button class="cap btn small" onclick={handBack}>
+        <Icon name="lock" size={16} />锁定并交还孩子
+      </button>
+    </PageHeader>
   {/if}
 
   {#if !unlocked}
@@ -299,24 +354,37 @@
     >
       <span class="pbadge c-sun"><Icon name="lock" size={30} /></span>
       <div class="muted">家长区</div>
-      <div class="h2">请输入家长 PIN</div>
-      <div class="muted">只有家长知道</div>
-      <input
-        class="cap pin"
-        type="password"
-        inputmode="numeric"
-        maxlength="4"
-        placeholder="••••"
-        use:focusControl
-        bind:this={pinInput}
-        aria-label="PIN"
+      <div class="h2">{resetting ? '重设家长 PIN' : '请输入家长 PIN'}</div>
+      {#if resetting}
+        <div class="muted">输入家庭登录密码，再设置新的 4 位 PIN。</div>
+        <input
+          type="password"
+          class="cap name"
+          autocomplete="current-password"
+          aria-label="家庭登录密码"
+          placeholder="家庭登录密码"
+          required
+          bind:value={loginPassword}
+        />
+      {:else}
+        <div class="muted">验证后 10 分钟内可管理家庭</div>
+      {/if}
+      <PinField
+        initialFocus
+        bind:input={pinInput}
         bind:value={pin}
+        label={resetting ? '新 PIN' : 'PIN'}
+        placeholder={resetting ? '新 PIN' : '••••'}
       />
-      <button class="cap btn primary" disabled={checkingPin}>
-        {checkingPin ? '正在验证…' : '确定'}
+      <button class="cap btn primary" disabled={checkingPin || !app.online}>
+        {checkingPin ? '正在验证…' : resetting ? '确认重设' : '确定'}
       </button>
+      {#if !app.online}<p role="status">请联网后验证家长身份。</p>{/if}
       {#if msg}<div class="err-msg" role="alert">{msg}</div>{/if}
-      <button type="button" class="link" onclick={back}>
+      <button type="button" disabled={checkingPin} class="link" onclick={switchPinForm}>
+        {resetting ? '用原 PIN 解锁' : '忘了 PIN？'}
+      </button>
+      <button type="button" disabled={checkingPin} class="link" onclick={back}>
         <Icon name="back" size={16} /> 返回
       </button>
     </form>
@@ -344,7 +412,7 @@
             <header>
               <span class="pbadge c-rose"><Icon name="chart" /></span>
               <div class="ttl">这周练得怎样</div>
-              <span class="pill">每天目标 {GOAL_MINUTES} 分钟</span>
+              <span class="pill">每日目标 · 1 节课或 {GOAL_MINUTES} 分钟</span>
             </header>
             <div class="reports">
               {#each app.profiles as p (p.id)}
@@ -358,7 +426,7 @@
                         <b>{p.name ?? '（没起名）'}</b>
                         {#if r}
                           <span class="pill" class:ok={(daysSince(r.lastAt) ?? 9) <= 1}>
-                            {!r.lastAt && r.opened ? '暂无最近练习记录' : lastText(r.lastAt)}
+                            {lastText(r)}
                           </span>
                         {/if}
                       </div>
@@ -386,7 +454,7 @@
                             >
                               <i
                                 style:height="{Math.min(100, (m / (GOAL_MINUTES * 2)) * 100)}%"
-                                title="{Math.round(m)} 分钟"
+                                title={formatPracticeTime(m)}
                               ></i>
                               <span>{DAYS[i]}</span>
                             </div>
@@ -396,8 +464,8 @@
                       <div class="report-metrics">
                         <dl class="rnums">
                           <div>
-                            <dt>本周</dt>
-                            <dd>{Math.round(r.minutes)}<small> 分钟</small></dd>
+                            <dt>本周有效练习</dt>
+                            <dd class="week-duration">{formatPracticeTime(r.minutes)}</dd>
                           </div>
                           <div>
                             <dt>练了</dt>
@@ -408,7 +476,7 @@
                             <dd>{r.streak}<small> 天</small></dd>
                           </div>
                           <div>
-                            <dt>准确率</dt>
+                            <dt>近 14 天首次正确率</dt>
                             <dd>
                               {r.accuracy === null ? '—' : Math.round(r.accuracy * 100)}<small>
                                 {r.accuracy === null ? '' : '%'}
@@ -416,7 +484,7 @@
                             </dd>
                           </div>
                           <div>
-                            <dt>速度</dt>
+                            <dt>本周英文速度</dt>
                             <dd>
                               {r.wpm === null ? '—' : Math.round(r.wpm)}<small>
                                 {r.wpm === null ? '' : ' 词/分'}
@@ -424,7 +492,7 @@
                             </dd>
                           </div>
                           <div>
-                            <dt>已打通</dt>
+                            <dt>正式课已打通</dt>
                             <dd>{r.opened}<small> / {real.length}</small></dd>
                           </div>
                         </dl>
@@ -440,12 +508,19 @@
                         save={(check) => savePostureCheck(p.id, check)}
                       />
                     {/if}
+                  {:else if reportFailed[p.id]}
+                    <div role="alert">暂时读不出这份周报。</div>
+                    <button class="cap btn small" onclick={() => readReport(p.id)}>重试</button>
                   {:else}
                     <div class="ptip">读取中…</div>
                   {/if}
                 </div>
               {/each}
             </div>
+            <p class="ptip">
+              本周时长和天数统计正式课、加练和合格的出海活动，未完成的练习需满 30
+              秒。入门计入每日目标，游戏单独记录。首次正确率只看已完成的有效课程与加练，速度不含中文和邮局。
+            </p>
           </section>
         {:else}
           <section class="cap pcard2 empty-parent">
@@ -488,10 +563,21 @@
                       maxlength={MAX_NICKNAME_LENGTH}
                       placeholder="（没起名）"
                       aria-label="孩子昵称"
-                      value={p.name ?? ''}
+                      value={nameDraft[p.id] ?? p.name ?? ''}
+                      oninput={(e) => (nameDraft[p.id] = e.currentTarget.value)}
                       onchange={(e) =>
                         patchMember(p.id, { nickname: e.currentTarget.value.trim() })}
                     />
+                    {#if nameDraft[p.id] !== undefined && nameDraft[p.id]?.trim() !== (p.name ?? '')}
+                      <button
+                        class="link"
+                        disabled={savingNames[p.id]}
+                        onclick={() =>
+                          patchMember(p.id, { nickname: (nameDraft[p.id] ?? p.name ?? '').trim() })}
+                      >
+                        保存昵称
+                      </button>
+                    {/if}
                     <span class="muted">
                       {new Date(p.createdAt).toLocaleDateString('zh-CN', {
                         year: 'numeric',
@@ -503,31 +589,23 @@
                   <div class="person-actions">
                     <button
                       class="cap ibtn"
-                      title="导出这个孩子"
+                      title="导出这个孩子的云端练习记录，不含家庭作品"
                       aria-label="导出"
-                      onclick={() => exportMember(p.id)}
+                      disabled={downloading || !app.online}
+                      onclick={() => download(p.id)}
                     >
                       <Icon name="download" />
                     </button>
+                    <button
+                      class="cap ibtn del"
+                      title="删除"
+                      aria-label="删除"
+                      onclick={() => (confirmDelete = p.id)}
+                    >
+                      <Icon name="trash" />
+                    </button>
                     {#if confirmDelete === p.id}
-                      <div class="confirm2 inline">
-                        删除前会自动导出备份
-                        <button class="cap btn small" onclick={() => (confirmDelete = null)}>
-                          取消
-                        </button>
-                        <button class="cap btn small danger" onclick={() => doDelete(p.id)}>
-                          确定删除
-                        </button>
-                      </div>
-                    {:else}
-                      <button
-                        class="cap ibtn del"
-                        title="删除"
-                        aria-label="删除"
-                        onclick={() => (confirmDelete = p.id)}
-                      >
-                        <Icon name="trash" />
-                      </button>
+                      <MemberDeletion member={p} onClose={() => (confirmDelete = null)} />
                     {/if}
                   </div>
                 </div>
@@ -648,7 +726,7 @@
         id="ppanel-content"
         aria-labelledby="ptab-content"
       >
-        <ParentPacks />
+        <ParentPacks bind:draft={packDraft} />
         {#if app.profile}
           <FamilyContentCleanup />
         {:else}
@@ -672,36 +750,47 @@
         <section class="cap pcard2 backup-card">
           <header>
             <span class="pbadge c-sun"><Icon name="box" /></span>
-            <div class="ttl">备份文件</div>
+            <div class="ttl">本机练习记录</div>
             <span
               class="pill"
               class:ok={daysAgo !== null && daysAgo <= 7}
               class:warn={daysAgo === null || daysAgo > 7}
             >
               {daysAgo === null
-                ? '从没导出过'
+                ? '未发起下载'
                 : daysAgo === 0
-                  ? '今天导出过'
-                  : `${daysAgo} 天前导出`}
+                  ? '今天发起过下载'
+                  : `${daysAgo} 天前发起下载`}
             </span>
           </header>
-          <div class="ptip">把全部数据存成一个文件，放在电脑或网盘里，万一出事可以导回来。</div>
+          <div class="ptip">
+            包含这台电脑上的全家档案、进度、练习记录和按键统计。不含家庭作品，文件仅供留存，无法导回。
+          </div>
           <div class="prow">
-            <button
-              class="cap btn small primary"
-              onclick={() => download(`kids-typing-备份-${stamp()}.json`)}
-            >
-              <Icon name="download" size={18} /> 导出全部备份
+            <button class="cap btn small primary" disabled={downloading} onclick={() => download()}>
+              <Icon name="download" size={18} /> 导出本机练习记录
             </button>
           </div>
         </section>
       </div>
     {/if}
+    {#if exportStatus}<div role="status" class="export-status cap">{exportStatus}</div>{/if}
     {#if msg}<div class="err-msg pagecol" role="alert">{msg}</div>{/if}
   {/if}
 </section>
 
 <style>
+  .export-status {
+    position: sticky;
+    bottom: 10px;
+    align-self: center;
+    padding: 10px 16px;
+    background: var(--card);
+    font-weight: 700;
+  }
+  .pinbox .name {
+    width: 100%;
+  }
   .tab-panel {
     animation: rise 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
   }
@@ -767,6 +856,13 @@
     justify-content: space-between;
     gap: 12px;
     min-width: 0;
+  }
+  /* 时长可能同时包含时、分、秒，允许在单位之间换行。 */
+  .rnums .week-duration {
+    white-space: normal;
+    font-size: 20px;
+    line-height: 1.25;
+    text-wrap: balance;
   }
   .rnums {
     grid-template-columns: repeat(3, minmax(0, 1fr));

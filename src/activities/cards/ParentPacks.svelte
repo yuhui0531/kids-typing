@@ -1,117 +1,175 @@
-<!-- 家长区自定义知识卡包：粘贴课文、生词或单词表，一键生成 family_items(pack)。 -->
+<!-- 家长区自制卡包，保留未提交草稿并逐行校对。by AI.Coding -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import { app } from '../../ui/state.svelte';
-  import type { CardMode } from '../../content/packs/cards';
   import type { FamilyItem, Json } from '../types';
-  import { isValidPackJson } from './logic';
-  import { CUSTOM_MAX_CARDS, inferPackMode, parsePastedCards, type CustomCardRaw } from './parse';
+  import { cardsActivity, familyPackInfo, isPackAnswer, isValidPackJson } from './logic';
+  import {
+    SAMPLES,
+    copyPack,
+    inferPackMode,
+    inspectCards,
+    newPackDraft,
+    type PackDraft,
+    type PackIssue,
+  } from './parse';
 
-  const MAX_BYTES = 8192;
-  const SAMPLES: Record<string, { title: string; raw: string }> = {
-    en: {
-      title: '本周英语单词',
-      raw: 'apple 苹果\nbanana 香蕉\nlibrary 图书馆\ncompass 指南针\nplanet 行星',
-    },
-    poetry: {
-      title: '本周背诵古诗',
-      raw: '床前明月光，疑是地上霜。\n春眠不觉晓，处处闻啼鸟。\n白日依山尽，黄河入海流。',
-    },
-    words: {
-      title: '语文生词听写',
-      raw: '春暖花开、鸟语花香、山清水秀、专心致志、坚持不懈',
-    },
-  };
-
-  let title = $state('');
-  let rawText = $state('');
-  let modeChoice = $state<'auto' | CardMode>('auto');
-  let removed = $state<Record<string, boolean>>({});
-  let saving = $state(false);
-  let notice = $state('');
-  let err = $state('');
+  const limit = cardsActivity.familyItems!.pack!;
+  const MAX_BYTES = limit.maxBytes!;
+  const samples = [
+    ['en', '英语单词表'],
+    ['poetry', '古诗下一句'],
+    ['words', '生词听写'],
+  ] as const;
+  let { draft = $bindable(newPackDraft()) }: { draft?: PackDraft } = $props();
   let packs = $state.raw<FamilyItem[]>([]);
+  let expanded = $state(false);
+  let loadFailed = $state(false);
+  let loaded = $state(false);
+  let refresh = $state(0);
+  let source = $state<HTMLTextAreaElement>();
+  let confirm: HTMLDialogElement;
+  let incoming = $state.raw<PackDraft>();
+  let deleting = $state.raw<FamilyItem>();
 
   $effect(() => {
     const repo = app.repo;
     void app.dataRev;
+    void refresh;
     if (!repo) return;
     let live = true;
     void repo
       .listFamilyItems('pack')
       .then((list) => {
-        if (live) packs = list.filter((item) => !item.deleted && isValidPackJson(item.json, true));
+        if (!live) return;
+        packs = list
+          .filter((item) => !item.deleted && isValidPackJson(item.json, true))
+          .sort((a, b) => b.updatedAt - a.updatedAt);
+        loadFailed = false;
+        loaded = true;
       })
-      .catch(() => {});
+      .catch(() => {
+        if (live) loadFailed = true;
+      });
     return () => (live = false);
   });
 
-  const parsed = $derived<CustomCardRaw[]>(parsePastedCards(rawText, CUSTOM_MAX_CARDS));
-  const activeCards = $derived(parsed.filter((c) => !removed[`${c.q}\0${c.a}`]));
-  const finalMode = $derived<CardMode>(
-    modeChoice === 'auto' ? inferPackMode(activeCards) : modeChoice,
-  );
-  const payloadJson = $derived({
-    title: title.trim() || '家长自制卡包',
-    mode: finalMode,
-    cards: activeCards,
-  });
-  const byteSize = $derived(new TextEncoder().encode(JSON.stringify(payloadJson)).byteLength);
+  const review = $derived(inspectCards(draft));
+  const cards = $derived(review.rows.map((row) => row.card));
+  const mode = $derived(draft.mode === 'auto' ? inferPackMode(cards) : draft.mode);
+  const payload = $derived({ title: draft.title.trim() || '家长自制卡包', mode, cards });
+  const issues = $derived<PackIssue[]>([
+    ...review.issues,
+    ...review.rows
+      .filter((row) => !isPackAnswer(row.card.a, mode))
+      .map((row) => ({
+        line: row.line,
+        type: 'invalid' as const,
+        message: '答案不符合当前模式，请修改或切换模式',
+      })),
+  ]);
+  const byteSize = $derived(new TextEncoder().encode(JSON.stringify(payload)).byteLength);
   const canSave = $derived(
-    !saving &&
-      activeCards.length >= 4 &&
+    !draft.saving &&
+      !loadFailed &&
+      loaded &&
+      !!app.profile &&
+      app.pinOk &&
+      !issues.some((issue) => issue.type !== 'duplicate') &&
       byteSize <= MAX_BYTES &&
-      isValidPackJson(payloadJson) &&
-      packs.length < 24 &&
-      !!app.profile,
+      packs.length < limit.maxItems &&
+      isValidPackJson(payload),
   );
 
-  function loadSample(key: keyof typeof SAMPLES) {
-    const s = SAMPLES[key]!;
-    title = s.title;
-    rawText = s.raw;
-    modeChoice = 'auto';
-    removed = {};
-    notice = '';
-    err = '';
+  /** 把原始行选中，修改后重新解析；一行多张生词也能回到原文。 */
+  function locate(line: number) {
+    if (!source) return;
+    const lines = source.value.split('\n');
+    const start = lines.slice(0, line - 1).reduce((sum, v) => sum + v.length + 1, 0);
+    source.focus();
+    source.setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
+    source.scrollIntoView({ block: 'nearest' });
   }
 
+  /** 有未提交内容时必须先选择追加或替换。 */
+  function offer(next: PackDraft) {
+    if (draft.saving) return;
+    deleting = undefined;
+    incoming = next;
+    if (draft.raw.trim() || draft.title.trim() || draft.mode !== 'auto') confirm.showModal();
+    else apply(false);
+  }
+
+  /** 追加保留手动选择的模式、排除项和标题。 */
+  function apply(append: boolean) {
+    if (!incoming) return;
+    if (append) {
+      draft.raw = [draft.raw, incoming.raw].filter(Boolean).join('\n');
+      draft.originals = { ...draft.originals, ...incoming.originals };
+      draft.error = draft.notice = '';
+    } else Object.assign(draft, incoming);
+    expanded = false;
+    confirm.close();
+    void tick().then(() => source?.focus());
+  }
+
+  /** 复制时保留旧包 ID 对应的历史成绩，始终另存。 */
+  function duplicate(item: FamilyItem) {
+    if (isValidPackJson(item.json, true)) offer(copyPack(item.json));
+  }
+
+  /** 复用同一个具名确认层，未确认不写入删除标记。 */
+  function askDelete(item: FamilyItem) {
+    incoming = undefined;
+    deleting = item;
+    confirm.showModal();
+  }
+
+  /** 写入后才清空草稿，同步失败提示由家庭同步状态展示。 */
   async function savePack() {
     if (!canSave) return;
-    saving = true;
-    err = '';
-    notice = '';
+    draft.saving = true;
+    draft.error = draft.notice = '';
     try {
-      const id = `pack-${crypto.randomUUID().slice(0, 12)}`;
-      await app.saveFamilyItem({
-        id,
+      const saved = await app.saveFamilyItem({
+        id: 'pack-' + crypto.randomUUID().slice(0, 12),
         type: 'pack',
-        json: payloadJson as unknown as Json,
+        json: $state.snapshot(payload) as unknown as Json,
         deleted: false,
       });
-      title = '';
-      rawText = '';
-      removed = {};
-      notice = '卡包已保存！孩子在「出海码头 → 知识卡包闯关」里就能选到它。';
+      const info = familyPackInfo(saved, app.activityContext);
+      const next = info?.locked || '可以从出海码头直接开始';
+      Object.assign(draft, newPackDraft(), {
+        notice:
+          '卡包已保存到本机。' +
+          (app.profile?.name || '当前孩子') +
+          ' · ' +
+          next +
+          '。同步后全家可见。',
+      });
+      expanded = false;
     } catch (e) {
-      err = e instanceof Error ? e.message : '保存失败，请确认已选择档案并重试。';
+      draft.error = e instanceof Error ? e.message : '保存失败，请重试。';
     } finally {
-      saving = false;
+      draft.saving = false;
     }
   }
 
-  async function removePack(item: FamilyItem) {
-    err = '';
-    notice = '';
+  /** 仅允许删除刚才确认的那个版本，跨设备更改后请重新选择。 */
+  async function removePack() {
+    if (!deleting || draft.saving || !app.pinOk) return;
+    draft.error = draft.notice = '';
+    const item = deleting;
+    confirm.close();
+    draft.saving = true;
     try {
-      await app.saveFamilyItem({
-        id: item.id,
-        type: 'pack',
-        json: null,
-        deleted: true,
-      });
-      notice = '已删除该卡包。';
+      await app.saveFamilyItem({ id: item.id, type: 'pack', json: null, deleted: true }, item.ver);
+      draft.notice = '卡包已移除，同步后全家生效。';
     } catch (e) {
-      err = e instanceof Error ? e.message : '删除失败，请重试。';
+      refresh++;
+      draft.error = e instanceof Error ? e.message : '删除失败，请重试。';
+    } finally {
+      draft.saving = false;
     }
   }
 </script>
@@ -141,7 +199,7 @@
       </svg>
     </span>
     <div class="ttl" id="custom-packs-title">自制知识卡包</div>
-    <span class="pill">{packs.length} / 24</span>
+    <span class="pill">{packs.length} / {limit.maxItems}</span>
   </header>
 
   <div class="ptip">
@@ -151,125 +209,170 @@
   {#if !app.profile}
     <div class="ptip">请先选一个档案再创建或删除自定义卡包。</div>
   {:else}
-    <div class="sample-row">
-      <span class="muted">试试模板：</span>
-      <button type="button" class="cap btn small" onclick={() => loadSample('en')}>
-        英语单词表
-      </button>
-      <button type="button" class="cap btn small" onclick={() => loadSample('poetry')}>
-        古诗下一句
-      </button>
-      <button type="button" class="cap btn small" onclick={() => loadSample('words')}>
-        生词听写
-      </button>
-    </div>
-
-    <div class="form-grid">
-      <label class="pfield">
-        <span>卡包名称</span>
-        <input
-          class="cap inp"
-          maxlength="80"
-          placeholder="例如：四年级 Unit 3 单词"
-          bind:value={title}
-        />
-      </label>
-
-      <label class="pfield">
-        <span>模式</span>
-        <select class="cap inp" bind:value={modeChoice}>
-          <option value="auto">
-            自动识别（当前：{finalMode === 'en'
-              ? '英文拼写'
-              : finalMode === 'tf'
-                ? '判断对错'
-                : '中文输入法'}）
-          </option>
-          <option value="en">英文拼写</option>
-          <option value="zh">中文输入法</option>
-          <option value="tf">判断对错（答案写 对/错 或 y/n）</option>
-        </select>
-      </label>
-
-      <label class="pfield full">
-        <span>
-          粘贴文本（每行一条，如 <code>apple 苹果</code>、<code>上句，下句</code> 或用顿号分隔生词）
-        </span>
-        <textarea
-          class="cap inp area"
-          rows="4"
-          placeholder="把课文句子、生词或单词表粘到这里…"
-          bind:value={rawText}></textarea>
-      </label>
-    </div>
-
-    {#if activeCards.length > 0}
-      <div class="preview">
-        <div class="preview-head">
-          <strong>已识别 {activeCards.length} 张卡片</strong>
-          {#if activeCards.length < 4}
-            <span class="muted">每个卡包至少需要 4 张卡片</span>
-          {:else if !isValidPackJson(payloadJson)}
-            <span class="muted">有答案无法用当前模式输入，请检查答案或切换模式。</span>
-          {/if}
-          <span class="muted" class:over={byteSize > MAX_BYTES}>
-            {byteSize} / {MAX_BYTES} 字节
+    <fieldset disabled={draft.saving}>
+      <div class="sample-row">
+        <span class="muted">试试模板</span>
+        {#each samples as [key, label] (key)}
+          <button
+            type="button"
+            class="cap btn small"
+            onclick={() => offer({ ...newPackDraft(), ...SAMPLES[key] })}
+          >
+            {label}
+          </button>
+        {/each}
+      </div>
+      <div class="form-grid">
+        <label class="pfield">
+          <span>卡包名称</span>
+          <input
+            class="cap inp"
+            maxlength="80"
+            placeholder="例如四年级 Unit 3 单词"
+            bind:value={draft.title}
+          />
+        </label>
+        <label class="pfield">
+          <span>模式</span>
+          <select class="cap inp" bind:value={draft.mode}>
+            <option value="auto">
+              自动识别 · {mode === 'en' ? '英文拼写' : mode === 'tf' ? '判断对错' : '中文输入法'}
+            </option>
+            <option value="en">英文拼写</option>
+            <option value="zh">中文输入法</option>
+            <option value="tf">判断对错（答案写 对/错 或 y/n）</option>
+          </select>
+        </label>
+        <label class="pfield full">
+          <span>
+            粘贴文本（每行一条，如 <code>apple 苹果</code>、<code>上句，下句</code> 或用顿号分隔生词）
           </span>
-        </div>
-        <ul class="card-list">
-          {#each activeCards.slice(0, 12) as c (`${c.q}\0${c.a}`)}
-            <li>
-              <span class="q">{c.q}</span>
-              <span class="arrow" aria-hidden="true">→</span>
-              <b class="a">{c.a}</b>
-              <button
+          <textarea
+            class="cap inp area"
+            rows="4"
+            placeholder="把课文句子、生词或单词表粘到这里…"
+            bind:this={source}
+            bind:value={draft.raw}></textarea>
+        </label>
+      </div>
+
+      {#if draft.raw.trim()}
+        <div class="preview">
+          <div class="preview-head" role="status">
+            <strong>已识别 {cards.length} 张卡片</strong>
+            {#if cards.length < 4}<span class="muted">每个卡包至少需要 4 张卡片</span>{/if}
+            {#if byteSize >= MAX_BYTES * 0.85}
+              <span class="muted" class:over={byteSize > MAX_BYTES}>
+                {byteSize} / {MAX_BYTES} 字节{byteSize > MAX_BYTES ? '，请缩短或分包' : ''}
+              </span>
+            {/if}
+            {#if review.excluded}<button
                 type="button"
                 class="rm"
-                aria-label={`移除 ${c.a}`}
-                onclick={() => (removed = { ...removed, [`${c.q}\0${c.a}`]: true })}
+                onclick={() => (draft.removed = {})}
               >
-                ×
-              </button>
-            </li>
-          {/each}
-        </ul>
-        {#if activeCards.length > 12}
-          <div class="muted">还有 {activeCards.length - 12} 张未展开…</div>
-        {/if}
-      </div>
-    {/if}
-
-    <div class="prow">
-      <button type="button" class="cap btn small primary" disabled={!canSave} onclick={savePack}>
-        {saving ? '正在保存…' : '保存为家庭卡包'}
-      </button>
-      {#if packs.length >= 24}
-        <span class="muted">已达 24 个上限，可先删掉旧卡包。</span>
+                恢复已移除项（{review.excluded}）
+              </button>{/if}
+          </div>
+          {#if issues.length}
+            <div class="errors">
+              {#each issues as issue (issue)}
+                <button
+                  type="button"
+                  class="issue"
+                  class:over={issue.type !== 'duplicate'}
+                  onclick={() => locate(issue.line)}
+                >
+                  第 {issue.line} 行 · {issue.message} ↗
+                </button>
+              {/each}
+            </div>
+          {/if}
+          <ul class="card-list">
+            {#each review.rows.slice(0, expanded ? undefined : 12) as row (row.key)}
+              <li>
+                <button
+                  class="line"
+                  type="button"
+                  aria-label={'修改第 ' + row.line + ' 行'}
+                  onclick={() => locate(row.line)}
+                >
+                  第 {row.line} 行
+                </button>
+                <span class="q">{row.card.q}</span>
+                <span aria-hidden="true">→</span>
+                <b class="a">{row.card.a}</b>
+                <button
+                  type="button"
+                  class="rm"
+                  aria-label={'移除 ' + row.card.a}
+                  onclick={() => (draft.removed[row.key] = true)}
+                >
+                  ×
+                </button>
+              </li>
+            {/each}
+          </ul>
+          {#if cards.length > 12}
+            <button
+              type="button"
+              class="cap btn small"
+              aria-expanded={expanded}
+              onclick={() => (expanded = !expanded)}
+            >
+              {expanded ? '收起' : '展开全部 ' + cards.length + ' 张'}
+            </button>
+          {/if}
+        </div>
       {/if}
-    </div>
+      <div class="prow">
+        <button type="button" class="cap btn small primary" disabled={!canSave} onclick={savePack}>
+          {draft.saving ? '正在保存…' : draft.copied ? '另存为新卡包' : '保存为家庭卡包'}
+        </button>
+        {#if packs.length >= limit.maxItems}<span class="muted">
+            已达 {limit.maxItems} 个上限，可先整理旧卡包。
+          </span>{/if}
+      </div>
+    </fieldset>
   {/if}
-
-  {#if notice}<div class="ok-msg" role="status">{notice}</div>{/if}
-  {#if err}<div class="err-msg" role="alert">{err}</div>{/if}
-
-  {#if packs.length > 0}
+  {#if draft.notice}<div class="ok-msg" role="status">{draft.notice}</div>{/if}
+  {#if draft.error}<div class="err-msg" role="alert">{draft.error}</div>{/if}
+  {#if loadFailed}
+    <div class="err-msg" role="alert">
+      卡包列表读取失败，草稿仍保留。<button class="cap btn small" onclick={() => refresh++}>
+        重试
+      </button>
+    </div>
+  {:else if packs.length}
     <div class="saved-list">
       <div class="saved-title">已创建的家庭卡包</div>
       {#each packs as item (item.id)}
-        {@const json = item.json as { title: string; cards: unknown[]; mode?: string }}
+        {@const json = item.json as { title: string; cards: unknown[] }}
+        {@const info = familyPackInfo(item, app.activityContext)}
         <div class="saved-row">
           <div>
             <b>{json.title}</b>
             <span class="muted">
-              · {json.cards.length} 张 · {json.mode === 'en'
-                ? '英文'
-                : json.mode === 'tf'
-                  ? '判断'
-                  : '中文'}
+              · {json.cards.length} 张 · {info?.input ?? '旧版卡包'}{app.profile && info
+                ? ' · ' + (info.locked || '可以练习')
+                : ''}
             </span>
           </div>
           {#if app.profile}
-            <button type="button" class="cap btn small" onclick={() => removePack(item)}>
+            <button
+              type="button"
+              class="cap btn small"
+              disabled={draft.saving}
+              onclick={() => duplicate(item)}
+            >
+              复制编辑
+            </button>
+            <button
+              type="button"
+              class="cap btn small"
+              disabled={draft.saving || loadFailed}
+              onclick={() => askDelete(item)}
+            >
               删除
             </button>
           {/if}
@@ -277,12 +380,57 @@
       {/each}
     </div>
   {/if}
+  <dialog bind:this={confirm} class="cap confirmation" aria-labelledby="pack-question">
+    <h3 id="pack-question">{deleting ? '删除家庭卡包？' : '已有草稿，怎么处理？'}</h3>
+    {#if deleting}
+      <p>
+        删除「{(deleting.json as { title: string })
+          .title}」后，全家都不能再选择这份卡包。已有练习记录会保留。
+      </p>
+    {:else}
+      <p>追加会保留当前标题和输入模式。替换会覆盖未保存的内容。</p>
+    {/if}
+    <div class="sample-row">
+      <button type="button" class="cap btn small" onclick={() => confirm.close()}>取消</button>
+      {#if deleting}
+        <button type="button" class="cap btn small danger" onclick={removePack}>确定删除</button>
+      {:else}
+        <button type="button" class="cap btn small" onclick={() => apply(false)}>替换</button>
+        <button type="button" class="cap btn small primary" onclick={() => apply(true)}>
+          追加
+        </button>
+      {/if}
+    </div>
+  </dialog>
 </section>
 
 <style>
   .packs-card {
     display: grid;
     gap: 10px;
+  }
+  fieldset {
+    display: grid;
+    min-width: 0;
+    border: 0;
+    gap: 12px;
+    padding: 0;
+    margin: 0;
+  }
+  .confirmation {
+    width: min(420px, 92vw);
+    margin: auto;
+    padding: 22px;
+    color: var(--ink);
+    background: var(--card);
+    overflow-wrap: anywhere;
+  }
+  .confirmation::backdrop {
+    background: #24203670;
+  }
+  .confirmation p {
+    margin: 14px 0;
+    line-height: 1.6;
   }
   .sample-row {
     display: flex;
@@ -329,13 +477,32 @@
     display: grid;
     gap: 6px;
   }
+  .line,
+  .issue {
+    background: none;
+    color: #185b9a;
+    border: 0;
+    text-align: left;
+    font-weight: 700;
+    padding: 4px;
+    text-decoration: underline;
+  }
+  .errors {
+    display: grid;
+    max-height: 140px;
+    overflow: auto;
+    font-size: 14px;
+  }
   .preview-head {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
     display: flex;
     justify-content: space-between;
     font-size: 14px;
   }
   .over {
-    color: var(--bad);
+    color: #aa2732;
     font-weight: 700;
   }
   .card-list {
@@ -355,12 +522,12 @@
   }
   .q {
     flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .a {
-    color: var(--good);
+    max-width: 36%;
+    overflow-wrap: anywhere;
+    color: #126947;
   }
   .rm {
     border: none;
@@ -371,7 +538,7 @@
     padding: 0 4px;
   }
   .ok-msg {
-    color: var(--good);
+    color: #126947;
     font-weight: 700;
     font-size: 14px;
   }
@@ -385,7 +552,13 @@
     font-weight: 700;
     font-size: 14px;
   }
+  .saved-row > div {
+    flex: 1;
+    overflow-wrap: anywhere;
+    min-width: 130px;
+  }
   .saved-row {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     justify-content: space-between;

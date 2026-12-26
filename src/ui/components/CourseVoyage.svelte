@@ -1,4 +1,4 @@
-<!-- 课程总进度。翻岛只切换视野，小船始终标记当前孩子实际完成的课数。 -->
+<!-- 课程总进度含入门课，与周报正式课计数明确区分。by AI.Coding -->
 <script lang="ts">
   import { vessel } from '../art/island-art';
 
@@ -12,9 +12,9 @@
   aria-valuenow={completed}
   aria-valuemin={0}
   aria-valuemax={total}
-  aria-valuetext="已完成 {completed} 课，共 {total} 课"
+  aria-valuetext="已完成 {completed} 课，共 {total} 课，含入门课"
 >
-  <span class="log">已完成 <b>{completed} / {total}</b> 课</span>
+  <span class="log">已完成 <b>{completed} / {total}</b> 课（含入门）</span>
   <div class="route" style:--sailed="{(completed / total) * 100}%" aria-hidden="true">
     <svg class="ship" viewBox="-52 -40 82 55">
       <!-- eslint-disable-next-line svelte/no-at-html-tags -- 复用晴帆港内置小帆船 -->

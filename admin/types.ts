@@ -1,5 +1,6 @@
 // 管理接口返回给界面的字段，名称与 server/admin.mjs 保持一致。by AI.Coding
 import type { RecLite } from '../src/engine/metrics';
+import type { ActivityEvidence } from '../src/activities/types';
 import type { KeyStat } from '../src/engine/adaptive';
 import type { LessonProgress } from '../src/engine/progress';
 
@@ -30,6 +31,8 @@ export type MemberRow = Member & {
   passedLessons: number;
 };
 export type Practice = RecLite & {
+  /** 仅有活动证据的记录可以还原按键命中率。 */
+  activity?: ActivityEvidence;
   clientId: string;
   memberId: string;
   accuracy: number;

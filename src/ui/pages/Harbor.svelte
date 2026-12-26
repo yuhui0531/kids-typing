@@ -1,7 +1,15 @@
 <!-- 出海码头展示玩法分类、解锁条件和可续玩的任务。by AI.Coding -->
+<script module lang="ts">
+  // 一次性返回位置只用于本页到活动的往返，同一家庭和档案才恢复。
+  let returnPoint: { familyId: string; profileId: string; id: string; top: number } | undefined;
+</script>
+
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { shouldSaveActivityDraft } from '../../activities/session-rules';
+  import { onMount, tick } from 'svelte';
+  import { lastMailAction, sortHarborDrafts } from '../../activities/session-rules';
+  import { bestFamilyPack, familyPackShelf, matchesFamilyPack } from '../../activities/cards/logic';
+  import { readStashedList } from '../../engine/stash';
+  import { canUseShortcut } from '../../input/keyboard';
   import { ACTIVITIES } from '../../activities/index';
   import { weekKey, weeklyTheme } from '../../activities/calendar';
   import { currentPoster } from '../../activities/seasons/logic';
@@ -22,9 +30,70 @@
     ['family', '全家一起', '和家人一起搭、一起写'],
   ];
   const activities = [...ACTIVITIES.values()];
-  function openActivity(id: string, resume: boolean) {
+  let harbor: HTMLElement;
+  let packs = $state.raw<ReturnType<typeof familyPackShelf>>([]);
+  let failed = $state(false);
+  let retry = $state(0);
+  const familyPack = $derived(bestFamilyPack(packs));
+
+  /** 点击前记录精确滚动位置，兼容鼠标点击未聚焦按钮的平台。 */
+  function remember(id: string) {
+    if (app.family && app.profile)
+      returnPoint = {
+        familyId: app.family.id,
+        profileId: app.profile.id,
+        id,
+        top: harbor.scrollTop,
+      };
+  }
+
+  /** 返回码头后，等草稿和推荐位完成渲染再恢复焦点与滚动。 */
+  async function restore() {
+    const place = returnPoint;
+    if (!place) return;
+    returnPoint = undefined;
+    if (place.profileId !== app.profile?.id || place.familyId !== app.family?.id) return;
+    await tick();
+    if (!harbor?.isConnected) return;
+    harbor.scrollTop = place.top;
+    const button =
+      harbor.querySelector<HTMLButtonElement>('[data-entry="' + place.id + '"]') ??
+      harbor.querySelector<HTMLButtonElement>('.hero .go');
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** 分类导航同时把键盘焦点移到分组标题。 */
+  function jump(category: ActivityCategory) {
+    const heading = harbor.querySelector<HTMLElement>('#harbor-' + category);
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: 'start' });
+  }
+
+  /** 邮局沿用邮袋自己的恢复规则。 */
+  function openMail(origin: string) {
+    remember(origin);
+    app.route = { name: 'postoffice', from: 'harbor' };
+  }
+
+  /** 只带卡包 ID 和版本进入准备页，不跳过服务端重放和解锁规则。 */
+  function openPack() {
+    if (!familyPack || familyPack.locked) return;
+    remember('family-pack');
+    app.route = { name: 'activity', id: 'cards', params: familyPack.params };
+  }
+
+  /** 只在恢复已确认的存档时带上原局标识，避免其他参数的存档被误开。 */
+  function openActivity(id: string, saved?: ActivityRun, origin = id) {
+    remember(origin);
+    const resume = !!saved;
     if (id !== 'islands') {
-      app.route = { name: 'activity', id, resume };
+      app.route = {
+        name: 'activity',
+        id,
+        resume,
+        ...(saved && id === 'cards' ? { params: saved.params, resumeRunId: saved.runId } : {}),
+      };
       return;
     }
     const route = { name: 'islands', from: 'harbor' } as const;
@@ -68,7 +137,8 @@
   });
   const totalLocked = $derived(activities.length - unlocked.length + (fullHarbor ? 0 : 1));
   let saves = $state.raw<ActivityRun[]>([]);
-  let mailSaved = $state(false);
+  let mailAt = $state(0);
+  const mailSaved = $derived(mailAt > 0);
   const featured = $derived(
     saves[0]
       ? ACTIVITIES.get(saves[0].id)
@@ -83,7 +153,17 @@
           unlocked.find((a) => a.id === 'cards') ??
           unlocked[0]),
   );
-  const showMail = $derived(!saves[0] && (mailSaved || !featured?.unlock(app.activityContext)));
+  const showMail = $derived(
+    fullHarbor &&
+      (mailAt > (saves[0]?.lastActionAt ?? saves[0]?.startedAt ?? 0) ||
+        !featured?.unlock(app.activityContext)),
+  );
+  const showPack = $derived(!!familyPack && !familyPack.locked && !mailSaved && !saves[0]);
+  const continuingPack = $derived(
+    !showMail && featured?.id === 'cards'
+      ? packs.find((info) => matchesFamilyPack(info, saves[0]?.params))
+      : undefined,
+  );
 
   onMount(() => {
     const refresh = setInterval(() => (now = Date.now()), 30_000);
@@ -94,25 +174,54 @@
     const id = app.profile?.id;
     const repo = app.repo;
     const open = unlocked;
+    void app.dataRev;
+    void retry;
     if (!repo || !id) return;
     let live = true;
     void Promise.all([
       Promise.all(open.map((a) => repo.getMeta(`activity:${id}:${a.id}`))),
       repo.getMeta(`postcard:${id}`),
+      repo.getMeta(`activity-stash:${id}`),
+      repo.listFamilyItems('pack'),
     ])
-      .then(([drafts, mail]) => {
+      .then(([drafts, mail, stash, items]) => {
         if (!live) return;
-        saves = drafts
-          .filter((d): d is ActivityRun => !!d && shouldSaveActivityDraft(d.id, d.payload))
-          .sort((a, b) => b.startedAt - a.startedAt);
-        mailSaved = !!mail && !['cover', 'delivered'].includes(mail.step);
+        failed = false;
+        packs = familyPackShelf(items, app.family?.id ?? '', app.activityContext);
+        const available = [...drafts, ...readStashedList(stash, 'cards')].filter(
+          (d): d is ActivityRun => {
+            if (!d || !open.some((a) => a.id === d.id)) return false;
+            // 已下架或已换版的家庭包不再占据首位，原存档仍保留在本机。
+            if (
+              d.id !== 'cards' ||
+              !d.params ||
+              typeof d.params !== 'object' ||
+              Array.isArray(d.params) ||
+              d.params.kind !== 'custom'
+            )
+              return true;
+            return packs.some((info) => !info.locked && matchesFamilyPack(info, d.params));
+          },
+        );
+        saves = sortHarborDrafts(available, id);
+        mailAt = mail?.run.profileId === id && fullHarbor ? lastMailAction(mail) : 0;
+        void restore();
       })
-      .catch(() => {});
+      .catch(() => {
+        if (live) failed = true;
+      });
     return () => (live = false);
   });
 </script>
 
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && !app.rest && canUseShortcut(e)) app.route = { name: 'map' };
+  }}
+/>
+
 <section
+  bind:this={harbor}
   class="screen on content-screen harbor"
   class:still={app.profile?.settings.animations === false}
   aria-label="出海码头"
@@ -122,32 +231,78 @@
   </PageHeader>
   <main class="pagecol">
     {#if app.familyItemNotice}<p class="notice" role="status">{app.familyItemNotice}</p>{/if}
+    {#if failed}
+      <p class="notice" role="alert">
+        暂时读不出本机存档和家庭卡包。<button class="cap btn small" onclick={() => retry++}>
+          重试
+        </button>
+      </p>
+    {/if}
+    {#if fullHarbor}
+      <nav class="anchors" aria-label="出海分类">
+        {#each groups as [category, label] (category)}
+          <button class="cap btn small" onclick={() => jump(category)}>{label}</button>
+        {/each}
+      </nav>
+    {/if}
     <div class="hero" style:--sky={poster.sky} style:--water={poster.water}>
       <div class="hero-copy">
         <p class="kicker">{poster.theme} · 本周 {weeklyTheme(weekKey(date))}</p>
-        <h1>{saves[0] ? '接着上次玩' : mailSaved ? '邮袋还在等你' : '今天先做这一件'}</h1>
-        {#if showMail || featured}
+        <h1>
+          {showMail && mailSaved
+            ? '邮袋还在等你'
+            : saves[0]
+              ? '接着上次玩'
+              : showPack
+                ? '家庭练习'
+                : '今天先做这一件'}
+        </h1>
+        {#if showPack && familyPack}
+          <div class="ticket" style={lookStyle('cards')}>
+            <ActivityEmblem id="cards" size={46} />
+            <div>
+              <strong>{familyPack.title}</strong><small>
+                {familyPack.count} 张 · {familyPack.input}
+              </small>
+            </div>
+          </div>
+        {:else if showMail || featured}
           <div class="ticket" style={lookStyle(showMail ? 'postoffice' : featured?.id)}>
             <ActivityEmblem id={showMail ? 'postoffice' : (featured?.id ?? '')} size={46} />
             <div>
-              <strong>{showMail ? '漂流瓶邮局' : featured?.title}</strong>
+              <strong>
+                {showMail ? '漂流瓶邮局' : (continuingPack?.title ?? featured?.title)}
+              </strong>
               <small>
                 {showMail
                   ? '帮小八把漂流瓶送到岛民手里。'
-                  : (featured?.desc ?? '上完 3-6 就可以出海。')}
+                  : continuingPack
+                    ? '家庭卡包 · ' + continuingPack.count + ' 张 · ' + continuingPack.input
+                    : (featured?.desc ?? '上完 3-6 就可以出海。')}
               </small>
             </div>
           </div>
         {/if}
-        {#if showMail && app.activityContext.cleared('3-6')}
+        {#if showPack}
+          <button class="cap btn primary go" data-entry="family-pack" onclick={openPack}>
+            练这份卡包 →
+          </button>
+        {:else if showMail && app.activityContext.cleared('3-6')}
           <button
             class="cap btn primary go"
-            onclick={() => (app.route = { name: 'postoffice', from: 'harbor' })}
+            data-entry="continue"
+            onclick={() => openMail('continue')}
           >
             {mailSaved ? '接着送信' : '出发送信'} →
           </button>
         {:else if featured?.unlock(app.activityContext)}
-          <button class="cap btn primary go" onclick={() => openActivity(featured!.id, !!saves[0])}>
+          <button
+            class="cap btn primary go"
+            data-entry={continuingPack && continuingPack === familyPack
+              ? 'family-pack'
+              : 'continue'}
+            onclick={() => openActivity(featured!.id, saves[0], 'continue')}
+          >
             {saves[0] ? '继续这一局' : '出发'} →
           </button>
         {/if}
@@ -228,6 +383,19 @@
       </svg>
     </div>
 
+    {#if familyPack && !showPack && familyPack !== continuingPack}
+      <div class="family-pack">
+        <b>家庭练习 · {familyPack.title}</b>
+        <span>{familyPack.count} 张 · {familyPack.input}</span>
+        {#if familyPack.locked}
+          <span><Icon name="lock" size={15} /> {familyPack.locked}</span>
+        {:else}
+          <button data-entry="family-pack" class="cap btn small" onclick={openPack}>
+            练这份卡包 →
+          </button>
+        {/if}
+      </div>
+    {/if}
     {#if !fullHarbor}
       {#if unlocked.length}
         <header class="sign">
@@ -236,8 +404,9 @@
         </header>
         <div class="tiles cards">
           {#each unlocked as a, i (a.id)}
-            {@const saved = saves.some((d) => d.id === a.id)}
+            {@const saved = saves.find((d) => d.id === a.id)}
             <button
+              data-entry={a.id}
               class="card"
               style={lookStyle(a.id)}
               style:--i={i}
@@ -291,14 +460,15 @@
         )}
         {#if list.length || category === 'play'}
           <header class="sign">
-            <h2>{label}</h2>
+            <h2 id={'harbor-' + category} tabindex="-1">{label}</h2>
             <span>{hint}</span>
           </header>
           <div class="tiles cards">
             {#each list as a, i (a.id)}
               {@const open = a.unlock(app.activityContext)}
-              {@const saved = saves.some((d) => d.id === a.id)}
+              {@const saved = saves.find((d) => d.id === a.id)}
               <button
+                data-entry={a.id}
                 class="card"
                 class:locked={!open}
                 style={lookStyle(a.id)}
@@ -323,7 +493,8 @@
                 style={lookStyle('postoffice')}
                 style:--i={list.length}
                 disabled={!open}
-                onclick={() => (app.route = { name: 'postoffice', from: 'harbor' })}
+                data-entry="postoffice"
+                onclick={() => openMail('postoffice')}
               >
                 <span class="art"><ActivityEmblem id="postoffice" size={58} /></span>
                 <span class="body">
@@ -343,7 +514,37 @@
 
 <style>
   main {
-    padding: 18px 16px 56px;
+    padding: 0 16px 56px;
+  }
+  .anchors,
+  .family-pack {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .anchors {
+    margin-bottom: 18px;
+  }
+  .family-pack {
+    margin-top: 20px;
+    padding: 10px 16px;
+    border: 2px solid var(--ink);
+    border-radius: 16px;
+    background: var(--card);
+    font-weight: 700;
+  }
+  .family-pack b {
+    flex: 1;
+    min-width: 130px;
+    overflow-wrap: anywhere;
+  }
+  .sign h2 {
+    scroll-margin-top: 18px;
+  }
+  .sign h2:focus-visible {
+    outline: 3px solid var(--index);
+    outline-offset: 4px;
   }
   .notice {
     margin-bottom: 12px;
@@ -372,8 +573,9 @@
     z-index: 1;
     display: grid;
     justify-items: start;
-    gap: 12px;
-    padding: clamp(20px, 3.6vw, 36px);
+    gap: 8px;
+    min-width: 0;
+    padding: clamp(16px, 2vw, 24px);
   }
   .kicker {
     padding: 4px 12px;
@@ -393,7 +595,8 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    max-width: 420px;
+    max-width: min(420px, 100%);
+    overflow-wrap: anywhere;
     padding: 10px 16px 10px 10px;
     border: 2.5px solid var(--ink);
     border-radius: 16px;

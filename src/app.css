@@ -1,4 +1,4 @@
-/* 视觉规范见 docs/design-system.md；令牌与基础控件拆至 src/styles/ */
+/* 视觉规范见 docs/design-system.md，令牌与基础控件拆至 src/styles/。by AI.Coding */
 @import './styles/tokens.css';
 @import './styles/primitives.css';
 
@@ -323,6 +323,10 @@
   padding-top: 16px;
   gap: 10px;
 }
+#practice:focus {
+  /* 程序回焦时由题面下划线标记输入位置，不把整屏描一圈。 */
+  outline: none;
+}
 .pbar {
   display: flex;
   align-items: center;
@@ -377,35 +381,51 @@
   width: 88px;
   height: 88px;
 }
-.line {
+#practice .line {
   font-family: var(--f-type);
-  font-size: 54px;
-  letter-spacing: 4px;
+  font-size: clamp(32px, 4.35vw, 54px);
+  letter-spacing: clamp(1px, 0.28vw, 4px);
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   row-gap: 4px;
-  max-width: min(1000px, 92vw);
+  max-width: min(1080px, 100%);
   line-height: 1.15;
+}
+/* 当前词的剩余部分和下一词较深，其余内容留作前瞻。 */
+.line .word:has(.cur),
+.line .word:has(.cur) + .word {
+  --upcoming: 70%;
 }
 .ch {
   position: relative;
   display: inline-block;
   min-width: 0.62em;
   text-align: center;
-  color: color-mix(in srgb, var(--ink) 38%, transparent);
-  transition: color 0.1s;
+  color: color-mix(in srgb, var(--ink) var(--upcoming, 55%), transparent);
+}
+.ch.sp:not(.cur, .done, .miss) {
+  color: color-mix(in srgb, var(--ink) 68%, transparent);
 }
 .ch.done {
-  color: var(--good);
+  color: var(--good-ink);
 }
 .ch.miss {
-  color: var(--pinky);
+  color: var(--bad-ink);
+}
+/* 已纠正的字保留短划线，辨不出颜色时也能复盘。 */
+.ch.miss::after {
+  content: '';
+  position: absolute;
+  inset-inline: 20%;
+  bottom: -2px;
+  border-bottom: 3px dotted currentColor;
 }
 .ch.cur {
   color: var(--ink);
   transform: scale(1.18);
-  font-weight: 700;
+  /* 描边加粗不改变字宽，按对首键不会挤到下一行。 */
+  -webkit-text-stroke: 0.025em currentColor;
 }
 .ch.cur::after {
   content: '';
@@ -432,10 +452,21 @@
   border: 0.07em solid currentColor;
   border-top: 0;
   border-radius: 0 0 0.1em 0.1em;
-  opacity: 0.6;
 }
 .ch.err {
+  color: var(--bad-ink);
+}
+.ch.err::after {
+  height: 8px;
+  background: transparent;
+  border-block: 2px solid currentColor;
+  animation: none;
+}
+.line:not(.still) .ch.err {
   animation: shake 0.28s;
+}
+.line.still .ch.cur::after {
+  animation: none;
 }
 @keyframes shake {
   25% {
@@ -619,7 +650,6 @@
   margin-right: 5px;
 }
 
-/* 练习时的键盘随屏幕变大（进步页的热力图键盘不变） */
 /* 练习时的键盘随屏幕变大（进步页的热力图键盘不变）。--kh 键高、--kp 键盘内边距 */
 .kb-wrap {
   --kh: clamp(46px, 6.6vh, 70px);
@@ -630,18 +660,39 @@
   isolation: isolate;
   position: relative;
 }
-/* 演示中：键盘左上角的小标签，和真实按键的反馈区分开。 */
-.kb-wrap > .demo-tag {
+/* 演示提示放在海景一侧，避免遮住下一行预览。热身页沿用键盘上方的独立留白。 */
+#practice .stage {
+  position: relative;
+  flex: none;
+}
+#practice .stage .bubble {
+  max-width: min(480px, 60vw);
+}
+/* 答题反馈立即显示，只将奖励彩带稍稍错开。关闭动画时只显示落点和边框。 */
+#practice .combo-effects.animated .confetti i {
+  animation-delay: 80ms;
+}
+#practice .kb.still .hands :is(.tap-rays, .guide, .homekey, .see-through) {
+  animation: none;
+}
+#practice .demo-tag {
   position: absolute;
+  padding: 3px 12px;
+  font-size: 15px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--thumb) 35%, #fff);
+  pointer-events: none;
+}
+#practice .stage > .demo-tag {
+  right: 3%;
+  border-width: 2px;
+  box-shadow: 0 2px var(--ink);
+}
+.kb-wrap > .demo-tag {
   top: -34px;
   left: 50%;
   translate: -50% 0;
-  padding: 3px 14px;
-  font-size: 16px;
-  font-weight: 700;
-  background: color-mix(in srgb, var(--thumb) 35%, #fff);
   animation: in 0.2s both;
-  pointer-events: none;
   z-index: 6;
 }
 .kb-wrap .kb {
@@ -831,7 +882,7 @@
   line-height: 1.4;
 }
 #result .cloud.ok {
-  color: var(--good);
+  color: var(--good-ink);
 }
 #result .cloud.ok .icon {
   stroke-width: 2.75;
@@ -1000,9 +1051,6 @@
     padding: 56px 16px 32px;
     gap: 10px;
   }
-  .line {
-    font-size: 50px;
-  }
   .kb-wrap {
     --kh: 44px;
   }
@@ -1026,7 +1074,9 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     animation: none !important;
     transition: none !important;
   }
@@ -1043,14 +1093,19 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 12px;
+  flex: none;
 }
 .next-page {
   font-family: var(--f-type);
   font-size: 26px;
   letter-spacing: 3px;
-  color: color-mix(in srgb, var(--ink) 25%, transparent);
+  color: color-mix(in srgb, var(--ink) 55%, transparent);
   min-height: 32px;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .timer {
   min-width: 90px;
@@ -1111,7 +1166,7 @@ input.name {
   padding: 14px 8px;
 }
 .btn.danger {
-  background: var(--bad);
+  background: var(--bad-ink);
   color: #fff;
 }
 .confirm {
@@ -1123,7 +1178,7 @@ input.name {
   box-shadow: 0 4px 0 var(--ink);
 }
 .err-msg {
-  color: var(--bad);
+  color: var(--bad-ink);
   font-weight: 700;
 }
 #rain {
@@ -1228,10 +1283,16 @@ input.name {
   color: var(--ink-soft);
 }
 .ime-text b.ok {
-  color: var(--good);
+  color: var(--good-ink);
 }
 .ime-text b.miss {
-  color: var(--bad);
+  color: var(--bad-ink);
+  text-decoration: underline dotted;
+}
+.ime-text b.current {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 0.08em;
 }
 .ime-box {
   display: block;
@@ -1433,7 +1494,7 @@ input.pin::placeholder {
   color: color-mix(in srgb, var(--ink) 30%, transparent);
 }
 input.pin:focus {
-  outline: 3px solid color-mix(in srgb, var(--index) 45%, transparent);
+  outline: 3px solid var(--action-blue);
   outline-offset: 2px;
 }
 .pinbox .btn {
@@ -1482,10 +1543,10 @@ input.pin:focus {
   font-weight: 600;
 }
 .stat b i.up {
-  color: var(--good);
+  color: var(--good-ink);
 }
 .stat b i.down {
-  color: var(--bad);
+  color: var(--bad-ink);
 }
 .stat small {
   font-size: 14px;
@@ -1978,6 +2039,42 @@ input.pin:focus {
   }
 }
 
+/* 矮窗口先收预览与装饰，保留题行和手影。提示、错键或连击变化不改变纵向留位。 */
+@media (max-height: 750px) {
+  #practice {
+    padding-block: 10px;
+    gap: 7px;
+  }
+  #practice .next-page {
+    display: none;
+  }
+  #practice .stage {
+    min-height: clamp(64px, 11vh, 82px);
+  }
+  #practice .stage .mascot {
+    width: clamp(60px, 10vh, 76px) !important;
+    height: clamp(60px, 10vh, 76px) !important;
+  }
+  #practice .stage .bubble {
+    padding: 5px 14px;
+    font-size: 18px;
+    line-height: 1.25;
+  }
+  #practice .stage .bubble b {
+    font-size: 20px;
+  }
+  #practice .combo-effects {
+    min-height: 36px;
+  }
+  #practice .line {
+    font-size: clamp(28px, min(4.2vw, 7.4vh), 50px);
+  }
+  #practice .kb-wrap {
+    --kp: 10px;
+    --key-gap: 6px;
+  }
+}
+
 /* 手机横屏等矮屏：练习页压缩上半部分，让整块键盘和双手留在一屏内。 */
 @media (max-height: 520px) {
   #practice {
@@ -1991,7 +2088,7 @@ input.pin:focus {
     width: 34px;
     height: 34px;
   }
-  .stage {
+  #practice .stage {
     min-height: 0;
     gap: 10px;
   }
@@ -2001,23 +2098,23 @@ input.pin:focus {
   #practice > * {
     flex-shrink: 0;
   }
-  .stage .bubble {
+  #practice .stage .bubble {
     font-size: 15px;
     padding: 3px 12px;
   }
-  .stage .bubble b {
+  #practice .stage .bubble b {
     font-size: 17px;
   }
   .stage .bubble::before {
     display: none;
   }
-  .line {
+  #practice .line {
     font-size: 28px;
   }
   .next-page {
     display: none;
   }
-  .kb-wrap {
+  #practice .kb-wrap {
     --kh: clamp(26px, 7.4vh, 46px);
     --kp: 8px;
     --key-gap: 4px;
@@ -2219,38 +2316,6 @@ input.pin:focus {
     padding: 2px 6px;
     font-size: 17px;
   }
-  #practice .pbar {
-    display: grid;
-    grid-template-columns: auto 1fr auto auto;
-    gap: 6px 8px;
-  }
-  #practice .pbar .title {
-    min-width: 0;
-    font-size: 18px;
-    line-height: 1.25;
-  }
-  #practice .pbar .tog {
-    grid-row: 1;
-    width: 36px;
-    height: 36px;
-  }
-  #practice .pbar .tog:nth-last-child(2) {
-    grid-column: 3;
-  }
-  #practice .pbar .tog:last-child {
-    grid-column: 4;
-  }
-  #practice .pbar .progress {
-    grid-row: 2;
-    grid-column: 1 / 3;
-    height: 14px;
-  }
-  #practice .pbar .acc {
-    grid-row: 2;
-    min-width: 0;
-    font-size: 15px;
-    white-space: nowrap;
-  }
   #practice .stage {
     gap: 6px;
     min-height: 56px;
@@ -2263,8 +2328,8 @@ input.pin:focus {
     font-size: 18px;
   }
   #practice .stage .mascot {
-    width: 48px;
-    height: 48px;
+    width: 48px !important;
+    height: 48px !important;
   }
   .ime-practice .ime-text {
     margin: 4px auto;
@@ -2281,8 +2346,8 @@ input.pin:focus {
     font-size: 21px;
   }
   #practice .line {
-    font-size: clamp(26px, 7vw, 38px);
-    letter-spacing: 2px;
+    font-size: clamp(24px, 4.7vw, 32px);
+    letter-spacing: 1px;
   }
   #practice .next-page {
     display: none;
@@ -2299,5 +2364,45 @@ input.pin:focus {
   }
   #practice .kb-wrap .k.mod {
     font-size: 10px;
+  }
+}
+
+/* 题行实际换行后再取剩余高度，不按整屏高度猜键高。五排键、四个间隔与两侧边框
+   先占位，再留一到两个键距给手腕。手指和键帽共用同一行距及基准行。 */
+@supports (height: 1cqh) {
+  #practice .kb-wrap {
+    container-type: size;
+    flex: 1 0 0;
+    min-height: 158px;
+    margin-top: 6px;
+    padding-bottom: 0;
+  }
+  #practice .kb-wrap .kb {
+    --frame: calc(2 * (var(--kp) + var(--bw)) + 4 * var(--key-gap));
+    --fit-key: clamp(24px, (100cqh - var(--frame) - var(--key-gap)) / 6, var(--kh));
+    --row-step: calc(var(--fit-key) + var(--key-gap));
+    width: min(100%, 1240px, 28 * var(--fit-key));
+    flex: none;
+    margin-block: auto clamp(0px, 100cqh - var(--frame) - 5 * var(--fit-key), 2 * var(--row-step));
+  }
+  #practice .kb-wrap .k {
+    height: var(--fit-key);
+  }
+  #practice.rehearsal .warmup {
+    flex: none;
+    padding-bottom: 32px;
+  }
+}
+/* 分屏时保留提示气泡，避免演示标签盖住操作指令。 */
+@media (max-width: 860px) {
+  #practice .stage > .demo-tag {
+    right: 8px;
+    padding: 2px 6px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 700px) {
+  #practice .stage > .demo-tag {
+    display: none;
   }
 }

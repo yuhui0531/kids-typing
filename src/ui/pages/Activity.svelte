@@ -10,7 +10,12 @@
     COLLECTIONS,
     suspiciousActivity,
   } from '../../activities/index';
-  import { activityTime, shouldSaveActivityDraft } from '../../activities/session-rules';
+  import {
+    activityTime,
+    hasHarborProgress,
+    shouldSaveActivityDraft,
+  } from '../../activities/session-rules';
+  import { BUILTIN_PACKS, familyPackInfo } from '../../activities/cards/logic';
   import { ACTIVITY_VIEWS } from '../../activities/views';
   import {
     activityLimit,
@@ -37,6 +42,7 @@
     resolvePauseDialogState,
   } from '../../engine/restart';
   import { unlockAudio } from '../../audio/sound';
+  import { plainShortcut } from '../../input/keyboard';
   import { app, type Route } from '../state.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import SyncChip from '../components/SyncChip.svelte';
@@ -65,6 +71,35 @@
   let composing = $state(false);
   let windowElapsed = 0;
   let ctx = $state.raw(activityContext(app.progress));
+  /** 从码头直接进入时核对包版本，装载旧存档时仍走原有重放逻辑。 */
+  function packInfo(params: Json | undefined) {
+    if (
+      entry.id !== 'cards' ||
+      !params ||
+      typeof params !== 'object' ||
+      Array.isArray(params) ||
+      params.kind !== 'custom' ||
+      typeof params.packId !== 'string'
+    )
+      return;
+    const item = ctx.familyItem(params.packId);
+    return item && item.ver === params.ver && item.familyId === app.family?.id
+      ? familyPackInfo(item, ctx)
+      : undefined;
+  }
+  const selectedPack = $derived(packInfo(entry.params));
+  /** 暂存区显示实际包名，便于家庭包和内置包之间切换。 */
+  function draftLabel(saved: ActivityRun) {
+    const params = saved.params;
+    if (saved.id === 'cards' && params && typeof params === 'object' && !Array.isArray(params)) {
+      return (
+        packInfo(params)?.title ??
+        BUILTIN_PACKS.find((pack) => pack.id === params.packId)?.title ??
+        '旧卡包'
+      );
+    }
+    return formatActivityParamsLabel(saved.id, params);
+  }
   let View = $state<Component<ActivityViewProps>>();
   let draft = $state.raw<ActivityRun>();
   let stashedDrafts = $state.raw<ActivityRun[]>([]);
@@ -81,6 +116,16 @@
   let restartFromPause = $state(false);
   let restartError = $state('');
   let restartEpoch = 0;
+  let restoringId = $state<string>();
+  /** 切换家庭、成员、页面或局次后，旧事务不能拉起新局。 */
+  function currentRequest(epoch: number) {
+    return (
+      app.route === entry &&
+      app.repo === repo &&
+      app.profile?.id === profile.id &&
+      epoch === restartEpoch
+    );
+  }
   const restartMode = $derived(resolveActivityRestartMode(activity));
   const CATEGORY_LABEL = {
     learn: '练本领',
@@ -134,6 +179,7 @@
   async function load() {
     phase = 'loading';
     loadErr = false;
+    error = '';
     const mountEpoch = restartEpoch;
     try {
       const [stored, items, module, stashMap, exposureMap] = await Promise.all([
@@ -143,9 +189,23 @@
         repo.getMeta(stashKey),
         repo.getVariantExposure(profile.id),
       ]);
-      if (app.route !== entry || restartEpoch !== mountEpoch) return;
+      if (!currentRequest(mountEpoch)) return;
       const byId = new Map(items.map((item) => [item.id, item]));
       ctx = activityContext(app.progress, (id) => byId.get(id));
+      // 入口过期时不移动当前存档，也不自动改进另一个包。
+      if (
+        entry.id === 'cards' &&
+        entry.params &&
+        typeof entry.params === 'object' &&
+        !Array.isArray(entry.params) &&
+        entry.params.kind === 'custom' &&
+        !entry.resumeRunId &&
+        (!selectedPack || selectedPack.locked)
+      ) {
+        loadErr = true;
+        error = selectedPack?.locked || '这份家庭卡包已变更，请回码头重新选择。';
+        return;
+      }
       draft = stored;
       try {
         const saved = JSON.parse(sessionStorage.getItem(tabKey) ?? 'null') as ActivityRun | null;
@@ -162,7 +222,27 @@
       } catch {
         // IndexedDB 是主存档。
       }
+      if (!currentRequest(mountEpoch)) return;
       let stashedList = readStashedList(stashMap, entry.id);
+      // 断电前的标签页副本可能比本机存档更新。换包前先把它放回主槽，
+      // 同一事务保留原有的其他局，防止后续清理标签页时丢失最后几道题。
+      if (
+        entry.id === 'cards' &&
+        draft &&
+        draft !== stored &&
+        (draft.runId !== stored?.runId ||
+          draft.elapsedMs > stored.elapsedMs ||
+          (draft.lastActionAt ?? 0) > (stored.lastActionAt ?? 0))
+      ) {
+        const restored = await repo.activateStashedDraft(key, stashKey, entry.id, draft);
+        if (!currentRequest(mountEpoch)) return;
+        if (!restored.ok) {
+          loadErr = true;
+          error = '上次练习的存档有变化，请重新打开。';
+          return;
+        }
+        stashedList = restored.stashedList;
+      }
       if (entry.params !== undefined) {
         const matches = (s: ActivityRun) =>
           paramsEqual(entry.params, s.params) &&
@@ -173,6 +253,7 @@
           const matched = stashedList.find(matches);
           if (matched) {
             const swapped = await repo.activateStashedDraft(key, stashKey, entry.id, matched);
+            if (!currentRequest(mountEpoch)) return;
             clearJournal();
             if (swapped.ok) {
               draft = swapped.draft;
@@ -193,6 +274,7 @@
               entry.id,
               draft.runId,
             );
+            if (!currentRequest(mountEpoch)) return;
             clearJournal();
             draft = undefined;
           }
@@ -210,6 +292,7 @@
         if (swapped.ok) draft = swapped.draft;
         stashedList = swapped.stashedList;
       }
+      if (!currentRequest(mountEpoch)) return;
       stashedDrafts = stashedList;
       exposures = exposureMap ?? {};
       View = module?.default;
@@ -217,7 +300,7 @@
         app.route = backRoute;
         return;
       }
-      if (entry.fresh && View) start();
+      if (entry.fresh && View) start(entry.id === 'cards' ? draft : undefined);
       else if (entry.resume && View && (draft || (entry.id === 'islands' && entry.params)))
         start(draft);
     } catch {
@@ -260,7 +343,7 @@
 
   /** 可以沿用已保存的种子，也可以按新的建议参数开始。 */
   function start(saved?: ActivityRun) {
-    if (!activity || !canPlay || app.rest) return;
+    if (!activity || !canPlay || app.rest || restoringId) return;
     const rawParams =
       pendingRestartConfig?.params ?? entry.params ?? activity.params?.(ctx, app.keyStats) ?? null;
     const initial = saved
@@ -299,10 +382,14 @@
     phase = 'run';
   }
 
+  /** 整个准备页共享恢复锁，避免双击或同时按空格启动两份存档。 */
   async function resumeStashed(saved: ActivityRun) {
-    if (!activity || !canPlay || app.rest) return;
+    if (!activity || !canPlay || app.rest || restoringId || phase !== 'ready' || loadErr) return;
+    const epoch = ++restartEpoch;
+    restoringId = saved.runId;
     try {
       const swapped = await repo.activateStashedDraft(key, stashKey, activity.id, saved);
+      if (!currentRequest(epoch) || phase !== 'ready') return;
       stashedDrafts = swapped.stashedList;
       if (!swapped.ok || !swapped.draft) {
         error = '这一局已经完成，不需要再继续啦。';
@@ -311,10 +398,12 @@
       clearJournal();
       draft = swapped.draft;
     } catch {
-      error = '暂时没法恢复刚才那局，请再试一次。';
+      if (currentRequest(epoch)) error = '暂时没法恢复刚才那局，请再试一次。';
       return;
+    } finally {
+      if (epoch === restartEpoch) restoringId = undefined;
     }
-    start(saved);
+    start(draft);
   }
 
   async function handleRecordExposure(variantId: string, patch: Partial<VariantExposure>) {
@@ -534,9 +623,20 @@
     hold(value);
   }
 
-  /** 翻读纸条和接力故事的浏览状态不占据码头续玩。 */
+  /** 不给纯浏览生成空记录，已选配置仍能从原入口恢复。 */
   function hasDraft() {
-    return shouldSaveActivityDraft(activity?.id, run?.payload ?? null);
+    return (
+      !!run &&
+      (run.payload !== null || !!run.lastActionAt) &&
+      shouldSaveActivityDraft(activity?.id, run.payload)
+    );
+  }
+
+  /** 主动存档是明确意愿，Esc、失焦和离开页面则保留上一次有效操作时间。 */
+  function saveAndPause() {
+    if (run && activity?.scoring !== 'none' && shouldSaveActivityDraft(entry.id, run.payload))
+      run = { ...run, lastActionAt: Date.now() };
+    void pause();
   }
 
   /** 离开前清理当前活动存档，避免旧卡包或语言覆盖新局。 */
@@ -547,8 +647,13 @@
     redirect = true;
   }
 
+  /** 有答题进度时，换卡包沿用外壳的多参数存档机制。 */
   async function restart(params: Json) {
-    await discard();
+    if (entry.id === 'cards' && run && hasHarborProgress(entry.id, run.payload)) {
+      if (paramsEqual(params, run.params)) return;
+      if (!(await pause())) return;
+      redirect = true;
+    } else await discard();
     if (app.route === entry)
       app.route = {
         name: 'activity',
@@ -562,7 +667,15 @@
   /** 由玩法提供安全点，护眼无需了解具体游戏过程。 */
   function update(payload: Json, safePoint = false) {
     if (!run || phase !== 'run' || app.rest) return;
-    run = { ...run, payload: plainJson(payload) };
+    const next = payload === run.payload ? payload : plainJson(payload);
+    // 安全点和恢复时的同值刷新不改变最近练习顺序。按键数组只增不减，避免逐键序列化对比。
+    const changed =
+      next !== run.payload &&
+      (Array.isArray(next) && Array.isArray(run.payload)
+        ? next.length !== run.payload.length
+        : !paramsEqual(next, run.payload));
+    const acted = changed && hasHarborProgress(entry.id, next);
+    run = { ...run, payload: next, ...(acted ? { lastActionAt: Date.now() } : {}) };
     redirect = false;
     if (safePoint) app.restAt(pause, resume);
   }
@@ -657,7 +770,7 @@
   /** 返回前尽量保存当前存档，任何存储异常都先写标签页保底但不阻断离开。 */
   async function leave(target: Route = backRoute) {
     if (app.rest || phase === 'saving') return;
-    if (!redirect) {
+    if (!redirect && run) {
       try {
         if (!hasDraft()) await discard();
         else if (phase === 'run') await pause();
@@ -703,6 +816,7 @@
     window.addEventListener('pagehide', hide);
     document.addEventListener('visibilitychange', visibility);
     return () => {
+      restartEpoch++;
       clearInterval(timer);
       window.removeEventListener('beforeprint', beforePrint);
       window.removeEventListener('afterprint', afterPrint);
@@ -761,8 +875,24 @@
 
 <svelte:window
   onkeydown={(event) => {
-    if (restartOpen || event.isComposing || composing || event.repeat || app.rest) return;
-    if (phase === 'ready' && canPlay && View && (event.key === ' ' || event.key === 'Enter')) {
+    const begin =
+      phase === 'ready' &&
+      !restoringId &&
+      !loadErr &&
+      canPlay &&
+      View &&
+      (event.key === ' ' || event.key === 'Enter');
+    // 只为导航键检查顶层弹窗。输入框内可用 Esc 暂停，候选与对话框优先处理。
+    if (
+      (!begin && event.key !== 'Escape') ||
+      restartOpen ||
+      !plainShortcut(event) ||
+      composing ||
+      app.rest ||
+      document.querySelector('dialog[open]')
+    )
+      return;
+    if (begin) {
       const target = event.target as HTMLElement | null;
       if (target?.closest('button, input, textarea, select, [contenteditable]')) return;
       event.preventDefault();
@@ -793,7 +923,7 @@
         <button
           class="cap btn small pause"
           disabled={islandSaving}
-          onclick={pause}
+          onclick={saveAndPause}
           aria-label="暂停并存档"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M11 3v10" /></svg>
@@ -844,7 +974,7 @@
           <p class="kind">{loadErr ? '出了点小状况' : '还没开放'}</p>
           <h1>{activity?.title ?? '出海玩法'}</h1>
           {#if loadErr}
-            <p class="desc" role="alert">暂时打不开，点下面再试一次。</p>
+            <p class="desc" role="alert">{error || '暂时打不开，点下面再试一次。'}</p>
           {:else}
             <p class="desc">{activity?.unlockHint ?? '这个玩法暂时打不开。'}</p>
             <p class="desc small">先回去上课，学会的键越多，开放的玩法越多。</p>
@@ -875,13 +1005,19 @@
         </div>
         <div class="launch-copy">
           <p class="kind">{CATEGORY_LABEL[activity.category]}</p>
-          <h1>{activity.title}</h1>
-          <p class="desc">{activity.desc}</p>
+          <h1>{selectedPack?.title ?? activity.title}</h1>
+          <p class="desc">
+            {selectedPack
+              ? '家庭卡包 · ' + selectedPack.count + ' 张 · ' + selectedPack.input
+              : activity.desc}
+          </p>
           <ul class="facts">
             {#if activity.durationMs}
               <li><Icon name="clock" size={15} />一局 {durationText(activity.durationMs)}</li>
             {/if}
-            {#if activity.ranked}<li><Icon name="trophy" size={15} />进家庭榜</li>{/if}
+            {#if activity.ranked && !selectedPack}<li>
+                <Icon name="trophy" size={15} />进家庭榜
+              </li>{/if}
             {#if activity.scoring === 'creative'}
               <li><Icon name="book" size={15} />作品会留下来</li>
             {/if}
@@ -890,30 +1026,44 @@
             {/if}
           </ul>
           <div class="launch-actions">
-            {#if entry.params !== undefined && stashedDrafts.length > 0}
-              <button class="cap btn primary big" onclick={() => start()}>
+            {#if entry.params !== undefined && !selectedPack && stashedDrafts.length > 0}
+              <button class="cap btn primary big" disabled={!!restoringId} onclick={() => start()}>
                 按本次建议开始（{formatActivityParamsLabel(activity.id, entry.params)}）
                 <kbd>空格</kbd>
               </button>
             {:else if draft}
-              <button class="cap btn" onclick={() => start()}>新开一局</button>
-              <button class="cap btn primary big" onclick={() => start(draft)}>
+              <button class="cap btn" disabled={!!restoringId} onclick={() => start()}>
+                新开一局
+              </button>
+              <button
+                class="cap btn primary big"
+                disabled={!!restoringId}
+                onclick={() => start(draft)}
+              >
                 接着玩 <kbd>空格</kbd>
               </button>
             {:else}
-              <button class="cap btn primary big" onclick={() => start()}>
+              <button class="cap btn primary big" disabled={!!restoringId} onclick={() => start()}>
                 开始 <kbd>空格</kbd>
               </button>
             {/if}
           </div>
-          {#if stashedDrafts.length > 0 && (entry.params !== undefined || !draft)}
+          {#if stashedDrafts.length > 0 && (entry.params !== undefined || !draft || activity.id === 'cards')}
             <div class="launch-stashed" aria-label="未完成的练习">
               <span class="launch-stashed-label">未完成的练习</span>
               <div class="launch-stashed-btns">
                 {#each stashedDrafts as stashed (stashed.runId)}
-                  <button class="cap btn small" onclick={() => void resumeStashed(stashed)}>
-                    {entry.params !== undefined ? '先接着玩 ' : '接着玩 '}
-                    {formatActivityParamsLabel(activity.id, stashed.params)}
+                  <button
+                    class="cap btn small"
+                    disabled={!!restoringId}
+                    onclick={() => void resumeStashed(stashed)}
+                  >
+                    {restoringId === stashed.runId
+                      ? '正在恢复…'
+                      : entry.params !== undefined
+                        ? '先接着玩 '
+                        : '接着玩 '}
+                    {draftLabel(stashed)}
                   </button>
                 {/each}
               </div>
@@ -1032,10 +1182,12 @@
           <div class="paused-card">
             <ActivityEmblem id={activity.id} size={56} />
             <h2>{pauseDialog.heading}</h2>
-            {#if pauseDialog.isSettlementRetry}
+            {#if error}
               <p class="pause-error" role="alert">{error}</p>
-            {:else}
+            {:else if hasDraft()}
               <p>进度已经留好，随时可以回来。</p>
+            {:else}
+              <p>还没有需要保存的内容，可以继续或返回。</p>
             {/if}
             {#if pauseDialog.showResume}
               <button class="cap btn primary big" onclick={resume}>
@@ -1062,7 +1214,7 @@
       <p role="status">本局速度异常，成绩和奖励暂不计入。</p>
     {/if}
     {#if app.familyItemNotice}<p role="status">{app.familyItemNotice}</p>{/if}
-    {#if error && !pauseDialog.isSettlementRetry}<p role="alert">{error}</p>{/if}
+    {#if error && !loadErr && phase !== 'paused'}<p role="alert">{error}</p>{/if}
   </main>
 </section>
 {#if islandSaving}<p class="island-save-status" role="status">正在保存成绩…</p>{/if}

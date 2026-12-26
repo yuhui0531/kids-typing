@@ -9,6 +9,7 @@ import {
   lineEditDistance,
   readRouteBook,
   readRouteBookReceipt,
+  repairHintLine,
   routeBook,
   ROUTE_MAX_ITEMS,
   ROUTE_RECEIPT_MAX_ITEMS,
@@ -89,6 +90,20 @@ describe('buildRouteMap 与三种确定性地图', () => {
       expect(fixedTrace.reachedGoal, draft.id).toBe(true);
       expect(fixedTrace.reachedStep, draft.id).toBe(4);
       expect(fixedTrace.deviatedLine, draft.id).toBeNull();
+    }
+  });
+
+  it('撞礁和转向位置分开，改动多行或恢复正确后不再猜测错误行', () => {
+    for (const [i, puzzle] of XIAOBA_BROKEN_ROUTES.entries()) {
+      const expected = [2, 0, 2, 2][i]!;
+      expect(repairHintLine(puzzle, puzzle.brokenLines)).toBe(expected);
+      expect(repairHintLine(puzzle, puzzle.solutionLines)).toBeNull();
+      expect(repairHintLine(puzzle, puzzle.brokenLines.slice(1))).toBeNull();
+      const edited = [...puzzle.brokenLines];
+      edited[expected] = 'turn back';
+      expect(repairHintLine(puzzle, edited)).toBe(expected);
+      edited[1] = 'go 1';
+      expect(repairHintLine(puzzle, edited)).toBeNull();
     }
   });
 

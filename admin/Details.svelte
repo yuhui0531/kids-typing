@@ -21,6 +21,8 @@
   import type { MemberDetail, RecordDetail } from './types';
   import Avatar from './Avatar.svelte';
   import RecordTable from './RecordTable.svelte';
+  import { islandRates } from './practice';
+  import { POSTCARD } from '../src/engine/postcard';
   let { path, params }: { path: string; params: Params } = $props();
   let reload = $state(0);
   const result = $derived.by(() => {
@@ -125,13 +127,48 @@
             <dt>游戏得分</dt>
             <dd>{d.targetChars}</dd>
           </div>
-        {:else}<div>
-            <dt>准确率</dt>
-            <dd>{percent(d.accuracy)}</dd>
+        {:else if d.kind === 'activity'}
+          {@const rates = islandRates(d)}
+          <!-- 活动写入的默认速度和连击不代表键盘练习成绩。 -->
+          <div>
+            <dt>按键命中率</dt>
+            <dd>{rates ? rates.hit + '%' : '—'}</dd>
+          </div>
+          <div>
+            <dt>首次正确率</dt>
+            <dd>{percent(rates?.targets ? rates.first / rates.targets : null)}</dd>
           </div>
           <div>
             <dt>速度</dt>
-            <dd>{isIme(d) ? num(d.cpm) + ' 字/分钟' : num(d.wpm) + ' WPM'}</dd>
+            <dd>—</dd>
+          </div>
+          {#if rates}
+            <div>
+              <dt>命中 / 总按键</dt>
+              <dd>{rates.targets} / {rates.targets + rates.errors}</dd>
+            </div>
+            <div>
+              <dt>首次正确 / 已打目标</dt>
+              <dd>{rates.first} / {rates.targets}</dd>
+            </div>
+            <div>
+              <dt>错键数（含重复）</dt>
+              <dd>{rates.errors}</dd>
+            </div>
+          {/if}
+        {:else}<div>
+            <dt>首次正确率</dt>
+            <dd>{percent(d.targetChars > 0 ? d.accuracy : null)}</dd>
+          </div>
+          <div>
+            <dt>速度</dt>
+            <dd>
+              {!d.targetChars || !d.durationMs || d.refId === POSTCARD
+                ? '—'
+                : isIme(d)
+                  ? num(d.cpm) + ' 字/分钟'
+                  : num(d.wpm) + ' WPM'}
+            </dd>
           </div>
           <div>
             <dt>首次正确 / 目标字符</dt>
@@ -142,15 +179,20 @@
             <dd>{d.complete ? errorKeys(d) : '—'}</dd>
           </div>
         {/if}
-        <div>
-          <dt>最高连击</dt>
-          <dd>{d.maxCombo}</dd>
-        </div>
-        <div>
-          <dt>按键中位耗时</dt>
-          <dd>{d.medianMs == null ? '—' : num(d.medianMs) + ' ms'}</dd>
-        </div>
+        {#if d.kind !== 'activity'}<div>
+            <dt>最高连击</dt>
+            <dd>{d.maxCombo}</dd>
+          </div>
+          <div>
+            <dt>按键中位耗时</dt>
+            <dd>{d.medianMs == null ? '—' : num(d.medianMs) + ' ms'}</dd>
+          </div>{/if}
       </dl>
+      {#if d.kind === 'activity'}
+        <p class="muted">
+          活动单独记录，不计入后台的课程及加练汇总。命中率按实际按键次数计算，首次正确率按目标位置计算。无法从记录还原的指标显示为横线。
+        </p>
+      {/if}
     </section>
     <section class="panel">
       <h2>按键明细</h2>

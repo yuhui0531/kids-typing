@@ -2,6 +2,8 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { app } from './ui/state.svelte';
+  import PageLoad from './ui/components/PageLoad.svelte';
+  import Account from './ui/pages/Account.svelte';
   import Profiles from './ui/pages/Profiles.svelte';
   import Map from './ui/pages/Map.svelte';
   import Lesson from './ui/pages/Lesson.svelte';
@@ -20,7 +22,6 @@
   const loadBadges = () => import('./ui/pages/Badges.svelte');
   const loadFitting = () => import('./ui/pages/Fitting.svelte');
   const loadIslands = () => import('./ui/pages/Islands.svelte');
-  const loadAccount = () => import('./ui/pages/Account.svelte');
   const loadBoard = () => import('./ui/pages/Board.svelte');
   const loadRain = () => import('./ui/pages/Rain.svelte');
 
@@ -36,13 +37,6 @@
     return () => clearTimeout(timer);
   });
 </script>
-
-{#snippet loadFailed()}
-  <div class="screen on" role="alert">
-    <p>这一页没加载出来。</p>
-    <button class="cap btn" onclick={() => location.reload()}>刷新试试</button>
-  </div>
-{/snippet}
 
 {#if app.error}
   <div class="veil on">
@@ -65,45 +59,62 @@
 {:else if app.ready}
   <div class="route-view" inert={!!app.rest?.ready}>
     {#key app.route}
-      {@const r = app.route}
-      {#if r.name === 'profiles'}<Profiles />
-      {:else if r.name === 'map'}<Map />
-      {:else if r.name === 'lesson' && LESSONS.find((l) => l.id === r.lessonId)?.ime}
-        <ImeLesson lesson={LESSONS.find((l) => l.id === r.lessonId)!} />
-      {:else if r.name === 'drill' && r.ime && (r.coralFor || r.rescueFor)}
-        <ImeLesson lesson={LESSONS.find((l) => l.id === (r.coralFor ?? r.rescueFor))!} drill={r} />
-      {:else if r.name === 'lesson' || r.name === 'drill'}<Lesson route={r} />
-      {:else if r.name === 'result'}<Result result={r.result} />
-      {:else if r.name === 'progress'}{#await loadProgress() then m}<m.default
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'parent'}{#await loadParent() then m}<m.default
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'postoffice'}{#await loadPostOffice() then m}<m.default
-            from={r.from}
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'harbor'}{#await loadHarbor() then m}<m.default
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'activity'}{#await loadActivity() then m}<m.default
-            route={r}
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'games'}{#await loadGames() then m}<m.default
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'badges'}{#await loadBadges() then m}<m.default
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'fitting'}{#await loadFitting() then m}<m.default
-            route={r}
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'islands'}{#await loadIslands() then m}<m.default
-            route={r}
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'account'}{#await loadAccount() then m}<m.default
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'board'}{#await loadBoard() then m}<m.default
-          />{:catch}{@render loadFailed()}{/await}
-      {:else if r.name === 'rain'}{#await loadRain() then m}<m.default
-            mode={r.mode}
-          />{:catch}{@render loadFailed()}{/await}
-      {/if}
+      <svelte:boundary>
+        {@const r = app.route}
+        {#if r.name === 'profiles'}<Profiles />
+        {:else if r.name === 'map'}<Map />
+        {:else if r.name === 'lesson' && LESSONS.find((l) => l.id === r.lessonId)?.ime}
+          <ImeLesson lesson={LESSONS.find((l) => l.id === r.lessonId)!} />
+        {:else if r.name === 'drill' && r.ime && (r.coralFor || r.rescueFor || r.reviewFor)}
+          <ImeLesson
+            lesson={LESSONS.find((l) => l.id === (r.coralFor ?? r.rescueFor ?? r.reviewFor))!}
+            drill={r}
+          />
+        {:else if r.name === 'lesson' || r.name === 'drill'}<Lesson route={r} />
+        {:else if r.name === 'result'}<Result result={r.result} />
+        {:else if r.name === 'progress'}{#await loadProgress()}<PageLoad />{:then m}<m.default
+            />{:catch}<PageLoad failed />{/await}
+        {:else if r.name === 'parent'}{#await loadParent()}<PageLoad />{:then m}<m.default
+            />{:catch}<PageLoad failed />{/await}
+        {:else if r.name === 'postoffice'}{#await loadPostOffice()}<PageLoad />{:then m}<m.default
+              from={r.from}
+            />{:catch}<PageLoad failed />{/await}
+        {:else if r.name === 'harbor'}{#await loadHarbor()}<PageLoad />{:then m}<m.default
+            />{:catch}<PageLoad failed />{/await}
+        {:else if r.name === 'activity'}{#await loadActivity()}<PageLoad />{:then m}<m.default
+              route={r}
+            />{:catch}<PageLoad failed />{/await}
+        {:else if r.name === 'games'}{#await loadGames()}<PageLoad />{:then m}<m.default
+            />{:catch}<PageLoad failed />{/await}
+        {:else if r.name === 'badges'}{#await loadBadges()}<PageLoad />{:then m}<m.default
+            />{:catch}<PageLoad failed />{/await}
+        {:else if r.name === 'fitting'}{#await loadFitting()}<PageLoad />{:then m}<m.default
+              route={r}
+            />{:catch}<PageLoad failed />{/await}
+        {:else if r.name === 'islands'}{#await loadIslands()}<PageLoad />{:then m}<m.default
+              route={r}
+            />{:catch}<PageLoad failed />{/await}
+        {:else if r.name === 'account'}<Account />
+        {:else if r.name === 'board'}{#await loadBoard()}<PageLoad />{:then m}<m.default
+            />{:catch}<PageLoad failed />{/await}
+        {:else if r.name === 'rain'}{#await loadRain()}<PageLoad />{:then m}<m.default
+              mode={r.mode}
+            />{:catch}<PageLoad failed />{/await}
+        {/if}
+        {#snippet failed(_error, reset)}
+          <div class="veil on" role="alert">
+            <div class="cap sheet">
+              <p>这一页没能正常显示，请重新打开。</p>
+              <button type="button" class="cap btn primary" onclick={reset} use:focusControl>
+                重试
+              </button>
+              <button type="button" class="cap btn small" onclick={() => location.reload()}>
+                刷新应用
+              </button>
+            </div>
+          </div>
+        {/snippet}
+      </svelte:boundary>
     {/key}
   </div>
   {#if app.rest?.ready}
@@ -117,7 +128,11 @@
       </div>
     </div>
   {/if}
-  {#if app.notice && !app.busy}
+  {#if app.pinLockPending && !app.busy}
+    <div class="cap notice" role="status">
+      本机家长区已锁定，{app.online ? '正在等待服务器确认，将自动重试。' : '联网后将同步锁定状态。'}
+    </div>
+  {:else if app.notice && !app.busy}
     <div class="cap notice" role="status">
       <Mascot cheer={1} size={56} dressed={false} />
       {app.notice}

@@ -1,4 +1,4 @@
-// 指标定义见 design.md 2.2。
+// 指标定义见 design.md 2.2。by AI.Coding
 
 /** 准确率 = 第一次就按对的目标字符数 ÷ 目标字符总数 */
 export function accuracy(firstTryCorrect: number, targetChars: number): number {
@@ -27,6 +27,9 @@ export function passLine(unit: number): number {
 
 /** 单元小考的盲打替代指标：本单元键中位反应时间上限（可调） */
 export const QUIZ_MEDIAN_MS = 1200;
+/** 星级判定和结算提示共用同一组门槛。 */
+export const TWO_STAR_ACCURACY = 0.95;
+export const THREE_STAR_ACCURACY = 0.98;
 
 /**
  * 星级：0 = 没通关；1 = 通关；2 ≥ 95%；3 ≥ 98%。
@@ -41,8 +44,8 @@ export function stars(
 ): 0 | 1 | 2 | 3 {
   if (acc < passLine(unit)) return 0;
   if (quizMedianMs !== undefined && quizMedianMs > QUIZ_MEDIAN_MS) return 0;
-  if (acc >= 0.98 && fast) return 3;
-  if (acc >= 0.95) return 2;
+  if (acc >= THREE_STAR_ACCURACY && fast) return 3;
+  if (acc >= TWO_STAR_ACCURACY) return 2;
   return 1;
 }
 

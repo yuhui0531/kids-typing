@@ -1,8 +1,7 @@
-<!-- 海岛电台故事界面：3 个剧本频道切换、候选动作实时前缀引导、中途存档与结局结算。 -->
+<!-- 海岛电台故事：频道切换、指令引导与结局结算。by AI.Coding -->
 <script lang="ts">
   import { beep } from '../../audio/sound';
   import { app } from '../../ui/state.svelte';
-  import ActivityEmblem from '../ActivityEmblem.svelte';
   import type { ActivityViewProps, Json } from '../types';
   import RadioScene from './RadioScene.svelte';
   import {
@@ -19,7 +18,8 @@
     type StoryTask,
   } from './logic';
 
-  let { task, elapsedMs, time, paused, checkpoint, update, finish }: ActivityViewProps = $props();
+  let { task, elapsedMs, time, paused, checkpoint, update, finish, compose }: ActivityViewProps =
+    $props();
 
   const storyTask = $derived(task as StoryTask);
   const payload = $derived<StoryPayload>(restoreStoryPayload(checkpoint, storyTask.defaultScript));
@@ -40,6 +40,19 @@
   let inputText = $state('');
   let feedback = $state('');
   let inputEl = $state<HTMLInputElement>();
+  let doneButton = $state<HTMLButtonElement>();
+  let composing = false;
+
+  // 仅在进入场景、读档、恢复或到达结局时定位。倒计时和输入变化不抢走手动焦点。
+  $effect(() => {
+    if (!paused) (inputEl ?? doneButton)?.focus();
+  });
+
+  /** 输入法确认候选字时保留本幕，交给下一次主动回车提交。 */
+  function composition(active: boolean) {
+    composing = active;
+    compose(active);
+  }
 
   const normalizedInput = $derived(normalizeStoryCommand(inputText));
   const badges = $derived(app.profile?.badges ?? {});
@@ -64,13 +77,15 @@
     return normTarget.startsWith(normalizedInput) ? normalizedInput.length : 0;
   }
 
+  /** 切换后立即可以输入新指令，不留在调频按钮上。 */
   function switchChannel(scriptId: ScriptId) {
-    if (paused || lockedChannel || scriptId === payload.scriptId) return;
+    if (paused || composing) return;
+    inputEl?.focus();
+    if (lockedChannel || scriptId === payload.scriptId) return;
     inputText = '';
     feedback = `已调频到 ${storyTask.scripts[scriptId].freq} · ${storyTask.scripts[scriptId].title}`;
     beep('ok');
     update({ scriptId, steps: [] } as unknown as Json, true);
-    inputEl?.focus();
   }
 
   function pickHint(choice: BuiltChoice) {
@@ -79,12 +94,15 @@
     inputEl?.focus();
   }
 
+  /** 鼠标提交后与键盘提交一样，下一步仍在输入框作答。 */
   function submitCommand(event?: SubmitEvent) {
     event?.preventDefault();
-    if (paused || node.ending || elapsedMs >= STORY_MS) return;
+    if (paused || composing || node.ending || elapsedMs >= STORY_MS) return;
+    inputEl?.focus();
     const choice = matchStoryChoice(node, inputText);
     if (!choice) {
-      feedback = '电台没听懂这条指令，照着下面的候选行动打一遍再按回车吧。';
+      feedback = '没听清，请照着指令卡打出英文或中文，再按回车。';
+      inputEl?.select();
       beep('bad');
       return;
     }
@@ -126,10 +144,6 @@
 
 <div class="cap st-shell" class:still>
   <header class="st-hud">
-    <div class="st-brand">
-      <span class="st-emblem"><ActivityEmblem id="story" size={34} /></span>
-      <strong class="st-title">海岛电台故事</strong>
-    </div>
     <div class="st-chips" aria-label="电台节目进度与得分">
       <span class="st-chip" class:low={secondsLeft <= 20}>
         <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
@@ -160,53 +174,55 @@
         <b class="st-num">{replay.score}</b> 分
       </span>
     </div>
+
+    <nav class="st-channel-bar" aria-label="海岛电台频道">
+      {#each STORY_SCRIPTS as item (item.id)}
+        {@const prog = endingsEarned(item.id)}
+        {@const active = payload.scriptId === item.id}
+        <button
+          type="button"
+          class="cap st-channel-btn"
+          class:active
+          disabled={lockedChannel && !active}
+          aria-pressed={active}
+          onclick={() => switchChannel(item.id)}
+        >
+          <span class="st-ch-top">
+            <span class="st-freq">{item.freq}</span>
+            <span class="st-ch-led" aria-hidden="true"></span>
+          </span>
+          <strong>{item.title}</strong>
+          <small>结局 <b class="st-num-sm">{prog.got}/{prog.total}</b></small>
+        </button>
+      {/each}
+    </nav>
   </header>
 
-  <nav class="st-channel-bar" aria-label="海岛电台频道">
-    {#each STORY_SCRIPTS as item (item.id)}
-      {@const prog = endingsEarned(item.id)}
-      {@const active = payload.scriptId === item.id}
-      <button
-        type="button"
-        class="cap st-channel-btn"
-        class:active
-        disabled={lockedChannel && !active}
-        aria-pressed={active}
-        onclick={() => switchChannel(item.id)}
-      >
-        <span class="st-ch-top">
-          <span class="st-freq">{item.freq}</span>
-          <span class="st-ch-led" aria-hidden="true"></span>
-        </span>
-        <strong>{item.title}</strong>
-        <small>结局 <b class="st-num-sm">{prog.got}/{prog.total}</b></small>
-      </button>
-    {/each}
-  </nav>
-
   <section class="cap st-stage-card" aria-label={`当前场景：${node.title}`}>
-    <RadioScene
-      mood={node.mood}
-      scriptId={script.id}
-      sceneId={node.id}
-      freq={script.freq}
-      sceneTitle={node.title}
-      color={script.color}
-      {still}
-    />
+    <div class="st-visual">
+      <RadioScene
+        mood={node.mood}
+        scriptId={script.id}
+        sceneId={node.id}
+        freq={script.freq}
+        sceneTitle={node.title}
+        color={script.color}
+        {still}
+      />
 
-    <div class="st-broadcast-note">
-      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" class="st-wave-ico">
-        <circle cx="10" cy="11" r="2.2" fill="var(--act-deep)" />
-        <path
-          d="M6.5 14.5a5 5 0 0 1 0-7M13.5 7.5a5 5 0 0 1 0 7M4 17a8.5 8.5 0 0 1 0-12M16 5a8.5 8.5 0 0 1 0 12"
-          fill="none"
-          stroke="var(--act-deep)"
-          stroke-width="2"
-          stroke-linecap="round"
-        />
-      </svg>
-      <span><b>今日播报：</b>{script.event.broadcast}</span>
+      <div class="st-broadcast-note">
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" class="st-wave-ico">
+          <circle cx="10" cy="11" r="2.2" fill="var(--act-deep)" />
+          <path
+            d="M6.5 14.5a5 5 0 0 1 0-7M13.5 7.5a5 5 0 0 1 0 7M4 17a8.5 8.5 0 0 1 0-12M16 5a8.5 8.5 0 0 1 0 12"
+            fill="none"
+            stroke="var(--act-deep)"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+        </svg>
+        <span><b>今日播报：</b>{script.event.broadcast}</span>
+      </div>
     </div>
 
     <div class="st-scene-copy">
@@ -214,104 +230,117 @@
       <p class="st-scene-text">{node.text}</p>
     </div>
 
-    {#if node.ending}
-      <div class="cap st-ending-box">
-        <span class="st-ending-tag">解锁电台结局收藏</span>
-        <h3>{node.ending.badgeTitle}</h3>
-        <p>{node.ending.epilogue}</p>
-        <button type="button" class="cap btn primary st-primary-btn" onclick={finishStory}>
-          结束广播并结算成绩
-        </button>
-      </div>
-    {:else if elapsedMs >= STORY_MS}
-      <div class="cap st-ending-box">
-        <h3>广播时间到啦！</h3>
-        <p>这一局走了 {stepsCount} 步，下次打得再快一点就能解锁结局啦。</p>
-      </div>
-    {:else}
-      <div class="st-choices-wrap" aria-label="候选行动提示">
-        <div class="st-choices-head">选一张节目指令卡，照着打出英文或中文指令：</div>
-        <div class="st-choices-grid">
-          {#each node.choices as choice, ci (choice.to + choice.en)}
-            {@const enHit = prefixLength(choice.en)}
-            {@const zhHit = prefixLength(choice.zh)}
-            {@const matching = enHit > 0 || zhHit > 0}
-            <button
-              type="button"
-              class="cap st-program-card"
-              class:matching
-              onclick={() => pickHint(choice)}
-            >
-              <span class="st-prog-head" aria-hidden="true">
-                <span class="st-prog-slot">节目 {String.fromCharCode(65 + ci)}</span>
-                {#if matching}
-                  <span class="st-prog-match">信号匹配中</span>
-                {:else}
-                  <svg viewBox="0 0 24 14" width="22" height="13">
-                    <path
-                      d="M2 10V6m4 6V3m4 9V5m4 5V2m4 8V6m4 4V4"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2.2"
-                      stroke-linecap="round"
-                    />
-                  </svg>
-                {/if}
-              </span>
+    <div class="st-console">
+      {#if node.ending}
+        <div class="cap st-ending-box">
+          <span class="st-ending-tag">解锁电台结局收藏</span>
+          <h3>{node.ending.badgeTitle}</h3>
+          <p>{node.ending.epilogue}</p>
+          <button
+            bind:this={doneButton}
+            type="button"
+            class="cap btn primary st-primary-btn"
+            onclick={finishStory}
+          >
+            结束广播并结算成绩
+          </button>
+        </div>
+      {:else if elapsedMs >= STORY_MS}
+        <div class="cap st-ending-box">
+          <h3>广播时间到啦！</h3>
+          <p>这一局走了 {stepsCount} 步，下次打得再快一点就能解锁结局啦。</p>
+        </div>
+      {:else}
+        <div class="st-choices-wrap" aria-label="候选行动提示">
+          <div class="st-choices-head" id="story-instructions">
+            任选一张指令卡，打出英文或中文，按回车发送
+          </div>
+          <div class="st-choices-grid">
+            {#each node.choices as choice, ci (choice.to + choice.en)}
+              {@const enHit = prefixLength(choice.en)}
+              {@const zhHit = prefixLength(choice.zh)}
+              {@const matching = enHit > 0 || zhHit > 0}
+              <button
+                type="button"
+                class="cap st-program-card"
+                class:matching
+                onclick={() => pickHint(choice)}
+              >
+                <span class="st-prog-head" aria-hidden="true">
+                  <span class="st-prog-slot">节目 {String.fromCharCode(65 + ci)}</span>
+                  {#if matching}
+                    <span class="st-prog-match">信号匹配中</span>
+                  {:else}
+                    <svg viewBox="0 0 24 14" width="22" height="13">
+                      <path
+                        d="M2 10V6m4 6V3m4 9V5m4 5V2m4 8V6m4 4V4"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.2"
+                        stroke-linecap="round"
+                      />
+                    </svg>
+                  {/if}
+                </span>
 
-              <span class="st-prog-body">
-                <strong class="st-choice-label">{choice.label}</strong>
-                <span class="st-cmd-pair">
-                  <code class="st-cmd-en">
-                    {#if enHit > 0}
-                      <mark>{choice.en.slice(0, enHit)}</mark>{choice.en.slice(enHit)}
-                    {:else}
-                      {choice.en}
-                    {/if}
-                  </code>
-                  <span class="st-cmd-sep">或</span>
-                  <span class="st-cmd-zh">
-                    {#if zhHit > 0}
-                      <mark>{choice.zh.slice(0, zhHit)}</mark>{choice.zh.slice(zhHit)}
-                    {:else}
-                      {choice.zh}
-                    {/if}
+                <span class="st-prog-body">
+                  <strong class="st-choice-label">{choice.label}</strong>
+                  <span class="st-cmd-pair">
+                    <code class="st-cmd-en">
+                      {#if enHit > 0}
+                        <mark>{choice.en.slice(0, enHit)}</mark>{choice.en.slice(enHit)}
+                      {:else}
+                        {choice.en}
+                      {/if}
+                    </code>
+                    <span class="st-cmd-sep">或</span>
+                    <span class="st-cmd-zh">
+                      {#if zhHit > 0}
+                        <mark>{choice.zh.slice(0, zhHit)}</mark>{choice.zh.slice(zhHit)}
+                      {:else}
+                        {choice.zh}
+                      {/if}
+                    </span>
                   </span>
                 </span>
-              </span>
-            </button>
-          {/each}
+              </button>
+            {/each}
+          </div>
         </div>
-      </div>
 
-      <form class="st-cmd-form" onsubmit={submitCommand}>
-        <label for="story-cmd-input" class="st-sr-only">输入你的行动指令</label>
-        <input
-          id="story-cmd-input"
-          bind:this={inputEl}
-          type="text"
-          autocomplete="off"
-          autocapitalize="off"
-          spellcheck="false"
-          placeholder={`输入指令，如 ${node.choices[0]?.en ?? ''} 或 ${node.choices[0]?.zh ?? ''}`}
-          bind:value={inputText}
-        />
-        <button type="submit" class="cap btn primary st-primary-btn">发送指令</button>
-      </form>
-    {/if}
+        <form class="st-cmd-form" onsubmit={submitCommand}>
+          <label for="story-cmd-input" class="st-sr-only">输入你的行动指令</label>
+          <input
+            id="story-cmd-input"
+            aria-describedby="story-instructions"
+            bind:this={inputEl}
+            oncompositionstart={() => composition(true)}
+            oncompositionend={() => composition(false)}
+            onblur={() => composition(false)}
+            type="text"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder={`输入指令，如 ${node.choices[0]?.en ?? ''} 或 ${node.choices[0]?.zh ?? ''}`}
+            bind:value={inputText}
+          />
+          <button type="submit" class="cap btn primary st-primary-btn">发送指令</button>
+        </form>
+      {/if}
 
-    {#if feedback}
-      <p class="st-feedback" role="status" aria-live="polite">{feedback}</p>
-    {:else}
-      <p class="st-feedback st-feedback-empty" role="status" aria-live="polite"></p>
-    {/if}
+      {#if feedback}
+        <p class="st-feedback" role="status" aria-live="polite">{feedback}</p>
+      {:else}
+        <p class="st-feedback st-feedback-empty" role="status" aria-live="polite"></p>
+      {/if}
+    </div>
   </section>
 </div>
 
 <style>
   .st-shell {
-    width: min(860px, 100%);
-    padding: 18px 22px 22px;
+    width: min(1200px, 100%);
+    padding: 14px 16px 16px;
     border-radius: 26px;
     display: grid;
     gap: 14px;
@@ -323,32 +352,14 @@
     );
   }
   .st-hud {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-  .st-brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .st-emblem {
     display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border: 2.5px solid var(--ink);
-    border-radius: 14px;
-    background: var(--act-tint, #ffd8e5);
-    box-shadow: 0 3px 0 var(--ink);
-    flex: none;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
   }
-  .st-title {
-    font-family: var(--f-head);
-    font-weight: 400;
-    font-size: clamp(20px, 2.8vw, 25px);
+  /* 活动外壳已提供页头，计时后优先把故事和指令留在首屏。 */
+  :global(.activity-screen .stage):has(.st-shell) {
+    padding-block: 4px 10px;
   }
   .st-chips {
     display: flex;
@@ -392,13 +403,16 @@
 
   /* ---------- 电台频道调频条 ---------- */
   .st-channel-bar {
+    order: -1;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
   }
   .st-channel-btn {
-    padding: 10px 13px;
+    padding: 7px 10px;
     display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
     gap: 4px;
     text-align: left;
     background: var(--card);
@@ -419,7 +433,6 @@
   .st-ch-top {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 6px;
   }
   .st-freq {
@@ -447,13 +460,16 @@
     background: var(--good);
   }
   .st-channel-btn strong {
-    font-family: var(--f-head);
-    font-weight: 400;
-    font-size: 17px;
+    grid-column: 1 / -1;
+    font-weight: 700;
+    font-size: 15px;
     line-height: 1.25;
   }
   .st-channel-btn small {
+    grid-area: 1 / 2;
     font-size: 12px;
+    white-space: nowrap;
+    text-align: right;
     color: var(--ink-soft);
     font-weight: 700;
   }
@@ -462,9 +478,25 @@
   .st-stage-card {
     background: var(--card);
     border-radius: 22px;
-    padding: 18px;
+    padding: 16px;
     display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-areas: 'visual console' 'scene console';
+    align-content: start;
+    gap: 14px 22px;
+  }
+  .st-visual,
+  .st-console {
+    display: grid;
+    align-content: start;
     gap: 14px;
+  }
+  .st-visual {
+    grid-area: visual;
+  }
+  .st-console {
+    grid-area: console;
+    padding-top: 4px;
   }
   .st-broadcast-note {
     display: flex;
@@ -482,20 +514,22 @@
     margin-top: 2px;
   }
   .st-scene-copy {
+    grid-area: scene;
     display: grid;
+    align-content: start;
     gap: 6px;
   }
   .st-scene-title {
     font-family: var(--f-head);
     font-weight: 400;
-    font-size: clamp(24px, 3.6vw, 30px);
+    font-size: clamp(22px, 2vw, 26px);
     padding-left: 12px;
     border-left: 6px solid var(--act-deep, #de5689);
     line-height: 1.2;
   }
   .st-scene-text {
-    font-size: 17px;
-    line-height: 1.65;
+    font-size: 16px;
+    line-height: 1.55;
   }
 
   /* ---------- 电台节目选项卡 ---------- */
@@ -510,7 +544,7 @@
   }
   .st-choices-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
   .st-program-card {
@@ -630,7 +664,7 @@
   }
   .st-primary-btn {
     flex: none;
-    background: var(--act-deep, #de5689);
+    background: color-mix(in srgb, var(--act-deep, #de5689) 65%, var(--ink));
     color: #fff;
     font-size: 18px;
     padding: 11px 22px;
@@ -695,12 +729,51 @@
     animation: none !important;
     transition: none !important;
   }
-  @media (max-width: 720px) {
-    .st-channel-bar {
-      grid-template-columns: 1fr;
+  @media (max-width: 1100px) {
+    .st-cmd-pair {
+      gap: 5px;
     }
-    .st-cmd-form {
-      flex-direction: column;
+    .st-prog-body {
+      padding: 10px;
+    }
+  }
+  @media (max-width: 1000px) {
+    .st-hud {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .st-chips {
+      justify-content: center;
+    }
+    .st-stage-card {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: 'scene' 'console' 'visual';
+    }
+    .st-visual {
+      width: min(100%, 440px);
+      justify-self: center;
+    }
+  }
+  @media (max-width: 620px) {
+    .st-choices-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .st-channel-btn {
+      padding: 6px;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .st-ch-led,
+    .st-channel-btn small {
+      display: none;
+    }
+    .st-channel-btn strong {
+      font-size: 13px;
+    }
+    .st-primary-btn {
+      padding-inline: 12px;
+    }
+    .st-cmd-form input {
+      font-size: 17px;
+      padding-inline: 10px;
     }
   }
   @media (max-width: 560px) {

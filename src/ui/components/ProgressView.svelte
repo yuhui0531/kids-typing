@@ -1,16 +1,20 @@
-<!-- 进步页的纯展示组件：数据全部从 props 传入，不读写库、不切换成员（孩子端、家长只读视角共用）。
+<!-- 进步页的纯展示组件：孩子端、家长只读视角共用。by AI.Coding
      上面 6 个大数字；然后 键盘热力图 | 本周练习；速度和准确率 | 十根手指；小岛进度 | 练习日历和时间分配 -->
 <script lang="ts">
-  import { keyFor } from '../../engine/fingers';
+  import { keyFor, type FingerId } from '../../engine/fingers';
   import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
   import { isCleared, type LessonProgress } from '../../engine/progress';
-  import { accuracy, inRange, isSample } from '../../engine/metrics';
-  import { monthDay, weekday } from '../../engine/time';
-  import type { KeyStat } from '../../engine/adaptive';
+  import { accuracy, inRange, isSample, isIme } from '../../engine/metrics';
+  import { monthDay, weekday, ymd } from '../../engine/time';
+  import { buildDrill, type KeyStat } from '../../engine/adaptive';
+  import { fingeringLearned } from '../../content/fingering';
+  import { unlockAudio } from '../../audio/sound';
   import type { SessionRec } from '../../store/db';
   import { ISLES, LESSONS } from '../../content/lessons';
   import {
-    calendar,
+    formatPracticeTime,
+    guideLessons,
+    weeklyConfusion,
     detectWeakHand,
     fingerStats,
     minutesByKind,
@@ -28,8 +32,11 @@
     partSpeed,
     totals,
     mailAccuracyLabel,
+    POSTCARD,
   } from '../../engine/postcard';
   import Keyboard from './Keyboard.svelte';
+  import PracticeCalendar from './PracticeCalendar.svelte';
+  import FingerDrillButton from './FingerDrillButton.svelte';
   import Icon from './Icon.svelte';
   import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
   import { lookStyle } from '../../activities/look';
@@ -42,6 +49,7 @@
     familyItems = [],
     alwaysHint = false,
     readonly = false,
+    finger,
   }: {
     progress: Record<string, LessonProgress>;
     keyStats: Record<string, KeyStat>;
@@ -51,6 +59,7 @@
     familyItems?: readonly FamilyItem[];
     alwaysHint?: boolean;
     readonly?: boolean;
+    finger?: FingerId;
   } = $props();
 
   const DAYS = ['一', '二', '三', '四', '五', '六', '日'];
@@ -62,21 +71,24 @@
   const chips = $derived.by(() => {
     const out: { key: string; text: string; bg: string }[] = [];
     const byErr = [...stats].sort((a, b) => b[1].emaErr - a[1].emaErr);
-    const worst = byErr[0];
+    const worst = byErr.find(([, s]) => s.n >= 10);
     if (worst && worst[1].emaErr > 0.05) {
       const conf = Object.entries(worst[1].confusions).sort((a, b) => b[1] - a[1])[0];
       out.push({
         key: worst[0],
-        text: conf ? `常按成 ${conf[0] === ' ' ? '空格' : conf[0].toUpperCase()}` : '还要多练',
+        text:
+          conf && conf[1] >= 3
+            ? `常按成 ${conf[0] === ' ' ? '空格' : conf[0].toUpperCase()}`
+            : '还要多练',
         bg: '#FFD9D2',
       });
     }
     const slow = [...stats]
-      .filter(([, s]) => s.emaMs > 0)
+      .filter(([, s]) => s.n >= 10 && s.emaMs > 0)
       .sort((a, b) => b[1].emaMs - a[1].emaMs)[0];
     if (slow && slow[1].emaMs > 900 && slow[0] !== worst?.[0])
       out.push({ key: slow[0], text: '有点慢', bg: '#FFE9B8' });
-    const best = byErr.filter(([, s]) => s.n >= 20).at(-1);
+    const best = byErr.filter(([, s]) => s.n >= 20 && s.emaErr <= 0.05).at(-1);
     if (best) out.push({ key: best[0], text: '最熟练 👍', bg: '#D6F2E2' });
     return out;
   });
@@ -102,21 +114,19 @@
   );
   const real = LESSONS.filter((l) => l.kind !== 'guide');
   const cleared = $derived(real.filter((l) => isCleared(progress[l.id])).length);
+  const guides = $derived(guideLessons.filter((l) => isCleared(progress[l.id])).length);
   const stars = $derived(real.reduce((n, l) => n + (progress[l.id]?.stars ?? 0), 0));
   /** 最快速度：只看键盘课（中文课的速度单位不一样） */
   const bestWpm = $derived(
     Math.max(0, ...real.filter((l) => !l.ime).map((l) => progress[l.id]?.bestWpm ?? 0)),
   );
-  const weekTotal = $derived(Math.round(week.reduce((a, m) => a + m, 0)));
+  const weekTotal = $derived(week.reduce((a, m) => a + m, 0));
   const weekDays = $derived(daysPracticed(week));
   const todayGoal = $derived(today(sessions, now));
   const kinds = $derived(minutesByKind(sessions));
   /** 一共练了多久：有效练习（游戏另算，见时间分配） */
-  const totalMin = $derived(Math.round(kinds.lesson + kinds.drill + kinds.activity));
-  const fmtMin = (m: number) =>
-    m >= 60 ? `${Math.floor(m / 60)}<i> 小时 </i>${m % 60}<i> 分</i>` : `${m}<i> 分钟</i>`;
+  const totalMin = $derived(kinds.lesson + kinds.drill + kinds.activity);
   const days = $derived(streak(sessions, now));
-  const highlights = $derived(progressHighlights(keyStats, sessions, { alwaysHint }));
   const growth = $derived(
     buildGrowthSummary({
       sessions,
@@ -131,9 +141,33 @@
       .filter((item) => item.sessionCount > 0),
   );
   let skippedNudgeId = $state<string | null>(null);
-  const cal = $derived(calendar(sessions, now));
-  const calLevel = (m: number | null) =>
-    m === null ? 'future' : m <= 0 ? '' : m < 5 ? 'l1' : m < 10 ? 'l2' : m < 20 ? 'l3' : 'l4';
+  const learned = $derived(fingeringLearned(progress));
+  const confusion = $derived(weeklyConfusion(sessions, now, learned));
+  // 有本周专项练习时只保留进步亮点，避免历史累计数据在同屏推荐另一组键。
+  const highlights = $derived(
+    progressHighlights(keyStats, sessions, { alwaysHint }).filter(
+      (item) => !confusion || item.icon !== 'target',
+    ),
+  );
+  /** 两键交替出题，沿用普通加练，不绑定课程解锁或修补奖励。 */
+  function practicePair() {
+    if (!confusion || readonly) return;
+    const { key: a, other: b } = confusion;
+    const pool = [a + b, b + a, a + b + a, b + a + b];
+    const drill = buildDrill(keyStats, learned, pool, 45, Math.random, { focusKeys: [a, b] });
+    if (!drill.text) return;
+    unlockAudio();
+    app.route = { name: 'drill', ...drill };
+  }
+
+  let overview: HTMLDivElement;
+  let fingering: HTMLDivElement;
+  let history: HTMLDivElement;
+  /** 只移动页面内焦点和滚动位置，不写浏览器历史。 */
+  function jump(target: HTMLElement) {
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'start' });
+  }
   const weakHand = $derived(detectWeakHand(keyStats));
   const fingers = $derived(fingerStats(keyStats));
   const ranked = $derived(
@@ -154,10 +188,9 @@
     }).filter((i) => i.total),
   );
   /** 速度变化：最近 20 节完成的键盘课（中文课的速度单位不一样，不放一起） */
-  const imeIds = new Set(LESSONS.filter((l) => l.ime).map((l) => l.id));
   const trend = $derived(
     samples
-      .filter((s) => s.wpm > 0 && !imeIds.has(s.refId))
+      .filter((s) => s.wpm > 0 && !isIme(s) && s.refId !== POSTCARD)
       .sort((a, b) => a.startedAt - b.startedAt)
       .slice(-20),
   );
@@ -169,187 +202,234 @@
       y: 92 - (s.wpm / top) * 84,
       acc: s.accuracy,
       wpm: Math.round(s.wpm),
-      title: `${s.refId} · ${Math.round(s.wpm)} 词/分钟 · 准确率 ${Math.round(s.accuracy * 100)}%`,
+      title: `${ymd(s.startedAt)} · ${s.kind === 'lesson' ? (LESSONS.find((l) => l.id === s.refId)?.title ?? s.refId) : '加练'} · ${Math.round(s.wpm)} 词/分钟 · 首次正确率 ${Math.round(s.accuracy * 100)}%`,
     }));
   });
+  let trendIndex = $state<number>();
+  const selectedPoint = $derived(Math.min(trendIndex ?? Infinity, trendPts.length - 1));
+  /** 趋势点和日历一样只占一个 Tab 位置，左右键查看相邻记录。 */
+  function movePoint(event: KeyboardEvent, index: number) {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    )
+      return;
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const target = index + (event.key === 'ArrowRight' ? 1 : -1);
+    const button = event.currentTarget as HTMLButtonElement;
+    button.parentElement?.querySelector<HTMLButtonElement>(`[data-point="${target}"]`)?.focus();
+  }
 </script>
 
 <div class="pagecol stack">
-  {#if mail.length}
-    <details class="cap mail-report">
-      <summary>
-        <span class="mail-ico"><Icon name="mail" size={18} /></span>
-        <span>漂流瓶邮局 · 已送达 {mail.length} 封</span>
-      </summary>
-      <div class="mail-entries">
-        {#each mail.slice(0, 5) as entry (entry.clientId ?? entry.id)}
-          {@const card = entry.postcard!}
-          {@const { month, day } = monthDay(entry.startedAt)}
-          <article class="mail-entry">
-            <div class="mail-entry-head">
-              <b>{month}月{day}日 · {'★'.repeat(totals(card).stars)}</b>
-              <span class="pill ok">
-                {mailAccuracyLabel(entry.accuracy)} · {Math.round(entry.durationMs / 1000)} 秒
-              </span>
-            </div>
-            <div class="mail-parts">
-              {#each mailHasReply(card.edition) ? PARTS : PARTS.filter((part) => part !== 'reply') as k (k)}
-                {@const speed = partSpeed(card.parts[k], k)}
-                <span class="mail-part">
-                  <strong>{PART_NAMES[k]}</strong>
-                  首次正确 {card.parts[k].first}/{card.parts[k].chars} · {#if speed === null}计时不足{:else}{speed}
-                    {k === 'reply' ? '字/分' : '词/分'}{/if}{card.parts[k].missed
-                    ? ' · 再练 ' + card.parts[k].missed.replaceAll(' ', '␣')
-                    : ''}
+  <nav class="section-nav" aria-label="进步页分区">
+    <button class="cap btn small" onclick={() => jump(overview)}>进步</button>
+    <button class="cap btn small" onclick={() => jump(fingering)}>指法</button>
+    <button class="cap btn small" onclick={() => jump(history)}>历史</button>
+    <strong>入门 {guides}/{guideLessons.length} · 正式课 {cleared}/{real.length}</strong>
+  </nav>
+  <div
+    class="overview-section jump-target"
+    bind:this={overview}
+    tabindex="-1"
+    role="group"
+    aria-label="进步概览"
+  >
+    {#if confusion}
+      <div class="pair-practice">
+        <strong>
+          这周有 {confusion.count} 次把 {confusion.key.toUpperCase()} 按成 {confusion.other.toUpperCase()}
+        </strong>
+        {#if !readonly}
+          <button class="cap btn primary small" onclick={practicePair}>练这两个键</button>
+        {/if}
+      </div>
+    {/if}
+    {#if mail.length}
+      <details class="cap mail-report">
+        <summary>
+          <span class="mail-ico"><Icon name="mail" size={18} /></span>
+          <span>漂流瓶邮局 · 已送达 {mail.length} 封</span>
+        </summary>
+        <div class="mail-entries">
+          {#each mail.slice(0, 5) as entry (entry.clientId ?? entry.id)}
+            {@const card = entry.postcard!}
+            {@const { month, day } = monthDay(entry.startedAt)}
+            <article class="mail-entry">
+              <div class="mail-entry-head">
+                <b>{month}月{day}日 · {'★'.repeat(totals(card).stars)}</b>
+                <span class="pill ok">
+                  {mailAccuracyLabel(entry.accuracy)} · {Math.round(entry.durationMs / 1000)} 秒
                 </span>
-              {/each}
-            </div>
-          </article>
-        {/each}
-      </div>
-    </details>
-  {/if}
-  <div class="stats">
-    <div class="cap stat">
-      <span class="si stat-ico c-sun"><Icon name="star" size={24} /></span>
-      <b>{stars}<i> / {real.length * 3}</i></b>
-      <small>拿到的星星</small>
-    </div>
-    <div class="cap stat">
-      <span class="si stat-ico c-green"><Icon name="island" size={24} /></span>
-      <b>{cleared}<i> / {real.length}</i></b>
-      <small>已打通课程</small>
-    </div>
-    <div class="cap stat">
-      <span class="si stat-ico c-sea"><Icon name="clock" size={24} /></span>
-      <!-- eslint-disable-next-line svelte/no-at-html-tags -- 只有数字和固定的单位 -->
-      <b>{@html fmtMin(totalMin)}</b>
-      <small>累计练习（不含游戏）</small>
-    </div>
-    <div class="cap stat">
-      <span class="si stat-ico c-red"><Icon name="flame" size={24} /></span>
-      <b>{days}<i> 天</i></b>
-      <small>{days ? '连续练习，别断哦' : '今天练一练就开始连续'}</small>
-    </div>
-    <div class="cap stat">
-      <span class="si stat-ico c-violet"><Icon name="target" size={24} /></span>
-      <b>
-        {avgAcc === null ? '—' : `${Math.round(avgAcc * 100)}%`}{#if accDelta}<i
-            class={accDelta > 0 ? 'up' : 'down'}
-          >
-            {accDelta > 0 ? ' ↑' : ' ↓'}{Math.abs(accDelta)}
-          </i>{/if}
-      </b>
-      <small>最近两周准确率</small>
-    </div>
-    <div class="cap stat">
-      <span class="si stat-ico c-sun"><Icon name="bolt" size={24} /></span>
-      <b>{bestWpm ? Math.round(bestWpm) : '—'}</b>
-      <small>最高速度（词/分钟）</small>
-    </div>
-  </div>
-
-  {#if highlights.length}
-    <section class="cap pcard2 mastery-notes">
-      <header>
-        <span class="pbadge c-green"><Icon name="sprout" /></span>
-        <div class="ttl">小八看到的进步</div>
-        <span class="pill ok">真实能力变化</span>
-      </header>
-      <div class="notes-grid">
-        {#each highlights as item (item.text)}
-          <div class="note-item">
-            <span class="note-ico c-{item.tone}"><Icon name={item.icon} size={18} /></span>
-            <span>{item.text}</span>
-          </div>
-        {/each}
-      </div>
-    </section>
-  {/if}
-
-  {#if triedNewActivities.length}
-    {@const nudge = growth.gentleRecommendation}
-    <section class="cap pcard2 growth-notes">
-      <header>
-        <span class="pbadge c-sea"><Icon name="sparkle" /></span>
-        <div class="ttl">出海本领成长</div>
-        <span class="pill">{triedNewActivities.length} 项体验过</span>
-      </header>
-      {#if growth.primaryNote}
-        <div class="note-item growth-primary">
-          <span class="note-ico c-green"><Icon name="sprout" size={18} /></span>
-          <span>{growth.primaryNote}</span>
+              </div>
+              <div class="mail-parts">
+                {#each mailHasReply(card.edition) ? PARTS : PARTS.filter((part) => part !== 'reply') as k (k)}
+                  {@const speed = partSpeed(card.parts[k], k)}
+                  <span class="mail-part">
+                    <strong>{PART_NAMES[k]}</strong>
+                    首次正确 {card.parts[k].first}/{card.parts[k].chars} · {#if speed === null}计时不足{:else}{speed}
+                      {k === 'reply' ? '字/分' : '词/分'}{/if}{card.parts[k].missed
+                      ? ' · 再练 ' + card.parts[k].missed.replaceAll(' ', '␣')
+                      : ''}
+                  </span>
+                {/each}
+              </div>
+            </article>
+          {/each}
         </div>
-      {/if}
-      <div class="stage-grid">
-        {#each triedNewActivities as act (act.activityId)}
-          {@const stageStep = act.stage === 'transfer' ? 3 : act.stage === 'independent' ? 2 : 1}
-          <article class="stage-card stage-{act.stage}" style={lookStyle(act.activityId)}>
-            <div class="stage-card-head">
-              <span class="stage-emblem"><ActivityEmblem id={act.activityId} size={40} /></span>
-              <div class="stage-card-title">
-                <strong>{act.title}</strong>
-                <span class="stage-pill">{act.stageLabel}</span>
+      </details>
+    {/if}
+    <div class="stats">
+      <div class="cap stat">
+        <span class="si stat-ico c-sun"><Icon name="star" size={24} /></span>
+        <b>{stars}<i> / {real.length * 3}</i></b>
+        <small>拿到的星星</small>
+      </div>
+      <div class="cap stat">
+        <span class="si stat-ico c-green"><Icon name="island" size={24} /></span>
+        <b>{cleared}<i> / {real.length}</i></b>
+        <small>已打通正式课</small>
+      </div>
+      <div class="cap stat">
+        <span class="si stat-ico c-sea"><Icon name="clock" size={24} /></span>
+        <b class="time-value">{formatPracticeTime(totalMin)}</b>
+        <small>累计有效练习（不含游戏）</small>
+      </div>
+      <div class="cap stat">
+        <span class="si stat-ico c-red"><Icon name="flame" size={24} /></span>
+        <b>{days}<i> 天</i></b>
+        <small>{days ? '连续有效练习' : '完成有效练习可点亮今天'}</small>
+      </div>
+      <div class="cap stat">
+        <span class="si stat-ico c-violet"><Icon name="target" size={24} /></span>
+        <b>
+          {avgAcc === null ? '—' : `${Math.round(avgAcc * 100)}%`}{#if accDelta}<i
+              class={accDelta > 0 ? 'up' : 'down'}
+            >
+              {accDelta > 0 ? ' ↑' : ' ↓'}{Math.abs(accDelta)}
+            </i>{/if}
+        </b>
+        <small>近 14 天首次正确率</small>
+      </div>
+      <div class="cap stat">
+        <span class="si stat-ico c-sun"><Icon name="bolt" size={24} /></span>
+        <b>{bestWpm ? Math.round(bestWpm) : '—'}</b>
+        <small>最高速度（词/分钟）</small>
+      </div>
+    </div>
+
+    {#if highlights.length}
+      <section class="cap pcard2 mastery-notes">
+        <header>
+          <span class="pbadge c-green"><Icon name="sprout" /></span>
+          <div class="ttl">小八看到的进步</div>
+          <span class="pill ok">真实能力变化</span>
+        </header>
+        <div class="notes-grid">
+          {#each highlights as item (item.text)}
+            <div class="note-item">
+              <span class="note-ico c-{item.tone}"><Icon name={item.icon} size={18} /></span>
+              <span>{item.text}</span>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
+
+    {#if triedNewActivities.length}
+      {@const nudge = growth.gentleRecommendation}
+      <section class="cap pcard2 growth-notes">
+        <header>
+          <span class="pbadge c-sea"><Icon name="sparkle" /></span>
+          <div class="ttl">出海本领成长</div>
+          <span class="pill">{triedNewActivities.length} 项体验过</span>
+        </header>
+        {#if growth.primaryNote}
+          <div class="note-item growth-primary">
+            <span class="note-ico c-green"><Icon name="sprout" size={18} /></span>
+            <span>{growth.primaryNote}</span>
+          </div>
+        {/if}
+        <div class="stage-grid">
+          {#each triedNewActivities as act (act.activityId)}
+            {@const stageStep = act.stage === 'transfer' ? 3 : act.stage === 'independent' ? 2 : 1}
+            <article class="stage-card stage-{act.stage}" style={lookStyle(act.activityId)}>
+              <div class="stage-card-head">
+                <span class="stage-emblem"><ActivityEmblem id={act.activityId} size={40} /></span>
+                <div class="stage-card-title">
+                  <strong>{act.title}</strong>
+                  <span class="stage-pill">{act.stageLabel}</span>
+                </div>
+              </div>
+              {#if act.growthNote}
+                <p class="stage-note">{act.growthNote}</p>
+              {/if}
+              <div class="stage-ladder" aria-label="成长阶梯：第 {stageStep} 阶（共 3 阶）">
+                {#each ['跟着做过', '独立做过', '换个情境'] as stepLabel, idx (stepLabel)}
+                  <span class="ladder-step" class:reached={idx + 1 <= stageStep}>
+                    <i class="ladder-dot"></i>
+                    <span>{stepLabel}</span>
+                  </span>
+                {/each}
+              </div>
+            </article>
+          {/each}
+        </div>
+        {#if nudge && !readonly && skippedNudgeId !== nudge.variantId}
+          <div class="nudge-ticket" style={lookStyle(nudge.activityId)}>
+            <div class="nudge-left">
+              <span class="nudge-emblem"><ActivityEmblem id={nudge.activityId} size={42} /></span>
+              <div class="nudge-copy">
+                <span class="nudge-kicker">海岛船票 · 下一步试试</span>
+                <strong>{nudge.title}</strong>
+                <span>{nudge.reason}</span>
               </div>
             </div>
-            {#if act.growthNote}
-              <p class="stage-note">{act.growthNote}</p>
-            {/if}
-            <div class="stage-ladder" aria-label="成长阶梯：第 {stageStep} 阶（共 3 阶）">
-              {#each ['跟着做过', '独立做过', '换个情境'] as stepLabel, idx (stepLabel)}
-                <span class="ladder-step" class:reached={idx + 1 <= stageStep}>
-                  <i class="ladder-dot"></i>
-                  <span>{stepLabel}</span>
-                </span>
-              {/each}
-            </div>
-          </article>
-        {/each}
-      </div>
-      {#if nudge && !readonly && skippedNudgeId !== nudge.variantId}
-        <div class="nudge-ticket" style={lookStyle(nudge.activityId)}>
-          <div class="nudge-left">
-            <span class="nudge-emblem"><ActivityEmblem id={nudge.activityId} size={42} /></span>
-            <div class="nudge-copy">
-              <span class="nudge-kicker">海岛船票 · 下一步试试</span>
-              <strong>{nudge.title}</strong>
-              <span>{nudge.reason}</span>
+            <div class="nudge-actions">
+              <button
+                type="button"
+                class="cap btn small"
+                onclick={() => (skippedNudgeId = nudge.variantId)}
+              >
+                先跳过
+              </button>
+              <button
+                type="button"
+                class="cap btn small primary"
+                onclick={() =>
+                  (app.route = {
+                    name: 'activity',
+                    id: nudge.activityId,
+                    params: nudge.params,
+                    back: { label: '我的进步', route: { name: 'progress' } },
+                  })}
+              >
+                {nudge.label} →
+              </button>
             </div>
           </div>
-          <div class="nudge-actions">
-            <button
-              type="button"
-              class="cap btn small"
-              onclick={() => (skippedNudgeId = nudge.variantId)}
-            >
-              先跳过
-            </button>
-            <button
-              type="button"
-              class="cap btn small primary"
-              onclick={() =>
-                (app.route = {
-                  name: 'activity',
-                  id: nudge.activityId,
-                  params: nudge.params,
-                  back: { label: '我的进步', route: { name: 'progress' } },
-                })}
-            >
-              {nudge.label} →
-            </button>
-          </div>
-        </div>
-      {/if}
-    </section>
-  {/if}
-
-  <div class="two">
+        {/if}
+      </section>
+    {/if}
+  </div>
+  <div
+    class="two jump-target"
+    bind:this={fingering}
+    tabindex="-1"
+    role="group"
+    aria-label="指法与本周练习"
+  >
     <section class="cap pcard2">
       <header>
         <span class="pbadge c-sea"><Icon name="keyboard" /></span>
         <div class="ttl">哪些键还要多练？</div>
         <div class="heatlegend">很熟<span></span>要加油</div>
       </header>
+      {#if finger && !readonly}<div><FingerDrillButton {finger} {sessions} /></div>{/if}
       <Keyboard platform={isMac ? 'mac' : 'win'} {heat} />
       <div class="chips">
         {#each chips as c (c.key + c.text)}
@@ -371,20 +451,22 @@
       <div class="bars">
         {#each week as m, i (i)}
           <div class:today={i === todayIdx}>
-            <span>{m >= 1 ? `${Math.round(m)}分` : ''}</span>
+            <span>{m >= 1 ? `${Math.round(m)}分` : m > 0 ? `${Math.ceil(m * 60)}秒` : ''}</span>
             <i style:height="{(m / maxMin) * 100}%"></i>{i === todayIdx ? '今天' : DAYS[i]}
           </div>
         {/each}
       </div>
       <div class="weeksum">
         <div>
-          <b>{weekTotal}</b>
-          <small>本周一共练了几分钟</small>
+          <b class="time-value">{formatPracticeTime(weekTotal)}</b>
+          <small>本周有效练习（不含入门和游戏）</small>
         </div>
         <div class:met={todayGoal.met}>
           {#if todayGoal.met}
             <b>✓</b>
-            <small>今天的目标完成啦</small>
+            <small>
+              {weekDays === 0 && guides ? '入门也能完成今天的目标' : '今天的目标完成啦'}
+            </small>
           {:else}
             <b>{Math.max(1, Math.ceil(GOAL_MINUTES - todayGoal.minutes))}</b>
             <small>今天还差几分钟</small>
@@ -414,7 +496,20 @@
             <polyline points={trendPts.map((p) => `${p.x},${p.y}`).join(' ')} />
           </svg>
           {#each trendPts as p, i (i)}
-            <i style:left="{p.x}%" style:top="{p.y}%" title={p.title}></i>
+            <button
+              type="button"
+              class="trend-dot"
+              style:left="{p.x}%"
+              style:top="{p.y}%"
+              data-point={i}
+              aria-label={p.title}
+              aria-pressed={selectedPoint === i}
+              tabindex={selectedPoint === i ? 0 : -1}
+              onfocus={() => (trendIndex = i)}
+              onclick={() => (trendIndex = i)}
+              onmouseenter={() => (trendIndex = i)}
+              onkeydown={(event) => movePoint(event, i)}
+            ></button>
           {/each}
           {#each [trendPts[0]!, trendPts.at(-1)!] as p, i (i)}
             <span style:left="{p.x}%" style:top="{p.y}%">{p.wpm}</span>
@@ -423,8 +518,9 @@
         <div class="legend">
           <span><i class="lspeed"></i>速度（词/分钟）</span>
           <span><i class="lacc"></i>准确率</span>
-          <span class="muted">最近 {trendPts.length} 节课，鼠标放到点上看详情</span>
+          <span class="muted">最近 {trendPts.length} 次 · 悬停或用左右键查看</span>
         </div>
+        <small role="status">{trendPts[selectedPoint]?.title}</small>
       {:else}
         <div class="ptip">再上几节课，这里会画出你的速度一节比一节快</div>
       {/if}
@@ -462,7 +558,13 @@
     </section>
   </div>
 
-  <div class="two">
+  <div
+    class="two jump-target history-section"
+    bind:this={history}
+    tabindex="-1"
+    role="group"
+    aria-label="历史与练习日历"
+  >
     <section class="cap pcard2">
       <header>
         <span class="pbadge c-sun"><Icon name="island" /></span>
@@ -483,53 +585,129 @@
           </div>
         {/each}
       </div>
-    </section>
-
-    <section class="cap pcard2">
-      <header>
-        <span class="pbadge c-green"><Icon name="chart" /></span>
-        <div class="ttl">练习日历</div>
-        <span class="pill" class:ok={days >= 3}>
-          <Icon name="flame" size={14} /> 连续 {days} 天
-        </span>
-      </header>
-      <div class="cal">
-        {#each DAYS as d (d)}<em>{d}</em>{/each}
-        {#each cal as c (c.day)}
-          <i
-            class={calLevel(c.minutes)}
-            class:today={c.today}
-            title={c.minutes === null
-              ? ''
-              : `${monthDay(c.day).month}月${monthDay(c.day).day}日 · ${Math.round(c.minutes)} 分钟`}
-          ></i>
-        {/each}
-      </div>
-      <div class="callegend muted">
-        少<i></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i>多
-      </div>
+      <strong class="history-total">全部历史 · 有效练习 {formatPracticeTime(totalMin)}</strong>
       <div class="split">
-        {#each [['上课', kinds.lesson, 'var(--index)'], ['加练', kinds.drill, 'var(--ring)'], ['游戏', kinds.game, 'var(--pinky)'], ['出海', kinds.activity, 'var(--middle)']] as const as [name, m, color] (name)}
-          {#if m >= 0.5}<b
+        {#each [['上课', kinds.lesson, 'var(--index)'], ['加练', kinds.drill, 'var(--ring)'], ['出海', kinds.activity, 'var(--middle)']] as const as [name, m, color] (name)}
+          {#if m > 0}<b
               style:flex={m}
               style:background={color}
-              title="{name} {Math.round(m)} 分钟"
+              title="{name} {formatPracticeTime(m)}"
             ></b>{/if}
         {/each}
       </div>
       <div class="legend">
-        <span><i style:background="var(--index)"></i>上课 {Math.round(kinds.lesson)} 分</span>
-        <span><i style:background="var(--ring)"></i>加练 {Math.round(kinds.drill)} 分</span>
-        <span><i style:background="var(--pinky)"></i>游戏 {Math.round(kinds.game)} 分</span>
-        {#if kinds.activity}<span>
-            <i style:background="var(--middle)"></i>出海 {Math.round(kinds.activity)} 分
-          </span>{/if}
+        <span><i style:background="var(--index)"></i>上课 {formatPracticeTime(kinds.lesson)}</span>
+        <span><i style:background="var(--ring)"></i>加练 {formatPracticeTime(kinds.drill)}</span>
+        <span>
+          <i style:background="var(--middle)"></i>出海 {formatPracticeTime(kinds.activity)}
+        </span>
+        <span>游戏另计 {formatPracticeTime(kinds.game)}</span>
       </div>
     </section>
+    <PracticeCalendar {sessions} {now} />
   </div>
 </div>
 
 <style>
+  /* 分区导航留在滚动区域内，不遮挡跳转后的第一个控件。 */
+  .section-nav,
+  .pair-practice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    font-size: 16px;
+    background: var(--paper);
+  }
+  .section-nav {
+    position: sticky;
+    top: -20px;
+    z-index: 2;
+    padding: 10px 0 14px;
+  }
+  .section-nav strong,
+  .pair-practice button {
+    margin-left: auto;
+  }
+  .pair-practice {
+    border-radius: 16px;
+    padding: 12px 18px;
+    background: color-mix(in srgb, var(--index) 12%, var(--card));
+    border: 2px solid var(--ink);
+  }
+  .overview-section {
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+  }
+  .jump-target {
+    scroll-margin-top: 76px;
+  }
+  .jump-target:focus {
+    outline: none;
+  }
+  .stat .time-value,
+  .weeksum .time-value {
+    white-space: normal;
+    font-size: clamp(19px, 1.65vw, 25px);
+    line-height: 1.25;
+  }
+  .time-value,
+  .history-total {
+    font-variant-numeric: tabular-nums;
+  }
+  .history-total {
+    margin-top: 10px;
+  }
+  .trend-dot {
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    translate: -50% -50%;
+    border: 3px solid var(--index);
+    background: var(--card);
+    border-radius: 50%;
+  }
+  .trend-dot[aria-pressed='true'] {
+    background: var(--ring);
+    border-color: var(--ink);
+  }
+  .tchart span {
+    pointer-events: none;
+  }
+  @media (max-width: 1024px) {
+    .two {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .history-section {
+      display: flex;
+      flex-direction: column-reverse;
+    }
+  }
+  @media (max-width: 720px) {
+    .section-nav {
+      position: static;
+    }
+    .section-nav strong {
+      margin-left: 0;
+    }
+    .stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .stat {
+      padding: 10px;
+      column-gap: 6px;
+      grid-template-columns: 1fr;
+    }
+    .stat .si {
+      display: none;
+    }
+    .islelist {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   .isle-badge {
     width: 28px;
     height: 28px;

@@ -158,8 +158,12 @@ export const AVATARS: Record<string, AvatarStyle> = {
 } satisfies Record<MemberAvatarId, AvatarStyle>;
 
 /** 收起时保留已选头像与两款常用样式，其余收进更多选项。 */
-export function featuredAvatarIds(selected: string) {
-  return featuredAppearance<string>(memberAvatarIds, selected);
+export function featuredAvatarIds(selected: string, taken?: ReadonlySet<string>) {
+  const choices = featuredAppearance<string>(memberAvatarIds, selected);
+  // 常用头像全部占用时，把可用项直接放到新伙伴首屏。
+  if (!taken || choices.some((id) => !taken.has(id))) return choices;
+  const free = memberAvatarIds.filter((id) => !taken.has(id));
+  return free.length ? free.slice(0, 3) : choices;
 }
 
 /** 老头像保留原画，新增头像用各自的轮廓和细节。 */

@@ -173,6 +173,8 @@ export interface BoardRow {
   need: number | null;
   /** 速度和准确率实际使用的已完成样本数。 */
   sampleCount?: number;
+  /** 合格样本的目标字符总数，区别于有效练习首次按对的字数。 */
+  sampleChars?: number;
   /** 达到样本门槛但没有英文速度时，说明练习了什么。 */
   speedSource?: 'ime' | 'postcard' | 'both';
   /** 本周有效练习的分钟数（四舍五入） */
@@ -183,9 +185,7 @@ export interface BoardRow {
   days?: number[];
 }
 
-function need(xs: readonly RecLite[]): number | null {
-  const n = xs.length;
-  const chars = xs.reduce((a, r) => a + r.targetChars, 0);
+function need(n: number, chars: number): number | null {
   if (n >= BOARD_MIN_SAMPLES && chars >= BOARD_MIN_CHARS) return null;
   const per = n ? chars / n : 100;
   return Math.max(BOARD_MIN_SAMPLES - n, Math.ceil((BOARD_MIN_CHARS - chars) / per), 1);
@@ -262,8 +262,9 @@ export function leaderboard(
     effort.push({ ...base, count, need: null, value: count || null });
     const samples = rs.filter(isSample);
     // 两个榜共用样本门槛；邮局和中文课的速度不计入 WPM。
-    const n = need(samples);
-    const samplesRow = { ...base, count, sampleCount: samples.length, need: n };
+    const sampleChars = samples.reduce((sum, r) => sum + r.targetChars, 0);
+    const n = need(samples.length, sampleChars);
+    const samplesRow = { ...base, count, sampleCount: samples.length, sampleChars, need: n };
     acc.push({ ...samplesRow, value: n === null ? accuracy(samples) : null });
     const speedRow: BoardRow = { ...samplesRow, value: n === null ? wpm(samples) : null };
     if (n === null && speedRow.value === null) {

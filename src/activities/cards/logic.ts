@@ -1,4 +1,4 @@
-// 知识卡包闯关：内置卡包与家长自定义卡包（family_items(pack)）的确定性出题与重放校验。
+// 知识卡包闯关：内置及家长卡包的出题、入口与重放校验。by AI.Coding
 import { LEGACY_CARDS } from './legacy-v1';
 import { seeded } from '../../content/lessons';
 import {
@@ -8,7 +8,14 @@ import {
   type CardItem,
   type CardMode,
 } from '../../content/packs/cards';
-import type { Activity, ActivityContext, ActivityEvidence, ActivityResult, Json } from '../types';
+import type {
+  Activity,
+  ActivityContext,
+  ActivityEvidence,
+  ActivityResult,
+  FamilyItem,
+  Json,
+} from '../types';
 import { CUSTOM_MAX_CARDS, inferPackMode, type CustomCardRaw, type CustomPackJson } from './parse';
 
 export const CARD_MS = 90_000;
@@ -89,13 +96,16 @@ export function isValidPackJson(value: unknown, legacy = false): value is Custom
     typeof item === 'string' ? item : item.a,
   );
   const actualMode = mode ?? inferPackMode(answers.map((a) => ({ q: a, a })));
-  return answers.every((answer) =>
-    actualMode === 'tf'
-      ? parseTfAnswer(answer) !== null
-      : actualMode === 'en'
-        ? /^[ -~]+$/.test(answer.trim())
-        : !!normalizeText(answer, 'zh') && !/\p{Cc}/u.test(answer.trim()),
-  );
+  return answers.every((answer) => isPackAnswer(answer, actualMode));
+}
+
+/** 逐行校对与整包提交共用答案规则。 */
+export function isPackAnswer(answer: string, mode: CardMode) {
+  return mode === 'tf'
+    ? parseTfAnswer(answer) !== null
+    : mode === 'en'
+      ? /^[ -~]+$/.test(answer.trim())
+      : !!normalizeText(answer, 'zh') && !/\p{Cc}/u.test(answer.trim());
 }
 
 function normalizeCustomPack(json: CustomPackJson): {
@@ -125,6 +135,55 @@ function normalizeCustomPack(json: CustomPackJson): {
     };
   });
   return { cards, mode, requiresIme };
+}
+
+/** 码头和家长区使用与开局一致的解锁规则，捷径只携带标识和版本。 */
+export function familyPackInfo(item: FamilyItem, ctx: ActivityContext) {
+  if (item.deleted || item.type !== 'pack' || !isValidPackJson(item.json)) return;
+  const { requiresIme, mode } = normalizeCustomPack(item.json);
+  const locked = !cardsActivity.unlock(ctx)
+    ? '通关 3-6 后开放'
+    : requiresIme && !ctx.cleared('10-1')
+      ? '通关 10-1 后开放'
+      : '';
+  return {
+    title: item.json.title,
+    count: item.json.cards.length,
+    input: mode === 'zh' ? '中文输入' : mode === 'en' ? '英文拼写' : '判断对错',
+    params: { kind: 'custom' as const, packId: item.id, ver: item.ver },
+    locked,
+  };
+}
+
+/** 货架只收当前家庭的有效条目，以最新修改的版本在前。 */
+export function familyPackShelf(
+  items: readonly FamilyItem[],
+  familyId: string,
+  ctx: ActivityContext,
+) {
+  return items
+    .filter((item) => item.familyId === familyId)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((item) => familyPackInfo(item, ctx))
+    .filter((info) => info !== undefined);
+}
+
+/** 参数只关联当前家庭的确切版本，不能把旧答案带进另一份卡包。 */
+export function matchesFamilyPack(
+  info: NonNullable<ReturnType<typeof familyPackInfo>>,
+  params: Json | undefined,
+) {
+  return (
+    isObject(params) &&
+    params.kind === 'custom' &&
+    info.params.packId === params.packId &&
+    info.params.ver === params.ver
+  );
+}
+
+/** 最近保存的中文包未解锁时，优先推荐当前孩子能练的家庭包。 */
+export function bestFamilyPack(list: ReturnType<typeof familyPackShelf>) {
+  return list.find((info) => !info.locked) ?? list[0];
 }
 
 function pickCards(pool: readonly CardItem[], seed: number, count = CARDS_PER_RUN): CardItem[] {

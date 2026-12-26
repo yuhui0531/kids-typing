@@ -1,5 +1,6 @@
-<!-- 选档案 / 新建档案（选头像即可，名字可选） -->
+<!-- 选档案 / 新建档案（选头像即可，名字可选）。by AI.Coding -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import { unlockAudio } from '../../audio/sound';
   import { AVATARS, featuredAvatarIds } from '../art';
   import {
@@ -16,6 +17,7 @@
   import Icon from '../components/Icon.svelte';
   import MiniBadgeStrip from '../components/MiniBadgeStrip.svelte';
   import SyncChip from '../components/SyncChip.svelte';
+  import PinField from '../components/PinField.svelte';
   import Account from './Account.svelte';
   import { ownedShowcaseItems, selectedShowcaseItems } from '../showcase';
 
@@ -36,17 +38,19 @@
   let avatar = $state('');
   let name = $state('');
   let showMore = $state(false);
-  let featured = $state(featuredAvatarIds(''));
+  let featuredSelection = $state('');
   const unavailableAvatars = $derived(occupiedAppearance(app.profiles).avatar);
+  const featured = $derived(featuredAvatarIds(featuredSelection, unavailableAvatars));
 
   /** 新建档案也先显示三款常用头像，收起时保留当前选中的样式。 */
   function toggleAvatars() {
-    if (showMore) featured = featuredAvatarIds(avatar);
+    if (showMore) featuredSelection = avatar;
     showMore = !showMore;
   }
 
   // 家庭模式：加成员要家长 PIN（服务端验证）
   let pin = $state('');
+  let pinInput = $state<HTMLInputElement>();
   let addMsg = $state('');
   let entering = $state(false);
   async function select(p: (typeof app.profiles)[number]) {
@@ -62,6 +66,14 @@
       entering = false;
     }
   }
+  /** 离开新增流程就清空输入，不把家长凭据留给下一个孩子。 */
+  function cancelNew() {
+    pin = addMsg = name = avatar = featuredSelection = '';
+    showMore = false;
+    wantAdd = false;
+  }
+
+  /** 回车和点击都提交一次，PIN 验证完成后立即清空。 */
   async function start() {
     if (entering || !avatar || unavailableAvatars.has(avatar)) return;
     entering = true;
@@ -69,12 +81,18 @@
     addMsg = '';
     try {
       if (!app.pinOk) await app.verifyPin(pin);
+      pin = '';
       await app.createProfile(avatar, name.trim() || undefined);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'appearance in use') app.requestSync(0);
       if (!(await app.onApiError(e))) addMsg = errorText(e);
     } finally {
       entering = false;
+      if (addMsg && !app.pinOk) {
+        pin = '';
+        await tick();
+        pinInput?.focus();
+      }
     }
   }
 </script>
@@ -183,33 +201,33 @@
             {/each}
           </div>
         {/if}
-        <div class="make">
+        <form
+          class="make"
+          onsubmit={(event) => {
+            event.preventDefault();
+            void start();
+          }}
+        >
           <label>
             名字（可不填）
             <input class="cap name" maxlength={MAX_NICKNAME_LENGTH} bind:value={name} />
           </label>
           {#if !app.pinOk}
-            <label>
+            <div class="pin-label">
               家长 PIN
-              <input
-                class="cap name pin"
-                inputmode="numeric"
-                maxlength="4"
-                placeholder="····"
-                bind:value={pin}
-              />
-            </label>
+              <PinField compact bind:input={pinInput} bind:value={pin} disabled={entering} />
+            </div>
           {/if}
           <button
+            type="submit"
             class="cap btn primary go"
             disabled={!avatar || entering || unavailableAvatars.has(avatar)}
-            onclick={start}
           >
             {entering ? '正在进入…' : '开始 →'}
           </button>
-        </div>
+        </form>
         {#if app.profiles.length}
-          <button class="quiet" onclick={() => (wantAdd = false)}>← 回去选人</button>
+          <button class="quiet" disabled={entering} onclick={cancelNew}>← 回去选人</button>
         {/if}
       {:else}
         <div class="kids">
@@ -448,7 +466,8 @@
     border-radius: 22px;
     box-shadow: 0 8px 0 var(--ink);
   }
-  .make label {
+  .make label,
+  .pin-label {
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -483,14 +502,8 @@
     font-size: 15px;
     font-weight: 700;
   }
-  .make input.name:not(.pin) {
+  .make input.name {
     width: 230px;
-  }
-  .make input.pin {
-    width: 170px;
-    padding: 9px 0 9px 10px;
-    font-size: 22px;
-    letter-spacing: 10px;
   }
   .go {
     min-width: 150px;
@@ -595,8 +608,7 @@
       flex-direction: column;
       align-items: stretch;
     }
-    .make input.name:not(.pin),
-    .make input.pin,
+    .make input.name,
     .go {
       width: 100%;
     }

@@ -37,6 +37,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { imeDrillRef } from '../engine/metrics';
 import { isGamificationPass, SCORE_VERSION, type SHOP } from '../engine/combo';
 import { buildCoral, coralCorrect, CORAL_PASS } from '../engine/coral';
+import { buildQuickReview, type QuickReview } from '../engine/lesson-feedback';
 import type { ImeWord } from '../content/words';
 // 全局状态：当前档案、进度、逐键统计、近期记录、路由。所有写入经 Repo。
 
@@ -70,12 +71,14 @@ import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
 import { CLOCK_TOO_FAR_AHEAD, dayStart, weekStart, ymd } from '../engine/time';
 
-/** 三种加练共用练习页；每日挑战在开局时才随机出题。 */
+/** 普通加练、回练和每日挑战共用练习页。 */
 export type DrillRoute =
   | {
       name: 'drill';
       text: string;
       weak: string[];
+      /** 自选回练只在本页反馈，绝不按 rescueFor 结算。 */
+      reviewFor?: string;
       rescueFor?: string;
       coralFor?: string;
       ime?: ImeWord[];
@@ -85,6 +88,7 @@ export type DrillRoute =
   | {
       name: 'drill';
       challenge: true;
+      reviewFor?: never;
       rescueFor?: never;
       coralFor?: never;
       ime?: never;
@@ -94,6 +98,7 @@ export type DrillRoute =
 /** 暂存和结算用同一个记录编号。 */
 export function drillRef(route: DrillRoute) {
   if (route.challenge) return CHALLENGE_ID;
+  if (route.reviewFor) return route.reviewFor;
   if (route.ime && route.rescueFor) return imeDrillRef(route.rescueFor);
   return route.coralFor ?? route.rescueFor ?? 'daily';
 }
@@ -158,6 +163,9 @@ export interface LessonResult {
   runId: string;
   inputMode?: 'ime';
   retryWords?: ImeWord[];
+  /** 未过关时提供本局错键或错词，短练结束后只能返回原课。 */
+  quickReview?: QuickReview;
+  reviewFor?: string;
   saveNotice?: string;
   confusions?: SuggestionContext['confusions'];
   postureTip?: PostureTip;
@@ -207,6 +215,10 @@ export class AppState {
   /** 家长 PIN 状态（服务端会话上）到什么时候 */
   pinUntil = $state(0);
   private pinExpiry?: ReturnType<typeof setTimeout>;
+  // 网络恢复、刷新或其他标签页交还后，旧的 /me 响应不得重新解锁。
+  private pinEpoch = 0;
+  pinLockPending = $state(false);
+  private pinLockRequest?: Promise<void>;
   private abort = new AbortController();
   ready = $state(false);
   error = $state('');
@@ -233,7 +245,7 @@ export class AppState {
       next.name === 'lesson'
         ? next.lessonId
         : next.name === 'drill'
-          ? (next.coralFor ?? next.rescueFor)
+          ? (next.coralFor ?? next.rescueFor ?? next.reviewFor)
           : undefined;
     // 仅与课程绑定的练习才改变回岛位置。
     if (lessonId) {
@@ -375,6 +387,9 @@ export class AppState {
     this.profile = null;
     this.profiles = [];
     this.clearProfileData();
+    this.pinEpoch++;
+    this.pinLockRequest = undefined;
+    this.pinLockPending = false;
     this.setPinExpiry(0);
     this.authRequired = null;
     this.lastSyncAt = undefined;
@@ -411,26 +426,48 @@ export class AppState {
     this.route = { name: 'profiles' };
     if (typeof BroadcastChannel !== 'undefined') {
       this.changes = new BroadcastChannel(familyDbName(fam.id));
-      this.changes.onmessage = () => {
+      this.changes.onmessage = ({ data }) => {
+        if (data === 'pin-locked') {
+          this.pinEpoch++;
+          this.pinLockPending = true;
+          this.setPinExpiry(0);
+          return;
+        }
+        if (data === 'pin-lock-confirmed') {
+          const epoch = this.pinEpoch;
+          void repo
+            .getMeta('pendingPinLock')
+            .then((pending) => {
+              if (!pending && repo === this.repo && epoch === this.pinEpoch)
+                this.pinLockPending = false;
+            })
+            .catch(() => {});
+          return;
+        }
         if (!this.busy) void this.afterDataReplaced();
         else this.refreshOnReturn = true;
       };
     }
+    const locked = await repo.getMeta('pendingPinLock');
+    if (repo !== this.repo) return;
+    this.pinLockPending ||= !!locked;
     await this.recoverResults();
     if (repo !== this.repo) return;
     await repo.requeueUnconfirmedLessons();
     if (repo !== this.repo) return;
-    const [profiles, lastSyncAt, pending, last] = await Promise.all([
+    const [profiles, lastSyncAt, pending, last, chooseMember] = await Promise.all([
       repo.listProfiles(),
       repo.getMeta('lastSyncAt'),
       repo.countOutbox(),
       repo.getMeta('lastMemberId'),
+      repo.getMeta('chooseMemberOnStart'),
     ]);
     if (repo !== this.repo) return;
     this.profiles = profiles;
     this.lastSyncAt = lastSyncAt;
     this.pending = pending;
-    // 记着上次选的成员、这个成员还在：直接进地图
+    // 共用电脑可先选人。单人家庭、未启用时仍直接回到上次成员的地图。
+    if (chooseMember && profiles.length > 1) return;
     const p = this.profiles.find((x) => x.id === last);
     if (p && !this.recoveryPending) await this.selectProfile(p);
   }
@@ -440,7 +477,7 @@ export class AppState {
     if (token) await this.rememberFamily(fam, token);
     else await this.localRepo!.setMeta('currentFamily', fam);
     await this.openFamily(fam);
-    this.setPinExpiry(pinUntil);
+    if (!this.pinLockPending) this.setPinExpiry(pinUntil);
     await this.checkSession();
   }
 
@@ -488,6 +525,9 @@ export class AppState {
   /** 启动时确认会话还有效 */
   async checkSession() {
     const signal = this.abort.signal;
+    const epoch = this.pinEpoch;
+    if (this.pinLockPending) await this.retryPinLock();
+    if (signal.aborted) return;
     try {
       const me = await api<{
         family: FamilyInfo;
@@ -500,7 +540,7 @@ export class AppState {
       if (me.family.id !== this.family?.id) return this.enterFamily(me.family, me.pinUntil);
       setFamilyHeader(me.family.id);
       this.family = me.family;
-      this.setPinExpiry(me.pinUntil);
+      if (epoch === this.pinEpoch && !this.pinLockPending) this.setPinExpiry(me.pinUntil);
       this.authRequired = me.mustChangePassword ? 'change' : null;
       await this.localRepo!.setMeta('currentFamily', me.family);
       if (signal.aborted) return;
@@ -567,8 +607,69 @@ export class AppState {
       }, at - Date.now());
     }
   }
-  async verifyPin(pin: string) {
-    const r = await api<{ pinUntil: number }>('POST', '/api/pin/verify', { pin });
+  /** 先在本机锁定，再请求服务器撤销授权。网络故障不妨碍交还电脑。 */
+  async lockParent() {
+    const repo = this.repo;
+    this.pinEpoch++;
+    this.setPinExpiry(0);
+    this.changes?.postMessage('pin-locked');
+    this.pinLockPending = true;
+    try {
+      await repo?.setMeta('pendingPinLock', true);
+    } catch {
+      this.notice = '未能保存本机锁定状态，请联网确认锁定后再关闭页面。';
+    }
+    if (repo === this.repo) await this.retryPinLock();
+  }
+
+  /** 多个联网事件共用一次请求。成功前一直保留本机锁定标记。 */
+  private async retryPinLock() {
+    const repo = this.repo;
+    if (!repo || !this.online || !this.pinLockPending) return;
+    if (this.pinLockRequest) return this.pinLockRequest;
+    const signal = this.abort.signal;
+    const request = (async () => {
+      try {
+        await api('POST', '/api/pin/lock', {}, signal);
+        if (repo !== this.repo) return;
+        await repo.setMeta('pendingPinLock', false);
+        if (repo === this.repo) {
+          this.pinLockPending = false;
+          this.changes?.postMessage('pin-lock-confirmed');
+        }
+      } catch (error) {
+        // 家庭变更由下一次会话检查处理，避免检查会话时再次等待同一个锁定请求。
+        if (
+          !signal.aborted &&
+          repo === this.repo &&
+          error instanceof ApiError &&
+          (error.status === 401 || error.status === 410)
+        )
+          await this.onApiError(error);
+      }
+    })();
+    this.pinLockRequest = request;
+    await request;
+    if (this.pinLockRequest === request) this.pinLockRequest = undefined;
+  }
+
+  /** 重置与验证统一处理十分钟到期、并发交还和切换家庭。 */
+  async verifyPin(pin: string, password?: string) {
+    const epoch = this.pinEpoch;
+    const signal = this.abort.signal;
+    if (this.pinLockPending) await this.retryPinLock();
+    if (this.pinLockPending || epoch !== this.pinEpoch) throw new ApiError(403, 'pin required');
+    const changing = password !== undefined;
+    const r = await api<{ pinUntil: number }>(
+      changing ? 'PUT' : 'POST',
+      changing ? '/api/pin' : '/api/pin/verify',
+      { pin, password },
+      signal,
+    );
+    if (epoch !== this.pinEpoch || signal.aborted) {
+      if (!signal.aborted) await this.lockParent();
+      throw new ApiError(403, 'pin required');
+    }
     this.setPinExpiry(r.pinUntil);
     this.requestSync(0);
   }
@@ -606,6 +707,7 @@ export class AppState {
   private watchSync() {
     window.addEventListener('online', () => {
       this.online = true;
+      void this.retryPinLock();
       this.failures = 0;
       this.requestSync(0);
     });
@@ -616,7 +718,10 @@ export class AppState {
       else if (this.pending) void this.syncNow('push');
     });
     setInterval(() => {
-      if (document.visibilityState === 'visible' && !this.busy) this.syncIfStale(SYNC_POLL_MS);
+      if (document.visibilityState === 'visible' && !this.busy) {
+        void this.retryPinLock();
+        this.syncIfStale(SYNC_POLL_MS);
+      }
     }, SYNC_POLL_MS / 4);
   }
 
@@ -770,6 +875,7 @@ export class AppState {
   private selectSequence = 0;
   private selecting = false;
 
+  /** 读取成功后才记住下一位成员。失败回到选人页，不能在旧页面留下新成员身份。 */
   async selectProfile(p: Profile, destination: Route = { name: 'map' }) {
     const repo = this.repo;
     if (!repo) return;
@@ -781,13 +887,24 @@ export class AppState {
     if (this.profile?.id !== p.id) this.clearProfileData();
     this.profile = p;
     try {
+      if (!(await this.reload()) || !current()) return;
       await repo.setMeta('lastMemberId', p.id);
-      if (!current() || !(await this.reload()) || !current()) return;
+      if (!current()) return;
       setSound(p.settings.sound);
       await this.checkBadges(current).catch(() => []); // 补发以前就该得的勋章（不弹提示）
       if (!current()) return;
       this.gamesInRow = 0;
       this.route = destination;
+    } catch (error) {
+      if (current()) {
+        this.profile = null;
+        this.clearProfileData();
+        this.route = { name: 'profiles' };
+        this.notice = '暂时读不到这个档案，请重新选择。';
+        clearTimeout(this.noticeTimer);
+        this.noticeTimer = setTimeout(() => (this.notice = ''), 6000);
+      }
+      throw error;
     } finally {
       if (sequence === this.selectSequence) {
         this.selecting = false;
@@ -1079,6 +1196,8 @@ export class AppState {
     run: PracticeRun,
     extras?: Partial<Pick<SessionRec, 'unhintedKeys' | 'alwaysHint' | 'sessionConfusions'>>,
   ) {
+    // 短练不写快照或成绩。带课号的普通加练上传后会触发服务端救援解锁。
+    if (route.reviewFor) return;
     return this.save(
       run,
       'drill',
@@ -1132,6 +1251,7 @@ export class AppState {
     }
   }
 
+  /** 正课未过且还未触发救援时，仅为当前结果保留一次短练。 */
   async finishLesson(
     lesson: Lesson,
     summary: SessionSummary &
@@ -1179,6 +1299,7 @@ export class AppState {
       nextLessonId: nextLesson && this.isUnlocked(nextLesson.id) ? nextLesson.id : undefined,
       kind: 'lesson',
       coralDrill,
+      quickReview: !stars && !needRescue ? buildQuickReview(lesson, summary, ime) : undefined,
       summary: rest,
       confusions: summarizeConfusions(summary.observations),
       stars,
@@ -1190,6 +1311,7 @@ export class AppState {
     };
   }
 
+  /** 短练只反馈实际按对的数量，跳过存档、奖励和进度计算。 */
   async finishDrill(
     route: Extract<Route, { name: 'drill' }>,
     summary: SessionSummary &
@@ -1201,6 +1323,18 @@ export class AppState {
       LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id),
     );
     const saved = await this.saveDrill(route, summary, run, extras);
+    if (!saved) {
+      const { observations: _, score: _score, breakdown: _breakdown, ...rest } = summary;
+      return {
+        runId: run.runId,
+        kind: 'drill',
+        reviewFor: route.reviewFor,
+        summary: rest,
+        passed: summary.complete,
+        stars: 0,
+        needRescue: false,
+      };
+    }
     const correct = route.coralFor ? coralCorrect(summary.observations, !!route.ime) : undefined;
     const { observations: _, ...rest } = summary;
     return {
@@ -1228,6 +1362,7 @@ export class AppState {
   /** 家庭共享条目先存本机，后续同步按服务端规则确认。 */
   async saveFamilyItem(
     item: Omit<FamilyItem, 'ver' | 'createdAt' | 'updatedAt' | 'familyId' | 'memberId'>,
+    expectedVersion?: number,
   ) {
     if (!this.repo || !this.family || !this.profile) throw new Error('请先选择档案');
     const saved = await this.repo.saveFamilyItem(
@@ -1237,6 +1372,7 @@ export class AppState {
         memberId: this.profile.id,
       },
       this.pinOk,
+      expectedVersion,
     );
     this.dataRev++;
     this.changes?.postMessage(true);
