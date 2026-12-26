@@ -423,10 +423,21 @@
   /* 键盘皮肤和套装键盘共用货架，超出时滚动并保留清晰的插画。 */
   .keyboard-catalog {
     grid-template-rows: none;
-    grid-auto-rows: minmax(120px, max-content);
     overflow-y: auto;
     padding: 2px 3px 5px 2px;
     scrollbar-width: thin;
+  }
+  @media (width > 979px) {
+    .keyboard-catalog {
+      grid-auto-rows: minmax(min-content, max-content);
+    }
+    .keyboard-catalog .outfit {
+      min-height: 120px;
+    }
+    /* 保留插画的最小高度，避免 SVG 的固有尺寸撑大整行。 */
+    .keyboard-catalog .art {
+      contain: size;
+    }
   }
   .outfit {
     position: relative;
