@@ -432,7 +432,7 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await expectHands(page, 'KeyF');
   await expectHandShadows(page);
   const viewport = page.viewportSize()!;
-  await page.setViewportSize({ width: 900, height: 640 });
+  await page.setViewportSize({ width: 1024, height: 640 });
   await expectHandShadows(page);
   await page.setViewportSize(viewport);
   await expectHandShadows(page);

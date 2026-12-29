@@ -397,53 +397,62 @@
       </div>
     {/if}
     {#if !fullHarbor}
-      {#if unlocked.length}
-        <header class="sign">
-          <h2>现在就能玩</h2>
-          <span>用刚学会的键就能出发</span>
-        </header>
-        <div class="tiles cards">
-          {#each unlocked as a, i (a.id)}
-            {@const saved = saves.find((d) => d.id === a.id)}
-            <button
-              data-entry={a.id}
-              class="card"
-              style={lookStyle(a.id)}
-              style:--i={i}
-              onclick={() => openActivity(a.id, saved)}
-            >
-              <span class="art"><ActivityEmblem id={a.id} size={58} /></span>
-              <span class="body">
-                <strong>{a.title}</strong>
-                <small>{a.desc}</small>
-              </span>
-              {#if saved}<span class="chip">有存档</span>{/if}
-            </button>
-          {/each}
+      <div
+        class:paired={unlocked.length > 0 &&
+          unlocked.length <= 2 &&
+          previewPool.length > 0 &&
+          previewPool.length <= 2}
+        class="entry-groups"
+      >
+        <div class="entry-column">
+          {#if unlocked.length}
+            <header class="sign">
+              <h2>现在就能玩</h2>
+              <span>用刚学会的键就能出发</span>
+            </header>
+            <div class="tiles cards">
+              {#each unlocked as a, i (a.id)}
+                {@const saved = saves.find((d) => d.id === a.id)}
+                <button
+                  data-entry={a.id}
+                  class="card"
+                  style={lookStyle(a.id)}
+                  style:--i={i}
+                  onclick={() => openActivity(a.id, saved)}
+                >
+                  <span class="art"><ActivityEmblem id={a.id} size={58} /></span>
+                  <span class="body">
+                    <strong>{a.title}</strong>
+                    <small>{a.desc}</small>
+                  </span>
+                  {#if saved}<span class="chip">有存档</span>{/if}
+                </button>
+              {/each}
+            </div>
+          {:else}
+            <p class="ptip">通关 1-1（学会 F 和 J）后就会开放第一批出海玩法。</p>
+          {/if}
         </div>
-      {:else}
-        <p class="ptip">通关 1-1（学会 F 和 J）后就会开放第一批出海玩法。</p>
-      {/if}
-
-      {#if previewPool.length}
-        <header class="sign">
-          <h2>下一站预告</h2>
-          <span>再打通几课就能解锁</span>
-        </header>
-        <div class="tiles cards">
-          {#each previewPool as item, i (item.id)}
-            <button class="card locked" style={lookStyle(item.id)} style:--i={i} disabled>
-              <span class="art"><ActivityEmblem id={item.id} size={58} /></span>
-              <span class="body">
-                <strong>{item.title}</strong>
-                <small>{item.unlockHint}</small>
-              </span>
-              <span class="chip lock"><Icon name="lock" size={12} /> 未开放</span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-
+        {#if previewPool.length}
+          <div class="entry-column">
+            <header class="sign">
+              <h2>下一站预告</h2>
+              <span>再打通几课就能解锁</span>
+            </header>
+            <div class="tiles cards">
+              {#each previewPool as item, i (item.id)}
+                <button class="card locked" style={lookStyle(item.id)} style:--i={i} disabled>
+                  <span class="art"><ActivityEmblem id={item.id} size={58} /></span>
+                  <span class="body">
+                    <strong>{item.title}</strong>
+                    <small>{item.unlockHint}</small>
+                  </span>
+                  <span class="chip lock"><Icon name="lock" size={12} /> 未开放</span>
+                </button>
+              {/each}
+            </div>
+          </div>{/if}
+      </div>
       {#if totalLocked > previewPool.length}
         <div class="catalog-toggle">
           <button class="cap btn small" onclick={() => (showAllLocked = !showAllLocked)}>
@@ -852,6 +861,27 @@
     .scene {
       max-height: 170px;
       margin-top: -16px;
+    }
+  }
+
+  .entry-groups,
+  .entry-column {
+    display: grid;
+    gap: 16px;
+    align-content: start;
+  }
+  .entry-groups {
+    gap: 24px;
+  }
+  @media (min-width: 1120px) {
+    .paired {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .paired .entry-column {
+      grid-template-rows: auto 1fr;
+    }
+    .paired .cards {
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
     }
   }
 </style>

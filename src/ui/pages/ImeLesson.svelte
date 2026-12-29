@@ -1,5 +1,6 @@
 <!-- 中文课用输入法打汉字，按上屏的字逐字比对，按错就停，选对才前进。by AI.Coding -->
 <script lang="ts">
+  import { onWindowInactive } from '../../desktop';
   import { onDestroy, onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { ActiveSample } from '../../engine/rest';
@@ -318,13 +319,13 @@
     const onVis = () => document.visibilityState === 'hidden' && pause();
     const onHide = () => void save();
     window.addEventListener('keydown', onKey);
-    window.addEventListener('blur', onBlur);
+    const detachInactive = onWindowInactive(onBlur);
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pagehide', onHide);
     return () => {
       clearInterval(tick);
       window.removeEventListener('keydown', onKey);
-      window.removeEventListener('blur', onBlur);
+      detachInactive();
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', onHide);
     };

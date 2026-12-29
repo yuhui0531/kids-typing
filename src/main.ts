@@ -1,6 +1,6 @@
 import { mount } from 'svelte';
 import './fonts.css';
 import './app.css';
-import App from './App.svelte';
+import DesktopGate from './DesktopGate.svelte';
 
-export default mount(App, { target: document.getElementById('app')! });
+mount(DesktopGate, { target: document.getElementById('app')! });

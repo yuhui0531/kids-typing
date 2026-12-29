@@ -69,7 +69,10 @@
     color: var(--ink-soft);
   }
   .sync:not(.cap) {
-    padding: 5px 12px;
+    padding: 4px 12px;
+    min-height: 40px;
+    min-width: 40px;
+    justify-content: center;
     border: 0;
     border-radius: 99px;
   }
@@ -92,19 +95,19 @@
   }
   .ok {
     background: color-mix(in srgb, var(--good) 16%, white);
-    color: var(--good);
+    color: var(--good-ink);
   }
   .warn {
     background: color-mix(in srgb, var(--ring) 35%, white);
-    color: #a86a00;
+    color: var(--warn-ink);
   }
   .bad {
     background: color-mix(in srgb, var(--bad) 14%, white);
-    color: var(--bad);
+    color: var(--bad-ink);
   }
   .busy {
     background: color-mix(in srgb, var(--index) 15%, white);
-    color: var(--index);
+    color: var(--action-blue);
   }
   .busy :global(.icon) {
     animation: spin 1s linear infinite;
@@ -119,13 +122,14 @@
       display: none;
     }
   }
-  /* 窄屏只留云朵图标，颜色还看得出状态 */
+  /* 异常状态保留文字说明，窄窗可换行。 */
   @media (max-width: 860px) {
-    .sync:not(.cap) .txt {
+    .sync:not(.cap):is(.ok, .busy) .txt {
       display: none;
     }
     .sync:not(.cap) {
-      padding: 7px;
+      padding: 8px;
+      white-space: normal;
     }
   }
   @media (prefers-reduced-motion: reduce) {

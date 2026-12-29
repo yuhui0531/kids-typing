@@ -100,7 +100,7 @@
   });
   const week = $derived(weekMinutes(sessions, now));
   const todayIdx = $derived(weekday(now));
-  const maxMin = $derived(Math.max(15, ...week));
+  const maxMin = $derived(Math.max(1, ...week));
   /** 学习效果样本：完成的有效练习（不算引导课） */
   const samples = $derived(sessions.filter(isSample));
   const D14 = 14 * 86400000;
@@ -430,7 +430,7 @@
         <div class="heatlegend">很熟<span></span>要加油</div>
       </header>
       {#if finger && !readonly}<div><FingerDrillButton {finger} {sessions} /></div>{/if}
-      <Keyboard platform={isMac ? 'mac' : 'win'} {heat} />
+      <div class="heat-scroll"><Keyboard platform={isMac ? 'mac' : 'win'} {heat} /></div>
       <div class="chips">
         {#each chips as c (c.key + c.text)}
           <div class="cap chip" style:background={c.bg}>
@@ -452,7 +452,9 @@
         {#each week as m, i (i)}
           <div class:today={i === todayIdx}>
             <span>{m >= 1 ? `${Math.round(m)}分` : m > 0 ? `${Math.ceil(m * 60)}秒` : ''}</span>
-            <i style:height="{(m / maxMin) * 100}%"></i>{i === todayIdx ? '今天' : DAYS[i]}
+            <i class:empty={m === 0} style:height="{(m / maxMin) * 100}%"></i>{i === todayIdx
+              ? '今天'
+              : DAYS[i]}
           </div>
         {/each}
       </div>
@@ -476,7 +478,7 @@
     </section>
   </div>
 
-  <div class="two">
+  <div class="two" class:early={trendPts.length < 2}>
     <section class="cap pcard2">
       <header>
         <span class="pbadge c-green"><Icon name="sparkle" /></span>
@@ -991,5 +993,47 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+  }
+
+  .heat-scroll {
+    overflow-x: auto;
+    padding-bottom: 12px;
+  }
+  .heat-scroll :global(.kb) {
+    min-width: 630px;
+  }
+  .stats .stat {
+    border: 2px solid #2a28382b;
+    border-radius: 16px;
+    box-shadow: none;
+  }
+  .stat:not(:first-child) .stat-ico {
+    background: none;
+    border: 0;
+    color: var(--ink-soft);
+    width: 28px;
+  }
+  .stats .stat:first-child {
+    background: #fff2cf;
+  }
+  .stats .stat small {
+    font-weight: 500;
+    text-wrap: balance;
+  }
+  .early {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  @media (min-width: 960px) {
+    .early .fingers {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 32px;
+    }
+    .early section:first-child {
+      flex-direction: row;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
   }
 </style>

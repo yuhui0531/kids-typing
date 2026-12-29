@@ -245,6 +245,9 @@
         </span>
       </header>
 
+      {#if selectedItems.length < SHOWCASE_LIMIT}
+        <small class="showcase-hint">点下方已得到的徽章或藏品别上来</small>
+      {/if}
       <div class="showcase-selected-grid" bind:this={slots} aria-busy={saving}>
         {#each { length: slotCount } as _, slotIndex (slotIndex)}
           {@const item = selectedItems[slotIndex]}
@@ -339,7 +342,6 @@
                 <Icon name="medal" size={24} />
               </span>
               <b>第 {slotIndex + 1} 个展位</b>
-              <small>点下方已得到的徽章或藏品别上来</small>
             </div>
           {/if}
         {/each}
@@ -530,13 +532,12 @@
 
   .showcase-slot-empty {
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    text-align: center;
-    gap: 6px;
-    min-height: 146px;
-    padding: 16px 14px;
+    min-height: 88px;
+    flex-direction: row;
+    gap: 12px;
+    padding: 12px;
     border-radius: 18px;
     border: 2.5px dashed color-mix(in srgb, var(--ink) 28%, transparent);
     background: color-mix(in srgb, var(--paper) 82%, #fff);
@@ -548,7 +549,8 @@
     color: var(--ink);
   }
 
-  .showcase-slot-empty small {
+  .showcase-hint {
+    color: var(--ink-soft);
     font-size: 12.5px;
     line-height: 1.45;
   }

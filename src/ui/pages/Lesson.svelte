@@ -97,7 +97,6 @@
   const isQuiz = lesson?.kind === 'quiz';
   const isPostureOnly = lesson?.id === '0-1';
   const platform = isMac ? 'mac' : 'win';
-  const isIpad = /iPad/.test(navigator.userAgent) || (isMac && navigator.maxTouchPoints > 1);
 
   // 弱键在开局时取一次，结算复用这份快照。
   const bountyWeak = lesson ? weakKeys(app.keyStats, lesson.learned, BOUNTY_MAX_WEAK_KEYS) : [];
@@ -782,11 +781,9 @@
     else await flush();
   }
 
-  const imeTip = isIpad
-    ? '按一下键盘上的 <span class="kbd">🌐</span> 地球键<br>切回英文，再继续打字'
-    : isMac
-      ? '按一下 <span class="kbd">Caps Lock</span> 或 <span class="kbd">⌃ 空格</span><br>切回英文，再继续打字'
-      : '按一下 <span class="kbd">Shift</span> 切回英文，<br>再继续打字';
+  const imeTip = isMac
+    ? '按一下 <span class="kbd">Caps Lock</span> 或 <span class="kbd">⌃ 空格</span><br>切回英文，再继续打字'
+    : '按一下 <span class="kbd">Shift</span> 切回英文，<br>再继续打字';
 </script>
 
 <section
@@ -1379,5 +1376,25 @@
   }
   .pause-actions .btn {
     min-height: 44px;
+  }
+
+  .stage .bubble b {
+    white-space: nowrap;
+  }
+  .ready-veil > .ready-actions {
+    min-width: 0;
+    width: 100%;
+  }
+  .ready-veil .sheet {
+    max-inline-size: min(620px, 100%);
+    min-width: 0;
+    overflow-y: auto;
+  }
+  .ready-veil .steps .kbd {
+    padding-inline: 6px;
+    margin-inline: 2px;
+  }
+  .ready-veil .steps div:nth-child(2) {
+    width: 174px;
   }
 </style>

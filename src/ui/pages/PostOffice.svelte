@@ -1,5 +1,6 @@
 <!-- 邮局档位、分段存档与护眼安全点。by AI.Coding -->
 <script lang="ts">
+  import { onWindowInactive } from '../../desktop';
   import ShellCoin from '../components/ShellCoin.svelte';
   import Keyboard from '../components/Keyboard.svelte';
   import Hands, { HAND_OPACITY } from '../components/Hands.svelte';
@@ -193,12 +194,12 @@
       if (document.visibilityState === 'hidden') hide();
     };
     window.addEventListener('pagehide', hide);
-    window.addEventListener('blur', hide);
+    const detachInactive = onWindowInactive(hide);
     document.addEventListener('visibilitychange', onVis);
     return () => {
       clearInterval(timer);
       window.removeEventListener('pagehide', hide);
-      window.removeEventListener('blur', hide);
+      detachInactive();
       document.removeEventListener('visibilitychange', onVis);
     };
   });

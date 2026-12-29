@@ -1,5 +1,7 @@
 // 把 window 上的 keydown 统一转成 KeyInput（design.md 3.3）。英文课不聚焦任何可编辑元素。by AI.Coding
 
+import { onWindowInactive } from '../desktop';
+
 export type PauseReason = 'blur' | 'hidden' | 'fullscreen';
 
 export type KeyInput =
@@ -181,13 +183,13 @@ export function attachKeyboard(
   const capture = !!opts.answerTarget;
   window.addEventListener('keydown', onKey, capture);
   window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', onBlur);
+  const detachInactive = onWindowInactive(onBlur);
   document.addEventListener('visibilitychange', onVis);
   document.addEventListener('fullscreenchange', onFs);
   return () => {
     window.removeEventListener('keydown', onKey, capture);
     window.removeEventListener('keyup', onKeyUp);
-    window.removeEventListener('blur', onBlur);
+    detachInactive();
     document.removeEventListener('visibilitychange', onVis);
     document.removeEventListener('fullscreenchange', onFs);
   };

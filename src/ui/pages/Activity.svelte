@@ -1,5 +1,6 @@
 <!-- 活动统一外壳，玩法界面只处理本局任务与观测。by AI.Coding -->
 <script lang="ts">
+  import { onWindowInactive } from '../../desktop';
   import ShellCoin from '../components/ShellCoin.svelte';
   import { onMount, type Component } from 'svelte';
   import {
@@ -812,7 +813,7 @@
     };
     window.addEventListener('beforeprint', beforePrint);
     window.addEventListener('afterprint', afterPrint);
-    window.addEventListener('blur', hide);
+    const detachInactive = onWindowInactive(hide);
     window.addEventListener('pagehide', hide);
     document.addEventListener('visibilitychange', visibility);
     return () => {
@@ -820,7 +821,7 @@
       clearInterval(timer);
       window.removeEventListener('beforeprint', beforePrint);
       window.removeEventListener('afterprint', afterPrint);
-      window.removeEventListener('blur', hide);
+      detachInactive();
       window.removeEventListener('pagehide', hide);
       document.removeEventListener('visibilitychange', visibility);
       if (!redirect && phase === 'run') hide();

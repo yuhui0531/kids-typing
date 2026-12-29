@@ -1,5 +1,6 @@
 <!-- 选档案 / 新建档案（选头像即可，名字可选）。by AI.Coding -->
 <script lang="ts">
+  import { memberLabel } from '../../activities/islands/history';
   import { tick } from 'svelte';
   import { unlockAudio } from '../../audio/sound';
   import { AVATARS, featuredAvatarIds } from '../art';
@@ -254,7 +255,7 @@
                   style:--nickname-gradient={gradient}
                   style:--nickname-outline={memberNameOutline(p.settings.nicknameColor)}
                 >
-                  {p.name ?? '小伙伴'}
+                  {memberLabel(p, app.profiles)}
                 </span>
               </span>
               <MiniBadgeStrip items={badges} decorative />

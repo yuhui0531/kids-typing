@@ -1,5 +1,6 @@
 <!-- 家长区：家长 PIN → 家庭账户 / 备份 / 档案。家庭工具箱。by AI.Coding -->
 <script lang="ts">
+  import { memberLabel } from '../../activities/islands/history';
   import { tick } from 'svelte';
   import PinField from '../components/PinField.svelte';
   import MemberDeletion from '../components/MemberDeletion.svelte';
@@ -423,7 +424,7 @@
                     <div class="rhead">
                       <Avatar name={p.avatar} frame={p.settings.avatarFrame} size={44} />
                       <div class="rhead-meta">
-                        <b>{p.name ?? '（没起名）'}</b>
+                        <b>{memberLabel(p, app.profiles)}</b>
                         {#if r}
                           <span class="pill" class:ok={(daysSince(r.lastAt) ?? 9) <= 1}>
                             {lastText(r)}
@@ -453,6 +454,7 @@
                               class:met={m >= GOAL_MINUTES}
                             >
                               <i
+                                class:empty={m === 0}
                                 style:height="{Math.min(100, (m / (GOAL_MINUTES * 2)) * 100)}%"
                                 title={formatPracticeTime(m)}
                               ></i>
@@ -561,7 +563,7 @@
                     <input
                       class="nick"
                       maxlength={MAX_NICKNAME_LENGTH}
-                      placeholder="（没起名）"
+                      placeholder={p.name ? '（没起名）' : memberLabel(p, app.profiles)}
                       aria-label="孩子昵称"
                       value={nameDraft[p.id] ?? p.name ?? ''}
                       oninput={(e) => (nameDraft[p.id] = e.currentTarget.value)}
@@ -806,9 +808,9 @@
   .report-card {
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    padding: 18px 20px;
-    border-radius: 20px;
+    gap: 16px;
+    padding: 16px;
+    border-radius: 14px;
     background: var(--paper-2);
     border: 2px solid color-mix(in srgb, var(--ink) 22%, transparent);
   }
@@ -840,10 +842,10 @@
     flex-direction: column;
     justify-content: space-between;
     gap: 8px;
-    padding: 12px 14px;
-    border-radius: 16px;
+    padding: 12px 16px;
+    border-radius: 12px;
     background: var(--card);
-    border: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
+    font-variant-numeric: tabular-nums;
   }
   .rbars-cap {
     font-size: 13px;
@@ -866,11 +868,11 @@
   }
   .rnums {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px 14px;
-    padding: 12px 14px;
-    border-radius: 16px;
+    gap: 12px 16px;
+    padding: 12px 16px;
+    border-radius: 12px;
     background: var(--card);
-    border: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
+    font-variant-numeric: tabular-nums;
   }
   .person-list {
     display: flex;
@@ -880,9 +882,9 @@
   .person-card {
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    padding: 16px 18px;
-    border-radius: 18px;
+    gap: 16px;
+    padding: 16px;
+    border-radius: 14px;
     background: var(--paper);
     border: 2px solid color-mix(in srgb, var(--ink) 20%, transparent);
   }
@@ -890,7 +892,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 14px;
+    gap: 16px;
   }
   .person-actions {
     display: flex;
@@ -902,20 +904,19 @@
   .prefs-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+    gap: 16px;
   }
   .pref-group {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     padding: 12px 14px;
     border-radius: 14px;
     background: var(--card);
-    border: 2px solid color-mix(in srgb, var(--ink) 14%, transparent);
   }
   .pref-title {
     font-size: 13px;
-    font-weight: 800;
+    font-weight: 600;
     color: var(--ink-soft);
     letter-spacing: 0.5px;
   }
@@ -924,7 +925,7 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     font-size: 15px;
     color: var(--ink-soft);
   }
@@ -934,7 +935,7 @@
   .range-wrap {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
   }
   .opacity-range {
     appearance: none;

@@ -1,5 +1,6 @@
 <!-- 家庭总览、各项领奖台和每周打卡使用同一周次。by AI.Coding -->
 <script lang="ts">
+  import { memberLabel } from '../../activities/islands/history';
   import { onMount, untrack } from 'svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import { BOARD_MIN_CHARS, BOARD_MIN_SAMPLES, type BoardRow } from '../../engine/metrics';
@@ -126,6 +127,10 @@
     rows.reduce((a, r) => a + (r[k] ?? 0), 0);
   const find = (rows: BoardRow[] | undefined, id: string) => rows?.find((r) => r.memberId === id);
   const isMe = (r: BoardRow) => r.memberId === app.profile?.id;
+  function displayName(row: BoardRow) {
+    const profile = app.profiles.find((p) => p.id === row.memberId);
+    return profile ? memberLabel(profile, app.profiles) : row.nickname || '小伙伴';
+  }
   const speedSourceLabel = {
     ime: '只练了中文课',
     postcard: '只练了漂流瓶邮局',
@@ -232,6 +237,8 @@
       ? rows[0]!.days?.map((_, i) => rows.some((r) => (r.days?.[i] ?? 0) > 0)).filter(Boolean)
           .length
       : 0;
+    // 接口按成员四舍五入到分钟。每名有记录但被舍为零的人练习不足半分钟。
+    const short = rows.filter((r) => r.minutes === 0 && r.count > 0).length;
     const item = (
       k: 'count' | 'minutes' | 'chars',
       t: string,
@@ -243,8 +250,18 @@
       unit,
       icon,
       color,
-      v: sum(rows, k),
-      d: old && old[0]?.[k] !== undefined ? sum(rows, k) - sum(old, k) : null,
+      v:
+        k === 'minutes' && rows.some((r) => r.minutes === undefined)
+          ? '–'
+          : k === 'minutes' && short && !sum(rows, k)
+            ? '<' + Math.ceil(short / 2)
+            : sum(rows, k),
+      d:
+        k === 'minutes' && (short || old?.some((r) => r.count && !r.minutes))
+          ? null
+          : old && old[0]?.[k] !== undefined
+            ? sum(rows, k) - sum(old, k)
+            : null,
     });
     return [
       item('count', '有效练习', '次', 'book', 'c-sea'),
@@ -287,11 +304,10 @@
     const fast = board.speed.find((r) => r.rank === 1);
     const hard = board.effort?.find((r) => r.rank === 1);
     const up = people.filter((p) => (p.dSpeed ?? 0) > 0).sort((a, b) => b.dSpeed! - a.dSpeed!)[0];
-    if (up) return `${up.r.nickname ?? '有人'}比${compareWeek}快了 ${up.dSpeed} 词/分，进步真大！`;
+    if (up) return `${displayName(up.r)}比${compareWeek}快了 ${up.dSpeed} 词/分，进步真大！`;
     if (fast)
-      return `${fast.nickname ?? ''}${back ? '上周' : '这周'}打得最快：${Math.round(fast.value!)} 词/分！`;
-    if (hard)
-      return `${hard.nickname ?? '小伙伴'}最勤快，${period}完成了 ${hard.value} 次有效练习！`;
+      return `${displayName(fast)}${back ? '上周' : '这周'}打得最快：${Math.round(fast.value!)} 词/分！`;
+    if (hard) return `${displayName(hard)}最勤快，${period}完成了 ${hard.value} 次有效练习！`;
     return back ? '上周大家都在休息呢。' : '这周还没人上榜，一起去练一节吧！';
   });
 
@@ -411,7 +427,7 @@
                         <span class="ava">
                           <Avatar name={r.avatar} size={r.rank === 1 ? 72 : 56} />
                         </span>
-                        <b class="name">{r.nickname ?? ''}</b>
+                        <b class="name">{displayName(r)}</b>
                         <span class="score">{b.fmt(r.value!)}<small>{b.unit}</small></span>
                       </div>
                       <div class="step"><span>{r.rank}</span></div>
@@ -456,7 +472,7 @@
                   <li class:me={isMe(r)}>
                     <span class="rk">{r.rank}</span>
                     <Avatar name={r.avatar} size={36} />
-                    <b>{r.nickname ?? ''}</b>
+                    <b>{displayName(r)}</b>
                     <span class="v">{b.fmt(r.value!)}<small>{b.unit}</small></span>
                   </li>
                 {/each}
@@ -472,7 +488,7 @@
                     <Avatar name={r.avatar} size={36} />
                     <div class="wmain">
                       <div class="wtop">
-                        <b>{r.nickname ?? ''}</b>
+                        <b>{displayName(r)}</b>
                         <small>
                           {r.need
                             ? waitingLabel(r)
@@ -532,7 +548,7 @@
             {#each people as p (p.r.memberId)}
               <div class="gr" class:me={isMe(p.r)} role="row">
                 <span class="pn" role="cell">
-                  <Avatar name={p.r.avatar} size={40} /><b>{p.r.nickname ?? ''}</b>
+                  <Avatar name={p.r.avatar} size={40} /><b>{displayName(p.r)}</b>
                 </span>
                 <span class="days" role="cell">
                   {#each WEEK as d, i (d)}
@@ -551,7 +567,9 @@
                   {/each}
                 </span>
                 <span class="m" role="cell" data-k="时长">
-                  {p.r.minutes ?? '–'}<small>分钟</small>
+                  {p.r.minutes === 0 && p.r.count > 0 ? '<1' : (p.r.minutes ?? '–')}<small>
+                    分钟
+                  </small>
                 </span>
                 <span class="m" role="cell" data-k="打对">
                   {p.r.chars?.toLocaleString() ?? '–'}<small>字</small>
@@ -877,10 +895,13 @@
   .sum > div {
     min-width: 0;
   }
+  .sum .delta {
+    white-space: nowrap;
+  }
   .sum small {
     display: block;
     color: var(--ink-soft);
-    font-weight: 700;
+    font-weight: 500;
     font-size: 13px;
   }
   .num {
@@ -900,11 +921,11 @@
   }
   .delta.up,
   .m em.up {
-    color: var(--good);
+    color: var(--good-ink);
   }
   .delta.down,
   .m em.down {
-    color: var(--bad);
+    color: var(--bad-ink);
   }
 
   /* 一周打卡 */
@@ -1071,5 +1092,16 @@
     .p1 .score {
       font-size: 26px;
     }
+  }
+
+  .sum:not(:first-child) .pbadge {
+    width: 24px;
+    background: none;
+    border: 0;
+    color: var(--ink-soft);
+  }
+  .num,
+  .m {
+    font-variant-numeric: tabular-nums;
   }
 </style>

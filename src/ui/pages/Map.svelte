@@ -909,6 +909,13 @@
     }
     .top .btn :global(.icon) {
       width: 17px;
+      flex: none;
+    }
+  }
+  @media (min-width: 980px) and (max-width: 1079px) {
+    .top .btn:not(.style-room, .medals-key) {
+      flex-direction: column;
+      gap: 4px;
     }
   }
   @media (max-width: 979px) {

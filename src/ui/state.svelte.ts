@@ -1,4 +1,5 @@
 // 应用路由、同步与全站护眼计时。by AI.Coding
+import { memberLabel } from '../activities/islands/history';
 import type { ActiveInterval } from '../engine/active-intervals';
 import type { IslandStyle } from '../engine/island-style';
 import { islandAppearance } from './island-appearance';
@@ -815,7 +816,7 @@ export class AppState {
   private announce(fresh: Record<string, number>) {
     const parts = Object.entries(fresh).flatMap(([id, n]) => {
       const p = this.profiles.find((x) => x.id === id);
-      return p ? [`「${p.name ?? '小伙伴'}」${n} 次`] : [];
+      return p ? [`「${memberLabel(p, this.profiles)}」${n} 次`] : [];
     });
     if (!parts.length || this.busy) return;
     this.notice = `收到别的设备上的新练习：${parts.join('、')}`;

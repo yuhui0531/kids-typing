@@ -73,7 +73,8 @@ button.cap:active,
   box-shadow: 0 2px 0 var(--ink);
 }
 .btn {
-  padding: 12px 22px;
+  border-radius: 14px;
+  padding: 12px 24px;
   font-family: var(--f-body);
   font-size: 20px;
   font-weight: 700;
@@ -89,7 +90,8 @@ button.cap:active,
   background: var(--ring);
 }
 .btn.small {
-  padding: 8px 14px;
+  border-radius: 12px;
+  padding: 8px 16px;
   font-size: 16px;
   box-shadow: 0 4px 0 var(--ink);
 }
@@ -256,7 +258,7 @@ body:has(.veil.on) :not(.veil, .veil *, :has(.veil.on)) {
   min-height: 48px;
 }
 .pcard2 {
-  padding: 18px 22px 22px;
+  padding: 16px 24px 24px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -274,13 +276,15 @@ body:has(.veil.on) :not(.veil, .veil *, :has(.veil.on)) {
 }
 .pcard2 > header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
 .pcard2 .ttl {
   font-family: var(--f-head);
   font-size: 24px;
-  flex: 1;
+  flex: 1 1 max-content;
+  text-wrap: balance;
 }
 .pbadge {
   width: 44px;

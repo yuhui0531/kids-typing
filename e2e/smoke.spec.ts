@@ -382,9 +382,15 @@ test('进度在 4-1 时复习 1-3，连续进入 1-4、1-5，地图仍指向 4-1
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.getByRole('button', { name: /前面的岛/ }).click();
   await expectClearMapScores(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expectClearMapScores(page);
+  const limit = page.getByRole('dialog', { name: '请放大浏览器窗口' });
+  await page.setViewportSize({ width: 1023, height: 768 });
+  await expect(limit).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Space');
+  await expect(limit).toBeVisible();
   await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(limit).toBeHidden();
+  await expectClearMapScores(page);
   await page.locator('.node', { hasText: '1-3' }).click();
   await page.getByRole('dialog', { name: /1-3/ }).getByRole('button', { name: '进行打字' }).click();
   expect(await finish('1-3')).not.toBe(original);
@@ -608,7 +614,7 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   await page.getByRole('button', { name: '开始 →' }).click();
   await finishOrientation(page);
   await chooseMember(page);
-  await page.locator('.kid:not(.add)', { hasText: '小伙伴' }).click();
+  await page.locator('.kid:not(.add)', { hasText: '小船员 1' }).click();
   await expect(page.locator('.node.cur')).toContainText('1-3');
   await page.context().setOffline(true);
   await page.getByRole('button', { name: /继续上课/ }).click();
@@ -633,11 +639,13 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   }
 });
 
-test('窄屏地图可用键盘查看进步并打开家长区', { tag: '@narrow' }, async ({ page }) => {
+test('极窄窗口放大后可用键盘查看进步并打开家长区', async ({ page }) => {
   await newProfileThrough11(page);
   await expect(page.locator('#result')).toBeVisible();
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('dialog', { name: '请放大浏览器窗口' })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole('button', { name: '我的进步' }).focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#progress')).toBeVisible();

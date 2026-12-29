@@ -1,5 +1,6 @@
 <!-- 结算页：成绩、达标建议与错键短练。by AI.Coding -->
 <script lang="ts">
+  import { memberLabel } from '../../activities/islands/history';
   import ShellCoin from '../components/ShellCoin.svelte';
   import { onMount } from 'svelte';
   import { resolveResultInvite } from '../next-practice';
@@ -137,7 +138,7 @@
   const participants = $derived(
     app.profiles.map((p) => ({
       id: p.id,
-      nickname: p.name,
+      nickname: memberLabel(p, app.profiles),
       avatar: p.avatar,
     })),
   );
@@ -852,21 +853,32 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 12px 14px;
+    padding: 12px 16px;
     border: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
     border-radius: 16px;
     background: var(--paper);
+  }
+  .stat:not(:first-child) .pbadge {
+    width: 24px;
+    background: none;
+    border: 0;
+    color: var(--ink-soft);
+  }
+  .stat:first-child {
+    background: #fff1ce;
+    border-color: #e4b755;
   }
   .stat .pbadge {
     flex: none;
   }
   .stat .v {
+    font-variant-numeric: tabular-nums;
     font: 800 30px/1 var(--f-num);
   }
   .stat .l {
     margin-top: 4px;
-    font-size: 13px;
-    font-weight: 700;
+    font-size: 14px;
+    font-weight: 500;
     color: var(--ink-soft);
   }
 
@@ -1325,6 +1337,16 @@
       align-items: center;
       text-align: center;
     }
+    .stat:not(:first-child) .pbadge {
+      width: 24px;
+      background: none;
+      border: 0;
+      color: var(--ink-soft);
+    }
+    .stat:first-child {
+      background: #fff1ce;
+      border-color: #e4b755;
+    }
     .stat .pbadge {
       width: 34px;
       height: 34px;
@@ -1333,6 +1355,22 @@
   @media (prefers-reduced-motion: reduce) {
     .confetti {
       display: none;
+    }
+  }
+
+  @media (min-width: 900px) {
+    .rcard.with-badges:has(.result-details details[open]):not(:has(.result-main details[open])) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .rcard.with-badges:has(.result-details details[open]):not(:has(.result-main details[open]))
+      > :is(.result-main, .result-details) {
+      margin-inline: 28px;
+    }
+    .rcard.with-badges:has(.result-details details[open]):not(:has(.result-main details[open]))
+      .result-main {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: center;
     }
   }
 </style>

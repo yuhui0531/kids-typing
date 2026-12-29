@@ -852,10 +852,12 @@
 .steps {
   display: flex;
   gap: 16px;
+  max-width: 100%;
 }
 .steps div {
-  width: 150px;
-  padding: 14px 8px;
+  width: 158px;
+  padding: 12px 6px;
+  text-wrap: balance;
   font-size: 17px;
   line-height: 1.4;
 }
@@ -1038,7 +1040,12 @@
   border: var(--bw) solid var(--ink);
   border-radius: 10px 10px 4px 4px;
   background: var(--index);
-  min-height: 6px;
+  min-height: 12px;
+}
+.bars i.empty,
+.rday i.empty {
+  min-height: 0;
+  border: 0;
 }
 .bars .today i {
   background: var(--ring);
@@ -1406,7 +1413,7 @@ input.name {
 }
 .rday i {
   width: 100%;
-  min-height: 4px;
+  min-height: 10px;
   border-radius: 6px 6px 3px 3px;
   background: color-mix(in srgb, var(--index) 45%, white);
 }
@@ -1511,7 +1518,7 @@ input.pin:focus {
 .stats {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
-  gap: 18px;
+  gap: 12px;
 }
 @media (max-width: 1300px) {
   .stats {
@@ -1522,9 +1529,10 @@ input.pin:focus {
   display: grid;
   grid-template-columns: auto 1fr;
   grid-template-rows: auto auto;
-  column-gap: 14px;
+  column-gap: 12px;
   align-items: center;
-  padding: 14px 18px;
+  padding: 16px;
+  font-variant-numeric: tabular-nums;
 }
 .stat .si {
   grid-row: 1 / 3;
@@ -1563,7 +1571,7 @@ input.pin:focus {
   flex: 1;
   min-height: 170px;
 }
-/* 窄屏上键盘比卡片宽时在卡片里横向滚动，不撑破页面 */
+/* 仅热图内的键盘允许横向滚动。 */
 #progress .pcard2 {
   min-width: 0;
   overflow-x: auto;
@@ -2384,7 +2392,8 @@ input.pin:focus {
     --row-step: calc(var(--fit-key) + var(--key-gap));
     width: min(100%, 1240px, 28 * var(--fit-key));
     flex: none;
-    margin-block: auto clamp(0px, 100cqh - var(--frame) - 5 * var(--fit-key), 2 * var(--row-step));
+    margin-block: clamp(0px, 100cqh - var(--frame) - 5 * var(--fit-key) - 2 * var(--row-step), 48px)
+      auto;
   }
   #practice .kb-wrap .k {
     height: var(--fit-key);

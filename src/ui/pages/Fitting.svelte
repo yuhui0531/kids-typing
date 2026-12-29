@@ -451,7 +451,12 @@
   <main inert={busy}>
     <div class="cap fitting-preview">
       <div class="scene particle-container">
-        <svg class="landscape" viewBox="0 0 960 308" preserveAspectRatio="none" aria-hidden="true">
+        <svg
+          class="landscape"
+          viewBox="0 0 960 308"
+          preserveAspectRatio="xMidYMid slice"
+          aria-hidden="true"
+        >
           <rect width="960" height="308" fill={palette.sky} />
           <!-- eslint-disable-next-line svelte/no-at-html-tags -- 共用地图的内置天空和地平线 -->
           {@html skyline(island, sunset)}
@@ -817,11 +822,18 @@
     border-bottom: var(--outline);
     container-type: size;
     overflow: hidden;
+    background: linear-gradient(var(--popup-sky) 34.7%, var(--popup-sea) 34.7%);
   }
   .landscape {
     display: block;
-    width: 100%;
+    width: min(100%, 312cqh);
+    margin-inline: auto;
     height: 100%;
+  }
+  @container (aspect-ratio > 240 / 77) {
+    .landscape {
+      mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent);
+    }
   }
   .landmark,
   .plants {

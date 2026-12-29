@@ -311,23 +311,25 @@
 
   <main class="voyages" inert={busy}>
     <div class="cap chart">
-      <div class="scene-box">
-        <IslandScene
-          {island}
-          mascot={islandAppearance(profile.islandStyle).mascot ?? -1}
-          current={level}
-          {mask}
-          {lastOpen}
-          best={progress.best.slice(island * 12, island * 12 + 12)}
-          stickerMask={stickers[island] ?? 0}
-          levelNames={course.levels.map((q) => q[0])}
-          onselect={(index) => (chosen = index)}
-        />
-        <div class="sign">
-          <b>{islandNames[island]}</b><span>{course.skill}</span><strong>{completed} / 12</strong>
-        </div>
-        <div class="sign star-count" title="每关只取最高星级，满星需要全部按对">
-          <Icon name="star" size={19} />{progress.totalStars} / 432 星
+      <div class="route-scroll">
+        <div class="scene-box">
+          <IslandScene
+            {island}
+            mascot={islandAppearance(profile.islandStyle).mascot ?? -1}
+            current={level}
+            {mask}
+            {lastOpen}
+            best={progress.best.slice(island * 12, island * 12 + 12)}
+            stickerMask={stickers[island] ?? 0}
+            levelNames={course.levels.map((q) => q[0])}
+            onselect={(index) => (chosen = index)}
+          />
+          <div class="sign">
+            <b>{islandNames[island]}</b><span>{course.skill}</span><strong>{completed} / 12</strong>
+          </div>
+          <div class="sign star-count" title="每关只取最高星级，满星需要全部按对">
+            <Icon name="star" size={19} />{progress.totalStars} / 432 星
+          </div>
         </div>
       </div>
       <div class="mission">
@@ -682,9 +684,15 @@
     display: flex;
     flex-direction: column;
   }
+  .route-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-x: auto;
+  }
   .scene-box {
     position: relative;
-    flex: 1;
+    min-width: 720px;
+    height: 100%;
   }
   .sign {
     position: absolute;

@@ -285,4 +285,14 @@
       transform: translateY(-3px) rotate(-5deg);
     }
   }
+
+  .stop:not(:disabled),
+  .stop.locked {
+    min-width: 40px;
+  }
+  @container (max-width:720px) {
+    .stop {
+      font-size: 14px;
+    }
+  }
 </style>

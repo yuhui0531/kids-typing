@@ -167,7 +167,7 @@
     justify-self: center;
     padding: 0;
     width: min(100%, 40px);
-    height: 34px;
+    height: 40px;
     font: 700 15px var(--f-num);
     color: var(--ink);
     border: 2px solid color-mix(in srgb, var(--ink) 28%, transparent);

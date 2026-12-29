@@ -523,10 +523,10 @@
     padding-right: 4px;
   }
   .swatches {
-    gap: clamp(9px, 0.8vw, 14px);
+    gap: 4px;
   }
   .swatches button {
-    width: clamp(22px, 1.85vw, 29px);
+    width: 40px;
     aspect-ratio: 1;
     border-radius: 50%;
     border: 1.5px solid var(--ink);
@@ -536,7 +536,7 @@
   }
   .swatches button[aria-pressed='true'] {
     outline: 2px solid var(--ink);
-    outline-offset: 2px;
+    outline-offset: 1px;
   }
   .tabs button:last-child {
     flex: 1.6;

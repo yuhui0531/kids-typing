@@ -78,7 +78,7 @@
     {#if app.syncState === 'error'}<br />{app.syncError}{/if}
   </div>
   {#if !online}<div class="ptip warn">没有网络，下面的操作要联网才能用</div>{/if}
-  <div class="prow">
+  <div class="prow account-actions">
     <button class="cap btn small" disabled={busy} onclick={() => app.syncNow()}>
       <Icon name="sync" size={18} /> 立即同步
     </button>
@@ -210,5 +210,15 @@
     margin-top: auto;
     padding-top: 12px;
     border-top: 2px dashed color-mix(in srgb, var(--ink) 16%, transparent);
+  }
+
+  .account-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+    gap: 16px 12px;
+  }
+  .account-actions .btn {
+    justify-content: center;
+    padding-inline: 8px;
   }
 </style>

@@ -350,8 +350,9 @@
   }
   .embed .card,
   .acc-page .card {
-    padding: 22px 28px 26px;
-    box-shadow: 0 10px 0 var(--ink);
+    padding: 24px;
+    border-radius: 20px;
+    box-shadow: 0 4px 0 #2a283840;
   }
   .hint {
     margin-top: -4px;
@@ -368,6 +369,8 @@
   .embed input.name,
   .acc-page input.name {
     width: 100%;
+    border-radius: 12px;
+    box-shadow: 0 2px 0 #2a283844;
   }
   .embed input.name:focus,
   .acc-page input.name:focus {
@@ -395,14 +398,14 @@
   }
   .top {
     display: flex;
-    gap: 14px;
+    gap: 16px;
     align-items: center;
     align-self: stretch;
   }
   .card {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     width: min(440px, 100%);
     padding: 24px;
     text-align: left;
@@ -410,7 +413,7 @@
   label {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     font-size: 16px;
   }
   .row {
@@ -456,7 +459,7 @@
   .side {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     animation: rise 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) 0.15s both;
   }
   .ttl {

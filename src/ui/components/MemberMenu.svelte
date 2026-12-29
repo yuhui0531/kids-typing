@@ -923,11 +923,12 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    min-height: 38px;
+    min-height: 40px;
+    flex-wrap: wrap;
   }
   .color-extras {
     display: grid;
-    grid-template-columns: repeat(8, 29px);
+    grid-template-columns: repeat(8, 40px);
     justify-content: start;
     margin-top: 4px;
   }
@@ -940,8 +941,8 @@
   .colors button {
     display: grid;
     place-items: center;
-    width: 29px;
-    height: 29px;
+    width: 40px;
+    height: 40px;
     border: 1.5px solid #d6cfc1;
     border-radius: 50%;
     padding: 3px;
@@ -1120,7 +1121,7 @@
   }
   @media (max-width: 440px) {
     .color-extras {
-      grid-template-columns: repeat(5, 34px);
+      grid-template-columns: repeat(5, 40px);
     }
     .dialog-actions > button {
       flex: 1;
