@@ -324,6 +324,10 @@ async function showCurrent(page: Page) {
     await later.click();
 }
 
+const lessonsToFourthIsland = LESSONS.filter(
+  (l) => l.unit >= 1 && l.unit <= 3 && l.kind === 'lesson' && l.id !== '1-1',
+);
+
 async function reachFourthIsland(page: Page) {
   await newProfileThrough11(page);
   await expect(page.locator('#result')).toBeVisible();
@@ -331,9 +335,7 @@ async function reachFourthIsland(page: Page) {
   const next = page.getByRole('button', { name: /下一课/ });
   const finish = finishLessonOn(page);
   let original = '';
-  for (const lesson of LESSONS.filter(
-    (l) => l.unit >= 1 && l.unit <= 3 && l.kind === 'lesson' && l.id !== '1-1',
-  )) {
+  for (const lesson of lessonsToFourthIsland) {
     await next.click();
     const prompt = await finish(lesson.id);
     if (lesson.id === '1-3') original = prompt;
@@ -426,21 +428,10 @@ test('进度在 4-1 时复习 1-3，连续进入 1-4、1-5，地图仍指向 4-1
   await expect(page.locator('#result')).toContainText('新纪录！');
 });
 
-test('漂流瓶邮局：短瓶先开放，长程可盖章续投，主线停在 4-1', async ({ page }) => {
-  test.setTimeout(120_000);
-  await reachFourthIsland(page);
-  await page.getByRole('button', { name: /漂流瓶邮局/ }).click();
-  await expect(page.getByRole('button', { name: '短瓶', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect(page.getByRole('button', { name: /长程瓶/ })).toBeDisabled();
-  await page.getByRole('button', { name: '地图', exact: true }).click();
-  await page.context().setOffline(true);
-
-  // 测试档案直接补 10-4，省去逐关练完；保留 4-1 验证邮局不会推进主线。
+/** 只补本用例离线测试家庭的先修课，重新选人让应用从数据库读取进度。 */
+async function seedPostOfficeLessons(page: Page, lessonIds: string[]) {
   await page.evaluate(
-    async (progress) => {
+    async ({ progress, lessonIds }) => {
       const familyDb = (await indexedDB.databases()).find((db) =>
         db.name?.startsWith('kids-typing-f-'),
       );
@@ -454,21 +445,43 @@ test('漂流瓶邮局：短瓶先开放，长程可盖章续投，主线停在 4
         const tx = db.transaction(['profiles', 'progress'], 'readwrite');
         const members = tx.objectStore('profiles').getAllKeys();
         members.onsuccess = () => {
-          tx.objectStore('progress').put({
-            ...progress,
-            profileId: members.result[0],
-            lessonId: '10-4',
-          });
+          for (const lessonId of lessonIds) {
+            tx.objectStore('progress').put({ ...progress, profileId: members.result[0], lessonId });
+          }
         };
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
       db.close();
     },
-    { ...emptyProgress(), stars: 1, firstPassedAt: Date.now() },
+    { progress: { ...emptyProgress(), stars: 1, firstPassedAt: Date.now() }, lessonIds },
   );
   await chooseMember(page);
   await page.locator('.kid:not(.add)').first().click();
+  await expect(page.locator('#map')).toBeVisible();
+}
+
+test('漂流瓶邮局：短瓶先开放，长程可盖章续投，主线停在 4-1', async ({ page }) => {
+  test.setTimeout(120_000);
+  // 上一用例已逐键走完前三岛。这里保留真实建档和首课，把时间留给长程瓶逐字输入。
+  await newProfileThrough11(page);
+  await expect(page.locator('#result')).toBeVisible();
+  await page.context().setOffline(true);
+  await page.keyboard.press('Escape');
+  await seedPostOfficeLessons(
+    page,
+    lessonsToFourthIsland.map((l) => l.id),
+  );
+  await showCurrent(page);
+  await expect(page.locator('.node.cur')).toContainText('4-1');
+  await page.getByRole('button', { name: /漂流瓶邮局/ }).click();
+  await expect(page.getByRole('button', { name: '短瓶', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByRole('button', { name: /长程瓶/ })).toBeDisabled();
+  await page.getByRole('button', { name: '地图', exact: true }).click();
+  await seedPostOfficeLessons(page, ['10-4']);
   await page.getByRole('button', { name: /漂流瓶邮局/ }).click();
   await page.getByRole('button', { name: '长程瓶', exact: true }).click();
   await page.getByRole('button', { name: '拆开漂流瓶 →' }).click();
