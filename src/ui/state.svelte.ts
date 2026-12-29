@@ -16,6 +16,7 @@ import type { RainEvidence } from '../engine/rain';
 import { coinsForRun } from '../engine/combo';
 import type { KeycapId } from '../engine/individual-keycaps';
 import { summarizeConfusions } from './next-practice';
+import { playedActivityIdSet } from '../engine/errands';
 import { AppRest } from '../engine/rest';
 import {
   fingeringLearned,
@@ -168,6 +169,14 @@ export interface LessonResult {
   quickReview?: QuickReview;
   reviewFor?: string;
   saveNotice?: string;
+  /** 只跟随本局的备份回执，不把历史记录或数据库连接带到结算页。 */
+  backup?: Promise<boolean>;
+  inviteHistory?: {
+    familyId: string;
+    profileId: string;
+    dataRev: number;
+    played: string[];
+  };
   confusions?: SuggestionContext['confusions'];
   postureTip?: PostureTip;
   fingerDrill?: FingerId;
@@ -206,6 +215,8 @@ interface PracticeRun extends Partial<ChallengeSnapshot> {
 }
 /** One pending result per tab. sessionStorage survives reload even if IndexedDB was blocked. */
 const PENDING_RESULT = 'kids-typing.pending-result.v1';
+const pendingResultKey = (familyId: string, runId: string | number) =>
+  `${PENDING_RESULT}.${familyId}.${runId}`;
 
 export class AppState {
   repo: Repo | null = null;
@@ -229,7 +240,8 @@ export class AppState {
   profile = $state<Profile | null>(null);
   progress = $state<Record<string, LessonProgress>>({});
   keyStats = $state<Record<string, KeyStat>>({});
-  sessions = $state<SessionRec[]>([]);
+  // 练习记录只整体替换，局末筛选和地图汇总无需给每个历史按键创建响应式代理。
+  sessions = $state.raw<SessionRec[]>([]);
   /** 当前成员完整历史中的课程分数，含上周之前的个人最佳。 */
   scoredLessons = $state.raw<SessionRec[]>([]);
   private activeRoute = $state<Route>({ name: 'profiles' });
@@ -452,25 +464,28 @@ export class AppState {
     const locked = await repo.getMeta('pendingPinLock');
     if (repo !== this.repo) return;
     this.pinLockPending ||= !!locked;
-    await this.recoverResults();
+    await this.recoverResults(true);
     if (repo !== this.repo) return;
     await repo.requeueUnconfirmedLessons();
     if (repo !== this.repo) return;
-    const [profiles, lastSyncAt, pending, last, chooseMember] = await Promise.all([
+    const [profiles, lastSyncAt, pending, last, chooseMember, snapshotPending] = await Promise.all([
       repo.listProfiles(),
       repo.getMeta('lastSyncAt'),
       repo.countOutbox(),
       repo.getMeta('lastMemberId'),
       repo.getMeta('chooseMemberOnStart'),
+      repo.getMeta('snapshotPending'),
     ]);
     if (repo !== this.repo) return;
     this.profiles = profiles;
     this.lastSyncAt = lastSyncAt;
     this.pending = pending;
     // 共用电脑可先选人。单人家庭、未启用时仍直接回到上次成员的地图。
-    if (chooseMember && profiles.length > 1) return;
-    const p = this.profiles.find((x) => x.id === last);
-    if (p && !this.recoveryPending) await this.selectProfile(p);
+    const choose = chooseMember && profiles.length > 1;
+    const p = !choose && this.profiles.find((x) => x.id === last);
+    // 自动进入档案时，补发勋章后再备份一次。停在选人页也要保护已落库的成绩。
+    if (p && !this.recoveryPending) await this.selectProfile(p, undefined, snapshotPending);
+    else if (snapshotPending) void this.backup(repo, false);
   }
 
   /** 登录或注册成功 */
@@ -763,6 +778,11 @@ export class AppState {
         // 上传已确认即可更新结算文案，慢速下载不影响这一状态。
         this.pending = pending;
         this.familyItemNotice = familyItemIssue;
+        // 在地图发起上传时可能还没开练。上传返回后再检查，避免在练习中启动整库下载。
+        if (kind === 'full' && this.busy) {
+          kind = 'push';
+          this.fullSyncOnReturn = true;
+        }
         const fresh = kind === 'full' ? await pullFamily(repo, signal) : undefined;
         if (signal.aborted || repo !== this.repo) return;
         if (kind === 'full') {
@@ -842,6 +862,7 @@ export class AppState {
   async afterDataReplaced() {
     const repo = this.repo;
     if (!repo) return;
+    repo.invalidateProgressSessions();
     const profiles = await repo.listProfiles();
     if (repo !== this.repo) return;
     if (this.busy || this.selecting || this.route.name === 'account') {
@@ -877,7 +898,7 @@ export class AppState {
   private selecting = false;
 
   /** 读取成功后才记住下一位成员。失败回到选人页，不能在旧页面留下新成员身份。 */
-  async selectProfile(p: Profile, destination: Route = { name: 'map' }) {
+  async selectProfile(p: Profile, destination: Route = { name: 'map' }, snapshotPending = false) {
     const repo = this.repo;
     if (!repo) return;
     const route = this.route;
@@ -892,7 +913,8 @@ export class AppState {
       await repo.setMeta('lastMemberId', p.id);
       if (!current()) return;
       setSound(p.settings.sound);
-      await this.checkBadges(current).catch(() => []); // 补发以前就该得的勋章（不弹提示）
+      const fresh = await this.checkBadges(current).catch(() => []); // 补发以前就该得的勋章（不弹提示）
+      snapshotPending ||= fresh.length > 0;
       if (!current()) return;
       this.gamesInRow = 0;
       this.route = destination;
@@ -907,6 +929,7 @@ export class AppState {
       }
       throw error;
     } finally {
+      if (snapshotPending && this.repo === repo) void this.backup(repo, false);
       if (sequence === this.selectSequence) {
         this.selecting = false;
         if (this.refreshOnReturn && !this.busy && this.route.name !== 'account') {
@@ -954,26 +977,29 @@ export class AppState {
   }
 
   /** 算一遍勋章；在最新档案上追加奖励。 */
-  async checkBadges(current = () => true): Promise<Badge[]> {
+  async checkBadges(current = () => true, history?: readonly SessionRec[]): Promise<Badge[]> {
     const profile = this.profile;
     const repo = this.repo;
     if (!profile || !repo) return [];
     // 从同一档案读取进度，异步刷新也不会把其他成员的进度混入。
     const [sessions, progress, familyItems, variantExposure] = await Promise.all([
-      repo.listSessions(profile.id),
+      history ?? repo.listSessions(profile.id),
       repo.getProgress(profile.id),
       repo.listFamilyItems('routebook'),
       repo.getVariantExposure(profile.id),
     ]);
     if (!current() || repo !== this.repo || this.profile?.id !== profile.id) return [];
-    const eligible = earnedBadges({
-      progress,
-      sessions,
-      games: profile.games ?? {},
-      memberId: profile.id,
-      familyItems,
-      variantExposure,
-    }).filter((b) => !profile.badges?.[b.id]);
+    const eligible = earnedBadges(
+      {
+        progress,
+        sessions,
+        games: profile.games ?? {},
+        memberId: profile.id,
+        familyItems,
+        variantExposure,
+      },
+      profile.badges,
+    );
     if (!eligible.length) return [];
     const { profile: updated, fresh } = await repo.awardBadges(
       profile.id,
@@ -1058,7 +1084,48 @@ export class AppState {
   recoveryPending = $state(0);
   recovering = $state(false);
 
-  async recoverResults() {
+  /** 兼容旧草稿及上次写 IndexedDB 失败的情况。只认本家庭、本成员、同玩法同局的完整交付。 */
+  restoreActivityDraft(activity: Activity, draft: ActivityRun): ActivityRun {
+    if (
+      draft.retryEvidence !== undefined ||
+      !this.family ||
+      this.profile?.id !== draft.profileId ||
+      activity.id !== draft.id
+    )
+      return draft;
+    try {
+      const raw = sessionStorage.getItem(pendingResultKey(this.family.id, draft.runId));
+      if (!raw) return draft;
+      const session = (JSON.parse(raw) as PracticeWrite).session;
+      const evidence = session?.activity;
+      if (
+        session?.kind !== 'activity' ||
+        !session.complete ||
+        session.profileId !== draft.profileId ||
+        session.refId !== draft.id ||
+        session.runId !== draft.runId ||
+        !Number.isFinite(session.startedAt) ||
+        !Number.isFinite(session.durationMs) ||
+        evidence?.payload === undefined
+      )
+        return draft;
+      return {
+        ...draft,
+        activityVer: evidence.activityVer,
+        seed: evidence.seed,
+        params: evidence.params,
+        payload: activity.scoring === 'creative' ? draft.payload : evidence.payload,
+        retryEvidence: evidence.payload,
+        startedAt: session.startedAt,
+        elapsedMs: session.durationMs,
+        activeIntervals: session.activeIntervals,
+      };
+    } catch {
+      return draft;
+    }
+  }
+
+  async recoverResults(opening = false) {
     const repo = this.repo;
     if (!repo || !this.family || this.recovering) return;
     let keys: string[];
@@ -1084,19 +1151,21 @@ export class AppState {
       }
       if (repo !== this.repo) return;
       this.recoveryPending = remaining;
-      if (this.ready && keys.length > remaining) await this.afterDataReplaced();
+      // 打开家庭时由选人流程统一刷新档案与快照，避免在补章之前写入旧档案。
+      if (!opening && this.ready && keys.length > remaining) {
+        void this.backup(repo, false);
+        await this.afterDataReplaced();
+      }
     } finally {
       this.recovering = false;
     }
   }
 
   private async commit(write: PracticeWrite) {
-    const journalKey =
-      PENDING_RESULT +
-      '.' +
-      this.family!.id +
-      '.' +
-      (write.session.runId ?? write.session.startedAt);
+    const journalKey = pendingResultKey(
+      this.family!.id,
+      write.session.runId ?? write.session.startedAt,
+    );
     let journaled = false;
     if (write.session.complete) {
       try {
@@ -1211,31 +1280,73 @@ export class AppState {
     );
   }
 
-  private async finishExtras() {
+  /** 失败不撤销成绩。结算页使用本局回执，其余入口用站内提示。 */
+  private async backup(repo: Repo, hasResult: boolean) {
+    try {
+      await repo.snapshot(true);
+      return true;
+    } catch {
+      if (!hasResult && this.repo === repo) {
+        this.notice = '成绩已保存在本机，自动备份未完成。';
+        clearTimeout(this.noticeTimer);
+        this.noticeTimer = setTimeout(() => (this.notice = ''), 6000);
+      }
+      return false;
+    }
+  }
+
+  /** 只读一次当前成员的历史。跨家庭切换时不把旧局的奖励和提示给新成员。 */
+  private async finishExtras(repo: Repo, run: PracticeRun, summary?: SessionSummary) {
+    const current = () => this.repo === repo && this.profile?.id === run.profileId;
+    if (!current()) return { badges: [] };
     this.requestSync(0);
+    const dataRev = this.dataRev;
+    const familyId = this.family!.id;
+    const sessions = await repo.listSessions(run.profileId).catch(() => undefined);
+    if (!current()) return { badges: [] };
     let saveNotice: string | undefined;
     let badges: Badge[] = [];
     try {
-      await this.repo!.snapshot();
+      badges = await this.checkBadges(current, sessions);
     } catch {
-      saveNotice = '成绩已保存在本机，自动备份未完成。';
+      saveNotice = '成绩已保存在本机。勋章将在下次进入档案时更新。';
     }
-    try {
-      badges = await this.checkBadges();
-    } catch {
-      saveNotice = (saveNotice ?? '成绩已保存在本机。') + '勋章将在下次进入档案时更新。';
-    }
-    return { badges, saveNotice };
+    const feedback =
+      summary && sessions && current() ? await this.finishFingering(run, summary, sessions) : {};
+    const inviteHistory =
+      summary && sessions
+        ? {
+            familyId,
+            profileId: run.profileId,
+            dataRev,
+            played: [...playedActivityIdSet(undefined, sessions)],
+          }
+        : undefined;
+    // 落库和授章完成后就可以展示结果。快照独立写入，未完成时重开家庭库可补做。
+    const backup = this.backup(repo, !!summary);
+    return { badges, saveNotice, backup, inviteHistory, ...feedback };
   }
 
-  /** 课后反馈单独读取历史，读取失败也能照常看到结算和奖励。 */
-  private async finishFingering(run: PracticeRun, summary: SessionSummary) {
+  /** byProfile 索引按时间、主键升序。只取最近五局和最近三次有结论的姿势。 */
+  private async finishFingering(
+    run: PracticeRun,
+    summary: SessionSummary,
+    history: readonly SessionRec[],
+  ) {
     if (!this.repo || this.profile?.id !== run.profileId) return {};
     const repo = this.repo;
     const profile = this.profile;
     try {
-      const sessions = await repo.listSessions(profile.id);
-      if (this.repo !== repo || this.profile?.id !== profile.id) return {};
+      const sessions: SessionRec[] = [];
+      let needed = summary.posture?.flag === 'hunt' || summary.posture?.flag === 'peek' ? 3 : 0;
+      for (let i = history.length - 1; i >= 0 && (sessions.length < 5 || needed > 0); i--) {
+        const row = history[i]!;
+        if (!row.complete) continue;
+        const known = row.posture && row.posture.flag !== 'unknown';
+        if (known) needed--;
+        if (sessions.length < 5 || known) sessions.push(row);
+      }
+      sessions.reverse();
       const tip = fingeringTip(sessions, summary.posture);
       const fingerDrill = suggestedFinger(
         sessions,
@@ -1261,6 +1372,7 @@ export class AppState {
     ime?: readonly ImeWord[],
     extras?: Partial<Pick<SessionRec, 'unhintedKeys' | 'alwaysHint' | 'sessionConfusions'>>,
   ): Promise<LessonResult> {
+    const repo = this.repo!;
     const reviewing = lesson.id !== this.nextLesson?.id;
     const stars = lessonStars(lesson, summary);
     const wasUnlocked = new SvelteSet(
@@ -1293,8 +1405,7 @@ export class AppState {
           }
         : undefined;
     return {
-      ...(await this.finishExtras()),
-      ...(lesson.kind !== 'guide' && (await this.finishFingering(run, summary))),
+      ...(await this.finishExtras(repo, run, lesson.kind === 'guide' ? undefined : summary)),
       runId: run.runId,
       lessonId: lesson.id,
       nextLessonId: nextLesson && this.isUnlocked(nextLesson.id) ? nextLesson.id : undefined,
@@ -1320,6 +1431,7 @@ export class AppState {
     run: PracticeRun,
     extras?: Partial<Pick<SessionRec, 'unhintedKeys' | 'alwaysHint' | 'sessionConfusions'>>,
   ): Promise<LessonResult> {
+    const repo = this.repo!;
     const wasUnlocked = new SvelteSet(
       LESSONS.filter((l) => this.isUnlocked(l.id)).map((l) => l.id),
     );
@@ -1339,8 +1451,7 @@ export class AppState {
     const correct = route.coralFor ? coralCorrect(summary.observations, !!route.ime) : undefined;
     const { observations: _, ...rest } = summary;
     return {
-      ...(await this.finishExtras()),
-      ...(await this.finishFingering(run, summary)),
+      ...(await this.finishExtras(repo, run, summary)),
       runId: run.runId,
       kind: 'drill',
       rescueFor: route.rescueFor,
@@ -1379,6 +1490,18 @@ export class AppState {
     this.changes?.postMessage(true);
     this.requestSync(0);
     return saved;
+  }
+
+  /** 金币读取和整家备份共用 meta。先排入本局查询，避免被后续快照写事务挡住。 */
+  private async finishRewards(repo: Repo, run: PracticeRun) {
+    const [coins, { badges: medals }] = await Promise.all([
+      repo
+        .listCoinRecords(run.profileId)
+        .then((records) => coinsForRun(records, run.profileId, run.runId))
+        .catch(() => 0),
+      this.finishExtras(repo, run),
+    ]);
+    return { coins, medals };
   }
 
   /** 贝壳、创作等活动复用原子结算和上传队列。 */
@@ -1422,18 +1545,17 @@ export class AppState {
       badgeIds,
       draftKey,
     });
-    if (result.passed || written.session.complete) {
+    if (
+      repo === this.repo &&
+      this.profile?.id === run.profileId &&
+      (result.passed || written.session.complete)
+    ) {
       await this.markErrandDone(activity.id, written.session.startedAt).catch(() => {});
     }
-    const { badges: medals } = await this.finishExtras();
-    const coins = await repo
-      .listCoinRecords(run.profileId)
-      .then((records) => coinsForRun(records, run.profileId, run.runId))
-      .catch(() => 0);
     return {
-      coins,
+      ...(await this.finishRewards(repo, run)),
       badgeIds: badgeIds.filter((id) => written.profile.badges?.[id] !== undefined),
-      medals,
+      freshBadgeIds: written.freshBadgeIds,
     };
   }
 
@@ -1557,6 +1679,7 @@ export class AppState {
   }
 
   async deliverMail(d: MailDraft) {
+    const repo = this.repo!;
     const { edition, seed, choice, parts } = d;
     const postcard = { edition, seed, choice, parts };
     const t = totals(postcard);
@@ -1602,10 +1725,7 @@ export class AppState {
       observations: [],
     });
     this.gamesInRow = 0;
-    await this.finishExtras();
-    return this.repo!.listCoinRecords(d.run.profileId)
-      .then((records) => coinsForRun(records, d.run.profileId, d.run.runId))
-      .catch(() => 0);
+    return (await this.finishRewards(repo, d.run)).coins;
   }
 
   async saveGame(

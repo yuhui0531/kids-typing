@@ -9,18 +9,23 @@ import {
   accuracy,
   inRange,
   isEffective as played,
+  isIme,
   isSample,
   MIN_EFFECTIVE_MS,
   wpm,
   type RecLite,
 } from './metrics';
 import { DAY, dayStart, weekStart } from './time';
+import { POSTCARD } from './postcard';
 
 export { dayStart };
 
 /** 连续练习了几天：今天还没练就从昨天往前数 */
 export function streak(sessions: readonly SessionLite[], now: number): number {
-  const days = new Set(sessions.filter(played).map((s) => dayStart(s.startedAt)));
+  return countStreak(new Set(sessions.filter(played).map((s) => dayStart(s.startedAt))), now);
+}
+
+export function countStreak(days: ReadonlySet<number>, now: number) {
   let d = dayStart(now);
   if (!days.has(d)) d -= DAY;
   let n = 0;
@@ -29,6 +34,26 @@ export function streak(sessions: readonly SessionLite[], now: number): number {
     d -= DAY;
   }
   return n;
+}
+
+/** byProfile 按开始时间升序。全历史只统计一次，近五周覆盖日历和两个 14 天窗口。 */
+export function progressHistory<T extends RecLite>(sessions: readonly T[], now: number) {
+  const from = weekStart(now) - 28 * DAY;
+  const days = new Set<number>();
+  const kinds = { lesson: 0, drill: 0, game: 0, activity: 0 };
+  const recent: T[] = [];
+  const activities: T[] = [];
+  for (const s of sessions) {
+    if (s.startedAt >= from) recent.push(s);
+    if (s.kind === 'activity') activities.push(s);
+    addPracticeMinutes(kinds, s, days);
+  }
+  const trend: T[] = [];
+  for (let i = sessions.length - 1; i >= 0 && trend.length < 20; i--) {
+    const s = sessions[i]!;
+    if (s.wpm > 0 && s.refId !== POSTCARD && isSample(s) && !isIme(s)) trend.push(s);
+  }
+  return { days, kinds, recent, activities, trend: trend.reverse() };
 }
 
 /** 练习日历：最近 weeks 周，从周一排起，每格一天的分钟数；今天以后的格子 minutes 为 null */
@@ -49,9 +74,21 @@ export function calendar(sessions: readonly SessionLite[], now: number, weeks = 
 }
 
 /** 上课、加练（只算有效练习）、游戏各练了几分钟 */
+function addPracticeMinutes(
+  kinds: Record<SessionLite['kind'], number>,
+  s: SessionLite,
+  days?: Set<number>,
+) {
+  if (s.kind !== 'game') {
+    if (!played(s)) return;
+    days?.add(dayStart(s.startedAt));
+  }
+  kinds[s.kind] += s.durationMs / 60000;
+}
+
 export function minutesByKind(sessions: readonly SessionLite[]) {
   const out = { lesson: 0, drill: 0, game: 0, activity: 0 };
-  for (const s of sessions) if (s.kind === 'game' || played(s)) out[s.kind] += s.durationMs / 60000;
+  for (const s of sessions) addPracticeMinutes(out, s);
   return out;
 }
 
@@ -190,7 +227,13 @@ export function weeklyConfusion(
   for (const [key, { n, pairs }] of stats) {
     if (n < 10) continue;
     for (const [other, count] of pairs) {
-      if (count >= 3 && count / n > 0.08 && (!best || count > best.count))
+      if (
+        count >= 3 &&
+        count / n > 0.08 &&
+        (!best ||
+          count > best.count ||
+          (count === best.count && (key < best.key || (key === best.key && other < best.other))))
+      )
         best = { key, other, count };
     }
   }
@@ -205,12 +248,52 @@ const CONQUER_RECENT_MAX_RATE = 0.03;
 const CONQUER_RECENT_MAX_KEY_ERR = 0.08;
 const CONQUER_MIN_DROP = 0.06;
 
-const keyLabel = (k: string) => (k === ' ' ? '空格' : k.toUpperCase());
+/** 保留入门课的键帽名称，涉及大小写时改用明确的字符名称。 */
+export function practiceKeyLabel(
+  key: string,
+  stats: Readonly<Record<string, KeyStat>>,
+  other?: string,
+) {
+  if (key === ' ') return '空格';
+  if (/^[A-Z]$/.test(key)) return '大写 ' + key;
+  const upper = key.toUpperCase();
+  if (/^[a-z]$/.test(key) && (stats[upper] || other === upper || stats[key]?.confusions[upper]))
+    return '小写 ' + key;
+  return upper;
+}
+
+/** 同一键位上的原字符和 Shift 字符按各自样本数加权，沿用 30% 错误率的红色上限。 */
+export function keyHeat(stats: Readonly<Record<string, KeyStat>>) {
+  const totals = new Map<string, { n: number; errors: number }>();
+  for (const [key, stat] of Object.entries(stats)) {
+    if (key === ' ' || !stat.n) continue;
+    const code = keyFor(key)?.code;
+    if (!code) continue;
+    const sum = totals.get(code) ?? { n: 0, errors: 0 };
+    sum.n += stat.n;
+    sum.errors += stat.n * stat.emaErr;
+    totals.set(code, sum);
+  }
+  return Object.fromEntries(
+    [...totals].map(([code, sum]) => [code, Math.min(1, sum.errors / sum.n / 0.3)]),
+  );
+}
+
+function confusionTip(key: string, other: string, stats: Readonly<Record<string, KeyStat>>) {
+  const target = keyFor(key);
+  const label = practiceKeyLabel(key, stats, other);
+  if (target && key !== other && target.code === keyFor(other)?.code) {
+    return target.shift ? `打${label} 时，记得按住 Shift` : `打${label} 时，记得松开 Shift`;
+  }
+  return `下次可以重点分清 ${label} 和 ${practiceKeyLabel(other, stats, key)}`;
+}
 
 function fastAccurateKeys(keyStats: Readonly<Record<string, KeyStat>>) {
   return Object.entries(keyStats)
     .filter(([k, s]) => k !== ' ' && hintLevel(s) === 'weak')
-    .sort((a, b) => a[1].emaErr - b[1].emaErr || a[1].emaMs - b[1].emaMs)
+    .sort(
+      (a, b) => a[1].emaErr - b[1].emaErr || a[1].emaMs - b[1].emaMs || a[0].localeCompare(b[0]),
+    )
     .map(([k]) => k);
 }
 
@@ -240,7 +323,12 @@ export function unhintedProvenKeys(
   }
   return [...counts.entries()]
     .filter(([k, n]) => n >= UNHINTED_MIN_SAMPLES && (!keyStats[k] || keyStats[k]!.emaErr <= 0.08))
-    .sort((a, b) => (keyStats[a[0]]?.emaErr ?? 0) - (keyStats[b[0]]?.emaErr ?? 0) || b[1] - a[1])
+    .sort(
+      (a, b) =>
+        (keyStats[a[0]]?.emaErr ?? 0) - (keyStats[b[0]]?.emaErr ?? 0) ||
+        b[1] - a[1] ||
+        a[0].localeCompare(b[0]),
+    )
     .map(([k]) => k);
 }
 
@@ -262,16 +350,17 @@ export function findConqueredPair(
 
   if (segmented.length < 2) return null;
 
+  // 只有发生过错按的目标字符才可能构成突破，避免对每个已练字符再扫描全部历史。
   const candidateKeys = new Set<string>();
   for (const s of segmented) {
-    for (const key of Object.keys(s.perKey ?? {})) {
+    for (const key of Object.keys(s.sessionConfusions ?? {})) {
       if (key !== ' ') candidateKeys.add(key);
     }
   }
 
   let best: { key: string; other: string; drop: number; earlyCount: number } | undefined;
 
-  for (const key of candidateKeys) {
+  for (const key of [...candidateKeys].sort()) {
     const keySessions = segmented.filter((s) => (s.perKey?.[key]?.n ?? 0) > 0);
     if (keySessions.length < 2) continue;
 
@@ -310,7 +399,9 @@ export function findConqueredPair(
       }
     }
 
-    for (const [other, earlyPairCount] of earlyConfusions.entries()) {
+    for (const [other, earlyPairCount] of [...earlyConfusions.entries()].sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
       const earlyRate = earlyPairCount / earlyN;
       if (earlyPairCount < CONQUER_EARLY_MIN_COUNT || earlyRate < CONQUER_EARLY_MIN_RATE) continue;
 
@@ -342,6 +433,7 @@ export function progressHighlights(
   options?: FeedbackStatsOptions,
 ): ProgressHighlight[] {
   const out: ProgressHighlight[] = [];
+  const keyLabel = (key: string) => practiceKeyLabel(key, keyStats);
   const unhinted = unhintedProvenKeys(keyStats, sessions, options);
   const fast = fastAccurateKeys(keyStats);
 
@@ -374,7 +466,7 @@ export function progressHighlights(
   } else {
     const medium = Object.entries(keyStats)
       .filter(([k, s]) => k !== ' ' && hintLevel(s) === 'medium')
-      .sort((a, b) => a[1].emaErr - b[1].emaErr)
+      .sort((a, b) => a[1].emaErr - b[1].emaErr || a[0].localeCompare(b[0]))
       .map(([k]) => k);
     if (medium.length >= 2) {
       const top = medium.slice(0, 4).map(keyLabel).join('、');
@@ -391,7 +483,7 @@ export function progressHighlights(
     out.push({
       icon: 'check',
       tone: 'green',
-      text: `以前常把 ${keyLabel(conquered.key)} 按成 ${keyLabel(conquered.other)}，现在已经能分清啦`,
+      text: `以前常把 ${practiceKeyLabel(conquered.key, keyStats, conquered.other)} 按成 ${practiceKeyLabel(conquered.other, keyStats, conquered.key)}，现在已经能分清啦`,
     });
   }
 
@@ -407,17 +499,17 @@ export function progressHighlights(
   if (out.length < 3) {
     const focus = Object.entries(keyStats)
       .filter(([k, s]) => k !== ' ' && s.n >= 10 && s.emaErr > 0.08)
-      .sort((a, b) => b[1].emaErr - a[1].emaErr)[0];
+      .sort((a, b) => b[1].emaErr - a[1].emaErr || a[0].localeCompare(b[0]))[0];
     if (focus) {
       const [key, stat] = focus;
       const conf = Object.entries(stat.confusions)
         .filter(([other, count]) => other !== ' ' && other !== key && count >= 3)
-        .sort((a, b) => b[1] - a[1])[0];
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
       out.push({
         icon: 'target',
         tone: 'sun',
         text: conf
-          ? `下次可以重点分清 ${keyLabel(key)} 和 ${keyLabel(conf[0])}`
+          ? confusionTip(key, conf[0], keyStats)
           : `下次可以顺手把 ${keyLabel(key)} 再练稳一点`,
       });
     }
@@ -470,7 +562,7 @@ export function weekReport(
   const stage = practiceStage(sessions, opened, guides, last);
   const weak = Object.entries(keyStats)
     .filter(([k, s]) => k !== ' ' && s.n >= 10 && s.emaErr > 0.05)
-    .sort((a, b) => b[1].emaErr - a[1].emaErr)
+    .sort((a, b) => b[1].emaErr - a[1].emaErr || a[0].localeCompare(b[0]))
     .slice(0, 3)
     .map(([k]) => k);
   return {

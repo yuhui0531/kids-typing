@@ -4,8 +4,17 @@ import { TEMPOS } from './beat/content';
 import { STORY_SCRIPTS } from '../content/packs/stories';
 import { hasActivityAction } from '../engine/restart';
 import type { MailDraft } from '../engine/postcard';
-import type { ActivityRun, Json } from './types';
-import { ACTIVITIES } from './index';
+import type { LessonProgress } from '../engine/progress';
+import {
+  activityLimit,
+  type Activity,
+  type ActivityContext,
+  type ActivityResult,
+  type ActivityRun,
+  type Json,
+} from './types';
+import { ACTIVITIES, activityContext, replayActivity, replayVersion } from './index';
+import { evaluateProofreadEvidence, type ProofreadTask } from './proofread/logic';
 
 /** 用单调时钟在两个界面刷新之间取按键时刻。 */
 export function activityTime(elapsed: number, lastTick: number, now: number, limit: number) {
@@ -23,6 +32,74 @@ function sameStringList(a: unknown, b: unknown): boolean {
     a.length === b.length &&
     a.every((item, i) => typeof item === 'string' && item === b[i])
   );
+}
+
+/** 与服务端一样按开局时已学的键构建题目。校对存档中的题号只能用来核对，不能覆盖重放结果。 */
+export function prepareActivityReplay(
+  activity: Activity,
+  run: ActivityRun,
+  progress: Readonly<Record<string, LessonProgress>>,
+  familyItem?: ActivityContext['familyItem'],
+) {
+  const ctx = activityContext(
+    progress,
+    familyItem,
+    { memberId: run.profileId, runId: run.runId },
+    run.startedAt,
+  );
+  const task = replayVersion(activity, run.activityVer)?.build(run.seed, run.params, ctx);
+  if (task == null) return null;
+  if (activity.id === 'proofread' && run.payload !== null) {
+    const proof = task as ProofreadTask;
+    const saved = run.payload;
+    if (
+      !isPlainObj(saved) ||
+      (saved.itemIds !== undefined &&
+        !sameStringList(
+          saved.itemIds,
+          proof.items.map((item) => item.id),
+        )) ||
+      !evaluateProofreadEvidence(proof, saved, run.elapsedMs)
+    )
+      return null;
+  }
+  return { task, ctx };
+}
+
+/** 区分空局、无法重放和有效成绩，只有有效成绩才进入写盘流程。 */
+export async function settleActivity<T>(
+  activity: Activity,
+  run: ActivityRun,
+  ctx: ActivityContext,
+  save: (result: ActivityResult) => Promise<T>,
+) {
+  if (
+    (activity.id === 'proofread' || activity.id === 'shadow-lab') &&
+    run.elapsedMs >= activityLimit(activity, run.activityVer) &&
+    !hasActivityAction(activity, run.payload)
+  )
+    return { status: 'empty' as const };
+  const result =
+    activity.scoring === 'none'
+      ? { score: 0, chars: 0, passed: true }
+      : replayActivity(activity, run, run.elapsedMs, ctx);
+  if (!result) return { status: 'invalid' as const };
+  try {
+    const saved = await save(result);
+    return { status: 'saved' as const, result, saved };
+  } catch {
+    return { status: 'retry' as const, payload: run.payload };
+  }
+}
+
+/** 另一个窗口可能已经领过同一件收藏，只展示本局写事务确认新增的物品。 */
+export function newActivityBadges(saved: {
+  freshBadgeIds: string[];
+  medals?: readonly { id: string }[];
+}) {
+  const { freshBadgeIds } = saved;
+  const medals = (saved.medals ?? []).map((medal) => medal.id);
+  return { freshBadgeIds, newBadgeIds: [...new Set([...medals, ...freshBadgeIds])] };
 }
 
 function hasRouteBookDraftEdits(data: Record<string, Json>): boolean {
@@ -90,14 +167,20 @@ export function hasHarborProgress(id: string, payload: Json): boolean {
 
 /** 旧版存档按有效内容识别，新版另记录明确点击「暂停并存档」。 */
 export function canRecommendDraft(run: ActivityRun) {
-  return !!run.lastActionAt || hasHarborProgress(run.id, run.payload);
+  return (
+    run.retryEvidence !== undefined || !!run.lastActionAt || hasHarborProgress(run.id, run.payload)
+  );
 }
 
-/** 同一成员按最后操作时间排序，旧存档回退到开局时间。 */
+/** 同一成员先处理待结算，再按最后操作时间排序，旧存档回退到开局时间。 */
 export function sortHarborDrafts(runs: readonly ActivityRun[], profileId: string) {
   return runs
     .filter((run) => run.profileId === profileId && canRecommendDraft(run))
-    .sort((a, b) => (b.lastActionAt ?? b.startedAt) - (a.lastActionAt ?? a.startedAt));
+    .sort(
+      (a, b) =>
+        Number(b.retryEvidence !== undefined) - Number(a.retryEvidence !== undefined) ||
+        (b.lastActionAt ?? b.startedAt) - (a.lastActionAt ?? a.startedAt),
+    );
 }
 
 /** 邮局离开页面也会保存，优先使用三段最后一次上屏的时刻，避免空看刷新排序。 */

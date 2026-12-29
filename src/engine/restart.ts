@@ -63,8 +63,10 @@ export function hasRainAction(state: RainActionState): boolean {
 /** 按活动声明或 scoring 推导重来模式：none 不可重来，creative 保留草稿另开，replay 单轮重来。 */
 export function resolveActivityRestartMode(
   activity?: Pick<Activity, 'scoring' | 'restartMode'>,
+  hasRetryEvidence = false,
 ): ActivityRestartMode {
-  if (!activity) return 'none';
+  // 成绩已交付，写盘可能成功但回执丢失。重试必须沿用原局次。
+  if (!activity || hasRetryEvidence) return 'none';
   if (activity.restartMode) return activity.restartMode;
   if (activity.scoring === 'none') return 'none';
   if (activity.scoring === 'creative') return 'creative';
@@ -202,7 +204,16 @@ export function resolvePauseDialogState(input: {
   error: string;
   hasRetryEvidence: boolean;
   timeUp: boolean;
+  blocked?: 'empty' | 'invalid';
 }): PauseDialogState {
+  if (input.blocked) {
+    return {
+      isSettlementRetry: false,
+      showResume: false,
+      showRetry: false,
+      heading: input.blocked === 'empty' ? '这次还没作答' : '这局暂时不能结算',
+    };
+  }
   if (Boolean(input.error) && input.hasRetryEvidence) {
     return {
       isSettlementRetry: true,

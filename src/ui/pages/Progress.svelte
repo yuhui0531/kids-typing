@@ -16,11 +16,12 @@
   const member = $derived<Profile | undefined>(
     route.memberId ? app.profiles.find((p) => p.id === route.memberId) : (app.profile ?? undefined),
   );
-  let data = $state<{
+  // 查询结果只读，同步或切人时整批替换，避免给每条历史建立深层代理。
+  let data = $state.raw<{
     memberId: string;
     progress: Record<string, LessonProgress>;
     keyStats: Record<string, KeyStat>;
-    sessions: SessionRec[];
+    sessions: readonly SessionRec[];
     variantExposure: Record<string, VariantExposure>;
     familyItems: FamilyItem[];
   } | null>(null);
@@ -38,7 +39,7 @@
     void Promise.all([
       app.repo.getProgress(id),
       app.repo.getKeyStats(id),
-      app.repo.listSessions(id),
+      app.repo.progressSessions(id),
       app.repo.getVariantExposure(id),
       app.repo.listFamilyItems('routebook'),
     ])

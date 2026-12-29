@@ -4,7 +4,7 @@
   import { onMount, tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { buildDrill, drillWeakKeys } from '../../engine/adaptive';
-  import { detectWeakHand } from '../../engine/stats';
+  import { detectWeakHand, practiceKeyLabel } from '../../engine/stats';
   import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
   import { lessonBestsById, unitCleared } from '../../engine/metrics';
   import { weekStart, DAY } from '../../engine/time';
@@ -86,6 +86,16 @@
   let firstUnit = $state(app.mapUnit);
   const page = $derived(Math.floor(firstUnit / perPage));
   const away = $derived(page !== Math.floor(cur.unit / perPage));
+  let islesHeight = $state(0);
+  // 极矮的窗口里只滚动关卡区。进入地图和窗口缩小时，优先保留正在操作的关卡。
+  $effect(() => {
+    if (!islesHeight || away) return;
+    const current = document.getElementById('course-' + cur.id);
+    const region = current?.closest('.isles');
+    if (region && region.scrollHeight > islesHeight) {
+      (region.querySelector('.node:focus') ?? current)?.scrollIntoView({ block: 'nearest' });
+    }
+  });
   let focused = $state.raw<Lesson>();
   let hovered = $state.raw<Lesson>();
   const preview = $derived(hovered ?? focused);
@@ -367,7 +377,7 @@
     <svg class="searoute" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       <path d="M2 52 C 14 34, 24 70, 37 50 S 60 32, 63 52 S 86 70, 98 48" />
     </svg>
-    <div class="isles">
+    <div class="isles" bind:clientHeight={islesHeight}>
       {#each ISLES.slice(page * perPage, (page + 1) * perPage) as isle, i (isle.name)}
         {@const u = page * perPage + i}
         {@const ls = LESSONS.filter((l) => l.unit === u)}
@@ -472,12 +482,12 @@
           {/if}
         </div>
       {/each}
-      {#if preview && Math.floor(preview.unit / perPage) === page}
-        <span class="lesson-preview" aria-hidden="true">
-          {preview.id} · {preview.title} · {lessonHint(preview, app.progress)}
-        </span>
-      {/if}
     </div>
+    {#if preview && Math.floor(preview.unit / perPage) === page}
+      <span class="lesson-preview" aria-hidden="true">
+        {preview.id} · {preview.title} · {lessonHint(preview, app.progress)}
+      </span>
+    {/if}
     {#if page > 0}
       <button class="cap btn turn prev" onclick={() => turn(page - 1)}>
         <Icon name="back" size={20} />
@@ -516,7 +526,7 @@
           <span class="dock-copy">
             <strong>今日加练</strong>
             <span class="hint">
-              {weak.map((k) => k.toUpperCase()).join(' 和 ')} 有点调皮
+              {weak.map((k) => practiceKeyLabel(k, app.keyStats)).join(' 和 ')} 有点调皮
             </span>
           </span>
         </button>
@@ -620,7 +630,7 @@
             {:else if coral?.weak.length}
               练错键
               {#each coral.weak as key (key)}
-                <kbd>{key.toUpperCase()}</kbd>
+                <kbd>{practiceKeyLabel(key, app.keyStats)}</kbd>
               {/each}
             {:else}
               练本课重点
@@ -1174,6 +1184,45 @@
       padding-block: 9px 14px;
     }
   }
+  /* 600 高时整张地图和快捷栏同屏。再矮时保留岛的最小行高，避免成绩和星级相叠。 */
+  @media (min-width: 980px) and (max-height: 655px) {
+    .top {
+      grid-template-rows: minmax(62px, auto);
+    }
+    #map .sea {
+      --sky-height: 76px;
+      flex: 1 1 0;
+      min-height: 336px;
+      margin-top: 12px;
+    }
+    .sea .isles {
+      min-height: 0;
+      grid-template-rows: minmax(313px, 1fr);
+      padding-block: 14px 22px;
+      overflow-y: auto;
+      scrollbar-width: thin;
+    }
+    .sea .isle:nth-child(2),
+    .sea .isle:nth-child(4) {
+      transform: translateY(6px);
+    }
+    .sea .isle:nth-child(3) {
+      transform: translateY(-2px);
+    }
+    .sea .node {
+      width: 44px;
+      scroll-margin-block: 12px;
+    }
+    .sea .node.scored .node-label {
+      font-size: 12px;
+    }
+    .sea .node .st {
+      bottom: -8px;
+    }
+    .sea .dock {
+      padding-block: 8px 12px;
+    }
+  }
   @media (max-width: 700px) {
     .sea .turn {
       top: var(--sky-height);
@@ -1189,7 +1238,7 @@
   /* 在航线与岛名之间留出说明，悬停和键盘聚焦都不遮临近的课程。 */
   .lesson-preview {
     position: absolute;
-    top: -8px;
+    top: calc(var(--sky-height) - 8px);
     left: 50%;
     transform: translateX(-50%);
     z-index: 3;
@@ -1521,7 +1570,7 @@
   }
   @media (max-width: 700px) {
     .lesson-preview {
-      top: 62px;
+      top: calc(var(--sky-height) + 62px);
       font-size: 12px;
     }
     .trophy {

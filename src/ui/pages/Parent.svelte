@@ -16,7 +16,13 @@
   import { GOAL_MINUTES } from '../../engine/goal';
   import { MAX_NICKNAME_LENGTH } from '../../engine/member-appearance';
   import { isCleared } from '../../engine/progress';
-  import { dayStart, formatPracticeTime, guideLessons, weekReport } from '../../engine/stats';
+  import {
+    dayStart,
+    formatPracticeTime,
+    guideLessons,
+    practiceKeyLabel,
+    weekReport,
+  } from '../../engine/stats';
   import { weekday } from '../../engine/time';
   import type { KeyStat } from '../../engine/adaptive';
   import type { Profile, SessionRec } from '../../store/db';
@@ -102,7 +108,8 @@
     guides: number;
     learned: string[];
   };
-  let raw = $state<Record<string, Raw>>({});
+  // 每次完整替换该成员的周报数据，保持历史明细为只读快照。
+  let raw = $state.raw<Record<string, Raw>>({});
   let reportFailed = $state<Record<string, boolean>>({});
   let reportEpoch = 0;
   /** 单人读取失败只重试该成员，旧请求不能覆盖解锁或同步后的新结果。 */
@@ -116,16 +123,20 @@
         repo.getProgress(id),
       ]);
       if (epoch !== reportEpoch) return;
-      raw[id] = {
-        ss,
-        ks,
-        opened: real.filter((l) => isCleared(pr[l.id])).length,
-        guides: guideLessons.filter((l) => isCleared(pr[l.id])).length,
-        learned: fingeringLearned(pr),
+      raw = {
+        ...raw,
+        [id]: {
+          ss,
+          ks,
+          opened: real.filter((l) => isCleared(pr[l.id])).length,
+          guides: guideLessons.filter((l) => isCleared(pr[l.id])).length,
+          learned: fingeringLearned(pr),
+        },
       };
     } catch {
       if (epoch !== reportEpoch) return;
-      delete raw[id];
+      const { [id]: _failed, ...others } = raw;
+      raw = others;
       reportFailed[id] = true;
     }
   }
@@ -174,7 +185,7 @@
     return r.stage === 'other' ? '暂无有效练习' : '还没开始';
   }
   /** 给家长的一句话建议 */
-  function advice(r: Report) {
+  function advice(r: Report, stats: Readonly<Record<string, KeyStat>>) {
     if (r.stage === 'archive') return '已打通的课程都在，可以从地图继续练习。';
     if (r.stage === 'short') return '孩子试练过，未完成且未满 30 秒，暂未计入周报。';
     if (r.stage === 'introDone') return '已完成入门，下一课练 F 和 J。';
@@ -184,7 +195,8 @@
     if (r.stage === 'empty') return '还没开始，陪孩子做完第一节引导课吧。';
     if (r.days === 0) return '这周还没练，每天 10 分钟就够，慢慢来。';
     if (r.conqueredPair && !r.weak.length) {
-      const pair = `${r.conqueredPair.key.toUpperCase()} 按成 ${r.conqueredPair.other.toUpperCase()}`;
+      const { key, other } = r.conqueredPair;
+      const pair = `${practiceKeyLabel(key, stats, other)} 按成 ${practiceKeyLabel(other, stats, key)}`;
       return r.unhintedCount >= 1
         ? `以前常把 ${pair}，现在已经能分清；已有 ${r.unhintedCount} 个键没用屏幕提示就按对了。`
         : r.fastAccurateCount >= 1
@@ -192,7 +204,7 @@
           : `以前常把 ${pair}，现在已经能分清，继续保持就好。`;
     }
     if (r.weak.length) {
-      const weak = r.weak.map((k) => k.toUpperCase()).join('、');
+      const weak = r.weak.map((k) => practiceKeyLabel(k, stats)).join('、');
       return r.unhintedCount >= 3
         ? `已有 ${r.unhintedCount} 个键没用屏幕提示就按对了；${weak} 常按错，可以让孩子去「加练」或「贝壳辨键」专门练一练。`
         : r.fastAccurateCount >= 3
@@ -498,7 +510,7 @@
                             <dd>{r.opened}<small> / {real.length}</small></dd>
                           </div>
                         </dl>
-                        <div class="radvice">{advice(r)}</div>
+                        <div class="radvice">{advice(r, details?.ks ?? {})}</div>
                       </div>
                     </div>
                     {#if details}

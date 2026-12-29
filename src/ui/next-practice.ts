@@ -165,7 +165,9 @@ export interface ResolveInviteInput {
   ctx: UnlockCtx;
   stats: Readonly<Record<string, KeyStat>>;
   profile: ProfileErrandsLike | null | undefined;
-  allSessions: readonly SessionErrandLike[];
+  allSessions?: readonly SessionErrandLike[];
+  /** 结算时已从当前档案全历史提取的活动和投递记录。 */
+  playedActivityIds?: readonly string[];
   now?: number;
   /** 全历史会话未读取完成前，暂不展示依赖终身判定的里程碑邀请，避免闪现。 */
   historyReady?: boolean;
@@ -196,7 +198,8 @@ export function resolveResultInvite(input: ResolveInviteInput): ResolvedPractice
   }
 
   if (result.kind === 'lesson' && result.passed && !result.needRescue && historyReady) {
-    const played = playedActivityIdSet(profile, allSessions);
+    const played = playedActivityIdSet(profile, allSessions ?? []);
+    for (const id of input.playedActivityIds ?? []) played.add(id);
     const milestone = milestoneErrand(result.lessonId, ctx, played, played.has('postoffice'));
     if (milestone) {
       const errandKey =

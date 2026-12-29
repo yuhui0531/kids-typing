@@ -59,3 +59,42 @@ it('入门单列，只有已学错键的孩子可以开始针对性加练', () =
   expect(parent).toContain('6 次把 D 按成 K');
   expect(parent).not.toContain('练这两个键');
 });
+
+it('孩子和家长都能区分大小写及上档符号，热图不再把不同字符的提示合并为同一个字', () => {
+  const stat = { n: 100, emaErr: 0, emaMs: 400, confusions: {}, updatedAt: 0 };
+  const keyStats = {
+    d: stat,
+    D: { ...stat, n: 20, emaErr: 0.6, confusions: { d: 12 } },
+    '!': { ...stat, n: 10, emaErr: 0.3, confusions: { '1': 3 } },
+  };
+  for (const readonly of [true, false]) {
+    const { body } = render(ProgressView, {
+      props: { sessions: [], progress: {}, keyStats, readonly },
+    });
+    expect(body).toContain('打大写 D 时，记得按住 Shift');
+    expect(body).toContain('常按成 小写 d');
+    expect(body).toContain('小写 d');
+    expect(body).toMatch(/大写 D\s+60%/);
+    expect(body).toMatch(/!\s+30%/);
+    expect(body).not.toMatch(/D 和 D|常按成 D/);
+  }
+});
+
+it('本周没有有效练习给出引导，保留入门目标、家长只读及首条短练习的秒数', () => {
+  const now = Date.now();
+  const sample = samples(now)[0]!;
+  const guide = { ...sample, refId: '0-1' };
+  const props = { progress: { '0-1': { ...emptyProgress(), firstPassedAt: now } }, keyStats: {} };
+  for (const sessions of [[], [guide], [{ ...sample, kind: 'game' as const }]]) {
+    const child = render(ProgressView, { props: { ...props, sessions } }).body;
+    expect(child).toContain('这周还没有有效练习');
+    expect(child).toContain('继续上课');
+    if (sessions[0] === guide) expect(child).toContain('入门也能完成今天的目标');
+    const parent = render(ProgressView, { props: { ...props, sessions, readonly: true } }).body;
+    expect(parent).not.toContain('继续上课');
+    expect(parent).not.toContain('回地图选课');
+  }
+  const active = render(ProgressView, { props: { ...props, sessions: [sample] } }).body;
+  expect(active).not.toContain('这周还没有有效练习');
+  expect(active).toContain('20秒');
+});

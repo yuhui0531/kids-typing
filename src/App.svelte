@@ -1,15 +1,12 @@
 <!-- 家庭应用路由，试衣间与海岛闯关各自按需加载。by AI.Coding -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { registerOffline } from './pwa/register';
   import { app } from './ui/state.svelte';
+  import { loadActivityPage } from './activities/activity-window';
   import PageLoad from './ui/components/PageLoad.svelte';
   import Account from './ui/pages/Account.svelte';
   import Profiles from './ui/pages/Profiles.svelte';
-  import Map from './ui/pages/Map.svelte';
-  import Lesson from './ui/pages/Lesson.svelte';
-  import ImeLesson from './ui/pages/ImeLesson.svelte';
-  import { LESSONS } from './content/lessons';
-  import Result from './ui/pages/Result.svelte';
   import { focusControl } from './input/keyboard';
   import Mascot from './ui/components/Mascot.svelte';
   import { islandPalette } from './ui/art/island-palette';
@@ -17,12 +14,14 @@
 
   const popupTheme = $derived(islandAppearance(app.profile?.islandStyle).island);
   const popupPalette = $derived(popupTheme === undefined ? undefined : islandPalette(popupTheme));
-  // 次要页面按需加载（PWA 已预缓存全部分片，离线可用）。
+  // 登录不需要手影、键盘与地图。首次进入课程时一起加载，后续切课和结算仍同步挂载。
+  let study: typeof import('./Study.svelte') | undefined;
+  const loadStudy = () => study ?? import('./Study.svelte').then((page) => (study = page));
   const loadProgress = () => import('./ui/pages/Progress.svelte');
   const loadParent = () => import('./ui/pages/Parent.svelte');
   const loadPostOffice = () => import('./ui/pages/PostOffice.svelte');
   const loadHarbor = () => import('./ui/pages/Harbor.svelte');
-  const loadActivity = () => import('./ui/pages/Activity.svelte');
+  const loadActivity = () => loadActivityPage(() => import('./ui/pages/Activity.svelte'));
   const loadGames = () => import('./ui/pages/Games.svelte');
   const loadBadges = () => import('./ui/pages/Badges.svelte');
   const loadFitting = () => import('./ui/pages/Fitting.svelte');
@@ -37,6 +36,7 @@
 
   let showLoading = $state(false);
   onMount(() => {
+    if (import.meta.env.PROD) registerOffline();
     const timer = setTimeout(() => (showLoading = true), 250);
     void app.init().finally(() => clearTimeout(timer));
     return () => clearTimeout(timer);
@@ -73,16 +73,14 @@
       <svelte:boundary>
         {@const r = app.route}
         {#if r.name === 'profiles'}<Profiles />
-        {:else if r.name === 'map'}<Map />
-        {:else if r.name === 'lesson' && LESSONS.find((l) => l.id === r.lessonId)?.ime}
-          <ImeLesson lesson={LESSONS.find((l) => l.id === r.lessonId)!} />
-        {:else if r.name === 'drill' && r.ime && (r.coralFor || r.rescueFor || r.reviewFor)}
-          <ImeLesson
-            lesson={LESSONS.find((l) => l.id === (r.coralFor ?? r.rescueFor ?? r.reviewFor))!}
-            drill={r}
-          />
-        {:else if r.name === 'lesson' || r.name === 'drill'}<Lesson route={r} />
-        {:else if r.name === 'result'}<Result result={r.result} />
+        {:else if r.name === 'map' || r.name === 'lesson' || r.name === 'drill' || r.name === 'result'}
+          {#await loadStudy()}
+            <PageLoad backToProfiles />
+          {:then m}
+            <m.default route={r} />
+          {:catch}
+            <PageLoad failed backToProfiles />
+          {/await}
         {:else if r.name === 'progress'}{#await loadProgress()}<PageLoad />{:then m}<m.default
             />{:catch}<PageLoad failed />{/await}
         {:else if r.name === 'parent'}{#await loadParent()}<PageLoad />{:then m}<m.default
@@ -92,8 +90,9 @@
             />{:catch}<PageLoad failed />{/await}
         {:else if r.name === 'harbor'}{#await loadHarbor()}<PageLoad />{:then m}<m.default
             />{:catch}<PageLoad failed />{/await}
-        {:else if r.name === 'activity'}{#await loadActivity()}<PageLoad />{:then m}<m.default
+        {:else if r.name === 'activity'}{#await loadActivity()}<PageLoad />{:then m}<m.page.default
               route={r}
+              interrupted={m.interrupted}
             />{:catch}<PageLoad failed />{/await}
         {:else if r.name === 'games'}{#await loadGames()}<PageLoad />{:then m}<m.default
             />{:catch}<PageLoad failed />{/await}

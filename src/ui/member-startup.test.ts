@@ -1,10 +1,41 @@
 // 在隔离的家庭库验证开机选人偏好，确保离线、同名和待传记录不受影响。by AI.Coding
 import 'fake-indexeddb/auto';
+import { render } from 'svelte/server';
 import { expect, it, vi } from 'vitest';
 import { familyDbName, openDb } from '../store/db';
 import { Repo } from '../store/repo';
 import { featuredAvatarIds } from './art';
-import { AppState } from './state.svelte';
+import MemberMenu from './components/MemberMenu.svelte';
+import Profiles from './pages/Profiles.svelte';
+import { app, AppState } from './state.svelte';
+
+it('同名编号独立显示，选人卡和地图保留十字昵称的最后一个字', () => {
+  const same = '小星星爱吃巧克力蛋糕';
+  const other = '小星星爱吃巧克力蛋卷';
+  app.family = { id: 'names', name: '测试家庭', account: 'test' };
+  app.profiles = [same, other, same].map((name, i) => ({
+    id: String(i),
+    name,
+    avatar: ['bear', 'cat', 'fox'][i]!,
+    createdAt: i,
+    settings: { sound: false, voice: false, animations: true },
+  }));
+  try {
+    const cards = render(Profiles).body;
+    expect(cards.match(/class="member-number\b/g)).toHaveLength(2);
+    for (const [index, label] of [same + ' · 1', other, same + ' · 3'].entries()) {
+      expect(cards).toContain(`aria-label="${label}"`);
+      const trigger = render(MemberMenu, {
+        props: { profile: app.profiles[index]!, prominent: true },
+      }).body;
+      expect(trigger).toContain(`aria-label="${label}"`);
+      expect(trigger).toContain(`>${label}</span>`);
+    }
+  } finally {
+    app.family = null;
+    app.profiles = [];
+  }
+});
 
 it.each([
   [true, 2, 'profiles'],

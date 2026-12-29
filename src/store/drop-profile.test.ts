@@ -113,6 +113,32 @@ it('另一窗口在删除前启动自动备份，不会在删除后写回过期�
   }
 });
 
+it('过期增量不能删档，最新删除与游标一起生效，旧数据和快照均不能复活成员', async () => {
+  const other = new Repo(await openDb());
+  const before = await repo.exportAll();
+  const empty = { members: [], progress: [], keyStats: [], records: [], deleted: [] };
+  try {
+    await repo.snapshot();
+    await repo.applyPull({ ...empty, cursor: 102 });
+    await other.applyPull({ ...empty, cursor: 101, deleted: ['child-a'] });
+    expect(await repo.listProfiles()).toHaveLength(2);
+    expect((await repo.getMeta('snapshots'))![0]!.json).toContain('child-a');
+    await repo.applyPull({ ...empty, cursor: 103, deleted: ['child-a'] });
+    await other.applyPull({
+      ...empty,
+      cursor: 102,
+      members: before.profiles,
+      progress: before.progress,
+    });
+    expect(await other.getMeta('pullCursor')).toBe(103);
+    expect(await other.listProfiles()).toMatchObject([{ id: 'child-b' }]);
+    expect(await other.listSessions('child-a')).toEqual([]);
+    expect((await other.getMeta('snapshots'))![0]!.json).not.toContain('child-a');
+  } finally {
+    other.db.close();
+  }
+});
+
 const draft = {
   id: 'shells',
   profileId: 'child-a',

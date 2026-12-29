@@ -21,6 +21,8 @@
   import PracticeSeascape from '../components/PracticeSeascape.svelte';
   import Mascot from '../components/Mascot.svelte';
   import ComboEffects from '../components/ComboEffects.svelte';
+  import LessonSaving from '../components/LessonSaving.svelte';
+  import LessonPause from '../components/LessonPause.svelte';
   import RestartDialog from '../components/RestartDialog.svelte';
   import { canOpenRestart, hasImeLessonAction } from '../../engine/restart';
   import { STAR_TRAIL, PracticeFeedback, practiceShadowMs } from '../practice-feedback.svelte';
@@ -75,14 +77,12 @@
   const refId = rescue ? drillRef(rescue) : L.id;
   const feedback = new PracticeFeedback(practiceShadowMs(rescue ? undefined : L.id));
   onDestroy(() => feedback.dispose());
-  const previous = app.sessions
-    .filter(
-      (entry) =>
-        entry.kind === (rescue ? 'drill' : 'lesson') &&
-        entry.refId === refId &&
-        !!entry.coral === !!rescue?.coralFor,
-    )
-    .at(-1);
+  const previous = app.sessions.findLast(
+    (entry) =>
+      entry.kind === (rescue ? 'drill' : 'lesson') &&
+      entry.refId === refId &&
+      !!entry.coral === !!rescue?.coralFor,
+  );
   let showPreviousNote = $state(Boolean(!review && previous && !previous.complete));
   let run = app.newRun();
   let finishing = $state(false);
@@ -350,7 +350,8 @@
 <section
   class="screen on ime-practice"
   id="practice"
-  inert={phase === 'ready' || phase === 'paused' || restartOpen}
+  aria-busy={finishing}
+  inert={finishing || !!saveError || phase === 'ready' || phase === 'paused' || restartOpen}
 >
   <StatsBar
     title={rescue?.coralFor
@@ -463,58 +464,26 @@
       </button>
     </div>
   </div>
-{:else if phase === 'paused' && !restartOpen}
-  <div class="veil on">
-    <div
-      class="cap sheet pause-sheet"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="ime-pause-title"
-    >
-      <div class="h2" id="ime-pause-title">休息一下 ☕</div>
-      <div class="big">先歇一会儿，随时可以接着练</div>
-      {#if cursor > 0}<p class="muted">回地图后，下次会从头开始。</p>{/if}
-      <div class="pause-actions">
-        <button type="button" class="cap btn primary" onclick={start} use:focusControl>
-          继续练习
-        </button>
-        <button type="button" class="cap btn" onclick={() => requestRestart('pause')}>
-          这局重来
-        </button>
-        <button type="button" class="cap btn" onclick={back}>回地图</button>
-      </div>
-    </div>
-  </div>
+{:else if phase === 'paused' && !restartOpen && !app.rest && !finishing && !leaving && !saveError}
+  <LessonPause
+    hasInput={cursor > 0}
+    onResume={start}
+    onRestart={() => requestRestart('pause')}
+    onBack={back}
+  />
 {/if}
 
 {#if saveError || (!review && (finishing || leaving))}
-  <div class="veil on">
-    <div class="cap sheet" role={saveError ? 'alert' : 'status'}>
-      <div class="big">
-        {saveError || (leaveAfterSave ? '保存完成后将返回地图…' : '正在保存到本机…')}
-      </div>
-      {#if finishing && !leaveAfterSave}<button
-          class="cap btn"
-          onclick={() => (leaveAfterSave = true)}
-        >
-          保存后回地图
-        </button>{/if}
-      {#if saveError}
-        <div class="pause-actions">
-          <button class="cap btn primary" onclick={retrySave} use:focusControl> 重新保存 </button>
-          <button
-            class="cap btn"
-            onclick={() => {
-              saveError = '';
-              app.route = { name: 'map' };
-            }}
-          >
-            先回地图
-          </button>
-        </div>
-      {/if}
-    </div>
-  </div>
+  <LessonSaving
+    {finishing}
+    {saveError}
+    bind:leaveAfterSave
+    onRetry={retrySave}
+    onBack={() => {
+      saveError = '';
+      app.route = { name: 'map' };
+    }}
+  />
 {/if}
 
 <RestartDialog
@@ -592,18 +561,5 @@
       width: calc(100% + 24px);
       height: 8px;
     }
-  }
-  .pause-sheet {
-    width: min(440px, calc(100vw - 24px));
-  }
-  .pause-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 10px;
-    width: 100%;
-  }
-  .pause-actions .btn {
-    min-height: 44px;
   }
 </style>

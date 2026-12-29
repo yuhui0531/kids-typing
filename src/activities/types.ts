@@ -79,6 +79,8 @@ export interface ActivityRun extends ActivityEvidence {
   startedAt: number;
   /** 码头按最近有效操作排序，仅存本机草稿，不参与判题和计时。 */
   lastActionAt?: number;
+  /** 本机已交付但尚待写盘的原始证据。创作时 payload 仍是可编辑原稿。 */
+  retryEvidence?: Json;
   elapsedMs: number;
   activeIntervals?: ActiveInterval[];
 }

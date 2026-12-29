@@ -233,10 +233,13 @@
       {:else}
         <div class="kids">
           {#each app.profiles as p, i (p.id)}
+            {@const label = memberLabel(p, app.profiles)}
+            {@const nickname = p.name?.trim() || label}
             {@const gradient = memberNameGradient(p.settings.nicknameColor)}
             {@const badges = selectedShowcaseItems(ownedShowcaseItems(p.badges), p.showcase)}
             <button
               class="kid"
+              aria-label={label}
               disabled={entering}
               style:--bg={AVATARS[p.avatar]?.bg}
               style:--d="{0.06 * i}s"
@@ -255,8 +258,11 @@
                   style:--nickname-gradient={gradient}
                   style:--nickname-outline={memberNameOutline(p.settings.nicknameColor)}
                 >
-                  {memberLabel(p, app.profiles)}
+                  {nickname}
                 </span>
+                {#if label !== nickname}
+                  <span class="member-number">{label.slice(nickname.length)}</span>
+                {/if}
               </span>
               <MiniBadgeStrip items={badges} decorative />
             </button>
@@ -412,16 +418,24 @@
     outline-offset: 3px;
   }
   .tag {
-    padding: 3px 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    line-height: 1.2;
     font-size: 19px;
     font-weight: 700;
     background: var(--card);
     border: 2px solid var(--ink);
-    border-radius: 99px;
+    border-radius: 18px;
+  }
+  .member-number {
+    flex: none;
+    white-space: nowrap;
+    font: 800 16px/1.2 var(--f-num);
   }
   .tick {
     position: absolute;

@@ -21,6 +21,8 @@
     picked !== undefined && picked >= days[0]!.day && picked <= today ? picked : today,
   );
   const selected = $derived(practiceDay(sessions, date));
+  // 当天记录很多时，折叠的明细不必随概览一起渲染。
+  let expanded = $state(false);
   const clock = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Etc/GMT-8',
     hour: '2-digit',
@@ -145,16 +147,18 @@
     </div>
   </div>
   {#if selected.rows.length}
-    <details>
+    <details bind:open={expanded}>
       <summary>看明细 · {selected.rows.length} 条</summary>
-      <ul>
-        {#each selected.rows as row (row.id ?? row.clientId)}
-          <li>
-            <span>{clock.format(row.startedAt)} · {name(row)}</span>
-            <span>{formatPracticeTime(row.durationMs / 60000)} · {evidence(row)}</span>
-          </li>
-        {/each}
-      </ul>
+      {#if expanded || selected.rows.length <= 20}
+        <ul>
+          {#each selected.rows as row (row.id ?? row.clientId)}
+            <li>
+              <span>{clock.format(row.startedAt)} · {name(row)}</span>
+              <span>{formatPracticeTime(row.durationMs / 60000)} · {evidence(row)}</span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
     </details>
   {:else}
     <small class="muted">这一天没有保存的练习明细。</small>

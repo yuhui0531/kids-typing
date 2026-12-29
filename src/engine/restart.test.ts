@@ -56,6 +56,11 @@ describe('局中重来共享决策与参数比较', () => {
     expect(resolveActivityRestartMode({ scoring: 'replay' })).toBe('round');
     expect(resolveActivityRestartMode({ scoring: 'replay', restartMode: 'none' })).toBe('none');
     expect(resolveActivityRestartMode({ scoring: 'creative', restartMode: 'round' })).toBe('round');
+    for (const scoring of ['creative', 'replay'] as const) {
+      const restartMode = resolveActivityRestartMode({ scoring, restartMode: 'round' }, true);
+      expect(restartMode).toBe('none');
+      expect(canOpenRestart({ rest: null, phase: 'paused', restartMode })).toBe(false);
+    }
 
     expect(hasActivityAction(undefined, null)).toBe(false);
     expect(hasActivityAction(undefined, [])).toBe(false);

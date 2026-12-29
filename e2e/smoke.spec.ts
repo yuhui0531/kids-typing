@@ -350,9 +350,19 @@ async function expectClearMapScores(page: Page) {
   const map = page.locator('#map');
   await expect(map.locator('.node .best').first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await expect(map.locator('.dock')).toBeInViewport({ ratio: 1 });
   await expect
     .poll(() =>
       map.evaluate((root) => {
+        const islands = root.querySelector('.isles')!.getBoundingClientRect();
+        const clipped = [
+          ...root.querySelectorAll('.node, .st, .lock-sign, .isle-count, .isle-gate'),
+        ].filter((element) => {
+          const rect = element.getBoundingClientRect();
+          return rect.top < islands.top || rect.bottom > islands.bottom;
+        });
+        if (clipped.length)
+          return clipped.map((el) => `地图遮挡：${el.closest('.node')?.id ?? el.textContent}`);
         const obstacles = [...root.querySelectorAll('.node, .st, .isle-count')];
         return [...root.querySelectorAll('.best')].flatMap((best) => {
           if (best.scrollWidth > best.clientWidth) return [`分数显示不全：${best.textContent}`];
@@ -379,9 +389,11 @@ test('进度在 4-1 时复习 1-3，连续进入 1-4、1-5，地图仍指向 4-1
   const finish = finishLessonOn(page);
   const next = page.getByRole('button', { name: /下一课/ });
   const title = page.locator('.pbar .title');
-  await page.setViewportSize({ width: 1024, height: 768 });
   await page.getByRole('button', { name: /前面的岛/ }).click();
-  await expectClearMapScores(page);
+  for (const height of [600, 640, 719, 720]) {
+    await page.setViewportSize({ width: 1024, height });
+    await expectClearMapScores(page);
+  }
   const limit = page.getByRole('dialog', { name: '请放大浏览器窗口' });
   await page.setViewportSize({ width: 1023, height: 768 });
   await expect(limit).toBeVisible();
@@ -622,8 +634,10 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   await startEnglish(page);
   await typeExercise(page, HUMAN);
   const board = result.locator('.ranks');
-  await expect(board.getByRole('heading')).toHaveText('本关家庭榜');
-  await expect(board.locator('li.current')).toContainText('本局待同步');
+  await expect(board.getByRole('heading')).toHaveText('本关家庭榜 · 各人最佳');
+  await expect(board.locator('li.current')).toBeVisible();
+  await expect(board).not.toContainText('待同步');
+  await expect(result.locator('.score-total')).toContainText('待同步 · 联网后自动上传');
   let releasePull = () => {};
   const waitForUploadBadge = new Promise<void>((resolve) => (releasePull = resolve));
   await page.route('**/api/pull?*', async (route) => {

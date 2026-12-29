@@ -49,6 +49,8 @@
   import PracticeSeascape from '../components/PracticeSeascape.svelte';
   import Mascot from '../components/Mascot.svelte';
   import ComboEffects from '../components/ComboEffects.svelte';
+  import LessonSaving from '../components/LessonSaving.svelte';
+  import LessonPause from '../components/LessonPause.svelte';
   import RestartDialog from '../components/RestartDialog.svelte';
   import { canOpenRestart, hasLessonAction } from '../../engine/restart';
   import {
@@ -117,14 +119,12 @@
   let session = createSession();
   const feedback = new PracticeFeedback(practiceShadowMs(scored ? lesson?.id : undefined));
   onDestroy(() => feedback.dispose());
-  const previous = app.sessions
-    .filter(
-      (entry) =>
-        entry.kind === r.name &&
-        entry.refId === refId &&
-        !!entry.coral === (r.name === 'drill' && !!r.coralFor),
-    )
-    .at(-1);
+  const previous = app.sessions.findLast(
+    (entry) =>
+      entry.kind === r.name &&
+      entry.refId === refId &&
+      !!entry.coral === (r.name === 'drill' && !!r.coralFor),
+  );
   let showPreviousNote = $state(Boolean(!review && previous && !previous.complete));
   let finishing = $state(false);
   let saveError = $state('');
@@ -200,9 +200,12 @@
   const after = <T,>(_: number, x: T) => x;
   const currentErrors = $derived(after(v, session.wrongsOnCurrent));
   const cursor = $derived(after(v, session.cursor));
-  // 正课和加练都按正文光标准备键帽，跨页不断开，暂停、重来或结算时释放。
+  // 末键按下后维持原来的键帽图层直到双手回位，避免回弹中途拆除后立即重绘。
+  let finalPressCodes = $state.raw<ReadonlySet<string>>();
   const pressCodes = $derived(
-    phase === 'run' && feedback.animated ? pressCodesFor(text, cursor) : undefined,
+    (phase === 'ready' || phase === 'run') && feedback.animated
+      ? pressCodesFor(text, cursor)
+      : finalPressCodes,
   );
   const expected = $derived(after(v, session.expected));
   const score = $derived(after(v, session.liveScore));
@@ -567,6 +570,10 @@
     const myEpoch = restartEpoch;
     const currentRun = run;
     const extras = evidenceExtras();
+    finalPressCodes =
+      phase === 'run' && feedback.animated
+        ? pressCodesFor(text, Math.max(0, cursor - 1))
+        : undefined;
     finishing = true;
     phase = 'done';
     saveError = '';
@@ -590,7 +597,10 @@
       if (restartEpoch !== myEpoch) return;
       saveError = '成绩还没有保存，请再试一次。';
     } finally {
-      if (restartEpoch === myEpoch) finishing = false;
+      if (restartEpoch === myEpoch) {
+        finalPressCodes = undefined;
+        finishing = false;
+      }
     }
   }
 
@@ -793,7 +803,11 @@
   class:rehearsal={phase === 'warmup'}
   bind:this={screen}
   tabindex="-1"
-  inert={['ready', 'paused', 'rest', 'ime', 'caps'].includes(phase) || restartOpen}
+  aria-busy={finishing}
+  inert={finishing ||
+    !!saveError ||
+    ['ready', 'paused', 'rest', 'ime', 'caps'].includes(phase) ||
+    restartOpen}
 >
   <StatsBar
     title={coralQuestion ? `${title} · 第 ${coralQuestion}/${CORAL_QUESTIONS} 题` : title}
@@ -1022,28 +1036,13 @@
       </div>
     {/if}
   </div>
-{:else if phase === 'paused' && !restartOpen}
-  <div class="veil on">
-    <div
-      class="cap sheet pause-sheet"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="lesson-pause-title"
-    >
-      <div class="h2" id="lesson-pause-title">休息一下 ☕</div>
-      <div class="big">先歇一会儿，随时可以接着练</div>
-      {#if cursor > 0}<p class="muted">回地图后，下次会从头开始。</p>{/if}
-      <div class="pause-actions">
-        <button type="button" class="cap btn primary" onclick={resume} use:focusControl>
-          继续练习
-        </button>
-        <button type="button" class="cap btn" onclick={() => requestRestart('pause')}>
-          这局重来
-        </button>
-        <button type="button" class="cap btn" onclick={back}>回地图</button>
-      </div>
-    </div>
-  </div>
+{:else if phase === 'paused' && !restartOpen && !app.rest && !finishing && !leaving && !saveError}
+  <LessonPause
+    hasInput={cursor > 0}
+    onResume={resume}
+    onRestart={() => requestRestart('pause')}
+    onBack={back}
+  />
 {:else if phase === 'ime' || phase === 'caps'}
   <div class="veil on">
     <div class="cap sheet">
@@ -1063,33 +1062,16 @@
 {#if toast}<div class="cap toast on">{toast}</div>{/if}
 
 {#if saveError || (!review && (finishing || leaving || restSaving))}
-  <div class="veil on">
-    <div class="cap sheet" role={saveError ? 'alert' : 'status'}>
-      <div class="big">
-        {saveError || (leaveAfterSave ? '保存完成后将返回地图…' : '正在保存到本机…')}
-      </div>
-      {#if finishing && !leaveAfterSave}<button
-          class="cap btn"
-          onclick={() => (leaveAfterSave = true)}
-        >
-          保存后回地图
-        </button>{/if}
-      {#if saveError}
-        <div class="pause-actions">
-          <button class="cap btn primary" onclick={retrySave} use:focusControl> 重新保存 </button>
-          <button
-            class="cap btn"
-            onclick={() => {
-              saveError = '';
-              app.route = { name: 'map' };
-            }}
-          >
-            先回地图
-          </button>
-        </div>
-      {/if}
-    </div>
-  </div>
+  <LessonSaving
+    {finishing}
+    {saveError}
+    bind:leaveAfterSave
+    onRetry={retrySave}
+    onBack={() => {
+      saveError = '';
+      app.route = { name: 'map' };
+    }}
+  />
 {/if}
 
 <RestartDialog
@@ -1101,6 +1083,17 @@
 />
 
 <style>
+  /* 准备弹层会暂停整页入场。起点保留一档透明度，让浏览器在松开 F/J 前
+     就能绘制手影和首组键帽。沿用 .screen.on 的时长、缓动和位移。 */
+  #practice {
+    animation-name: practice-in;
+  }
+  @keyframes practice-in {
+    from {
+      opacity: calc(1 / 255);
+      transform: translateY(8px);
+    }
+  }
   .warmup {
     flex: 1;
     display: grid;
@@ -1363,19 +1356,6 @@
   }
   .challenge-key small {
     font-size: 0.75em;
-  }
-  .pause-sheet {
-    width: min(440px, calc(100vw - 24px));
-  }
-  .pause-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 10px;
-    width: 100%;
-  }
-  .pause-actions .btn {
-    min-height: 44px;
   }
 
   .stage .bubble b {

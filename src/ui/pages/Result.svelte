@@ -3,7 +3,8 @@
   import { memberLabel } from '../../activities/islands/history';
   import ShellCoin from '../components/ShellCoin.svelte';
   import { onMount } from 'svelte';
-  import { resolveResultInvite } from '../next-practice';
+  import { milestoneErrand, resolveResultInvite } from '../next-practice';
+  import { playedActivityIdSet } from '../../engine/errands';
   import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
   import { lookStyle } from '../../activities/look';
   import { prefersReducedMotion } from 'svelte/motion';
@@ -49,17 +50,30 @@
       () => {},
     );
   });
-  let allSessions = $state.raw<SessionRec[]>([]);
+  let playedActivityIds = $state.raw<readonly string[]>([]);
   let historyReady = $state(false);
   let dismissedHere = $state(false);
 
   $effect(() => {
-    if (hasReview) return;
+    // 只有里程碑课可能用到终身体验记录。普通结算即使收到同步也不用扫描历史。
+    if (hasReview || !res.passed || !milestoneErrand(res.lessonId, app.activityContext, new Set()))
+      return;
     const repo = app.repo;
     const id = app.profile?.id;
+    const history = res.inviteHistory;
+    if (
+      history &&
+      history.familyId === app.family?.id &&
+      history.profileId === id &&
+      history.dataRev === app.dataRev
+    ) {
+      playedActivityIds = history.played;
+      historyReady = true;
+      return;
+    }
     void app.dataRev;
     if (!repo || !id) {
-      allSessions = app.sessions;
+      playedActivityIds = [...playedActivityIdSet(undefined, app.sessions)];
       historyReady = true;
       return;
     }
@@ -69,12 +83,12 @@
       .listSessions(id)
       .then((rows) => {
         if (!live) return;
-        allSessions = rows;
+        playedActivityIds = [...playedActivityIdSet(undefined, rows)];
         historyReady = true;
       })
       .catch(() => {
         if (!live) return;
-        allSessions = app.sessions;
+        playedActivityIds = [...playedActivityIdSet(undefined, app.sessions)];
         historyReady = true;
       });
     return () => (live = false);
@@ -87,7 +101,7 @@
       ctx: app.activityContext,
       stats: app.keyStats,
       profile: app.profile,
-      allSessions,
+      playedActivityIds,
       historyReady,
     });
   });
@@ -472,6 +486,11 @@
         <p class="result-note">可以往后走了，以后记得回来重练 {res.rescueFor}</p>
       {/if}
       {#if res.saveNotice}<p class="result-note" role="status">{res.saveNotice}</p>{/if}
+      {#if res.backup}
+        {#await res.backup then ok}
+          {#if !ok}<p class="result-note" role="status">成绩已保存在本机，自动备份未完成。</p>{/if}
+        {/await}
+      {/if}
       {#if !s.breakdown}{@render syncStatus()}{/if}
     </div>
 
@@ -527,7 +546,11 @@
             {:else}
               <h2>
                 <Icon name="trophy" size={18} />
-                {challenge ? (personal ? '今日挑战 · 个人前三局' : '今日家庭挑战榜') : '本关家庭榜'}
+                {challenge
+                  ? personal
+                    ? '今日挑战 · 个人前三局'
+                    : '今日家庭挑战榜 · 各人最佳'
+                  : '本关家庭榜 · 各人最佳'}
               </h2>
               {@render rankList()}
             {/if}
@@ -558,9 +581,6 @@
                       <Avatar name={row.avatar} size={28} />
                       <span>
                         {row.nickname ?? '小伙伴'}{row.memberId === me ? '（我）' : ''}
-                        {#if row.memberId === me && runSync === 'pending' && res.passed && s.score != null}
-                          <small class="muted">本局待同步</small>
-                        {/if}
                       </span>
                       <b class="rank-score">{row.value} 分</b>
                     </li>

@@ -54,6 +54,39 @@ it('回地图沿用刚打开的课程所在岛，普通加练和挑战保留该�
   expect(app.mapUnit).toBe(4);
 });
 
+it('地图上传未结束时开始练习，暂缓下载直到离开练习，完整同步时间不提前', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'practice-during-sync'));
+  state.repo = repo;
+  state.family = { id: 'sample', name: '样例', account: 'sample' };
+  state.route = { name: 'map' };
+  const upload = Promise.withResolvers<{ gone: string[] }>();
+  const push = vi
+    .mocked(pushOutbox)
+    .mockResolvedValue({ gone: [] })
+    .mockReturnValueOnce(upload.promise);
+  const pull = vi.mocked(pullFamily).mockResolvedValue(undefined);
+  try {
+    const pending = state.syncNow();
+    expect(push).toHaveBeenCalledTimes(1);
+    state.route = { name: 'lesson', lessonId: '1-1' };
+    upload.resolve({ gone: [] });
+    await pending;
+    expect(pull).not.toHaveBeenCalled();
+    expect(state.lastSyncAt).toBeUndefined();
+    expect(await repo.getMeta('lastSyncAt')).toBeUndefined();
+    state.route = { name: 'map' };
+    state.onRouteChange('map');
+    await vi.waitFor(() => expect(state.syncState).toBe('ok'));
+    expect(pull).toHaveBeenCalledTimes(1);
+    expect(state.lastSyncAt).toBeGreaterThan(0);
+  } finally {
+    push.mockClear();
+    pull.mockClear();
+    repo.db.close();
+  }
+});
+
 it('打字中只上传，离开练习立即排入完整同步，并在下载前刷新待传数', async () => {
   const repo = new Repo(await openDb());
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -194,6 +227,41 @@ it('服务器暂时无法锁定时，在线刷新也不能采用过时授权', a
   } finally {
     vi.unstubAllGlobals();
     repo.db.close();
+  }
+});
+
+it('旧版窗口原位改写同一条记录，收到刷新后进步页读到新值', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'legacy-update'));
+  const old = await openDb({}, 'legacy-update');
+  state.repo = repo;
+  try {
+    await repo.updateProfile(child);
+    const row = {
+      profileId: child.id,
+      startedAt: 100,
+      refId: '1-1',
+      kind: 'lesson' as const,
+      complete: false,
+      durationMs: 500,
+      firstTryCorrect: 2,
+      targetChars: 2,
+      accuracy: 1,
+      wpm: 48,
+      cpm: 240,
+      maxCombo: 2,
+      extraErrors: 0,
+      perKey: {},
+    };
+    const id = await old.add('sessions', row);
+    const before = await repo.progressSessions(child.id);
+    await old.put('sessions', { ...row, id, complete: true });
+    await state.afterDataReplaced();
+    expect(await repo.progressSessions(child.id)).toMatchObject([{ complete: true }]);
+    expect(before[0]?.complete).toBe(false);
+  } finally {
+    repo.db.close();
+    old.close();
   }
 });
 
@@ -344,6 +412,7 @@ it('投递跨天草稿记到当天，立即备份、发加练勋章并累计用�
   vi.stubGlobal('document', { visibilityState: 'visible' });
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('sessionStorage', { setItem() {}, removeItem() {} });
+  const coins = vi.spyOn(repo, 'listCoinRecords');
   const snapshot = vi.spyOn(repo, 'snapshot');
   try {
     const draft = newMail(makeBottle(123), { ...state.newRun(), startedAt: midnight - 60000 }, []);
@@ -351,6 +420,7 @@ it('投递跨天草稿记到当天，立即备份、发加练勋章并累计用�
     await state.deliverMail(draft);
     expect(state.practiceMs).toBe(0); // 邮局页面已按前台时间报告，投递不重复累加。
     expect(snapshot).toHaveBeenCalledOnce();
+    expect(coins).toHaveBeenCalledBefore(snapshot);
     expect((await repo.listProfiles())[0]?.badges?.comeback).toBeDefined();
     expect(await repo.listSessions(child.id)).toMatchObject([
       { refId: POSTCARD, startedAt: midnight },

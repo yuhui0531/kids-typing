@@ -51,5 +51,5 @@
 ## 4. 布局、响应式与作用域约定
 
 - **内容对齐**：内容型页面使用 `.screen.on.content-screen` 配合 `.pagecol`（最大宽度 `--page: 1600px`），[PageHeader.svelte](file:///Users/ronny/VscodeProjects/kids-typing/src/ui/components/PageHeader.svelte) 与正文保持同一左右边界。
-- **双视口基线**：所有页面须同时兼容 **桌面端（1280×720 / 1440×900）** 与 **移动端窄屏（390×844）**，窄屏下零横向溢出（`scrollWidth <= clientWidth`），触控目标不小于 `40px`。
+- **孩子端视口基线**　练习面向电脑和实体键盘。常用视口为 **1280×720 / 1440×900**，最小窗口宽度为 **1024 CSS 像素**。额外检查 1024×600 下的主操作、关卡和手影。低于 1024 时提示放大，练习暂停，恢复宽度后由孩子手动继续。手机（390×844）与平板（820×1180，包括桌面模式）只展示电脑使用提示，横屏及外接键盘不改变设备限制。提示页不得横向溢出，也不预缓存练习资源。
 - **样式作用域**：新页面或重做页面的专属样式一律写在对应 `.svelte` 组件的 `<style>` 中（利用 Svelte 原生 scoped CSS），避免往 [src/app.css](file:///Users/ronny/VscodeProjects/kids-typing/src/app.css) 追加新全局规则；避免使用 `.steps`、`.card`、`.field`、`.bubble`、`.progress` 等已在全局占用的通用类名。

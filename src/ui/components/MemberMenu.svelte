@@ -271,7 +271,7 @@
     <Avatar name={profile.avatar} frame={profile.settings.avatarFrame} {size} />
   </span>
   <span class="trigger-info">
-    <span class="trigger-name">
+    <span class="trigger-name" class:long={displayName.length > 4}>
       {@render nameColor(displayName, profile.settings.nicknameColor, profile.settings.animations)}
     </span>
     {#if prominent}<MiniBadgeStrip items={savedBadges} large decorative />{/if}
@@ -327,7 +327,11 @@
       </div>
       <div class="identity-label">
         <h2 id={titleId}>
-          {@render nameColor(nickname.trim() || displayName, color, profile.settings.animations)}
+          {@render nameColor(
+            picking ? displayName : nickname.trim() || displayName,
+            color,
+            profile.settings.animations,
+          )}
         </h2>
         <div class="mini-showcase">
           <MiniBadgeStrip items={shownBadges} />
@@ -687,6 +691,42 @@
   }
   .prominent .trigger-chevron {
     margin-inline-start: auto;
+  }
+  /* 地图直接显示全名和同名编号。五枚徽章缩在单独一行，不挤高顶栏。 */
+  @media (min-width: 980px) {
+    .member-trigger.prominent {
+      gap: 4px;
+      padding: 3px 6px;
+    }
+    .prominent .trigger-info {
+      flex: 1;
+      container-type: inline-size;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .prominent .trigger-name {
+      overflow: visible;
+      white-space: normal;
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+    }
+    .prominent .trigger-name.long {
+      font-size: 16px;
+    }
+    .prominent .trigger-info :global(.mini-badge-strip.large) {
+      --badge-size: min(22px, 20cqi - 2px);
+      justify-content: center;
+    }
+  }
+  @media (min-width: 980px) and (max-height: 655px) {
+    .member-trigger.prominent {
+      padding-block: 1px;
+    }
+    .prominent .trigger-info :global(.mini-badge-strip.large) {
+      --badge-size: 16px;
+    }
+    .prominent .trigger-info :global(.mini-badge) {
+      font-size: 14px;
+    }
   }
   @media (max-width: 700px) {
     .member-trigger.prominent {
@@ -1096,6 +1136,7 @@
     gap: 2px;
     min-width: 0;
     text-align: left;
+    text-wrap: balance;
     overflow-wrap: anywhere;
   }
   .switch :global(svg) {

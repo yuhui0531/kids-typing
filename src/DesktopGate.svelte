@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { DESKTOP_QUERY, MIN_DESKTOP_WIDTH, isMobileDevice } from './desktop';
   import { modalFocus } from './ui/modal';
+  import StartupStatus from './StartupStatus.svelte';
 
   const mobile = isMobileDevice(navigator);
   const viewport = window.matchMedia(DESKTOP_QUERY);
@@ -32,8 +33,12 @@
 
 <!-- 首次达到要求才加载家庭数据。之后保留当前页面和未提交的操作。 -->
 {#if started}
-  {#await import('./App.svelte') then { default: App }}
+  {#await import('./App.svelte')}
+    <StartupStatus />
+  {:then { default: App }}
     <App />
+  {:catch}
+    <StartupStatus failed />
   {/await}
 {/if}
 

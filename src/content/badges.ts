@@ -125,11 +125,11 @@ function islandEarned(s: BadgeInput): ReadonlySet<string> {
 function fingeringStreak({ sessions }: BadgeInput): number {
   let streak = 0;
   let best = 0;
-  for (const run of sessions.filter((r) => r.complete).sort((a, b) => a.startedAt - b.startedAt)) {
-    if (!run.posture || run.posture.flag === 'unknown') continue;
+  const observed = sessions.filter((r) => r.complete && r.posture && r.posture.flag !== 'unknown');
+  for (const run of observed.sort((a, b) => a.startedAt - b.startedAt)) {
     const keys = Object.entries(run.perKey ?? {}).filter(([, stat]) => stat.n > 0);
     streak =
-      run.posture.flag === 'ok' && fingerCoverage(keys.map(([key]) => key)) >= 4 ? streak + 1 : 0;
+      run.posture?.flag === 'ok' && fingerCoverage(keys.map(([key]) => key)) >= 4 ? streak + 1 : 0;
     best = Math.max(best, streak);
   }
   return best;
@@ -255,7 +255,7 @@ export const BADGES: readonly Badge[] = [
     title: '连对 50',
     how: '一节课里连续按对 50 个',
     goal: 50,
-    value: (s) => Math.max(0, ...doneLessons(s).map((x) => x.maxCombo)),
+    value: (s) => doneLessons(s).reduce((best, x) => Math.max(best, x.maxCombo), 0),
   },
   {
     id: 'combo-100',
@@ -264,7 +264,7 @@ export const BADGES: readonly Badge[] = [
     title: '连对 100',
     how: '一节课里连续按对 100 个',
     goal: 100,
-    value: (s) => Math.max(0, ...doneLessons(s).map((x) => x.maxCombo)),
+    value: (s) => doneLessons(s).reduce((best, x) => Math.max(best, x.maxCombo), 0),
   },
   {
     id: 'wpm-20',
@@ -322,7 +322,7 @@ export const BADGES: readonly Badge[] = [
 
 export const BADGE_GROUPS: readonly BadgeGroup[] = ['学习', '海岛', '小岛', '坚持', '本领', '游戏'];
 
-/** 现在满足条件的全部勋章 */
-export function earnedBadges(s: BadgeInput): Badge[] {
-  return BADGES.filter((b) => b.value(s) >= (b.goal ?? 1));
+/** 默认返回全部达标勋章。结算只查尚未获得的勋章，避免重复扫描历史。 */
+export function earnedBadges(s: BadgeInput, owned?: Readonly<Record<string, number>>): Badge[] {
+  return BADGES.filter((b) => owned?.[b.id] === undefined && b.value(s) >= (b.goal ?? 1));
 }

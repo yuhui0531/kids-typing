@@ -1,32 +1,35 @@
 <!-- 活动统一外壳，玩法界面只处理本局任务与观测。by AI.Coding -->
 <script lang="ts">
-  import { onWindowInactive } from '../../desktop';
+  import { DESKTOP_QUERY } from '../../desktop';
+  import { canRunActivity, onActivityInterrupted } from '../../activities/activity-window';
+  import ModalSheet from '../components/ModalSheet.svelte';
   import ShellCoin from '../components/ShellCoin.svelte';
-  import { onMount, type Component } from 'svelte';
+  import { onMount, tick, type Component } from 'svelte';
   import {
     ACTIVITIES,
     activityContext,
-    replayActivity,
-    replayVersion,
     COLLECTIONS,
     suspiciousActivity,
   } from '../../activities/index';
   import {
     activityTime,
     hasHarborProgress,
+    newActivityBadges,
+    prepareActivityReplay,
+    settleActivity,
     shouldSaveActivityDraft,
   } from '../../activities/session-rules';
   import { BUILTIN_PACKS, familyPackInfo } from '../../activities/cards/logic';
   import { ACTIVITY_VIEWS } from '../../activities/views';
   import {
     activityLimit,
+    type ActivityContext,
     type ActivityRun,
     type ActivityResult,
     type ActivityViewProps,
     type Json,
     type VariantExposure,
   } from '../../activities/types';
-  import type { Badge } from '../../content/badges';
   import { dayStart } from '../../engine/time';
   import { coinsForRun } from '../../engine/combo';
   import { SHOWCASE_LIMIT } from '../../engine/member-appearance';
@@ -52,7 +55,19 @@
   import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
   import { lookStyle } from '../../activities/look';
 
-  let { route }: { route: Extract<Route, { name: 'activity' }> } = $props();
+  let {
+    route,
+    interrupted = false,
+  }: {
+    route: Extract<Route, { name: 'activity' }>;
+    interrupted?: boolean;
+  } = $props();
+  const viewport = window.matchMedia(DESKTOP_QUERY);
+  let wide = $state(viewport.matches);
+  // svelte-ignore state_referenced_locally
+  let pauseOnStart = interrupted || !canRunActivity(viewport);
+  let playfield = $state<HTMLDivElement>();
+  let previousInput: HTMLElement | undefined;
   // svelte-ignore state_referenced_locally
   const entry = route;
   const activity = ACTIVITIES.get(entry.id);
@@ -67,11 +82,13 @@
   const active = new ActiveSample();
   let windowAt = 0;
   let sampledAt = 0;
+  let lastReadMs = 0;
   let held = false;
   let printing = false;
   let composing = $state(false);
   let windowElapsed = 0;
   let ctx = $state.raw(activityContext(app.progress));
+  let replayContext: ActivityContext | undefined;
   /** 从码头直接进入时核对包版本，装载旧存档时仍走原有重放逻辑。 */
   function packInfo(params: Json | undefined) {
     if (
@@ -103,6 +120,7 @@
   }
   let View = $state<Component<ActivityViewProps>>();
   let draft = $state.raw<ActivityRun>();
+  let incompatibleId = $state<string>();
   let stashedDrafts = $state.raw<ActivityRun[]>([]);
   let exposures = $state.raw<Record<string, VariantExposure>>({});
   let pendingRestartConfig = $state.raw<
@@ -116,6 +134,8 @@
   let restartOpen = $state(false);
   let restartFromPause = $state(false);
   let restartError = $state('');
+  let restarting = $state(false);
+  let leaving = $state(false);
   let restartEpoch = 0;
   let restoringId = $state<string>();
   /** 切换家庭、成员、页面或局次后，旧事务不能拉起新局。 */
@@ -127,7 +147,6 @@
       epoch === restartEpoch
     );
   }
-  const restartMode = $derived(resolveActivityRestartMode(activity));
   const CATEGORY_LABEL = {
     learn: '练本领',
     play: '去探险',
@@ -138,22 +157,22 @@
     ms % 60_000 ? `${Math.round(ms / 1000)} 秒` : `${ms / 60_000} 分钟`;
   let task = $state.raw<unknown>();
   let run = $state.raw<ActivityRun>();
+  const retryEvidence = $derived(run?.retryEvidence);
+  const restartMode = $derived(resolveActivityRestartMode(activity, retryEvidence !== undefined));
+  const retryMessage = '成绩没有存好，点这里重新结算。';
   let result = $state<ActivityResult>();
   let summary = $state<{
     coins: number;
-    badgeIds: string[];
-    medals?: Badge[];
-    newBadgeIds?: string[];
+    freshBadgeIds: string[];
+    newBadgeIds: string[];
   }>();
   let showcaseAdded = $state(false);
   let showcaseBusy = $state(false);
-  const wonBadges = $derived(
-    summary?.badgeIds.filter((id) => Object.hasOwn(app.profile?.badges ?? {}, id)) ?? [],
-  );
   let rank = $state<number>();
   let pending = $state<string>();
-  let retryEvidence = $state.raw<Json>();
+  let blocked = $state<'empty' | 'invalid'>();
   let phase = $state<'loading' | 'ready' | 'run' | 'paused' | 'saving' | 'result'>('loading');
+  const interactive = $derived(phase === 'run' && !app.rest && !restarting && !leaving);
   // 海岛保存期间沿用练习布局，避免即将卸载的键盘随版面重新栅格化。
   const islandSaving = $derived(activity?.id === 'islands' && phase === 'saving');
   let error = $state('');
@@ -173,6 +192,7 @@
       error,
       hasRetryEvidence: retryEvidence !== undefined,
       timeUp,
+      blocked,
     }),
   );
 
@@ -215,8 +235,10 @@
           saved.profileId === profile.id &&
           saved.id === entry.id &&
           (!draft ||
-            saved.startedAt > draft.startedAt ||
-            (saved.runId === draft.runId && saved.elapsedMs >= draft.elapsedMs))
+            (draft.retryEvidence === undefined &&
+              (saved.startedAt > draft.startedAt ||
+                (saved.runId === draft.runId &&
+                  (saved.retryEvidence !== undefined || saved.elapsedMs >= draft.elapsedMs)))))
         ) {
           if (!(await repo.runSyncStatus(saved.runId))) draft = saved;
         }
@@ -301,13 +323,16 @@
         app.route = backRoute;
         return;
       }
-      if (entry.fresh && View) start(entry.id === 'cards' ? draft : undefined);
+      if (draft && activity) draft = app.restoreActivityDraft(activity, draft);
+      if (draft?.retryEvidence !== undefined && View) start(draft);
+      else if (entry.fresh && View) start(entry.id === 'cards' ? draft : undefined);
       else if (entry.resume && View && (draft || (entry.id === 'islands' && entry.params)))
         start(draft);
     } catch {
       loadErr = true;
     } finally {
       if (phase === 'loading') phase = 'ready';
+      pauseOnStart = false;
     }
   }
 
@@ -319,7 +344,7 @@
       await repo.saveActivityDraft(key, saved);
       return true;
     } catch {
-      error = '暂时没存好，请再试一次。';
+      error = retryEvidence !== undefined ? retryMessage : '暂时没存好，请再试一次。';
       return false;
     }
   }
@@ -345,10 +370,14 @@
   /** 可以沿用已保存的种子，也可以按新的建议参数开始。 */
   function start(saved?: ActivityRun) {
     if (!activity || !canPlay || app.rest || restoringId) return;
+    if (draft && incompatibleId === draft.runId) {
+      void keepDraftAndStart(draft);
+      return;
+    }
     const rawParams =
       pendingRestartConfig?.params ?? entry.params ?? activity.params?.(ctx, app.keyStats) ?? null;
-    const initial = saved
-      ? plainJson(saved)
+    const initial: ActivityRun = saved
+      ? plainJson(app.restoreActivityDraft(activity, saved))
       : {
           id: activity.id,
           ...app.newRun(),
@@ -358,29 +387,66 @@
           params: plainJson(rawParams),
           payload: null,
         };
-    task =
-      replayVersion(activity, initial.activityVer)?.build(initial.seed, initial.params, ctx) ??
-      null;
-    if (activity.scoring === 'replay' && !task) {
-      error = saved ? '这份旧存档打不开，可以重新开一局。' : '这局暂时不能开始。';
+    const replay =
+      activity.scoring === 'replay'
+        ? prepareActivityReplay(activity, initial, app.progress, ctx.familyItem)
+        : null;
+    if (activity.scoring === 'replay' && !replay && initial.retryEvidence === undefined) {
+      if (saved && activity.id === 'proofread') incompatibleId = saved.runId;
+      error = saved
+        ? activity.id === 'proofread'
+          ? '题目和上次的存档对不上。已保留原存档，可以新开一局。'
+          : '这份旧存档打不开，可以重新开一局。'
+        : '这局暂时不能开始。';
       return;
     }
+    task = replay?.task ?? null;
+    replayContext = replay?.ctx;
     pendingRestartConfig = undefined;
     viewMeaningfulAction = false;
     showcaseAdded = false;
     unlockAudio();
     app.activitySettled = activity.scoring === 'none' || activity.category === 'family';
     if (app.activitySettled) app.syncIfStale();
-    openWindow(initial);
     result = summary = undefined;
     rank = undefined;
     pending = undefined;
-    retryEvidence = undefined;
-    error = '';
-    sampledAt = performance.now();
+    blocked = undefined;
+    error = initial.retryEvidence !== undefined ? retryMessage : '';
     held = false;
-    active.sample(sampledAt, true);
-    phase = 'run';
+    previousInput = undefined;
+    openWindow(initial);
+    if (initial.retryEvidence !== undefined) {
+      // 把旧版标签页的交付标记补进共享草稿，以便其他窗口也只提供结算。
+      journal();
+      void checkpoint();
+    }
+  }
+
+  /** 只有明确新开一局时才腾出主槽。标签页里较新的原稿也要先存好。 */
+  async function keepDraftAndStart(saved: ActivityRun) {
+    const epoch = ++restartEpoch;
+    restoringId = saved.runId;
+    try {
+      await repo.saveActivityDraft(key, saved);
+      if (!currentRequest(epoch)) return;
+      const list = await repo.stashCurrentActivityDraft(key, stashKey, entry.id, saved.runId);
+      if (!currentRequest(epoch)) return;
+      if (!list.some((item) => item.runId === saved.runId)) {
+        error = '上次练习的存档有变化，请重新打开。';
+        return;
+      }
+      stashedDrafts = list;
+      incompatibleId = undefined;
+      draft = undefined;
+      clearJournal();
+    } catch {
+      if (currentRequest(epoch)) error = '暂时没存好，请再试一次。';
+      return;
+    } finally {
+      if (epoch === restartEpoch) restoringId = undefined;
+    }
+    start();
   }
 
   /** 整个准备页共享恢复锁，避免双击或同时按空格启动两份存档。 */
@@ -418,12 +484,15 @@
 
   async function resetToReady(discardAttempt: boolean) {
     const oldRun = run;
-    if (!oldRun || !activity) return;
+    if (!oldRun || !activity || retryEvidence !== undefined) return;
+    const epoch = restartEpoch;
+    const restartNow = activity.id === 'islands' || blocked === 'empty';
     if (discardAttempt) {
       await repo.discardIncompleteAttempt(oldRun.runId, key);
     } else {
       await repo.clearActivityDraft(key, oldRun.runId);
     }
+    if (!currentRequest(epoch)) return;
     clearJournal();
     restartEpoch++;
     active.sample(performance.now(), false);
@@ -436,17 +505,18 @@
     };
     run = undefined;
     task = undefined;
-    retryEvidence = undefined;
+    blocked = undefined;
     viewMeaningfulAction = false;
     error = '';
     phase = 'ready';
-    // 海岛已在选关页确认题目，再来一次时保留本人、难度和接力棒次。
-    if (activity.id === 'islands' && app.route === entry && app.profile?.id === profile.id) start();
+    // 海岛沿用选关页配置，未作答的超时局直接从头开始。
+    if (restartNow && app.route === entry && app.profile?.id === profile.id) start();
   }
 
   async function forkCreativeDraft() {
     const oldRun = run;
-    if (!oldRun || !activity) return;
+    if (!oldRun || !activity || retryEvidence !== undefined) return;
+    const epoch = restartEpoch;
     const meaningful = hasActivityAction(activity, oldRun.payload) || viewMeaningfulAction;
     if (meaningful && oldRun.payload !== null) {
       const title = extractCreativeDraftTitle(oldRun.payload);
@@ -457,7 +527,9 @@
         payload: plainJson(oldRun.payload),
       });
     }
+    if (!currentRequest(epoch)) return;
     await repo.discardIncompleteAttempt(oldRun.runId, key);
+    if (!currentRequest(epoch)) return;
     clearJournal();
     restartEpoch++;
     draft = undefined;
@@ -471,14 +543,12 @@
       params: plainJson(oldRun.params),
       payload: null,
     };
-    openWindow(nextRun);
-    retryEvidence = undefined;
+    blocked = undefined;
     viewMeaningfulAction = false;
     error = '';
-    sampledAt = performance.now();
     held = false;
-    active.sample(sampledAt, true);
-    phase = 'run';
+    previousInput = undefined;
+    openWindow(nextRun);
   }
 
   function requestRestart(source: 'bar' | 'pause') {
@@ -487,40 +557,44 @@
         rest: app.rest,
         phase,
         busy: phase === 'saving',
+        leaving,
         composing,
         restartMode,
       }) ||
       restartOpen ||
+      restarting ||
       restartMode === 'none'
     )
       return;
     const meaningful = hasActivityAction(activity, run?.payload ?? null) || viewMeaningfulAction;
-    if (restartMode === 'round' && !meaningful) {
-      void resetToReady(false);
-      return;
-    }
-    if (restartMode === 'creative' && !meaningful) {
-      void forkCreativeDraft();
-      return;
-    }
-    if (phase === 'run') {
-      if (run) run = withTiming({ ...run, elapsedMs: time() });
-      phase = 'paused';
-      active.sample(performance.now(), false);
-    }
     restartFromPause = source === 'pause';
+    freeze();
+    if (!meaningful) {
+      restarting = true;
+      void (restartMode === 'creative' ? forkCreativeDraft() : resetToReady(false))
+        .catch(() => {
+          error = '暂时不能重来，请再试一次。';
+        })
+        .finally(() => {
+          restarting = false;
+        });
+      return;
+    }
     restartError = '';
     restartOpen = true;
   }
 
   function cancelRestart() {
+    if (restarting || leaving) return;
     restartOpen = false;
     restartError = '';
     if (!restartFromPause) resume();
   }
 
   async function confirmRestart() {
+    if (restarting || leaving || restartMode === 'none') return;
     restartError = '';
+    restarting = true;
     try {
       if (restartMode === 'creative') await forkCreativeDraft();
       else await resetToReady(true);
@@ -530,6 +604,8 @@
         restartMode === 'creative'
           ? '保存草稿副本失败，请再试一次。'
           : '清理刚才这局记录失败，请再试一次。';
+    } finally {
+      restarting = false;
     }
   }
 
@@ -544,19 +620,37 @@
     }
   }
 
-  /** 停表、存档，再允许外壳弹出护眼层。 */
-  function pause() {
-    if (phase !== 'run') return true;
+  /** 等待存档、清理空局或返回时都先停表、禁止输入。 */
+  function freeze() {
+    if (phase !== 'run') return;
+    const focused = document.activeElement;
+    previousInput =
+      focused instanceof HTMLElement && playfield?.contains(focused) ? focused : undefined;
     if (run) run = withTiming({ ...run, elapsedMs: time() });
     phase = 'paused';
     active.sample(performance.now(), false);
+  }
+
+  /** 停表、存档，再允许外壳弹出护眼层。 */
+  function pause() {
+    if (phase !== 'run') return true;
+    freeze();
     journal();
     return checkpoint();
   }
 
   /** 已暂停的界面原位继续，View 保持挂载；若处于结算重试态则直接重试结算。 */
   function resume() {
-    if (app.rest || phase !== 'paused' || !run) return;
+    if (
+      app.rest ||
+      phase !== 'paused' ||
+      !run ||
+      blocked ||
+      restarting ||
+      leaving ||
+      !canRunActivity(viewport)
+    )
+      return;
     if (retryEvidence !== undefined) {
       void finish(retryEvidence);
       return;
@@ -564,14 +658,23 @@
     unlockAudio();
     error = '';
     openWindow(run);
-    sampledAt = performance.now();
-    active.sample(sampledAt, !held);
-    phase = 'run';
+    void tick().then(() => {
+      if (phase !== 'run' || app.rest || !playfield || document.querySelector('dialog[open]'))
+        return;
+      if (entry.id === 'islands') {
+        playfield.focus({ preventScroll: true });
+      } else if (!playfield.contains(document.activeElement)) {
+        const target = previousInput?.isConnected ? previousInput : playfield;
+        target.focus({ preventScroll: true });
+      }
+    });
   }
 
   /** 下一个计时窗沿用原稿、开局时间与之前的活跃区间。 */
   function openWindow(saved: ActivityRun) {
-    const reset = timedDraft && saved.elapsedMs >= limit;
+    const paused = saved.retryEvidence !== undefined || pauseOnStart || !canRunActivity(viewport);
+    pauseOnStart = false;
+    const reset = !paused && timedDraft && saved.elapsedMs >= limit;
     const activeIntervals = initialActive(saved.activeIntervals, saved.startedAt, saved.elapsedMs);
     run = {
       ...saved,
@@ -579,7 +682,11 @@
       activeIntervals,
     };
     windowElapsed = run.elapsedMs;
+    lastReadMs = run.elapsedMs;
     windowAt = Date.now();
+    sampledAt = performance.now();
+    active.sample(sampledAt, !paused && !held);
+    phase = paused ? 'paused' : 'run';
   }
 
   /** 保存和结算都使用当前活跃窗口的快照。 */
@@ -597,8 +704,10 @@
   /** 插值只读最近有效采样，真实按键不受 50ms 画面刷新间隔影响。 */
   function time() {
     const current = run?.elapsedMs ?? 0;
-    if (phase !== 'run' || held || document.visibilityState !== 'visible') return current;
-    return activityTime(current, sampledAt, performance.now(), limit);
+    // 按键之后立刻切走时，存档时间也不能早于刚才已经交给玩法的动作时间。
+    if (phase === 'run' && !held && canRunActivity(viewport))
+      lastReadMs = Math.max(lastReadMs, activityTime(current, sampledAt, performance.now(), limit));
+    return Math.max(current, lastReadMs);
   }
 
   /** 选择卡包、节拍和打印时暂停计时，保留已经累计的活动区间。 */
@@ -626,8 +735,10 @@
 
   /** 不给纯浏览生成空记录，已选配置仍能从原入口恢复。 */
   function hasDraft() {
+    if (retryEvidence !== undefined) return true;
     return (
       !!run &&
+      blocked !== 'empty' &&
       (run.payload !== null || !!run.lastActionAt) &&
       shouldSaveActivityDraft(activity?.id, run.payload)
     );
@@ -642,32 +753,48 @@
 
   /** 离开前清理当前活动存档，避免旧卡包或语言覆盖新局。 */
   async function discard() {
-    if (phase === 'saving') return;
+    if (phase === 'saving' || retryEvidence !== undefined) return;
+    const epoch = restartEpoch;
     if (run) await repo.clearActivityDraft(key, run.runId);
+    if (!currentRequest(epoch)) return;
     clearJournal();
     redirect = true;
   }
 
   /** 有答题进度时，换卡包沿用外壳的多参数存档机制。 */
   async function restart(params: Json) {
-    if (entry.id === 'cards' && run && hasHarborProgress(entry.id, run.payload)) {
-      if (paramsEqual(params, run.params)) return;
-      if (!(await pause())) return;
-      redirect = true;
-    } else await discard();
-    if (app.route === entry)
-      app.route = {
-        name: 'activity',
-        id: entry.id,
-        params: plainJson(params),
-        fresh: true,
-        back: entry.back,
-      };
+    if (!interactive || retryEvidence !== undefined) return;
+    const epoch = restartEpoch;
+    const preserve = entry.id === 'cards' && run && hasHarborProgress(entry.id, run.payload);
+    if (preserve && paramsEqual(params, run?.params)) return;
+    restarting = true;
+    restartFromPause = false;
+    try {
+      if (preserve) {
+        if (!(await pause())) return;
+        redirect = true;
+      } else {
+        freeze();
+        await discard();
+      }
+      if (currentRequest(epoch))
+        app.route = {
+          name: 'activity',
+          id: entry.id,
+          params: plainJson(params),
+          fresh: true,
+          back: entry.back,
+        };
+    } catch {
+      if (currentRequest(epoch)) error = '暂时不能重来，请再试一次。';
+    } finally {
+      restarting = false;
+    }
   }
 
   /** 由玩法提供安全点，护眼无需了解具体游戏过程。 */
   function update(payload: Json, safePoint = false) {
-    if (!run || phase !== 'run' || app.rest) return;
+    if (!run || !interactive) return;
     const next = payload === run.payload ? payload : plainJson(payload);
     // 安全点和恢复时的同值刷新不改变最近练习顺序。按键数组只增不减，避免逐键序列化对比。
     const changed =
@@ -683,15 +810,27 @@
 
   /** 客户端判定和服务端重放调用相同版本。 */
   async function finish(payload: Json) {
-    if (!activity || !run || app.rest || (phase !== 'run' && phase !== 'paused')) return;
+    if (
+      !activity ||
+      !run ||
+      app.rest ||
+      restarting ||
+      leaving ||
+      blocked ||
+      (phase !== 'run' && !(phase === 'paused' && retryEvidence !== undefined))
+    )
+      return;
     const myEpoch = restartEpoch;
-    const existingBadges = new Set(Object.keys(app.profile?.badges ?? {}));
-    const cleanPayload = plainJson(payload);
+    const cleanPayload = plainJson(retryEvidence !== undefined ? retryEvidence : payload);
     let submitted = plainJson({
       ...(phase === 'run' ? withTiming({ ...run, elapsedMs: time() }) : run),
       payload: cleanPayload,
     });
-    if (activity.id === 'paper' && dayStart(submitted.startedAt) !== dayStart(Date.now())) {
+    if (
+      retryEvidence === undefined &&
+      activity.id === 'paper' &&
+      dayStart(submitted.startedAt) !== dayStart(Date.now())
+    ) {
       // 跨日续写的旧区间仍已计入护眼，今日奖励只使用今天的活跃区间。
       const midnight = dayStart(Date.now());
       const activeIntervals = (submitted.activeIntervals ?? []).flatMap(
@@ -708,19 +847,23 @@
         activeIntervals,
       });
     }
-    run = submitted;
+    // 创作结算交付的是作品 ID，异常时仍须保留能继续编辑的原始草稿。
+    run = activity.scoring === 'creative' ? { ...submitted, payload: run.payload } : submitted;
     windowElapsed = submitted.elapsedMs;
     windowAt = Date.now();
-    retryEvidence = payload;
+    active.sample(performance.now(), false);
+    // 上一轮失败的提示只属于暂停页，重新提交时由新的结果决定是否再次提示。
+    error = '';
     phase = 'saving';
     try {
+      let context = replayContext ?? ctx;
       if (activity.scoring === 'creative' && activity.familyItems) {
         // 创作可能引用本局刚保存的纸条或章节。
         const groups = await Promise.all(
           Object.keys(activity.familyItems).map((type) => repo.listFamilyItems(type)),
         );
         const items = new Map(groups.flat().map((item) => [item.id, item]));
-        ctx = activityContext(
+        context = activityContext(
           app.progress,
           (id) => items.get(id),
           {
@@ -732,25 +875,35 @@
       }
       if (app.route !== entry || restartEpoch !== myEpoch) return;
       const viewing = activity.scoring === 'none';
-      const checked = viewing
-        ? { score: 0, chars: 0, passed: true }
-        : replayActivity(activity, submitted, submitted.elapsedMs, ctx);
-      if (!checked) {
-        phase = 'run';
-        error = '这局还不能结算，请再试一次。';
-        await pause();
+      const checked = await settleActivity(activity, submitted, context, async (score) => {
+        if (viewing) {
+          await repo.clearActivityDraft(key, submitted.runId);
+          return;
+        }
+        return app.finishActivity(activity, submitted, score, key);
+      });
+      if (app.route !== entry || restartEpoch !== myEpoch) return;
+      if (checked.status === 'retry') {
+        if (!viewing) run = { ...run, retryEvidence: checked.payload };
+        phase = 'paused';
+        error = viewing ? '暂时没存好，请再试一次。' : retryMessage;
+        journal();
+        await checkpoint();
         return;
       }
-      let saved;
-      if (viewing) await repo.clearActivityDraft(key, submitted.runId);
-      else saved = await app.finishActivity(activity, submitted, checked, key);
+      if (checked.status !== 'saved') {
+        blocked =
+          activity.scoring === 'replay' && retryEvidence === undefined ? checked.status : undefined;
+        phase = 'paused';
+        error = blocked ? '' : '这局还不能结算，请再试一次。';
+        journal();
+        await checkpoint();
+        return;
+      }
+      const saved = checked.saved;
       clearJournal();
-      if (app.route !== entry || restartEpoch !== myEpoch) return;
-      const freshMedals = (saved?.medals ?? []).map((m) => m.id);
-      const freshCollections = (saved?.badgeIds ?? []).filter((id) => !existingBadges.has(id));
-      const newBadgeIds = [...new Set([...freshMedals, ...freshCollections])];
-      summary = saved ? { ...saved, newBadgeIds } : undefined;
-      result = checked;
+      summary = saved ? { coins: saved.coins, ...newActivityBadges(saved) } : undefined;
+      result = checked.result;
       phase = 'result';
       app.activitySettled = true;
       if (!viewing) {
@@ -762,24 +915,31 @@
         () => {},
       );
     } catch {
+      if (app.route !== entry || restartEpoch !== myEpoch || phase === 'result') return;
       phase = 'paused';
       journal();
-      error = '成绩没有存好，点这里重新结算。';
+      error = '这局还不能结算，请再试一次。';
     }
   }
 
   /** 返回前尽量保存当前存档，任何存储异常都先写标签页保底但不阻断离开。 */
   async function leave(target: Route = backRoute) {
-    if (app.rest || phase === 'saving') return;
-    if (!redirect && run) {
+    if (app.rest || phase === 'saving' || restarting || leaving) return;
+    const epoch = restartEpoch;
+    leaving = true;
+    if (!redirect && run && phase !== 'result') {
+      freeze();
       try {
         if (!hasDraft()) await discard();
-        else if (phase === 'run') await pause();
-        if (phase === 'paused' && hasDraft() && !(await checkpoint())) journal();
+        else {
+          journal();
+          await checkpoint();
+        }
       } catch {
         journal();
       }
     }
+    if (!currentRequest(epoch)) return;
     redirect = true;
     app.route = target;
   }
@@ -787,9 +947,13 @@
   onMount(() => {
     void load();
     const timer = setInterval(() => {
-      if (!run || phase !== 'run' || app.rest || held) return;
+      if (!run || !interactive || held) return;
+      if (!canRunActivity(viewport)) {
+        void pause();
+        return;
+      }
       sampledAt = performance.now();
-      const ms = active.sample(sampledAt, document.visibilityState === 'visible');
+      const ms = active.sample(sampledAt, true);
       app.activeTick(ms);
       run = { ...run, elapsedMs: Math.min(limit, run.elapsedMs + Math.round(ms)) };
       // 玩法在时间到时主动交付，外壳的上限始终有效。
@@ -800,10 +964,11 @@
       }
     }, 50);
     const hide = () => {
+      if (phase === 'loading' || restoringId || restarting) pauseOnStart = true;
       if (phase === 'run' && !printing && !redirect) void pause();
     };
-    const visibility = () => {
-      if (document.visibilityState === 'hidden') hide();
+    const resize = () => {
+      wide = viewport.matches;
     };
     const beforePrint = () => {
       if (entry.id === 'paper') print(true);
@@ -813,17 +978,15 @@
     };
     window.addEventListener('beforeprint', beforePrint);
     window.addEventListener('afterprint', afterPrint);
-    const detachInactive = onWindowInactive(hide);
-    window.addEventListener('pagehide', hide);
-    document.addEventListener('visibilitychange', visibility);
+    viewport.addEventListener('change', resize);
+    const detachInactive = onActivityInterrupted(hide);
     return () => {
       restartEpoch++;
       clearInterval(timer);
       window.removeEventListener('beforeprint', beforePrint);
       window.removeEventListener('afterprint', afterPrint);
       detachInactive();
-      window.removeEventListener('pagehide', hide);
-      document.removeEventListener('visibilitychange', visibility);
+      viewport.removeEventListener('change', resize);
       if (!redirect && phase === 'run') hide();
     };
   });
@@ -901,6 +1064,7 @@
       return;
     }
     if (event.key !== 'Escape') return;
+    event.preventDefault();
     if (phase === 'run') void pause();
     else void leave();
   }}
@@ -917,7 +1081,7 @@
     title={activity?.title ?? '出海玩法'}
     backLabel={backShortLabel}
     onBack={() => void leave()}
-    busy={phase === 'saving' || !!app.rest}
+    busy={phase === 'saving' || !!app.rest || leaving || restarting}
   >
     <div class="activity-header-actions" class:island-saving={islandSaving}>
       {#if phase === 'run' || islandSaving}
@@ -1027,7 +1191,11 @@
             {/if}
           </ul>
           <div class="launch-actions">
-            {#if entry.params !== undefined && !selectedPack && stashedDrafts.length > 0}
+            {#if draft && incompatibleId === draft.runId}
+              <button class="cap btn primary big" disabled={!!restoringId} onclick={() => start()}>
+                新开一局 <kbd>空格</kbd>
+              </button>
+            {:else if entry.params !== undefined && !selectedPack && stashedDrafts.length > 0}
               <button class="cap btn primary big" disabled={!!restoringId} onclick={() => start()}>
                 按本次建议开始（{formatActivityParamsLabel(activity.id, entry.params)}）
                 <kbd>空格</kbd>
@@ -1100,7 +1268,7 @@
               <b><ShellCoin size={24} />+{summary.coins}</b><span>贝壳币</span>
             </div>{/if}
         </div>
-        {#each wonBadges as badge (badge)}
+        {#each summary?.freshBadgeIds ?? [] as badge (badge)}
           {@const [namespace, id] = badge.split(':')}
           <p class="prize">🎁 新收藏 · {COLLECTIONS.get(namespace!)?.rule.label(id!) ?? badge}</p>
         {/each}
@@ -1151,77 +1319,122 @@
       </div>
     {:else}
       {#key run?.runId}
-        <div class="activity-view playfield" inert={phase !== 'run' || !!app.rest || restartOpen}>
-          <View
-            {task}
-            runId={run?.runId ?? ''}
-            elapsedMs={Math.floor(elapsed)}
-            startedAt={run?.startedAt ?? 0}
-            activityVer={run?.activityVer ?? activity.version}
-            {time}
-            {hold}
-            {compose}
-            {print}
-            leave={() => void leave()}
-            {discard}
-            {restart}
-            paused={phase !== 'run' || !!app.rest}
-            saving={islandSaving}
-            checkpoint={run?.payload ?? null}
-            {update}
-            {finish}
-            readingMode={app.profile?.settings.readingMode ?? 'short'}
-            onForkDraft={restartMode === 'creative' ? forkCreativeDraft : undefined}
-            recordExposure={handleRecordExposure}
-            getExposure={handleGetExposure}
-            onMeaningfulAction={() => (viewMeaningfulAction = true)}
-          />
+        <div
+          class="activity-view playfield"
+          bind:this={playfield}
+          tabindex="-1"
+          inert={!interactive || restartOpen}
+        >
+          {#if retryEvidence === undefined}
+            <View
+              {task}
+              runId={run?.runId ?? ''}
+              elapsedMs={Math.floor(elapsed)}
+              startedAt={run?.startedAt ?? 0}
+              activityVer={run?.activityVer ?? activity.version}
+              {time}
+              {hold}
+              {compose}
+              {print}
+              leave={() => void leave()}
+              {discard}
+              {restart}
+              paused={!interactive}
+              saving={islandSaving}
+              checkpoint={run?.payload ?? null}
+              {update}
+              {finish}
+              readingMode={app.profile?.settings.readingMode ?? 'short'}
+              onForkDraft={restartMode === 'creative' ? forkCreativeDraft : undefined}
+              recordExposure={handleRecordExposure}
+              getExposure={handleGetExposure}
+              onMeaningfulAction={() => (viewMeaningfulAction = true)}
+            />
+          {/if}
         </div>
       {/key}
-      {#if phase === 'paused' && !app.rest && !restartOpen}
-        <div class="veil on paused" role="dialog" aria-label="已暂停">
-          <div class="popup-panel paused-card">
-            <ActivityEmblem id={activity.id} size={56} />
-            <h2>{pauseDialog.heading}</h2>
-            {#if error}
-              <p class="pause-error" role="alert">{error}</p>
-            {:else if hasDraft()}
-              <p>进度已经留好，随时可以回来。</p>
-            {:else}
-              <p>还没有需要保存的内容，可以继续或返回。</p>
-            {/if}
-            {#if pauseDialog.showResume}
-              <button class="cap btn primary big" onclick={resume}>
-                {timeUp ? '接着下一段' : '继续'}
-              </button>
-            {/if}
-            {#if pauseDialog.showRetry}
-              <button class="cap btn primary big" onclick={() => finish(retryEvidence ?? null)}>
-                重新结算
-              </button>
-            {/if}
-            {#if restartMode !== 'none'}
-              <button type="button" class="cap btn" onclick={() => requestRestart('pause')}>
-                {restartMode === 'creative' ? '保留草稿，另开一份' : '这局重来'}
-              </button>
-            {/if}
-            <button class="cap btn" onclick={() => void leave()}>{backButtonLabel}</button>
-          </div>
+      <ModalSheet
+        open={phase === 'paused' &&
+          wide &&
+          !app.rest &&
+          !restartOpen &&
+          !leaving &&
+          (!restarting || restartFromPause)}
+        title={pauseDialog.heading}
+        busy={restarting || leaving}
+        onClose={() => void leave()}
+      >
+        <div class="paused paused-card">
+          <ActivityEmblem id={activity.id} size={56} />
+          {#if error}
+            <p class="pause-error" role="alert">{error}</p>
+          {:else if blocked === 'empty'}
+            <p>时间到了，这次不算成绩。</p>
+          {:else if blocked === 'invalid'}
+            <p>答题记录对不上，可以重来或返回。</p>
+          {:else if hasDraft()}
+            <p>进度已经留好，随时可以回来。</p>
+          {:else}
+            <p>还没有需要保存的内容，可以继续或返回。</p>
+          {/if}
+          {#if pauseDialog.showResume}
+            <button
+              class="cap btn primary big"
+              data-modal-focus
+              disabled={leaving}
+              onclick={resume}
+            >
+              {timeUp ? '接着下一段' : '继续'}
+            </button>
+          {/if}
+          {#if pauseDialog.showRetry}
+            <button
+              class="cap btn primary big"
+              data-modal-focus
+              disabled={leaving}
+              onclick={resume}
+            >
+              重新结算
+            </button>
+          {/if}
+          {#if restartMode !== 'none'}
+            <button
+              type="button"
+              class="cap btn"
+              class:primary={!!blocked}
+              data-modal-focus={blocked ? '' : undefined}
+              disabled={restarting || leaving}
+              onclick={() => requestRestart('pause')}
+            >
+              {restartMode === 'creative' ? '保留草稿，另开一份' : '这局重来'}
+            </button>
+          {/if}
+          <button class="cap btn" disabled={restarting || leaving} onclick={() => void leave()}>
+            {backButtonLabel}
+          </button>
         </div>
-      {/if}
+      </ModalSheet>
       {#if phase === 'saving' && !islandSaving}<p role="status">正在保存成绩…</p>{/if}
     {/if}
     {#if phase === 'result' && run && result && activity && suspiciousActivity(activity.id, run, result)}
       <p role="status">本局速度异常，成绩和奖励暂不计入。</p>
     {/if}
     {#if app.familyItemNotice}<p role="status">{app.familyItemNotice}</p>{/if}
-    {#if error && !loadErr && phase !== 'paused'}<p role="alert">{error}</p>{/if}
+    {#if error && !loadErr && (phase === 'ready' || phase === 'run')}<p role="alert">
+        {error}
+      </p>{/if}
   </main>
 </section>
 {#if islandSaving}<p class="island-save-status" role="status">正在保存成绩…</p>{/if}
 
 <RestartDialog
-  open={restartOpen && !app.rest && phase !== 'saving' && phase !== 'result'}
+  busy={restarting || leaving}
+  open={restartOpen &&
+    wide &&
+    restartMode !== 'none' &&
+    !app.rest &&
+    phase !== 'saving' &&
+    phase !== 'result'}
   title={restartMode === 'creative' ? '要保留草稿，另开一份吗？' : '想从头再试一次吗？'}
   message={restartMode === 'creative'
     ? '刚才写的草稿会先存到历史草稿里，不会丢掉，也不会删掉已保存的作品。'
@@ -1649,27 +1862,13 @@
     justify-content: center;
   }
   /* ---------- 暂停 ---------- */
-  .paused {
-    position: fixed;
-    inset: 0;
-    z-index: 20;
-    display: grid;
-    place-items: center;
-    padding: 20px;
-  }
   .paused-card {
+    margin-inline: auto;
     display: grid;
     justify-items: center;
     gap: 10px;
     width: min(100%, 360px);
-    padding: 26px 24px;
-    overflow-y: auto;
     animation: pop 0.3s cubic-bezier(0.2, 1.4, 0.4, 1) both;
-  }
-  .paused-card h2 {
-    font-family: var(--f-head);
-    font-size: 26px;
-    font-weight: 400;
   }
   .paused-card p {
     color: var(--ink-soft);

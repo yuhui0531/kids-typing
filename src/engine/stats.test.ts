@@ -2,18 +2,22 @@
 import { describe, expect, it } from 'vitest';
 import {
   calendar,
+  countStreak,
   detectWeakHand,
   findConqueredPair,
   fingerStats,
   formatPracticeTime,
+  keyHeat,
   minutesByKind,
   practiceDay,
   progressHighlights,
+  progressHistory,
   streak,
   weekReport,
   weeklyConfusion,
 } from './stats';
-import { weekday } from './time';
+import { DAY, weekday, weekStart } from './time';
+import { POSTCARD } from './postcard';
 
 const at = (y: number, m: number, d: number, h = 10) => Date.UTC(y, m - 1, d, h - 8); // UTC+8;
 const s = (
@@ -37,6 +41,68 @@ const s = (
 
 describe('stats', () => {
   const now = at(2026, 11, 26, 18); // 周四
+
+  it('按物理位置合并大小写和上档符号，提示保留实际目标字符，交换录入顺序不改变结果', () => {
+    const hard = (other: string) => ({
+      n: 20,
+      emaErr: 0.6,
+      emaMs: 600,
+      confusions: { [other]: 12 },
+      updatedAt: now,
+    });
+    const easy = { n: 100, emaErr: 0, emaMs: 400, confusions: {}, updatedAt: now };
+    for (const [base, shifted, code] of [
+      ['d', 'D', 'KeyD'],
+      ['1', '!', 'Digit1'],
+    ] as const) {
+      const stats = { [base]: easy, [shifted]: hard(base) };
+      const reverse = { [shifted]: hard(base), [base]: easy };
+      const tied = { [base]: hard(shifted), [shifted]: hard(base) };
+      expect(progressHighlights(tied, [])).toEqual(
+        progressHighlights({ [shifted]: hard(base), [base]: hard(shifted) }, []),
+      );
+      expect(
+        progressHighlights(
+          { [base]: { ...hard(shifted), confusions: { [shifted]: 4, x: 4 } } },
+          [],
+        ),
+      ).toEqual(
+        progressHighlights(
+          { [base]: { ...hard(shifted), confusions: { x: 4, [shifted]: 4 } } },
+          [],
+        ),
+      );
+      expect(keyHeat(stats)[code]).toBeCloseTo(1 / 3);
+      expect(keyHeat(reverse)).toEqual(keyHeat(stats));
+      expect(progressHighlights(stats, [])).toEqual(progressHighlights(reverse, []));
+      expect(progressHighlights(stats, []).at(-1)?.text).toContain('按住 Shift');
+      expect(progressHighlights({ [base]: hard(shifted) }, []).at(-1)?.text).toContain(
+        '松开 Shift',
+      );
+    }
+  });
+
+  it('长历史沿用有效练习、日期和时长口径，速度保留最近 20 条有效键盘课', () => {
+    const start = weekStart(now) - 28 * DAY;
+    const rows = [
+      ...Array.from({ length: 40 }, (_, i) => s(now - (40 - i) * DAY)),
+      s(now, 1, 'game'),
+      s(now, 2, 'activity'),
+      s(now, 1, 'drill'),
+      ...['0-1', '10-1', POSTCARD].map((refId) => ({ ...s(now), refId })),
+      { ...s(now), suspicious: true },
+      { ...s(now), complete: false, durationMs: 1000 },
+    ];
+    const summary = progressHistory(rows, now);
+    expect(summary.kinds).toEqual(minutesByKind(rows));
+    expect(countStreak(summary.days, now)).toBe(streak(rows, now));
+    expect(countStreak(summary.days, now + DAY)).toBe(streak(rows, now + DAY));
+    expect(summary.trend).toEqual([...rows.slice(21, 40), rows[42]]);
+    expect(summary.activities).toEqual([rows[41]]);
+    expect(summary.recent).toEqual(rows.filter((r) => r.startedAt >= start));
+    expect(calendar(summary.recent, now)).toEqual(calendar(rows, now));
+    expect(progressHistory([s(start - 1), s(start)], now).recent).toEqual([s(start)]);
+  });
 
   it('周报区分无记录、入门、游戏、短练、历史进度和有效练习', () => {
     const game = s(now, 1, 'game');

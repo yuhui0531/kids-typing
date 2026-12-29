@@ -4,8 +4,8 @@
   import { keyFor, type FingerId } from '../../engine/fingers';
   import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
   import { isCleared, type LessonProgress } from '../../engine/progress';
-  import { accuracy, inRange, isSample, isIme } from '../../engine/metrics';
-  import { monthDay, weekday, ymd } from '../../engine/time';
+  import { accuracy, inRange } from '../../engine/metrics';
+  import { monthDay, weekday, weekStart, ymd } from '../../engine/time';
   import { buildDrill, type KeyStat } from '../../engine/adaptive';
   import { fingeringLearned } from '../../content/fingering';
   import { unlockAudio } from '../../audio/sound';
@@ -17,9 +17,11 @@
     weeklyConfusion,
     detectWeakHand,
     fingerStats,
-    minutesByKind,
+    countStreak,
+    keyHeat,
+    practiceKeyLabel,
+    progressHistory,
     progressHighlights,
-    streak,
   } from '../../engine/stats';
   import { activityContext } from '../../activities/index';
   import type { FamilyItem, VariantExposure } from '../../activities/types';
@@ -32,12 +34,12 @@
     partSpeed,
     totals,
     mailAccuracyLabel,
-    POSTCARD,
   } from '../../engine/postcard';
   import Keyboard from './Keyboard.svelte';
   import PracticeCalendar from './PracticeCalendar.svelte';
   import FingerDrillButton from './FingerDrillButton.svelte';
   import Icon from './Icon.svelte';
+  import EmptyState from './EmptyState.svelte';
   import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
   import { lookStyle } from '../../activities/look';
 
@@ -53,7 +55,7 @@
   }: {
     progress: Record<string, LessonProgress>;
     keyStats: Record<string, KeyStat>;
-    /** 这个成员的全部练习记录 */
+    /** 来自 byProfile，按开始时间升序排列 */
     sessions: readonly SessionRec[];
     variantExposure?: Readonly<Record<string, VariantExposure | undefined>>;
     familyItems?: readonly FamilyItem[];
@@ -64,26 +66,30 @@
 
   const DAYS = ['一', '二', '三', '四', '五', '六', '日'];
   const stats = $derived(Object.entries(keyStats).filter(([k]) => k !== ' '));
-  // 错误率 30% 以上算最红
-  const heat = $derived(
-    Object.fromEntries(stats.map(([k, s]) => [keyFor(k)?.code ?? k, Math.min(1, s.emaErr / 0.3)])),
+  const heat = $derived(keyHeat(keyStats));
+  const shifted = $derived(
+    stats
+      .filter(([k, s]) => s.n > 0 && keyFor(k)?.shift)
+      .sort(([a, x], [b, y]) => y.emaErr - x.emaErr || a.localeCompare(b)),
   );
   const chips = $derived.by(() => {
     const out: { key: string; text: string; bg: string }[] = [];
-    const byErr = [...stats].sort((a, b) => b[1].emaErr - a[1].emaErr);
+    const byErr = [...stats].sort((a, b) => b[1].emaErr - a[1].emaErr || a[0].localeCompare(b[0]));
     const worst = byErr.find(([, s]) => s.n >= 10);
     if (worst && worst[1].emaErr > 0.05) {
-      const conf = Object.entries(worst[1].confusions).sort((a, b) => b[1] - a[1])[0];
+      const conf = Object.entries(worst[1].confusions).sort(
+        (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+      )[0];
       out.push({
         key: worst[0],
         text:
           conf && conf[1] >= 3
-            ? `常按成 ${conf[0] === ' ' ? '空格' : conf[0].toUpperCase()}`
+            ? `常按成 ${practiceKeyLabel(conf[0], keyStats, worst[0])}`
             : '还要多练',
         bg: '#FFD9D2',
       });
     }
-    const slow = [...stats]
+    const slow = byErr
       .filter(([, s]) => s.n >= 10 && s.emaMs > 0)
       .sort((a, b) => b[1].emaMs - a[1].emaMs)[0];
     if (slow && slow[1].emaMs > 900 && slow[0] !== worst?.[0])
@@ -98,14 +104,16 @@
     const t = setInterval(() => (now = Date.now()), 60000);
     return () => clearInterval(t);
   });
-  const week = $derived(weekMinutes(sessions, now));
+  const monday = $derived(weekStart(now));
+  const summary = $derived(progressHistory(sessions, monday));
+  const recent = $derived(summary.recent);
+  const week = $derived(weekMinutes(recent, now));
   const todayIdx = $derived(weekday(now));
   const maxMin = $derived(Math.max(1, ...week));
   /** 学习效果样本：完成的有效练习（不算引导课） */
-  const samples = $derived(sessions.filter(isSample));
   const D14 = 14 * 86400000;
-  const avgAcc = $derived(accuracy(inRange(samples, now - D14, now + 1)));
-  const prevAcc = $derived(accuracy(inRange(samples, now - 2 * D14, now - D14)));
+  const avgAcc = $derived(accuracy(inRange(recent, now - D14, now + 1)));
+  const prevAcc = $derived(accuracy(inRange(recent, now - 2 * D14, now - D14)));
   const accDelta = $derived(
     avgAcc !== null && prevAcc !== null ? Math.round((avgAcc - prevAcc) * 100) : null,
   );
@@ -122,14 +130,14 @@
   );
   const weekTotal = $derived(week.reduce((a, m) => a + m, 0));
   const weekDays = $derived(daysPracticed(week));
-  const todayGoal = $derived(today(sessions, now));
-  const kinds = $derived(minutesByKind(sessions));
+  const todayGoal = $derived(today(recent, now));
+  const kinds = $derived(summary.kinds);
   /** 一共练了多久：有效练习（游戏另算，见时间分配） */
   const totalMin = $derived(kinds.lesson + kinds.drill + kinds.activity);
-  const days = $derived(streak(sessions, now));
+  const days = $derived(countStreak(summary.days, now));
   const growth = $derived(
     buildGrowthSummary({
-      sessions,
+      sessions: summary.activities,
       familyItems,
       variantExposure,
       ctx: activityContext(progress),
@@ -142,7 +150,7 @@
   );
   let skippedNudgeId = $state<string | null>(null);
   const learned = $derived(fingeringLearned(progress));
-  const confusion = $derived(weeklyConfusion(sessions, now, learned));
+  const confusion = $derived(weeklyConfusion(recent, now, learned));
   // 有本周专项练习时只保留进步亮点，避免历史累计数据在同屏推荐另一组键。
   const highlights = $derived(
     progressHighlights(keyStats, sessions, { alwaysHint }).filter(
@@ -188,12 +196,7 @@
     }).filter((i) => i.total),
   );
   /** 速度变化：最近 20 节完成的键盘课（中文课的速度单位不一样，不放一起） */
-  const trend = $derived(
-    samples
-      .filter((s) => s.wpm > 0 && !isIme(s) && s.refId !== POSTCARD)
-      .sort((a, b) => a.startedAt - b.startedAt)
-      .slice(-20),
-  );
+  const trend = $derived(summary.trend);
   const trendPts = $derived.by(() => {
     const top = Math.max(10, ...trend.map((s) => s.wpm)) * 1.2;
     const n = trend.length;
@@ -242,7 +245,10 @@
     {#if confusion}
       <div class="pair-practice">
         <strong>
-          这周有 {confusion.count} 次把 {confusion.key.toUpperCase()} 按成 {confusion.other.toUpperCase()}
+          这周有 {confusion.count} 次把 {practiceKeyLabel(confusion.key, keyStats)} 按成 {practiceKeyLabel(
+            confusion.other,
+            keyStats,
+          )}
         </strong>
         {#if !readonly}
           <button class="cap btn primary small" onclick={practicePair}>练这两个键</button>
@@ -434,12 +440,23 @@
       <div class="chips">
         {#each chips as c (c.key + c.text)}
           <div class="cap chip" style:background={c.bg}>
-            <b>{c.key === ' ' ? '空格' : c.key.toUpperCase()}</b>{c.text}
+            <b>{practiceKeyLabel(c.key, keyStats)}</b>{c.text}
           </div>
         {:else}
           <div class="ptip">多练几节课，这里就会告诉你哪些键要加油</div>
         {/each}
       </div>
+      {#if shifted.length}
+        <details class="shift-stats">
+          <summary>Shift 组合练习 · 查看各字符的近期错误率</summary>
+          <div>
+            {#each shifted as [key, stat] (key)}
+              <span>{practiceKeyLabel(key, keyStats)} {Math.round(stat.emaErr * 100)}%</span>
+            {/each}
+          </div>
+          <small>键盘颜色按同一键上所有字符的练习次数加权。</small>
+        </details>
+      {/if}
     </section>
 
     <section class="cap pcard2">
@@ -448,16 +465,41 @@
         <div class="ttl">这周练了多久</div>
         <span class="pill" class:ok={weekDays >= 5}>练了 {weekDays} 天</span>
       </header>
-      <div class="bars">
-        {#each week as m, i (i)}
-          <div class:today={i === todayIdx}>
-            <span>{m >= 1 ? `${Math.round(m)}分` : m > 0 ? `${Math.ceil(m * 60)}秒` : ''}</span>
-            <i class:empty={m === 0} style:height="{(m / maxMin) * 100}%"></i>{i === todayIdx
-              ? '今天'
-              : DAYS[i]}
-          </div>
-        {/each}
-      </div>
+      {#if weekDays === 0}
+        <div class="empty-week">
+          <EmptyState
+            icon="sprout"
+            title="这周还没有有效练习"
+            hint="完成一节正式课，就能点亮第一根柱子。"
+          >
+            {#snippet action()}
+              {#if !readonly}
+                <button
+                  class="cap btn small"
+                  onclick={() => {
+                    unlockAudio();
+                    const next = app.nextLesson;
+                    app.route = next ? { name: 'lesson', lessonId: next.id } : { name: 'map' };
+                  }}
+                >
+                  {app.nextLesson ? '继续上课' : '回地图选课'}
+                </button>
+              {/if}
+            {/snippet}
+          </EmptyState>
+        </div>
+      {:else}
+        <div class="bars">
+          {#each week as m, i (i)}
+            <div class:today={i === todayIdx}>
+              <span>{m >= 1 ? `${Math.round(m)}分` : m > 0 ? `${Math.ceil(m * 60)}秒` : ''}</span>
+              <i class:empty={m === 0} style:height="{(m / maxMin) * 100}%"></i>{i === todayIdx
+                ? '今天'
+                : DAYS[i]}
+            </div>
+          {/each}
+        </div>
+      {/if}
       <div class="weeksum">
         <div>
           <b class="time-value">{formatPracticeTime(weekTotal)}</b>
@@ -606,11 +648,32 @@
         <span>游戏另计 {formatPracticeTime(kinds.game)}</span>
       </div>
     </section>
-    <PracticeCalendar {sessions} {now} />
+    <PracticeCalendar sessions={recent} {now} />
   </div>
 </div>
 
 <style>
+  .empty-week {
+    flex: 1;
+    display: grid;
+    align-items: stretch;
+  }
+  .shift-stats {
+    font-size: 15px;
+    color: var(--ink-soft);
+  }
+  .shift-stats summary {
+    color: var(--ink);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .shift-stats div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    margin: 10px 0;
+    font-variant-numeric: tabular-nums;
+  }
   /* 分区导航留在滚动区域内，不遮挡跳转后的第一个控件。 */
   .section-nav,
   .pair-practice {

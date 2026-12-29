@@ -90,6 +90,36 @@ describe('删除前的文件回读', () => {
 });
 
 describe('Repo', () => {
+  it('进步页只复用同一成员、同一版本，另一窗口改写、拒收、删除时全部重读', async () => {
+    const p = await mk('bear');
+    const q = await mk('cat');
+    const writer = new Repo(await openDb());
+    try {
+      const row = { ...session(p.id, 1), clientId: 'test-run', ver: 1, complete: false };
+      const id = await writer.saveResult(p.id, { session: row });
+      const first = await repo.progressSessions(p.id);
+      expect(await repo.progressSessions(p.id)).toBe(first);
+      expect(await repo.progressSessions(q.id)).toEqual([]);
+      expect(await repo.progressSessions(p.id)).toEqual(first);
+      await writer.saveResult(p.id, {
+        session: { ...row, id, wpm: 27 },
+        outbox: { clientId: row.clientId, ver: 1, memberId: p.id, rec: {} },
+      });
+      expect(await repo.progressSessions(p.id)).toMatchObject([{ wpm: 27 }]);
+      await writer.ackOutbox([{ clientId: row.clientId, ver: 1, reason: 'unavailable' }]);
+      expect(await repo.progressSessions(p.id)).toMatchObject([{ syncRejection: 'unavailable' }]);
+      await writer.discardIncompleteAttempt(row.clientId);
+      expect(await repo.progressSessions(p.id)).toEqual([]);
+      await writer.db.add('sessions', session(p.id, 2));
+      expect(await repo.progressSessions(p.id)).toMatchObject([{ startedAt: 2 }]);
+      await writer.dropProfile(p.id);
+      expect(await repo.progressSessions(p.id)).toEqual([]);
+      expect(first[0]?.wpm).toBe(20);
+    } finally {
+      writer.db.close();
+    }
+  });
+
   it('同一孩子在不同页面换装和切换难度，按事务读取最新偏好', async () => {
     const p = await mk('bear');
     const q = await mk('cat');
@@ -158,10 +188,94 @@ describe('Repo', () => {
     // 再拉一次同样的：都有了
     expect(await repo.applyPull(pull([other]))).toEqual({});
     // 没练完的那条后来练完了：算一条
+    expect((await repo.progressSessions(p.id)).at(-1)?.complete).toBe(false);
     expect(await repo.applyPull(pull([{ ...half, ver: 2, complete: true }]))).toEqual({
       [p.id]: 1,
     });
+    expect((await repo.progressSessions(p.id)).at(-1)?.complete).toBe(true);
     expect(await repo.countOutbox()).toBe(0);
+  });
+
+  it.each(['正序', '逆序'])(
+    '两窗口%s收到增量，档案、星级和逐键统计都留在最新版本',
+    async (order) => {
+      const other = new Repo(await openDb());
+      const p = await mk('cat');
+      const delta = (cursor: number, stars: number, name: string) => ({
+        cursor,
+        members: [{ ...p, name }],
+        progress: [{ ...progress, profileId: p.id, lessonId: '1-1', stars }],
+        keyStats: [{ ...stat, profileId: p.id, key: 'f', n: stars * 10 }],
+        records: [],
+        deleted: [],
+      });
+      const before = delta(101, 1, '旧');
+      const after = delta(102, 3, '新');
+      try {
+        const first = order === '正序' ? before : after;
+        const second = order === '正序' ? after : before;
+        await Promise.all([repo.applyPull(first), other.applyPull(second)]);
+        await repo.applyPull({
+          cursor: 102,
+          members: [],
+          progress: [],
+          keyStats: [],
+          records: [],
+          deleted: [],
+        });
+        expect(await other.getMeta('pullCursor')).toBe(102);
+        expect(await other.listProfiles()).toMatchObject([{ name: '新' }]);
+        expect((await repo.getProgress(p.id))['1-1']?.stars).toBe(3);
+        expect((await repo.getKeyStats(p.id)).f?.n).toBe(30);
+      } finally {
+        other.db.close();
+      }
+    },
+  );
+
+  it('待传期间仅记录已见版本，拒绝旧增量，清队后仍能补拉相同版本', async () => {
+    const other = new Repo(await openDb());
+    const p = await mk('bear');
+    const q = await mk('cat');
+    await repo.setMeta('pullCursor', 100);
+    await repo.saveResult(p.id, {
+      lesson: { id: '1-1', progress },
+      keyStats: { f: stat },
+      outbox: { memberId: p.id, clientId: 'pending', rec: {}, ver: 1 },
+    });
+    const next = {
+      cursor: 102,
+      members: [{ ...p, name: '新' }],
+      progress: [p, q].map(({ id }) => ({ ...progress, profileId: id, lessonId: '1-1', stars: 3 })),
+      keyStats: [{ ...stat, profileId: p.id, key: 'f', n: 70 }],
+      records: [],
+      deleted: [],
+    };
+    try {
+      await repo.applyPull(next);
+      expect(await other.getMeta('pullCursor')).toBe(100);
+      expect((await other.getProgress(p.id))['1-1']?.stars).toBe(2);
+      expect((await other.getKeyStats(p.id)).f?.n).toBe(50);
+      await other.ackOutbox([{ clientId: 'pending', ver: 1 }]);
+      expect(
+        await other.applyPull({
+          ...next,
+          cursor: 101,
+          members: [{ ...p, name: '旧' }],
+          progress: next.progress.map((row) => ({ ...row, stars: 1 })),
+        }),
+      ).toBeUndefined();
+      expect((await repo.getProgress(q.id))['1-1']?.stars).toBe(3);
+      expect((await repo.db.get('profiles', p.id))?.name).toBe('新');
+      expect(await repo.getMeta('pullCursor')).toBe(100);
+      await other.applyPull(next);
+      expect(await repo.getMeta('pullCursor')).toBe(102);
+      expect(await repo.getMeta('pendingPullCursor')).toBeUndefined();
+      expect((await repo.getProgress(p.id))['1-1']?.stars).toBe(3);
+      expect((await repo.getKeyStats(p.id)).f?.n).toBe(70);
+    } finally {
+      other.db.close();
+    }
   });
 
   it('自动快照只保留 3 份', async () => {

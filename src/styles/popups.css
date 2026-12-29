@@ -35,7 +35,7 @@ dialog.popup-panel,
 }
 
 dialog.popup-panel::backdrop,
-.veil.on:has(> :is(.popup-panel, .sheet)),
+.veil:is(.on, .saving-result):has(> :is(.popup-panel, .sheet)),
 .veil.on.popup-veil {
   background: #192b46a8;
 }

@@ -336,11 +336,15 @@
   .custom:is(.target, .hit, .wrong) .individual-motif {
     opacity: 0.45;
   }
+  /* 进入或退出狂热时不切换键盘的定位方式。光带在键帽上方、手影下方，
+     避免增加或移除最底层的动画时连带重绘整排按键。 */
+  :global(#practice) .kb,
   .kb.frenzy {
     position: relative;
   }
   .glow {
     position: absolute;
+    z-index: 1;
     inset: -4px;
     overflow: hidden;
     border-radius: inherit;

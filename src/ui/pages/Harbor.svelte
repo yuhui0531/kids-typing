@@ -87,17 +87,20 @@
   function openActivity(id: string, saved?: ActivityRun, origin = id) {
     remember(origin);
     const resume = !!saved;
+    const target = saved ? { params: saved.params, resumeRunId: saved.runId } : {};
     if (id !== 'islands') {
       app.route = {
         name: 'activity',
         id,
         resume,
-        ...(saved && id === 'cards' ? { params: saved.params, resumeRunId: saved.runId } : {}),
+        ...target,
       };
       return;
     }
     const route = { name: 'islands', from: 'harbor' } as const;
-    app.route = resume ? { name: 'activity', id, resume, back: { label: '海岛', route } } : route;
+    app.route = resume
+      ? { name: 'activity', id, resume, ...target, back: { label: '海岛', route } }
+      : route;
   }
   let now = $state(Date.now());
   const date = $derived(ymd(now));
@@ -188,21 +191,24 @@
         if (!live) return;
         failed = false;
         packs = familyPackShelf(items, app.family?.id ?? '', app.activityContext);
-        const available = [...drafts, ...readStashedList(stash, 'cards')].filter(
-          (d): d is ActivityRun => {
-            if (!d || !open.some((a) => a.id === d.id)) return false;
-            // 已下架或已换版的家庭包不再占据首位，原存档仍保留在本机。
-            if (
-              d.id !== 'cards' ||
-              !d.params ||
-              typeof d.params !== 'object' ||
-              Array.isArray(d.params) ||
-              d.params.kind !== 'custom'
-            )
-              return true;
-            return packs.some((info) => !info.locked && matchesFamilyPack(info, d.params));
-          },
+        const stashed = open.flatMap(({ id }, i) =>
+          readStashedList(stash, id).filter(
+            (d) => !drafts[i] || id === 'cards' || d.retryEvidence !== undefined,
+          ),
         );
+        const available = [...drafts, ...stashed].filter((d): d is ActivityRun => {
+          if (!d || !open.some((a) => a.id === d.id)) return false;
+          // 已下架或已换版的家庭包不再占据首位，原存档仍保留在本机。
+          if (
+            d.id !== 'cards' ||
+            !d.params ||
+            typeof d.params !== 'object' ||
+            Array.isArray(d.params) ||
+            d.params.kind !== 'custom'
+          )
+            return true;
+          return packs.some((info) => !info.locked && matchesFamilyPack(info, d.params));
+        });
         saves = sortHarborDrafts(available, id);
         mailAt = mail?.run.profileId === id && fullHarbor ? lastMailAction(mail) : 0;
         void restore();
@@ -303,7 +309,7 @@
               : 'continue'}
             onclick={() => openActivity(featured!.id, saves[0], 'continue')}
           >
-            {saves[0] ? '继续这一局' : '出发'} →
+            {saves[0]?.retryEvidence !== undefined ? '重新结算' : saves[0] ? '继续这一局' : '出发'} →
           </button>
         {/if}
       </div>

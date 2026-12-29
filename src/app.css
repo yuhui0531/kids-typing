@@ -1110,6 +1110,8 @@
   letter-spacing: 3px;
   color: color-mix(in srgb, var(--ink) 55%, transparent);
   min-height: 32px;
+  /* 末页没有预览文字也留足一行，避免键盘整体移动并重绘。 */
+  min-height: max(32px, 1lh);
   max-width: 100%;
   white-space: nowrap;
   overflow: hidden;

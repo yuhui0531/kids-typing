@@ -162,6 +162,9 @@ export function attachKeyboard(
       if (focused !== target) focusControl(target);
       e.preventDefault();
       e.stopPropagation();
+    } else if (target && i?.type === 'key' && i.key === 'Escape') {
+      // 打开暂停框的这次 Esc 只暂停，不能同时触发原生 dialog 的关闭操作。
+      e.preventDefault();
     } else if (shouldPreventDefault(e)) {
       e.preventDefault();
     }

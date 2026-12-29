@@ -17,6 +17,17 @@ function mkRun(runId: string, params: unknown, startedAt = 1000): ActivityRun {
 }
 
 describe('activity-stash 多参数待续局', () => {
+  it('同参数新稿和普通稿数量上限都不会淘汰已交付的另一局', () => {
+    const old = mkRun('retry', ['a', 'b']);
+    const pending = { ...old, retryEvidence: old.payload };
+    let stash = upsertStashedDraft(undefined, 'shells', pending);
+    stash = upsertStashedDraft(stash, 'shells', old);
+    for (const c of 'abcdefghijk')
+      stash = upsertStashedDraft(stash, 'shells', mkRun('round-' + c, [c, 'b']));
+    const list = readStashedList(stash, 'shells');
+    expect(list).toHaveLength(11);
+    expect(list.at(-1)).toEqual(pending);
+  });
   it('同一关的旧版短题与新版百键挑战可以分别恢复', () => {
     const params = { island: 0, level: 0, difficulty: 0 };
     const old = { ...mkRun('old', params), id: 'islands' };

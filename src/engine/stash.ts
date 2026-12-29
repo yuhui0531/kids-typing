@@ -21,19 +21,27 @@ export function readStashedList(
   );
 }
 
-/** 将待续局写入暂存槽：同参数或同 runId 更新为最新，不同参数保留多份。 */
+/** 普通稿按参数去重并限量，已交付的成绩要按局保留，直到重试成功。 */
 export function upsertStashedDraft(
   stashMap: Readonly<ActivityStashMap> | undefined,
   activityId: string,
   run: ActivityRun,
 ): ActivityStashMap {
   const prev = readStashedList(stashMap, activityId);
+  const waiting = prev.find((item) => item.runId === run.runId && item.retryEvidence !== undefined);
+  if (waiting) return { ...stashMap, [activityId]: prev };
   const filtered = prev.filter(
     (item) =>
       item.runId !== run.runId &&
-      (item.activityVer !== run.activityVer || !paramsEqual(item.params, run.params)),
+      (item.retryEvidence !== undefined ||
+        run.retryEvidence !== undefined ||
+        item.activityVer !== run.activityVer ||
+        !paramsEqual(item.params, run.params)),
   );
-  const nextList = [run, ...filtered].slice(0, MAX_STASHED_PER_ACTIVITY);
+  let ordinary = 0;
+  const nextList = [run, ...filtered].filter(
+    (item) => item.retryEvidence !== undefined || ++ordinary <= MAX_STASHED_PER_ACTIVITY,
+  );
   return { ...(stashMap ?? {}), [activityId]: nextList };
 }
 

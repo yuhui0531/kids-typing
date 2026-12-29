@@ -46,10 +46,10 @@
   const items = $derived(proofTask.items);
   const rawPayload = $derived.by<ProofreadPayload>(() => {
     const cp = checkpoint as Partial<ProofreadPayload> | null;
-    if (cp && Array.isArray(cp.entries)) {
-      return { entries: cp.entries as ProofreadEntry[] };
-    }
-    return { entries: [] };
+    return {
+      entries: Array.isArray(cp?.entries) ? cp.entries : [],
+      itemIds: items.map((item) => item.id),
+    };
   });
 
   const evaluation = $derived(

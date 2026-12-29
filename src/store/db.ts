@@ -217,6 +217,8 @@ export interface Meta {
   memberDeletions?: Record<string, 'removed' | { owner: string; until: number }>;
   /** 离线交还孩子时先锁本机，恢复联网后撤销当前会话的家长授权。 */
   pendingPinLock?: boolean;
+  /** 练习历史的任意增删改都在原事务中刷新，供其他标签页校验只读快照。 */
+  historyRevision?: string;
   [coinRevision: `coin-revision:${string}`]: string | undefined;
   [rain: `rain:${string}`]: RainDraft | undefined;
   [activity: `activity:${string}`]: ActivityRun | undefined;
@@ -229,6 +231,8 @@ export interface Meta {
     Array<{ id: string; savedAt: number; title?: string; payload: Json }> | undefined;
   lastExportAt?: number;
   lastSnapshotAt?: number;
+  /** 成绩已落盘，整家快照还未成功写入。 */
+  snapshotPending?: boolean;
   persistGranted?: boolean;
   snapshots?: Snapshot[];
   schemaVersion?: number;
@@ -239,6 +243,8 @@ export interface Meta {
   familyToken?: string;
   /** 家庭库：增量下载游标、上次选的成员、要上传状态（勋章、游戏、音效）的成员 */
   pullCursor?: number;
+  /** 有待上传或待核对的档案时，暂不推进 pullCursor，仍要拦截更旧的响应。 */
+  pendingPullCursor?: number;
   /** 已把服务端没确认过的旧格式课程记录重新排队（见 Repo.requeueUnconfirmedLessons） */
   lessonRequeue?: boolean;
   lastMemberId?: string;

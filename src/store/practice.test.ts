@@ -60,7 +60,9 @@ it('两个标签评分及逐键观测在最新进度上累积，重复提交同�
     session: { ...result.session, complete: false, perKey: { f: { n: 1, err: 0 } } },
     observations: result.observations.slice(0, 1),
   });
+  expect(await second.progressSessions(profile.id)).toMatchObject([{ complete: false }]);
   await first.commitPractice(result);
+  expect(await second.progressSessions(profile.id)).toMatchObject([{ complete: true }]);
   await second.commitPractice({
     ...result,
     session: { ...result.session, runId: 'run-two', accuracy: 0.5 },
@@ -84,6 +86,46 @@ it('两个标签评分及逐键观测在最新进度上累积，重复提交同�
     memberId: profile.id,
     rec: { complete: true, ver: 2 },
   });
+});
+
+it('两个标签同时收集同一枚贝壳，只有写入收藏的事务报告新增', async () => {
+  const { first, second, result } = await setup();
+  const activity = (runId: string): PracticeWrite => ({
+    session: { ...result.session, kind: 'activity', refId: 'shells', runId },
+    observations: [],
+    badgeIds: ['shell:f'],
+  });
+  const saved = await Promise.all([
+    first.commitPractice(activity('a')),
+    second.commitPractice(activity('b')),
+  ]);
+  expect(saved.flatMap((row) => row.freshBadgeIds)).toEqual(['shell:f']);
+  expect((await first.commitPractice(activity('a'))).freshBadgeIds).toEqual([]);
+});
+
+it('另一窗口先备份成绩，后续授章和差事仍能补入快照，重复授章不再占用快照名额', async () => {
+  const { first, second, profile, result } = await setup();
+  await first.commitPractice(result);
+  await second.snapshot(true);
+  expect(await first.getMeta('snapshotPending')).toBeUndefined();
+  await first.awardBadges(profile.id, ['first-lesson']);
+  expect(await second.getMeta('snapshotPending')).toBe(true);
+  await second.snapshot(true);
+  expect(JSON.parse((await second.getMeta('snapshots'))![0]!.json).profiles[0].badges).toEqual({
+    'first-lesson': expect.any(Number),
+  });
+  await first.awardBadges(profile.id, ['first-lesson']);
+  expect(await second.getMeta('snapshotPending')).toBeUndefined();
+  await first.updateErrands(profile.id, { doneId: 'shells', doneAt: 5 });
+  expect(await second.getMeta('snapshotPending')).toBe(true);
+  await second.snapshot(true);
+  expect(
+    JSON.parse((await second.getMeta('snapshots'))![0]!.json).profiles[0].errands.done,
+  ).toEqual({
+    shells: 5,
+  });
+  await first.updateErrands(profile.id, { doneId: 'shells', doneAt: 10 });
+  expect(await second.getMeta('snapshotPending')).toBeUndefined();
 });
 
 it('游戏会话和最好成绩一起提交，设置和勋章不会盖掉另一局成绩', async () => {
@@ -410,6 +452,37 @@ it('分数版本、赏金区间和中文词尾进队列，拉取采用服务端�
     ['妈', 0, 0, [], 1],
   ]);
   expect((await first.getKeyStats(profile.id))['妈']).toBeUndefined();
+});
+
+it.each([3725, 4025, 4325])('本局 %i 分的同步回执与家庭榜各人最佳独立', async (score) => {
+  const { first, profile, result } = await setup();
+  const members = [profile, { ...profile, id: 'sibling' }];
+  const run = async (runId: string, points: number, startedAt: number) =>
+    first.commitPractice({
+      ...result,
+      session: { ...result.session, runId, score: points, startedAt },
+    });
+  await run('best', 4025, 1);
+  await first.ackOutbox([{ clientId: 'best', ver: 1 }]);
+  await run('current', score, 2);
+  const check = async () => {
+    const rows = await first.listScoredLessons(profile.id, '1-1');
+    expect(lessonBoard(members, rows, '1-1')[0]).toMatchObject({
+      memberId: profile.id,
+      value: Math.max(score, 4025),
+    });
+    expect(lessonBests(rows, '1-1').get(profile.id)?.startedAt).toBe(score > 4025 ? 2 : 1);
+    expect(await first.runSyncStatus('best')).toBe('synced');
+  };
+  expect(await first.runSyncStatus('current')).toBe('pending');
+  await check();
+  await first.ackOutbox([{ clientId: 'current', ver: 1 }]);
+  expect(await first.runSyncStatus('current')).toBe('synced');
+  await check();
+  await run('refused', score, 3);
+  await first.ackOutbox([{ clientId: 'refused', ver: 1, reason: 'clock too far ahead' }]);
+  expect(await first.runSyncStatus('refused')).toBe('rejected');
+  await check();
 });
 
 it('拉取覆盖本人同版本的可疑标记，家庭库保留各成员的历史供每关榜推导', async () => {

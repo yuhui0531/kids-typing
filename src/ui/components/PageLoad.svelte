@@ -3,7 +3,8 @@
   import { onMount } from 'svelte';
   import { app } from '../state.svelte';
 
-  let { failed = false }: { failed?: boolean } = $props();
+  let { failed = false, backToProfiles = false }: { failed?: boolean; backToProfiles?: boolean } =
+    $props();
   let slow = $state(false);
   onMount(() => {
     const timer = setTimeout(() => (slow = true), 300);
@@ -21,7 +22,7 @@
             : '离线时打不开这一页，联网后再试试。'
           : '正在打开这一页…'}
       </p>
-      {#if app.profile}
+      {#if app.profile && !backToProfiles}
         <button type="button" class="cap btn primary" onclick={() => (app.route = { name: 'map' })}>
           回地图
         </button>

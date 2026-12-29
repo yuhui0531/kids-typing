@@ -36,6 +36,20 @@ const empty: BadgeInput = { progress: {}, sessions: [], games: {} };
 const ids = (s: BadgeInput) => earnedBadges(s).map((b) => b.id);
 
 describe('badges', () => {
+  it('结算跳过已获勋章，新奖励与全部结果逐项过滤一致', () => {
+    const input = {
+      ...empty,
+      sessions: Array.from({ length: 90 }, (_, i) =>
+        lesson(mon + i * DAY, { maxCombo: 110, wpm: 32 }),
+      ),
+    };
+    const owned = { 'first-lesson': 0, 'streak-3': 1, 'wpm-20': 1, 'time-60': 1 };
+    expect(earnedBadges(input, owned)).toEqual(
+      earnedBadges(input).filter((b) => !Object.hasOwn(owned, b.id)),
+    );
+    expect(ids(input)).toContain('combo-100');
+  });
+
   it('勋章 id 不重复', () => {
     expect(new Set(BADGES.map((b) => b.id)).size).toBe(BADGES.length);
   });

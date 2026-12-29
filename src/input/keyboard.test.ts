@@ -273,6 +273,8 @@ it('Tab 到地图后，直接空格仍激活按钮，敲字后空格随练习计
     expect(down).toHaveBeenCalledTimes(4);
     expect(up).toHaveBeenCalledTimes(4);
     expect(screen.focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+    expect(press('Escape', { code: 'Escape' })).toBe(true);
+    expect(events.at(-1)).toBe('Escape');
     doc.activeElement = button;
     expect(press(' ')).toBe(false);
   } finally {
