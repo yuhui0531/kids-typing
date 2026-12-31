@@ -392,7 +392,35 @@ it.each([false, true])('升级前快照可由镜像恢复（已绑定双份日�
   }
 });
 
+it('打字入口仅在内网监听，保留公网原地址和 HTTPS 转发语义', () => {
+  const front = readFileSync(new URL('../deploy/Caddyfile', import.meta.url), 'utf8');
+  expect(front).toMatch(/^:8080\s*\{/m);
+  expect(front).toMatch(/^\s*admin off\s*$/m);
+  expect(front).toMatch(/^\s*auto_https off\s*$/m);
+  expect(front).toContain('reverse_proxy sync:8787');
+  expect(front).toContain('header_up X-Real-IP {http.request.header.X-Real-IP}');
+  expect(front).toContain('header_up X-Forwarded-Proto https');
+  expect(front).toContain('@api path /api/*');
+  expect(front).toContain('redir /admin /admin/');
+  expect(front).toContain('handle_path /admin/*');
+  expect(front).toContain('header Cache-Control "no-store"');
+  expect(front).not.toMatch(/default_sni|SYNC_HOST|issuer acme|header_up Host/);
+});
+
 it.each([
+  'edge-missing',
+  'edge-stopped',
+  'edge-unlabeled',
+  'edge-detached',
+  'legacy-running',
+  'release-locked',
+  'sync-replaced-during-build',
+  'front-replaced-after-backup',
+  'launch-reply-lost',
+  'status-ssh-lost',
+  'missing-result',
+  'edge-lost-after-backup',
+  'invalid-front',
   'missing-mount',
   'same-device',
   'ps-failed',
@@ -432,6 +460,14 @@ it.each([
       [ "$1" = 'fixture@mock' ]
       shift
       if [ "$1" = sh ]; then exec /bin/sh -s; fi
+      case "$1" in
+        *activate.result*)
+          if [ "$KT_SCENARIO" = status-ssh-lost ] && [ ! -e "$KT_SERVER/status-dropped" ]; then
+            touch "$KT_SERVER/status-dropped"
+            printf '模拟首次查询断线\\n' >> "$KT_TRACE"
+            exit 255
+          fi ;;
+      esac
       exec /bin/sh -c "$1"
     `,
   );
@@ -449,8 +485,43 @@ it.each([
       esac
     `,
   );
+  command(
+    'flock',
+    'printf "flock %s\\n" "$*" >> "$KT_TRACE"; [ "$*" = "-n 9" ] && [ "$KT_SCENARIO" != release-locked ]',
+  );
   command('npm', 'printf "npm %s\\n" "$*" >> "$KT_TRACE"');
-  command('scp', 'printf "scp %s\\n" "$*" >> "$KT_TRACE"');
+  command(
+    'scp',
+    `
+      printf "scp %s\\n" "$*" >> "$KT_TRACE"
+      case "$2" in
+        */activate.sh) cp "$2" "$(printf '%s' "$3" | cut -d: -f2-)" ;;
+      esac
+    `,
+  );
+  command(
+    'systemd-run',
+    `
+      printf "systemd-run %s\\n" "$*" >> "$KT_TRACE"
+      shift
+      [ "$KT_SCENARIO" != missing-result ] || exit 0
+      if [ "$KT_SCENARIO" = launch-reply-lost ]; then
+        "$@" </dev/null >/dev/null 2>&1 &
+        printf '%s\\n' "$!" > "$KT_SERVER/activation-pid"
+        exit 255
+      fi
+      "$@" || :
+    `,
+  );
+  command(
+    'systemctl',
+    `
+      if [ -f "$KT_SERVER/activation-pid" ] && kill -0 "$(cat "$KT_SERVER/activation-pid")" 2>/dev/null
+      then echo ActiveState=active
+      else echo ActiveState=inactive; fi
+    `,
+  );
+  command('sleep', '/bin/sleep 0.02');
   command(
     'node',
     `
@@ -464,9 +535,30 @@ it.each([
     `
       printf "docker %s\\n" "$*" >> "$KT_TRACE"
       case "$*" in
+        inspect*family-edge)
+          case "$KT_SCENARIO" in
+            edge-missing) exit 1 ;;
+            edge-stopped) echo 'false|v1|bridge-id' ;;
+            edge-unlabeled) echo 'true|other|bridge-id' ;;
+            edge-detached) echo 'true|v1|' ;;
+            edge-lost-after-backup)
+              if grep -q '/app/backup.mjs preupgrade ' "$KT_TRACE"; then echo 'false|v1|bridge-id'
+              else echo 'true|v1|bridge-id'; fi ;;
+            *) echo 'true|v1|bridge-id' ;;
+          esac ;;
+        'ps --filter '*)
+          if [ "$KT_SCENARIO" = legacy-running ]; then printf 'kt-caddy\n'; fi ;;
+        'ps -a --no-trunc '*)
+          if [ "$KT_SCENARIO" != local-bound-missing-replica ]; then
+            sync=abc123
+            front=def456
+            if [ "$KT_SCENARIO" = sync-replaced-during-build ] && grep -q 'npm run build' "$KT_TRACE"; then sync=ab1234; fi
+            if [ "$KT_SCENARIO" = front-replaced-after-backup ] && grep -q '/app/backup.mjs preupgrade ' "$KT_TRACE"; then front=de4567; fi
+            printf 'kt-sync %s\\nkt-front %s\\n' "$sync" "$front"
+          fi ;;
         'ps -a '*)
           [ "$KT_SCENARIO" != ps-failed ]
-          if [ "$KT_SCENARIO" != local-bound-missing-replica ]; then printf 'kt-sync\nkt-caddy\n'; fi ;;
+          if [ "$KT_SCENARIO" != local-bound-missing-replica ]; then printf 'kt-sync\nkt-front\nkt-caddy\n'; fi ;;
         inspect*'"/journal-replica"'*)
           case "$KT_SCENARIO" in
             local-ok) ;;
@@ -482,6 +574,7 @@ it.each([
         inspect*)
           [ "$KT_SCENARIO" != inspect-failed ]
           if [ "$KT_SCENARIO" = unexpected-volume ]; then echo "$KT_SERVER/other"; else echo "$KT_SERVER/db"; fi ;;
+        run*' caddy validate '*) [ "$KT_SCENARIO" != invalid-front ] ;;
         run*" preflight "*)
           [ "$KT_SCENARIO" != preflight ]
           [ "$KT_SCENARIO" != local-bound-missing-replica ] ;;
@@ -511,8 +604,20 @@ it.each([
     });
     expect(result.error).toBeUndefined();
     const log = readFileSync(trace, 'utf8');
+    expect(log).not.toMatch(/^docker (stop|rename) (family-edge|kt-caddy)\b/m);
     if (
       [
+        'edge-missing',
+        'edge-stopped',
+        'edge-unlabeled',
+        'edge-detached',
+        'legacy-running',
+        'release-locked',
+        'sync-replaced-during-build',
+        'front-replaced-after-backup',
+        'missing-result',
+        'edge-lost-after-backup',
+        'invalid-front',
         'missing-mount',
         'same-device',
         'ps-failed',
@@ -529,6 +634,33 @@ it.each([
       expect(result.status).not.toBe(0);
       expect(log).not.toContain('docker stop');
       expect(existsSync(cron)).toBe(false);
+      if (scenario === 'edge-missing') expect(result.stderr).toContain('未能核对公网网关');
+      if (['edge-stopped', 'edge-unlabeled', 'edge-detached'].includes(scenario)) {
+        expect(result.stderr).toContain('须运行并连接 kt-sync');
+      }
+      if (scenario === 'legacy-running') expect(result.stderr).toContain('请先完成网关迁移');
+      if (scenario === 'release-locked') {
+        expect(result.stderr).toContain('已有家庭打字部署正在执行');
+        expect(log).not.toContain('npm ');
+      }
+      if (scenario === 'sync-replaced-during-build' || scenario === 'front-replaced-after-backup') {
+        expect(result.stderr).toContain('打字容器已切换');
+        expect(log.includes('/app/backup.mjs preupgrade ')).toBe(
+          scenario === 'front-replaced-after-backup',
+        );
+      }
+      if (scenario === 'missing-result') {
+        expect(result.stderr).toContain('远端切换状态待核对');
+        expect(log).not.toContain('probe deploy/probe.mjs');
+      }
+      if (scenario === 'edge-lost-after-backup') {
+        expect(result.stderr).toContain('须运行并连接 kt-sync');
+        expect(log).toContain('/app/backup.mjs preupgrade ');
+      }
+      if (scenario === 'invalid-front') {
+        expect(log).toContain('caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile');
+        expect(log).not.toContain('/app/backup.mjs preupgrade ');
+      }
       if (scenario === 'same-device') expect(result.stderr).toContain('位于同一文件系统');
       if (scenario === 'preflight') expect(log).toContain('tombstones.log live');
       if (scenario === 'preupgrade-failure') expect(log).toContain('/app/backup.mjs preupgrade ');
@@ -550,30 +682,61 @@ it.each([
         expect(existsSync(join(localPath, 'backups', 'predeploy', 'sample-release'))).toBe(true);
       }
       expect(log).toContain('docker rename kt-sync kt-sync-before-sample-release');
-      expect(log).toContain('docker rename kt-caddy kt-caddy-before-sample-release');
+      expect(log).toContain('docker rename kt-front kt-front-before-sample-release');
+      const commands = log.split('\n');
+      expect(commands.filter((line) => line.startsWith('systemd-run --unit='))).toHaveLength(1);
+      expect(commands.filter((line) => line.startsWith('docker ps -a --no-trunc'))).toHaveLength(3);
+      const activation = join(server, 'releases', 'sample-release');
+      if (scenario === 'launch-reply-lost') {
+        expect(result.stderr).toContain('正在读取已记录的状态');
+      }
+      if (scenario === 'status-ssh-lost') {
+        expect(log).toContain('模拟首次查询断线');
+      }
+      expect(commands.filter((line) => line === 'flock -n 9')).toHaveLength(2);
+      expect(
+        commands.filter((line) => line.startsWith('docker inspect --type container')),
+      ).toHaveLength(3);
+      const validation = commands.find((line) => line.includes(' caddy validate '));
+      expect(validation).toContain('docker run --rm --network none');
+      expect(log.indexOf(validation)).toBeLessThan(previousBackup);
       expect(log).not.toContain('docker rm');
       expect(log).not.toContain('docker pull');
       if (scenario === 'interrupted') {
         expect(result.status).not.toBe(0);
-        expect(log).not.toContain('--name kt-caddy');
+        expect(readFileSync(join(activation, 'activate.result'), 'utf8').trim()).toBe('1');
+        expect(log).not.toContain('--name kt-front');
         expect(existsSync(cron)).toBe(false);
       } else {
         expect(result.status, result.stderr).toBe(
-          ['ok', 'local-ok', 'local-existing'].includes(scenario) ? 0 : 1,
+          ['ok', 'local-ok', 'local-existing', 'launch-reply-lost', 'status-ssh-lost'].includes(
+            scenario,
+          )
+            ? 0
+            : 1,
         );
         const backupIndex = log.indexOf('docker exec kt-sync node /app/backup.mjs backup ');
         expect(log).toContain('/backups/predeploy/sample-release/activated');
         expect(log).toContain('/journal-replica/backups/predeploy/sample-release/activated');
         expect(backupIndex).toBeGreaterThan(0);
         if (scenario === 'backup-failure') {
-          expect(log).not.toContain('--name kt-caddy');
+          expect(readFileSync(join(activation, 'activate.result'), 'utf8').trim()).toBe('1');
+          expect(log).not.toMatch(/docker (start|run).*before-sample-release|backup\.mjs restore /);
+          expect(log).not.toContain('--name kt-front');
           expect(log).not.toContain('probe deploy/probe.mjs');
         } else {
-          const proxyIndex = log.indexOf('--name kt-caddy');
+          expect(readFileSync(join(activation, 'activate.result'), 'utf8').trim()).toBe('0');
+          const proxyIndex = log.indexOf('--name kt-front');
           expect(proxyIndex).toBeGreaterThan(backupIndex);
-          expect(
-            log.indexOf('probe deploy/probe.mjs https://example.invalid dist-admin sample-release'),
-          ).toBeGreaterThan(proxyIndex);
+          const front = commands.find((line) => line.includes('--name kt-front'));
+          expect(front).toContain('--network kt-sync');
+          expect(front).not.toMatch(/\s(?:-p|-P|--publish(?:-all)?)(?:\s|=|$)/);
+          expect(front).not.toMatch(/target=\/(?:data|config)|SYNC_HOST/);
+          const probe = commands.find((line) =>
+            line.startsWith('probe deploy/probe.mjs https://example.invalid '),
+          );
+          expect(probe).toMatch(/\/admin sample-release$/);
+          expect(log.indexOf(probe)).toBeGreaterThan(proxyIndex);
         }
         expect(readFileSync(cron, 'utf8')).toContain('/journal-replica/backups');
       }

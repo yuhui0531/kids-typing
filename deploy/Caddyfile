@@ -1,26 +1,19 @@
-# 接口服务器的 HTTPS 入口（孩子端仍在 GitHub Pages 上）：/api 家庭接口、/admin/ 管理后台。
-# 没有域名，直接给 IP 申请 Let's Encrypt 证书（IP 证书是 6 天的 shortlived，Caddy 自动续）
+# 内网后台与家庭 API。公网 TLS、访客地址和原请求 Host 由 family-edge 保留。
 {
 	admin off
-	# 用 IP 访问时浏览器不发 SNI，要告诉 Caddy 默认用哪张证书
-	default_sni {$SYNC_HOST}
+	auto_https off
 }
 
-{$SYNC_HOST} {
-	tls {
-		issuer acme {
-			dir https://acme-v02.api.letsencrypt.org/directory
-			profile shortlived
-		}
-	}
+:8080 {
 	encode zstd gzip
 	header -Server
 
-	# X-Real-IP 一律用真实来源地址覆盖，客户端自己带的不算（服务端靠它限流）
 	@api path /api/*
 	handle @api {
 		reverse_proxy sync:8787 {
-			header_up X-Real-IP {remote_host}
+			# family-edge 已用公网连接的来源地址覆盖该头。
+			header_up X-Real-IP {http.request.header.X-Real-IP}
+			header_up X-Forwarded-Proto https
 		}
 	}
 

@@ -28,6 +28,44 @@ NODE_IMAGE=node:24.22.0-slim
 CADDY_IMAGE=caddy:2.10-alpine
 cd "$(dirname "$0")/.."
 
+# 两个远端阶段写共享目录前都使用同一把锁；构建和复制只处理独立的发布目录。
+release_guard_script() {
+  cat <<'GUARD'
+release_fail() { echo "$1" >&2; exit 1; }
+lock_release() {
+  (umask 077; mkdir -p "$1")
+  exec 9>"$1/.deploy.lock"
+  flock -n 9 || release_fail '已有家庭打字部署正在执行，稍后重试'
+}
+release_baseline() {
+  instances=$(docker ps -a --no-trunc --format '{{.Names}} {{.ID}}') ||
+    release_fail '未能核对现役打字容器，停止部署'
+  printf '%s\n' "$instances" | awk '
+    $1 == "kt-sync" { sync = $2 }
+    $1 == "kt-front" { front = $2 }
+    END { printf "%s,%s\n", (sync ? sync : "-"), (front ? front : "-") }
+  '
+}
+verify_baseline() {
+  current=$(release_baseline) || exit 1
+  [ "$current" = "$1" ] || release_fail '构建期间打字容器已切换，请按新基线重新发布'
+}
+check_edge() {
+  edge=$(docker inspect --type container --format \
+    '{{.State.Running}}|{{index .Config.Labels "io.pine.family-edge"}}|{{with index .NetworkSettings.Networks "kt-sync"}}{{.NetworkID}}{{end}}' family-edge) ||
+    release_fail '未能核对公网网关 family-edge，停止部署'
+  case "$edge" in
+    'true|v1|'?*) ;;
+    *) release_fail '公网网关 family-edge 须运行并连接 kt-sync，标签 io.pine.family-edge=v1' ;;
+  esac
+  legacy=$(docker ps --filter 'name=^/kt-caddy$' --format '{{.Names}}') ||
+    release_fail '未能核对旧公网入口，停止部署'
+  [ -z "$legacy" ] || release_fail '旧公网入口 kt-caddy 仍在运行，请先完成网关迁移'
+}
+GUARD
+}
+RELEASE_GUARD=$(release_guard_script)
+
 # 构建前、切换前共用真实挂载检查。不把 inspect 或 Docker 守护进程失败当成首次安装。
 mount_check_script() {
   cat <<'CHECK'
@@ -73,7 +111,7 @@ fi
 
 [ -w "$replica" ] || fail '副本目录不可写'
 # 验证早期显式选中的空目录及实际被挂入容器的目录都彼此独立。
-mkdir -p "$dir/app" "$dir/db" "$dir/journal" "$dir/backups" "$dir/caddy"
+mkdir -p "$dir/app" "$dir/db" "$dir/journal" "$dir/backups"
 resolved_replica=$(readlink -f "$replica")
 [ "$resolved_replica" != / ] || fail '请使用专用的异机灾备绝对路径'
 # 首次异机部署没有同机目录；只有现存目录才能与异机路径指向同一位置。
@@ -99,29 +137,72 @@ CHECK
 }
 CHECK_MOUNTS=$(mount_check_script)
 
-REPLICA_DIR=$(ssh "$TARGET" "sh -s -- '$DIR' '$MODE' '$REPLICA_DIR'" <<REMOTE
+PREFLIGHT=$(ssh "$TARGET" "sh -s -- '$DIR' '$MODE' '$REPLICA_DIR'" <<REMOTE
 set -eu
+$RELEASE_GUARD
+check_edge
+lock_release '$DIR'
+command -v systemd-run >/dev/null && command -v systemctl >/dev/null ||
+  release_fail '服务器须支持 systemd 独立切换单元，停止部署'
 $CHECK_MOUNTS
 # 已有镜像可以离线升级，缺少时才在停机前拉取。
 docker image inspect '$NODE_IMAGE' >/dev/null 2>&1 || docker pull '$NODE_IMAGE' >/dev/null
 docker image inspect '$CADDY_IMAGE' >/dev/null 2>&1 || docker pull '$CADDY_IMAGE' >/dev/null
-printf '%s\n' "\$replica"
+baseline=\$(release_baseline)
+printf '%s|%s\n' "\$replica" "\$baseline"
 REMOTE
 )
+REPLICA_DIR=${PREFLIGHT%%|*}
+BASELINE=${PREFLIGHT#*|}
+case "$BASELINE" in
+  *[!a-f0-9,-]*) echo '打字容器基线格式不符，停止部署' >&2; exit 1 ;;
+  *,*) ;;
+  *) echo '未能读取打字容器基线，停止部署' >&2; exit 1 ;;
+esac
 
-npm run build:admin
-npm run build:server
+# 同机上的其他发布可独立构建，不共享会被覆盖的文件。
+BUILD=$(mktemp -d "${TMPDIR:-/tmp}/kids-typing-release.XXXXXX")
+trap 'rm -rf -- "$BUILD"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+npm run build:admin -- --outDir "$BUILD/admin"
+npm run build:server -- --outDir "$BUILD/server"
 
 # 每次部署使用独立产物目录，保留上次的容器和产物用于人工核对回退。
-RELEASE=$(node -e 'const {createHash,randomUUID}=require("node:crypto"); const {readFileSync}=require("node:fs"); console.log(createHash("sha256").update(readFileSync("dist-server/server.mjs")).digest("hex").slice(0,12)+"-"+randomUUID());')
+RELEASE=$(node -e 'const {createHash,randomUUID}=require("node:crypto"); const {readFileSync}=require("node:fs"); console.log(createHash("sha256").update(readFileSync(process.argv[1])).digest("hex").slice(0,12)+"-"+randomUUID());' "$BUILD/server/server.mjs")
 ARTIFACTS=$DIR/releases/$RELEASE
 ssh "$TARGET" "set -eu; mkdir -p '$DIR/releases'; mkdir '$ARTIFACTS'; mkdir '$ARTIFACTS/admin'"
-scp -qr dist-admin/. "$TARGET:$ARTIFACTS/admin/"
-scp -q dist-server/server.mjs deploy/backup.mjs deploy/deletion-journal.mjs deploy/sqlite-meta.mjs deploy/probe.mjs deploy/Caddyfile "$TARGET:$ARTIFACTS/"
-ssh "$TARGET" "sh -s -- '$DIR' '$MODE' '$REPLICA_DIR'" <<REMOTE
+scp -qr "$BUILD/admin/." "$TARGET:$ARTIFACTS/admin/"
+scp -q "$BUILD/server/server.mjs" deploy/backup.mjs deploy/deletion-journal.mjs deploy/sqlite-meta.mjs deploy/probe.mjs deploy/Caddyfile "$TARGET:$ARTIFACTS/"
+# 上传完整脚本后交由 systemd 独立执行。连接中断时不重复提交切换。
+cat > "$BUILD/activate.sh" <<REMOTE
 set -eu
+umask 077
+exec >'$ARTIFACTS/activate.log' 2>&1
+CRON_TEMP=
+finish_release() {
+  result=\$?
+  trap - 0
+  if [ -n "\$CRON_TEMP" ]; then rm -f "\$CRON_TEMP" || :; fi
+  printf '%s\n' "\$result" >'$ARTIFACTS/activate.result.tmp'
+  mv '$ARTIFACTS/activate.result.tmp' '$ARTIFACTS/activate.result'
+  exit "\$result"
+}
+trap finish_release 0
+trap 'exit 143' TERM
+trap 'exit 130' INT
+$RELEASE_GUARD
+lock_release '$DIR'
+verify_baseline '$BASELINE'
+printf '切换基线（kt-sync,kt-front） %s\n' '$BASELINE'
+check_edge
 # 临近切换再检查挂载，构建期间掉线时仍保留原服务。
 $CHECK_MOUNTS
+docker run --rm --network none \
+  --mount type=bind,source=$ARTIFACTS/Caddyfile,target=/etc/caddy/Caddyfile,readonly \
+  --mount type=bind,source=$ARTIFACTS/admin,target=/srv/admin,readonly \
+  $CADDY_IMAGE caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker run --rm --network none --mount type=bind,source=$ARTIFACTS,target=/app,readonly \
   --mount type=bind,source=$DIR/db,target=/data --mount type=bind,source=$DIR/journal,target=/journal,readonly \
   --mount type=bind,source=$REPLICA_DIR,target=/journal-replica,readonly \
@@ -142,9 +223,10 @@ fi
 # 备份期间如变更挂载，原服务仍未停止。副本中本次唯一的发布目录也用于限制容器直启。
 $CHECK_MOUNTS
 [ -d '$REPLICA_DIR/backups/predeploy/$RELEASE' ] || fail '副本挂载已改变，停止部署'
-docker network inspect kt-sync >/dev/null 2>&1 || docker network create kt-sync >/dev/null
-echo '上一版容器如存在，将保留为 kt-sync-before-$RELEASE 和 kt-caddy-before-$RELEASE'
-for service in kt-caddy kt-sync; do
+check_edge
+verify_baseline '$BASELINE'
+echo '上一版容器如存在，将保留为 kt-sync-before-$RELEASE 和 kt-front-before-$RELEASE'
+for service in kt-front kt-sync; do
   if printf '%s\n' "\$containers" | grep -qx "\$service"; then
     docker stop "\$service" >/dev/null
     docker rename "\$service" "\$service-before-$RELEASE"
@@ -172,7 +254,6 @@ docker exec kt-sync node --input-type=module -e "import { DatabaseSync } from 'n
 # 公网入口启用前完成定时任务切换与首份备份，外部证书或探针故障不能阻断每日备份。
 CRON_FILE=/etc/cron.d/kids-typing-sync
 CRON_TEMP=\$(mktemp "\$CRON_FILE.tmp.XXXXXX")
-trap 'rm -f "\$CRON_TEMP"' 0
 cat > "\$CRON_TEMP" <<'CRON'
 30 3 * * * root docker exec kt-sync node /app/backup.mjs backup /data/kids-typing.db /backups /journal/tombstones.log /journal-replica/tombstones.log /journal-replica/backups >/dev/null
 CRON
@@ -180,13 +261,54 @@ mv "\$CRON_TEMP" "\$CRON_FILE"
 # 新库首次快照与每日备份隔离，升级不覆盖当天旧快照，也不触发日常过期清理。
 (umask 077; mkdir '$DIR/backups/predeploy/$RELEASE/activated' '$REPLICA_DIR/backups/predeploy/$RELEASE/activated')
 docker exec kt-sync node /app/backup.mjs backup /data/kids-typing.db "\$old_backup/activated" /journal/tombstones.log /journal-replica/tombstones.log "\$replica_backup/activated"
-docker run -d --name kt-caddy --network kt-sync --restart unless-stopped \
-  -p 80:80 -p 443:443 -e SYNC_HOST=$HOST \
-  -v $ARTIFACTS/Caddyfile:/etc/caddy/Caddyfile:ro -v $ARTIFACTS/admin:/srv/admin:ro -v $DIR/caddy:/data \
+docker run -d --name kt-front --network kt-sync --restart unless-stopped \
+  --mount type=bind,source=$ARTIFACTS/Caddyfile,target=/etc/caddy/Caddyfile,readonly \
+  --mount type=bind,source=$ARTIFACTS/admin,target=/srv/admin,readonly \
   --memory 128m $CADDY_IMAGE >/dev/null
 docker logs kt-sync 2>&1 | tail -5
 REMOTE
+scp -q "$BUILD/activate.sh" "$TARGET:$ARTIFACTS/activate.sh"
+UNIT=kids-typing-deploy-$RELEASE
+printf '远端切换单元 %s，日志 %s/activate.log\n' "$UNIT" "$ARTIFACTS"
+if ! ssh "$TARGET" "systemd-run --unit='$UNIT' /bin/sh '$ARTIFACTS/activate.sh' '$DIR' '$MODE' '$REPLICA_DIR'"; then
+  echo '未能确认远端切换提交结果，正在读取已记录的状态。' >&2
+fi
+show_release_log() {
+  ssh "$TARGET" "cat '$ARTIFACTS/activate.log'" ||
+    printf '请在服务器核对 %s/activate.log\n' "$ARTIFACTS" >&2
+}
+lost=0
+while :; do
+  if state=$(ssh "$TARGET" "if [ -f '$ARTIFACTS/activate.result' ]; then
+      cat '$ARTIFACTS/activate.result'
+    else
+      active=\$(systemctl show --property=ActiveState '$UNIT' 2>/dev/null || :)
+      if [ -f '$ARTIFACTS/activate.result' ]; then cat '$ARTIFACTS/activate.result'
+      else printf '%s\n' \"\$active\"; fi
+    fi"); then
+    lost=0
+    case "$state" in
+      0) show_release_log; break ;;
+      ActiveState=active|ActiveState=activating|ActiveState=deactivating|ActiveState=reloading) ;;
+      [0-9]|[0-9][0-9]|[0-9][0-9][0-9])
+        show_release_log >&2
+        printf '远端切换失败（退出状态 %s），请核对 %s。\n' "$state" "$UNIT" >&2
+        exit 1 ;;
+      *)
+        show_release_log >&2
+        printf '远端切换状态待核对，请检查 %s 和 %s/activate.result。\n' "$UNIT" "$ARTIFACTS" >&2
+        exit 1 ;;
+    esac
+  else
+    lost=$((lost + 1))
+    if [ "$lost" -ge 6 ]; then
+      printf 'SSH 中断，远端切换可能仍在运行。请在服务器核对 %s 和 %s/activate.result。\n' "$UNIT" "$ARTIFACTS" >&2
+      exit 1
+    fi
+  fi
+  sleep 2
+done
 
 # 从公网验证 Caddy、两个鉴权入口、后台静态入口及所有构建分片。
-node deploy/probe.mjs "https://$HOST" dist-admin "$RELEASE"
+node deploy/probe.mjs "https://$HOST" "$BUILD/admin" "$RELEASE"
 echo "deployed $RELEASE"
