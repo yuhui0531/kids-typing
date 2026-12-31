@@ -963,7 +963,9 @@ export class Repo {
   }
 
   /** 同一局只前进，另一局以开局时间为准；已结算的草稿不复活。 */
-  async saveRainDraft(key: `rain:${string}`, draft: RainDraft) {
+  async saveRainDraft(key: `rain:${string}`, paused: RainDraft) {
+    // 事务读库期间可以继续玩，先固定暂停时的按键证据和计时。
+    const draft = structuredClone(paused);
     const tx = this.db.transaction(['meta', 'sessions'], 'readwrite');
     const meta = tx.objectStore('meta');
     await checkWritable(meta, draftOwner(key)!);

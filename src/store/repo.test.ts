@@ -3,7 +3,14 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FamilyItem } from '../activities/types';
-import { DB_VERSION, familyDbName, openDb, type Profile, type SessionRec } from './db';
+import {
+  DB_VERSION,
+  familyDbName,
+  openDb,
+  type Profile,
+  type RainDraft,
+  type SessionRec,
+} from './db';
 import { pushOutbox } from './family';
 import { prepareMemberArchive } from './member-archive';
 import { Repo, SNAPSHOT_KEEP } from './repo';
@@ -517,6 +524,31 @@ it('待输入 PIN 的卡包存下远端冲突，拉取游标照常前进', async
   expect(await repo.listPendingFamilyItems()).toMatchObject([{ remote }]);
   await repo.ackFamilyItems([{ id: local.id, ver: local.ver, reason: 'bad family item content' }]);
   expect(await repo.listFamilyItems()).toEqual([remote]);
+});
+
+it('雨类暂停写库期间继续按键，重新打开只恢复暂停时的按键和计时', async () => {
+  const member = await mk('bear');
+  const key = `rain:${member.id}:letters` as const;
+  const draft: RainDraft = {
+    runId: crypto.randomUUID(),
+    startedAt: 1000,
+    elapsed: 120,
+    activeIntervals: [[1000, 1120]],
+    evidence: { v: 1, seed: 1, keys: ['f', 'j'], events: [[120, 'x']] },
+  };
+
+  // 在写入事务的读请求返回前模拟立即续玩，复用页面仍在追加的按键数组。
+  const saving = repo.saveRainDraft(key, draft);
+  draft.evidence.events.push([140, 'f']);
+  await saving;
+
+  const reopened = new Repo(await openDb());
+  const saved = await reopened.loadRainDraft(key);
+  reopened.db.close();
+  expect(saved).toEqual({
+    ...draft,
+    evidence: { ...draft.evidence, events: [[120, 'x']] },
+  });
 });
 
 it('雨类双标签不能回滚草稿，也不能结算后覆盖或清除另一局', async () => {

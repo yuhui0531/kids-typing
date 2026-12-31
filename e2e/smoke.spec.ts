@@ -235,6 +235,35 @@ async function checkFitting(page: Page) {
   await expect(balance).toHaveText(String(before - 30));
 }
 
+/** 0 分也可保存，不能从大厅有没有最佳成绩推断是否计局。 */
+async function rainStorage(page: Page) {
+  return page.evaluate(async () => {
+    const family = (await indexedDB.databases()).find((d) => d.name?.startsWith('kids-typing-f-'));
+    if (!family?.name) throw new Error('找不到测试家庭库');
+    const read = <T>(req: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    const db = await read(indexedDB.open(family.name));
+    try {
+      const tx = db.transaction(['sessions', 'meta']);
+      const [sessions, keys] = await Promise.all([
+        read(tx.objectStore('sessions').getAll()),
+        read(tx.objectStore('meta').getAllKeys()),
+      ]);
+      return {
+        games: sessions
+          .filter((s) => s.kind === 'game' && s.refId === 'rain:letters')
+          .map((s) => ({ complete: s.complete, score: s.score })),
+        drafts: keys.filter((key) => String(key).startsWith('rain:')).length,
+      };
+    } finally {
+      db.close();
+    }
+  });
+}
+
 test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', async ({ page }) => {
   test.setTimeout(90_000);
   await newProfileThrough11(page, HUMAN);
@@ -287,7 +316,8 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await page.keyboard.press('Escape');
   const pause = page.getByRole('dialog', { name: '休息一下' });
   await pause.getByRole('button', { name: '回游戏大厅' }).click();
-  await expect(page.getByText('还没玩过，来试试第一局！')).toBeVisible();
+  await expect(page.getByText('还没有最佳成绩，开始一局吧！')).toBeVisible();
+  expect(await rainStorage(page)).toEqual({ games: [], drafts: 0 });
   await page.getByRole('button', { name: /字母雨/ }).click();
   await expect(page.getByText('准备好了按')).toBeVisible();
   await page.keyboard.press('Space');
@@ -309,6 +339,10 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   }
   await expect(hud).toContainText('第 2 关');
   await expect(hud).toContainText('得分 15');
+  await page.keyboard.press('Escape');
+  await pause.getByRole('button', { name: '结束并保存' }).click();
+  await expect(page.locator('#games .feature-best')).toContainText('最好 第 2 关 · 15 分');
+  expect(await rainStorage(page)).toEqual({ games: [{ complete: true, score: 15 }], drafts: 0 });
 });
 
 function finishLessonOn(page: Page) {

@@ -93,7 +93,7 @@
         <div class="feature-best">
           <MedalRow level={best?.level ?? 0} size={26} />
           <span>
-            {best ? `最好 第 ${best.level} 关 · ${best.score} 分` : '还没玩过，来试试第一局！'}
+            {best ? `最好 第 ${best.level} 关 · ${best.score} 分` : '还没有最佳成绩，开始一局吧！'}
           </span>
         </div>
         <button class="cap btn primary feature-go" onclick={() => play(index)}>
@@ -168,7 +168,7 @@
             <div class="gfoot">
               <MedalRow level={best?.level ?? 0} size={22} />
               <span class="pill gscore">
-                {best ? `第 ${best.level} 关 · ${best.score} 分` : '还没玩过'}
+                {best ? `第 ${best.level} 关 · ${best.score} 分` : '暂无最佳成绩'}
               </span>
             </div>
           {:else}
