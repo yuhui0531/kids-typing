@@ -41,7 +41,7 @@ async function openFitting(page: Page) {
 
 async function applyOutfit(page: Page) {
   await button(page, '应用搭配').click();
-  await expect(page.locator('.fitting footer [role="status"]')).toHaveText(/已为.*应用搭配/);
+  await expect(page.locator('.fitting footer > [role="status"]')).toHaveText(/已为.*应用搭配/);
 }
 
 async function openLobby(page: Page, locked = false) {
@@ -589,7 +589,7 @@ test('从单人海岛到同名三人独立换装、闯关和家庭接力', async
   await expect(previewHat(page)).toBeVisible();
   await button(page, '恢复原装').click();
   await expect(previewHat(page)).toHaveCount(0);
-  await expect(page.locator('.fitting footer [role="status"]')).toContainText('正在试穿原装');
+  await expect(page.locator('.fitting footer > [role="status"]')).toContainText('正在试穿原装');
   await expect(page.locator('.fitting footer .summary')).toHaveText(/原装键盘.*经典小八/);
   await expect(page.locator('.kb:not([data-mechanical])')).toBeVisible();
   // 放弃预览后原档案仍穿着冰晶蓝。再次选择并应用才会真正还原。

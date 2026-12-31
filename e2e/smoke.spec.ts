@@ -211,7 +211,7 @@ async function checkFitting(page: Page) {
   await hat.click();
   await expect(stageHat).toHaveCount(0);
   await button('应用搭配').click();
-  await expect(room.locator('footer [role="status"]')).toHaveText(/已为.*应用搭配/);
+  await expect(room.locator('footer > [role="status"]')).toHaveText(/已为.*应用搭配/);
   await button('地图').click();
   await enter.click();
   await button('我的收藏').click();
@@ -220,7 +220,7 @@ async function checkFitting(page: Page) {
   await hat.click();
   await expect(stageHat).toBeVisible();
   await button('应用搭配').click();
-  await expect(room.locator('footer [role="status"]')).toHaveText(/已为.*应用搭配/);
+  await expect(room.locator('footer > [role="status"]')).toHaveText(/已为.*应用搭配/);
   await expect(balance).toHaveText(String(before - 30));
 
   // 姿势货架要能实际绘制；付费姿势可试穿，免费姿势应用不扣币。
@@ -231,7 +231,7 @@ async function checkFitting(page: Page) {
   await expect(room.locator('.fitting-preview [data-pose="pose-dance"]')).toBeVisible();
   await button('挥手问好').click();
   await button('应用搭配').click();
-  await expect(room.locator('footer [role="status"]')).toHaveText(/已为.*应用搭配/);
+  await expect(room.locator('footer > [role="status"]')).toHaveText(/已为.*应用搭配/);
   await expect(balance).toHaveText(String(before - 30));
 }
 
@@ -624,7 +624,7 @@ test('两台设备：练完自动上传，另一台登录能看到，再练小�
   await typeExercise(page, HUMAN);
   await expect(page.locator('#result')).toContainText('成绩已存到云端');
   await chooseMember(b);
-  await expect(b.getByRole('status')).toContainText('收到别的设备上的新练习');
+  await expect(b.locator('.notice[role="status"]')).toContainText('收到别的设备上的新练习');
 
   // 加第二个孩子后，本关家庭榜保留离线本局，补传后从队列刷新同步状态
   const result = page.locator('#result');
