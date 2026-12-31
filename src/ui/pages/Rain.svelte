@@ -382,6 +382,8 @@
     // 大小写雨要打大写，Caps Lock 开着也照常玩
     const detach = attachKeyboard(onInput, {
       capsMatters: game.id !== 'caps' && game.id !== 'letters',
+      // 游戏进行时先接收答题字符，避免触发网页快捷搜索。
+      answerTarget: () => (phase === 'run' && !restartOpen && !app.rest ? screen : undefined),
     });
     return () => {
       live = false;

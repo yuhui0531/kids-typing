@@ -121,7 +121,7 @@ export function attachKeyboard(
   onInput: (i: KeyInput) => void,
   opts: {
     capsMatters?: boolean | (() => boolean);
-    /** 只有正在接收答案的正课才接管普通字符。 */
+    /** 仅在需要接收答题字符时提供练习区。 */
     answerTarget?: () => HTMLElement | undefined;
     onPhysicalKey?: (code: string) => void;
     /** 供双手动画、开局和指法观察读取物理松键。 */
@@ -182,7 +182,7 @@ export function attachKeyboard(
   const onFs = () => {
     if (!document.fullscreenElement) onInput({ type: 'pause', reason: 'fullscreen' });
   };
-  // 只有正课要在网页快捷搜索之前取得答题字符，其他活动保留原来的冒泡顺序。
+  // 指定了练习区的页面先于网页快捷搜索接收答题字符，其他页面保留冒泡顺序。
   const capture = !!opts.answerTarget;
   window.addEventListener('keydown', onKey, capture);
   window.addEventListener('keyup', onKeyUp);

@@ -322,6 +322,16 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await expect(page.getByText('准备好了按')).toBeVisible();
   await page.keyboard.press('Space');
   await expect(hud.getByRole('img', { name: '还剩 5 颗心' })).toBeVisible();
+  // 模拟页面级快捷搜索。游戏应在快捷键处理器之前取得答题字符。
+  await page.evaluate(() => {
+    document.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key === 'x' && !event.defaultPrevented) event.stopPropagation();
+      },
+      { once: true },
+    );
+  });
   await page.keyboard.press('x'); // 雨里没有 x
   await expect(hud.getByRole('button', { name: '结束并保存' })).toBeVisible();
   await expect(hud.getByRole('img', { name: '还剩 5 颗心' })).toBeVisible();
