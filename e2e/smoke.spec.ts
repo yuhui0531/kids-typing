@@ -278,7 +278,9 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await page.getByRole('button', { name: /字母雨/ }).click();
   await expect(page.getByText('准备好了按')).toBeVisible();
   await page.keyboard.press('Space');
-  const hud = page.locator('.pbar');
+  // 读档期间爱心已经可见，但场地仍为 inert，此时按键不会记入本局。
+  const rain = page.locator('#rain:not([inert])');
+  const hud = rain.locator('.pbar');
   await expect(hud.getByRole('img', { name: '还剩 5 颗心' })).toBeVisible();
   // 只有时间流逝时，退出不能结算也不能留下暂停快照。
   await expect(page.locator('.drop').first()).toBeVisible();
@@ -291,16 +293,19 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await page.keyboard.press('Space');
   await expect(hud.getByRole('img', { name: '还剩 5 颗心' })).toBeVisible();
   await page.keyboard.press('x'); // 雨里没有 x
+  await expect(hud.getByRole('button', { name: '结束并保存' })).toBeVisible();
   await expect(hud.getByRole('img', { name: '还剩 5 颗心' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(pause.getByRole('button', { name: '结束并保存' })).toBeVisible();
+  const pausedTime = await page.locator('#rain .timer').innerText();
   await pause.getByRole('button', { name: '继续练习' }).click();
-  for (let hit = 0; hit < 10;) {
-    const d = page.locator('.drop:not(.pop)').first();
+  // 续玩后等模拟时钟前进，避免与错键落在同一个 20ms 模拟步。
+  await expect(hud.locator('.timer')).not.toHaveText(pausedTime);
+  for (let hit = 1; hit <= 10; hit++) {
+    const d = rain.locator('.drop').first();
     await d.waitFor();
     await page.keyboard.press((await d.textContent())!.trim().split(/\s+/)[0]!.toLowerCase());
-    hit++;
-    await page.waitForTimeout(50);
+    await expect(hud.locator('.rain-combo')).toHaveText(`连对 ${hit}`);
   }
   await expect(hud).toContainText('第 2 关');
   await expect(hud).toContainText('得分 15');
