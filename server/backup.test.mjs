@@ -157,7 +157,7 @@ it('同日失败保留成功备份，异卷恢复应用晚到的删除并验证�
     const at = Date.UTC(2026, 11, 31);
     const snapshot = backupDatabase(active, backups, journal, replica, at, mirror);
     const original = readFileSync(snapshot);
-    expect(readFileSync(join(mirror, 'kids-typing-2026-12-31.db'))).toEqual(original);
+    expect(readFileSync(join(mirror, 'kids-typing-2026-12-31.db')).equals(original)).toBe(true);
     const missing = join(root, 'not-found.db');
     expect(() => backupDatabase(missing, backups, journal, replica, at)).toThrow();
     expect(existsSync(missing)).toBe(false);
@@ -165,7 +165,7 @@ it('同日失败保留成功备份，异卷恢复应用晚到的删除并验证�
     expect(() =>
       backupDatabase(active, backups, journal, replica, at, join(root, 'unmounted')),
     ).toThrow();
-    expect(readFileSync(snapshot)).toEqual(original);
+    expect(readFileSync(snapshot).equals(original)).toBe(true);
     // 删除发生在旧快照之后。异卷恢复必须读最新独立日志。
     appendTombstone(journal, { t: 'family', familyId: 'delete', at: 2 }, id, replica);
     const out = join(root, 'restored.db');
@@ -190,7 +190,7 @@ it('同日失败保留成功备份，异卷恢复应用晚到的删除并验证�
     const failed = join(root, 'failed.db');
     expect(() => restoreDatabase(snapshot, failed, journal, replica)).toThrow('删除日志末行不完整');
     expect(existsSync(failed)).toBe(false);
-    expect(readFileSync(snapshot)).toEqual(original);
+    expect(readFileSync(snapshot).equals(original)).toBe(true);
   } finally {
     db.close();
     rmSync(root, { recursive: true, force: true });
@@ -218,8 +218,8 @@ it('异机满盘与本机发布失败都保留成功件，同日并发备份不�
     );
     fault.mirror = mirror;
     expect(() => run(at + 1)).toThrow('注入异机 ENOSPC');
-    expect(readFileSync(current)).toEqual(original);
-    expect(readFileSync(offsite)).toEqual(original);
+    expect(readFileSync(current).equals(original)).toBe(true);
+    expect(readFileSync(offsite).equals(original)).toBe(true);
     expect(readdirSync(mirror)).toEqual(['kids-typing-2026-12-31.db']);
     fault.mirror = '';
 
@@ -227,7 +227,7 @@ it('异机满盘与本机发布失败都保留成功件，同日并发备份不�
     try {
       holder.exec('BEGIN IMMEDIATE');
       expect(() => run(at + 2)).toThrow('备份正在运行');
-      expect(readFileSync(current)).toEqual(original);
+      expect(readFileSync(current).equals(original)).toBe(true);
     } finally {
       holder.close();
     }
@@ -248,7 +248,7 @@ it('异机满盘与本机发布失败都保留成功件，同日并发备份不�
 
     fault.publish = current;
     expect(() => run(at + 3)).toThrow('注入本地发布失败');
-    expect(readFileSync(current)).toEqual(original);
+    expect(readFileSync(current).equals(original)).toBe(true);
     const mirrorDb = new DatabaseSync(offsite, { readOnly: true });
     try {
       expect(mirrorDb.prepare('SELECT id FROM families').get()?.id).toBe('new');
@@ -257,7 +257,7 @@ it('异机满盘与本机发布失败都保留成功件，同日并发备份不�
     }
     fault.publish = '';
     run(at + 4);
-    expect(readFileSync(current)).toEqual(readFileSync(offsite));
+    expect(readFileSync(current).equals(readFileSync(offsite))).toBe(true);
   } finally {
     fault.mirror = '';
     fault.publish = '';
@@ -358,7 +358,7 @@ it.each([false, true])('升级前快照可由镜像恢复（已绑定双份日�
       3000,
     );
     const mirrorDb = result.database.replace(before, mirror);
-    expect(readFileSync(result.database)).toEqual(readFileSync(mirrorDb));
+    expect(readFileSync(result.database).equals(readFileSync(mirrorDb))).toBe(true);
     if (binding) {
       expect(result.mode).toBe('paired');
       appendTombstone(primary, tombstone, binding.id, replica);
