@@ -233,8 +233,14 @@ it('混合成员只补当前成员摘要，投影元数据缺失时重开可兼�
   expect((await reader.progressOverview(profile.id, now)).kinds.lesson).toBe(1);
   expect((await reader.progressOverview(sibling.id, now)).kinds.lesson).toBe(1);
   const rangeCounts = vi.spyOn(IDBIndex.prototype, 'count');
+  const storeCounts = vi.spyOn(IDBObjectStore.prototype, 'count');
   try {
     await reader.progressOverview(profile.id, now);
+    expect(
+      storeCounts.mock.contexts.some(
+        (store) => store instanceof IDBObjectStore && store.name === 'sessions',
+      ),
+    ).toBe(false);
     expect(
       rangeCounts.mock.contexts.some(
         (index) => index instanceof IDBIndex && index.objectStore.name === 'sessions',
@@ -242,6 +248,7 @@ it('混合成员只补当前成员摘要，投影元数据缺失时重开可兼�
     ).toBe(false);
   } finally {
     rangeCounts.mockRestore();
+    storeCounts.mockRestore();
     reader.db.close();
   }
 });

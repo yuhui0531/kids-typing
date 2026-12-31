@@ -11,14 +11,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each(['saved', 'failed', 'unavailable', 'blocked'])(
-  '大档案自动备份 %s 只传连接信息，失败留待办，不重复备份',
-  async (mode) => {
-    const db = await openDb({}, 'snapshot-' + mode);
+it.each([
+  ['saved', 4000],
+  ['saved', 3999],
+  ['failed', 4000],
+  ['unavailable', 4000],
+  ['blocked', 0],
+] as const)(
+  '大档案自动备份 %s（已有 %i 条投影）只传连接信息，失败留待办，不重复备份',
+  async (mode, projected) => {
+    const db = await openDb({}, 'snapshot-' + mode + '-' + projected);
     const repo = new Repo(db);
     const terminate = vi.fn();
     const send = vi.fn();
-    vi.spyOn(db, 'count').mockResolvedValue(5000);
+    const count = vi.spyOn(db, 'count').mockResolvedValue(5000);
+    await repo.setMeta('historyCount', projected);
     class TestWorker {
       terminate = terminate;
       onmessage!: (event: { data: string }) => void;
@@ -43,6 +50,7 @@ it.each(['saved', 'failed', 'unavailable', 'blocked'])(
       await repo.setMeta('snapshotPending', true);
       if (mode === 'failed') await expect(repo.snapshot(true)).rejects.toThrow('自动备份未完成');
       else await repo.snapshot(true);
+      expect(count).toHaveBeenCalledTimes(projected < 4000 ? 1 : 0);
       if (mode !== 'blocked') {
         expect(send).toHaveBeenCalledExactlyOnceWith({ name: db.name, version: db.version });
         expect(terminate).toHaveBeenCalledTimes(1);

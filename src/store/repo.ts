@@ -3080,7 +3080,9 @@ export class Repo {
     if (
       onlyIfPending &&
       typeof Worker !== 'undefined' &&
-      (await this.db.count('sessions')) >= 4000
+      // 投影已过门槛就无需再扫原件。迁移中投影不齐时，仍按原件数决定是否使用线程。
+      (((await this.getMeta('historyCount')) ?? 0) >= 4000 ||
+        (await this.db.count('sessions')) >= 4000)
     ) {
       if (await backgroundSnapshot(this.db)) return;
     }
