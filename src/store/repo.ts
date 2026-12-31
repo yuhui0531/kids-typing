@@ -294,6 +294,11 @@ function draftOwner(key: string) {
   )?.[1];
 }
 
+/** 旧草稿可能混有暂停以后才收到的按键。 */
+function rainEventsAtPause(draft: RainDraft) {
+  return draft.evidence.events.filter(([at]) => at <= draft.elapsed);
+}
+
 /** 兼容只有速度、准确率的旧周榜，其余榜单也可能单独包含成员。 */
 function boardMembers(data: CachedBoard): Set<string> {
   const ids = new Set<string>();
@@ -959,7 +964,8 @@ export class Repo {
       draft && (await tx.objectStore('sessions').index('byClient').get(draft.runId))?.complete;
     if (complete) await meta.delete(key);
     await tx.done;
-    return complete ? undefined : draft;
+    if (!draft || complete) return undefined;
+    return { ...draft, evidence: { ...draft.evidence, events: rainEventsAtPause(draft) } };
   }
 
   /** 同一局只前进，另一局以开局时间为准；已结算的草稿不复活。 */
@@ -975,7 +981,7 @@ export class Repo {
       previous?.runId === draft.runId
         ? draft.elapsed > previous.elapsed ||
           (draft.elapsed === previous.elapsed &&
-            draft.evidence.events.length > previous.evidence.events.length)
+            draft.evidence.events.length > rainEventsAtPause(previous).length)
         : !previous || draft.startedAt > previous.startedAt;
     if (!session?.complete && newer) await meta.put(draft, key);
     await tx.done;

@@ -327,6 +327,12 @@ test('完成 1-1 后保存星级、收集珊瑚、购买装扮并玩字母雨', 
   await expect(hud.getByRole('img', { name: '还剩 5 颗心' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(pause.getByRole('button', { name: '结束并保存' })).toBeVisible();
+  await expect.poll(() => rainStorage(page)).toEqual({ games: [], drafts: 1 });
+  // 重新进入时先恢复暂停局，不能从准备页另开一局。
+  await page.reload();
+  await page.getByRole('button', { name: /游戏/ }).click();
+  await page.getByRole('button', { name: /字母雨/ }).click();
+  await expect(pause.getByRole('button', { name: '结束并保存' })).toBeVisible();
   const pausedTime = await page.locator('#rain .timer').innerText();
   await pause.getByRole('button', { name: '继续练习' }).click();
   // 续玩后等模拟时钟前进，避免与错键落在同一个 20ms 模拟步。

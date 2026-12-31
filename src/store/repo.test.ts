@@ -551,6 +551,45 @@ it('雨类暂停写库期间继续按键，重新打开只恢复暂停时的按�
   });
 });
 
+it('雨类旧草稿恢复时忽略暂停后的键，并允许保存暂停时刻的新键', async () => {
+  const member = await mk('bear');
+  const key = `rain:${member.id}:letters` as const;
+  const draft: RainDraft = {
+    runId: crypto.randomUUID(),
+    startedAt: 1000,
+    elapsed: 200,
+    activeIntervals: [[1000, 1200]],
+    evidence: {
+      v: 1,
+      seed: 1,
+      keys: ['f', 'j'],
+      events: [
+        [180, 'x'],
+        [340, 'f'],
+      ],
+    },
+  };
+  await repo.setMeta(key, draft);
+
+  expect(await repo.loadRainDraft(key)).toEqual({
+    ...draft,
+    evidence: { ...draft.evidence, events: [[180, 'x']] },
+  });
+
+  const resumed: RainDraft = {
+    ...draft,
+    evidence: {
+      ...draft.evidence,
+      events: [
+        [180, 'x'],
+        [200, 'j'],
+      ],
+    },
+  };
+  await repo.saveRainDraft(key, resumed);
+  expect(await repo.loadRainDraft(key)).toEqual(resumed);
+});
+
 it('雨类双标签不能回滚草稿，也不能结算后覆盖或清除另一局', async () => {
   const member = await mk('bear');
   const other = new Repo(await openDb());
