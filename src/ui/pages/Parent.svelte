@@ -458,22 +458,46 @@
                     <div class="report-body">
                       <div class="rbars-box">
                         <div class="rbars-cap">本周每天练习</div>
-                        <div class="rbars" aria-label="本周每天练习分钟数">
-                          {#each r.week as m, i (i)}
-                            <div
-                              class="rday"
-                              class:today={i === todayIdx}
-                              class:met={m >= GOAL_MINUTES}
-                            >
-                              <i
-                                class:empty={m === 0}
-                                style:height="{Math.min(100, (m / (GOAL_MINUTES * 2)) * 100)}%"
-                                title={formatPracticeTime(m)}
-                              ></i>
-                              <span>{DAYS[i]}</span>
-                            </div>
-                          {/each}
-                        </div>
+                        {#if !r.days}
+                          <EmptyState
+                            compact
+                            icon="sprout"
+                            title="这周还没有有效练习"
+                            hint="完成一节正式课，就能点亮第一根柱子。"
+                          />
+                        {:else}
+                          <div class="rbars" role="list" aria-label="本周每天有效练习时长">
+                            {#each r.week as m, i (i)}
+                              {@const time = m
+                                ? formatPracticeTime(m)
+                                : r.practiced[i]
+                                  ? '完成练习，未记录时长'
+                                  : '无有效练习'}
+                              <div
+                                class="rday"
+                                class:today={i === todayIdx}
+                                class:met={m >= GOAL_MINUTES}
+                                role="listitem"
+                                aria-label="星期{DAYS[i]} · {time}"
+                                title={time}
+                              >
+                                {#if r.practiced[i] && !m}
+                                  <small>完成</small>
+                                {:else if m > 0 && m < 1}
+                                  <small>{time}</small>
+                                {/if}
+                                <i
+                                  class:empty={!r.practiced[i]}
+                                  style:height="{Math.min(100, (m / (GOAL_MINUTES * 2)) * 100)}%"
+                                ></i>
+                                <span>{DAYS[i]}</span>
+                              </div>
+                            {/each}
+                          </div>
+                          {#if r.practiced.some((day, i) => day && !r.week[i])}
+                            <p class="ptip">标注「完成」的日期有有效练习，未记录时长。</p>
+                          {/if}
+                        {/if}
                       </div>
                       <div class="report-metrics">
                         <dl class="rnums">
@@ -526,7 +550,7 @@
                     <div role="alert">暂时读不出这份周报。</div>
                     <button class="cap btn small" onclick={() => readReport(p.id)}>重试</button>
                   {:else}
-                    <div class="ptip">读取中…</div>
+                    <div class="ptip" role="status">正在读取这份周报…</div>
                   {/if}
                 </div>
               {/each}
@@ -540,8 +564,10 @@
           <section class="cap pcard2 empty-parent">
             <EmptyState
               icon="users"
-              title="还没有孩子的档案"
-              hint="回到首页点「新的小伙伴」，给孩子选个头像就能开始记周报了。"
+              title={app.familyRosterPending ? '家庭档案还在同步' : '还没有孩子的档案'}
+              hint={app.familyRosterPending
+                ? '返回选人首页继续同步。'
+                : '回到首页点「新的小伙伴」，给孩子选个头像就能开始记周报了。'}
             >
               {#snippet action()}
                 <button
@@ -863,6 +889,10 @@
     font-size: 13px;
     font-weight: 700;
     color: var(--ink-soft);
+  }
+  .rday small {
+    font-size: 11px;
+    white-space: nowrap;
   }
   .report-metrics {
     display: flex;

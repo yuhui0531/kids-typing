@@ -35,6 +35,7 @@
   } from '../../engine/fingerReach';
   import { FINGER_ART } from './handArt';
   import { prepareFingerShape } from './fingerShape';
+  import { syncHandKeyPress, type HandKeyPress } from './hand-key-press';
 
   let {
     finger = undefined,
@@ -83,8 +84,7 @@
   >({});
   let frame = 0;
   /** 正在被手指压下的键（逐帧写入 --press） */
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity
-  const pressed = new Set<string>();
+  const pressed = new Map<string, HandKeyPress>();
   /** 同上，供遮罩使用：正在被按的键在释放前也保持局部透明 */
   let pressedCodes = $state.raw<string[]>([]);
 
@@ -118,6 +118,7 @@
       if (width && height) aspect[hand] = width / HAND_WIDTH / (height / HAND_HEIGHT);
     }
     reaches.clear();
+    keyEls.clear();
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 整体替换 boxes 触发更新
     const keys = new Map<string, Box>();
     for (const row of keyboard.querySelectorAll<HTMLElement>('.row')) {
@@ -155,10 +156,11 @@
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
-      for (const code of pressed) keyEls.get(code)?.style.removeProperty('--press');
+      for (const { element } of pressed.values()) element.style.removeProperty('--press');
     };
   });
 
+  /** 采样、去除结束动作并提交这一帧的手影和按压。 */
   function advance(now: number) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const keys = new Map<string, number>();
@@ -175,19 +177,11 @@
     for (const hand of hands) if (!strokes[hand].size) delete next[hand];
     poses = next;
     // 键帽下压与手指在同一帧更新。
-    for (const code of pressed)
-      if (!keys.get(code) || !next[reaches.get(code)?.hand ?? 'L']) {
-        keyEls.get(code)?.style.removeProperty('--press');
-        pressed.delete(code);
-      }
-    for (const [code, down] of keys)
-      if (down > 0 && next[reaches.get(code)?.hand ?? 'L']) {
-        keyEls.get(code)?.style.setProperty('--press', down.toFixed(3));
-        pressed.add(code);
-      }
+    for (const code of keys.keys()) if (!next[reaches.get(code)?.hand ?? 'L']) keys.delete(code);
+    syncHandKeyPress(pressed, keyEls, keys);
     // 遮罩只在下压键集合变化时重算，保持原有键序与淡入状态。
     if (pressed.size !== pressedCodes.length || pressedCodes.some((code) => !pressed.has(code)))
-      pressedCodes = [...pressed].sort();
+      pressedCodes = [...pressed.keys()].sort();
     if (demoing && !hasStroke((s) => !!s.demo && !s.returning)) demoing = false;
     // 只剩按住不放的键（Shift 已按到底）时画面静止，停掉 rAF，等松键再唤醒。
     const moving = hasStroke((s) => !isHolding(s, now));

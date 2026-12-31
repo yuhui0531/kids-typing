@@ -13,6 +13,8 @@
   import SegTabs from '../../ui/components/SegTabs.svelte';
   import { AVATARS } from '../../ui/art';
   import { app } from '../../ui/state.svelte';
+  import { copyText } from '../../ui/clipboard';
+  import type { RejectedFamilyItem } from '../../store/db';
   import {
     buildRouteMap,
     getXiaobaDraft,
@@ -205,6 +207,7 @@
   });
 
   let items = $state.raw<(FamilyItem & { pending?: boolean })[]>([]);
+  let unsentDrafts = $state.raw<RejectedFamilyItem[]>([]);
   let itemsLoaded = $state(false);
   let loadError = $state('');
   let refreshNonce = $state(0);
@@ -434,10 +437,14 @@
     void Promise.all([
       repo.listFamilyItems('routebook'),
       repo.listFamilyItems('routebook-receipt'),
+      repo.listRejectedFamilyItems(memberId),
     ]).then(
-      ([books, receipts]) => {
+      ([books, receipts, rejected]) => {
         if (!live) return;
         items = [...books, ...receipts];
+        unsentDrafts = rejected.filter(
+          ({ item }) => item.type === 'routebook' || item.type === 'routebook-receipt',
+        );
         itemsLoaded = true;
         loadError = '';
       },
@@ -451,6 +458,46 @@
       live = false;
     };
   });
+
+  /** 保留孩子原本输入的空格和文字；不完整内容仍可用原始数据复制。 */
+  function unsentDraftText(item: FamilyItem): string {
+    const book = readRouteBook(item.json);
+    if (book) return [book.title, ...book.lines].join('\n');
+    const receipt = readRouteBookReceipt(item.json);
+    if (receipt && item.json && typeof item.json === 'object' && !Array.isArray(item.json)) {
+      const note = item.json.note;
+      return typeof note === 'string' && note ? note : receipt.followedLines.join('\n');
+    }
+    return JSON.stringify(item.json, null, 2);
+  }
+
+  /** 明示拒收原因并让作者决定何时再次发送。 */
+  function unsentReason(reason: string) {
+    if (reason === 'family item removed') return '原路书或回执已被移除。';
+    if (reason === 'family item source changed') return '原路书版本与这份回执不匹配。';
+    if (reason === 'family item source rejected') return '原路书未获确认，作者重新寄出后可以再试。';
+    if (reason === 'routebook receipt already exists') return '这份路书已经收到过回执。';
+    if (reason === 'family item conflict') return '云端已有另一份内容，请检查后再试。';
+    return '原路书或回执未通过云端确认。';
+  }
+
+  /** 浏览器剪贴板不可用时，草稿原文仍可以手动选中复制。 */
+  async function copyUnsent(item: FamilyItem) {
+    statusNotice = (await copyText(unsentDraftText(item)))
+      ? '已复制草稿。'
+      : '请选中草稿原文手动复制。';
+  }
+
+  /** 重试失败留在草稿箱，等待作者检查原路书。 */
+  async function retryUnsent(item: FamilyItem) {
+    try {
+      statusNotice = (await app.retryFamilyItem(item.id, item.ver))
+        ? '已将这份草稿重新排入待发送。'
+        : '现在无法重新发送，可以先复制草稿原文。';
+    } catch {
+      errorNotice = '草稿还在这台设备，可以稍后重试。';
+    }
+  }
 
   $effect(() => {
     if (paused) stopReplay();
@@ -1246,6 +1293,37 @@
     </div>
   {/if}
 
+  {#if unsentDrafts.some(({ item }) => item.memberId === memberId)}
+    <details class="rb-banner rb-banner-warn">
+      <summary>未发送的本机草稿</summary>
+      {#each unsentDrafts.filter(({ item }) => item.memberId === memberId) as { item, reason } (`${item.id}:${item.ver}`)}
+        <div class="rb-unsent-draft">
+          <strong>{item.type === 'routebook' ? '路书' : '回执'}</strong>
+          <p>{unsentReason(reason)}</p>
+          <pre>{unsentDraftText(item)}</pre>
+          <div class="rb-draft-btns">
+            <button
+              type="button"
+              class="cap btn small"
+              disabled={paused || busy}
+              onclick={() => void copyUnsent(item)}
+            >
+              复制原文
+            </button>
+            <button
+              type="button"
+              class="cap btn small"
+              disabled={paused || busy}
+              onclick={() => void retryUnsent(item)}
+            >
+              重新发送
+            </button>
+          </div>
+        </div>
+      {/each}
+    </details>
+  {/if}
+
   {#if activeTab !== 'inbox'}
     <div
       id={`rb-panel-${activeTab}`}
@@ -1907,6 +1985,11 @@
 </div>
 
 <style>
+  /* 原文中的空格和换行需要保留，也要适应窄屏。 */
+  .rb-unsent-draft pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .rb-wrap {
     width: min(880px, 100%);
     padding: 18px 20px 22px;

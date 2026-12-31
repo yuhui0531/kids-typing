@@ -2,6 +2,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { app } from '../../ui/state.svelte';
+  import RejectedFamilyDrafts from '../../ui/components/RejectedFamilyDrafts.svelte';
   import type { FamilyItem, Json } from '../types';
   import { cardsActivity, familyPackInfo, isPackAnswer, isValidPackJson } from './logic';
   import {
@@ -205,6 +206,7 @@
   <div class="ptip">
     粘贴课文诗句、生词或英语单词表，一键生成专属卡包，全家设备同步后孩子就能在码头闯关。
   </div>
+  <RejectedFamilyDrafts types={['pack']} parentOnly />
 
   {#if !app.profile}
     <div class="ptip">请先选一个档案再创建或删除自定义卡包。</div>

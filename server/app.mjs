@@ -1,10 +1,12 @@
 // 家庭平台 API（同源 /api/*）。接口与权限见 docs/family-design.md 第 3、4 节。by AI.Coding
-import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { appendTombstone } from '../deploy/deletion-journal.mjs';
+import { BASE_PULL_GENERATION } from '../deploy/sqlite-meta.mjs';
 import { activityBadges, COLLECTIONS } from '../src/activities/index';
 import { familyItemOut, familyItemStore } from './family-items.mjs';
 import { tx } from './db.mjs';
+import { compactDashboardDays } from './dashboard-days.mjs';
 import {
   LIMITS,
   clientIp,
@@ -44,7 +46,7 @@ import { POSTCARD } from '../src/engine/postcard';
 import { dayStart, parseYmd, weekStart } from '../src/engine/time';
 import { GAMES } from '../src/content/games';
 import { FINGER_IDS } from '../src/engine/fingers';
-import { isIslandStyle, missingThemes, themeItems } from '../src/engine/island-style';
+import { isIslandStyle, missingThemes, themeItems, themeSlots } from '../src/engine/island-style';
 import {
   isAvatarFrame,
   isMemberAvatar,
@@ -63,6 +65,8 @@ import {
 } from '../src/content/island-badges';
 import { CHALLENGE_ID, LESSONS } from '../src/content/lessons';
 import { adminRoutes } from './admin.mjs';
+import { NOT_IME } from './dashboard.mjs';
+import { createPullPager } from './pull-pages.mjs';
 
 const DAY = 86400000;
 export const SESSION_MS = 30 * DAY;
@@ -123,6 +127,7 @@ const okNick = (n) => n === undefined || n === null || str(n, 0, MAX_NICKNAME_LE
 const medalIds = new Set(BADGES.map((badge) => badge.id));
 const shopBadge = new Map(SHOP.map((item) => [`own:${item.id}`, item]));
 const themeBadge = new Map(themeItems.map((item) => [`own:${item.id}`, item]));
+const MAX_FITTING_ITEMS = new Set(SHOP.map((item) => item.slot)).size + themeSlots.length;
 const coralBadge = new Map(
   LESSONS.filter((lesson) => lesson.kind !== 'guide').map((lesson) => [
     `coral:${lesson.id}`,
@@ -140,18 +145,74 @@ function checkWear(raw) {
 /** 上传装扮之前确认同一档案已拥有这些物品。 */
 const hasWearItems = (wear, badges) => Object.values(wear).every((id) => ownsShopItem(id, badges));
 
-/** 同次确认的混搭主题共用购买时间，按服务端价格整单结算，重传时只计算未买的套装。 */
-function themeOrders(entries, badges) {
-  const orders = new Map();
+/** 旧客户端以购买时点识别同次确认，个性键帽仍按键位单独结算。 */
+function legacyFittingGroups(entries, badges, state) {
+  const atGroups = new Map();
   for (const [key, at] of entries) {
-    const item = themeBadge.get(key);
-    if (!item || Object.hasOwn(badges, key)) continue;
-    const order = orders.get(at) ?? { keys: [], price: 0 };
-    order.keys.push(key);
-    order.price += item.price;
-    orders.set(at, order);
+    if ((!themeBadge.has(key) && !shopBadge.has(key)) || Object.hasOwn(badges, key)) continue;
+    const group = atGroups.get(at) ?? [];
+    group.push([key, at]);
+    atGroups.set(at, group);
   }
-  return orders;
+  const wear = checkWear(state.wear);
+  if (wear && isIslandStyle(state.islandStyle)) {
+    const worn = new Set(Object.values(wear).map((id) => `own:${id}`));
+    const themes = new Set(themeSlots.map((slot) => `own:theme-${state.islandStyle[slot]}`));
+    const latest = [...atGroups].filter(([, group]) =>
+      group.some(([key]) => worn.has(key) || themes.has(key)),
+    );
+    // 历史端的主题拥有、主题应用、单件应用各自推进时钟，不能用时差推断同一确认单。
+    // 当两处尚未拥有的现选装扮一起上报时，保守合并相关组，其余独立时点仍照原顺序结算。
+    if (
+      latest.some(([, group]) => group.some(([key]) => worn.has(key))) &&
+      latest.some(([, group]) => group.some(([key]) => themes.has(key)))
+    ) {
+      for (const [at] of latest) atGroups.delete(at);
+      atGroups.set(
+        latest[0][0],
+        latest.flatMap(([, group]) => group),
+      );
+    }
+  }
+  // 通过首个按时间遍历到的成员结算，之后只跳过同组的拥有标记。
+  const byKey = new Map();
+  for (const group of atGroups.values()) {
+    for (const [key] of group) byKey.set(key, group);
+  }
+  return byKey;
+}
+
+/** 新版试衣间只允许明确的主题和衣橱商品，并限制每批确认单数量。 */
+function readFittingOrders(raw) {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > 20) fail(400, 'bad fitting orders');
+  const seen = new Set();
+  return raw
+    .map((order) => {
+      const { id, at, items, wearAt, islandStyleAt } = order ?? {};
+      if (
+        typeof id !== 'string' ||
+        !/^[a-zA-Z0-9_-]{1,64}$/.test(id) ||
+        seen.has(id) ||
+        !Number.isSafeInteger(at) ||
+        at < 0 ||
+        [wearAt, islandStyleAt].some(
+          (time) => time !== undefined && (!Number.isSafeInteger(time) || time < 0),
+        ) ||
+        !Array.isArray(items) ||
+        items.length < 1 ||
+        items.length > MAX_FITTING_ITEMS ||
+        new Set(items).size !== items.length ||
+        items.some(
+          (id) =>
+            typeof id !== 'string' || (!shopBadge.has(`own:${id}`) && !themeBadge.has(`own:${id}`)),
+        )
+      )
+        fail(400, 'bad fitting order');
+      seen.add(id);
+      return { id, at, items: [...items].sort(), wearAt, islandStyleAt };
+    })
+    .sort((a, b) => a.at - b.at);
 }
 
 const POSTURE_CHECK_CLOCK_SKEW_MS = 5 * 60_000;
@@ -260,6 +321,8 @@ export const memberOut = (m) => {
     createdAt: m.created_at,
     joinedAt: m.joined_at,
     editedAt: m.edited_at,
+    // 编辑时间可能落在同一毫秒，跨端仲裁使用数据库的单调版本。
+    memberVersion: m.updated_at,
     settings,
     ...(islandStyleAt !== undefined && { islandStyle, islandStyleAt }),
     ...(wishAt !== undefined && { wish, wishAt }),
@@ -278,6 +341,8 @@ export const memberOut = (m) => {
 
 /**
  * @param {{ db: import('node:sqlite').DatabaseSync, now?: () => number, dataDir?: string,
+ *   deletionJournal?: { path: string, id: string, replica?: string }, release?: string,
+ *   writeDeletion?: Function, deletionResponseMs?: number,
  *   readDashboard?: Function, maxFamilies?: number, log?: Function, origins?: string[] }} opts
  */
 export function createApp({
@@ -285,12 +350,21 @@ export function createApp({
   now = Date.now,
   readDashboard,
   dataDir,
+  deletionJournal,
+  release,
+  writeDeletion,
+  deletionResponseMs = 8000,
   maxFamilies = 10000,
   log = console.log,
   /** 允许跨站调用家庭接口的网站（孩子端在 GitHub Pages 上，接口在另一台服务器） */
   origins = [],
 }) {
   const lim = limiter(db, now);
+  const pullState = db
+    .prepare('SELECT cursor,generation FROM pull_watermark WHERE singleton=1')
+    .get();
+  let publishedPullCursor = pullState?.cursor ?? 0;
+  const pullGeneration = pullState?.generation ?? BASE_PULL_GENERATION;
   let last = db
     .prepare(
       `SELECT max(
@@ -302,6 +376,7 @@ export function createApp({
     coalesce((SELECT max(deleted_at) FROM deleted_members), 0)) AS ts`,
     )
     .get().ts;
+  last = Math.max(last, publishedPullCursor);
   /** 单调递增的写入时间，供增量下载游标用 */
   const clock = () => (last = Math.max(now(), last + 1));
 
@@ -329,9 +404,20 @@ export function createApp({
     q(
       'INSERT INTO audit (at, actor_type, actor_id, action, target_type, target_id, reason) VALUES (?,?,?,?,?,?,?)',
     ).run(now(), actorType, actorId ?? null, action, targetType ?? null, targetId ?? null, reason);
+  /** 生产日志放在独立卷，进程内测试和未迁移的本地库沿用旧目录。 */
   const tomb = (entry) => {
-    if (dataDir) appendFileSync(join(dataDir, 'tombstones.log'), JSON.stringify(entry) + '\n');
+    if (deletionJournal)
+      appendTombstone(deletionJournal.path, entry, deletionJournal.id, deletionJournal.replica);
+    else if (dataDir) appendTombstone(join(dataDir, 'tombstones.log'), entry);
   };
+  const deletingFamilies = new Set();
+  let deletionBusy = false;
+  let deletionBlocked = false;
+
+  /** 接受删除意图后冻结该家庭，保障已经核对的档案不会被之后的写入替换。 */
+  function guardFamilyDeletion(familyId) {
+    if (deletingFamilies.has(familyId)) fail(503, 'deletion pending');
+  }
 
   // ---------- 会话 ----------
   function startSession(familyId, pinUntil = 0) {
@@ -345,7 +431,7 @@ export function createApp({
   const bearer = (req) => /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
 
   /** 取得家庭会话；没有 → 401；家庭已删除 → 410 */
-  function familyAuth(req, { allowMustChange = false } = {}) {
+  function familyAuth(req, { allowMustChange = false, allowDeleting = false } = {}) {
     const token = bearer(req);
     if (!token) fail(401, 'login required');
     const h = sha256(token);
@@ -364,6 +450,7 @@ export function createApp({
     // 同一浏览器另一个标签页换了家庭：旧页面带着旧家庭 id，拒绝，让它重新加载
     const want = req.headers['x-family-id'];
     if (want && want !== fam.id) fail(409, 'family changed');
+    if (!allowDeleting) guardFamilyDeletion(fam.id);
     // 每次使用顺延 30 天
     q('UPDATE logins SET expires_at = ? WHERE token_hash = ?').run(now() + SESSION_MS, h);
     return { login, fam, tokenHash: h };
@@ -373,6 +460,9 @@ export function createApp({
   }
   /** 异步校验期间发生了交还、注销或重置，旧请求不得再授予家长权限。 */
   function checkPinEpoch(ctx) {
+    guardFamilyDeletion(ctx.fam.id);
+    if (!q('SELECT 1 FROM families WHERE id=?').get(ctx.fam.id))
+      fail(410, 'family deleted', { clear: true });
     const current = q('SELECT pin_epoch FROM logins WHERE token_hash=?').get(ctx.tokenHash);
     if (current?.pin_epoch !== ctx.login.pin_epoch) fail(403, 'pin required');
   }
@@ -403,31 +493,77 @@ export function createApp({
       q(`DELETE FROM ${t} WHERE member_id = ?`).run(id);
     q('DELETE FROM members WHERE id = ?').run(id);
   }
-  function deleteMember(familyId, memberId, actor) {
-    // 先写墓碑日志再删库：崩溃时宁可多删，不让数据复活
-    tomb({ t: 'member', familyId, memberId, at: now() });
-    tx(db, () => {
-      purgeMember(memberId);
-      q(
-        'INSERT OR REPLACE INTO deleted_members (family_id, member_id, deleted_at) VALUES (?,?,?)',
-      ).run(familyId, memberId, clock());
-      audit(actor.type, actor.id, 'member.delete', 'member', memberId);
+
+  /** 日志同步最多进行一笔。等待 HTTP 回执超时不取消已经接受的删除意图。 */
+  function commitDeletion(entry, apply) {
+    if (!writeDeletion) {
+      tomb(entry);
+      return apply();
+    }
+    guardFamilyDeletion(entry.familyId);
+    if (deletionBlocked) fail(503, 'deletion journal unavailable');
+    if (deletionBusy) fail(503, 'deletion busy');
+    deletionBusy = true;
+    deletingFamilies.add(entry.familyId);
+    let timer;
+    const wait = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        log('deletion pending', entry.t, entry.familyId);
+        reject(new HttpError(503, 'deletion pending'));
+      }, deletionResponseMs);
     });
+    const operation = (async () => {
+      let journalCommitted = false;
+      try {
+        await writeDeletion(entry);
+        journalCommitted = true;
+        apply();
+        deletingFamilies.delete(entry.familyId);
+      } catch (error) {
+        deletionBlocked = true;
+        const uncertain = journalCommitted || error?.deletionMayHaveStarted;
+        // 只要某份日志可能已经记录本次删除，就禁止修改待重放的家庭。
+        if (!uncertain) deletingFamilies.delete(entry.familyId);
+        log('deletion journal failed', entry.t, entry.familyId, error?.message);
+        fail(503, uncertain ? 'deletion pending' : 'deletion journal unavailable');
+      } finally {
+        deletionBusy = false;
+      }
+    })();
+    return Promise.race([operation, wait]).finally(() => clearTimeout(timer));
   }
+
+  /** 写入墓碑并提交成员删除。 */
+  function deleteMember(familyId, memberId, actor) {
+    const at = clock();
+    return commitDeletion({ t: 'member', familyId, memberId, at }, () =>
+      tx(db, () => {
+        purgeMember(memberId);
+        q(
+          'INSERT OR REPLACE INTO deleted_members (family_id, member_id, deleted_at) VALUES (?,?,?)',
+        ).run(familyId, memberId, at);
+        audit(actor.type, actor.id, 'member.delete', 'member', memberId);
+      }),
+    );
+  }
+
+  /** 写入墓碑并提交家庭删除。 */
   function deleteFamily(familyId, actor, reason = null) {
-    tomb({ t: 'family', familyId, at: now() });
-    tx(db, () => {
-      for (const m of q('SELECT id FROM members WHERE family_id = ?').all(familyId))
-        purgeMember(m.id);
-      q('DELETE FROM deleted_members WHERE family_id = ?').run(familyId);
-      q('DELETE FROM member_aliases WHERE family_id = ?').run(familyId);
-      q('DELETE FROM families WHERE id = ?').run(familyId);
-      q('INSERT OR REPLACE INTO deleted_families (family_id, deleted_at) VALUES (?,?)').run(
-        familyId,
-        now(),
-      );
-      audit(actor.type, actor.id, 'family.delete', 'family', familyId, reason);
-    });
+    const at = now();
+    return commitDeletion({ t: 'family', familyId, at }, () =>
+      tx(db, () => {
+        for (const m of q('SELECT id FROM members WHERE family_id = ?').all(familyId))
+          purgeMember(m.id);
+        q('DELETE FROM deleted_members WHERE family_id = ?').run(familyId);
+        q('DELETE FROM member_aliases WHERE family_id = ?').run(familyId);
+        q('DELETE FROM families WHERE id = ?').run(familyId);
+        q('INSERT OR REPLACE INTO deleted_families (family_id, deleted_at) VALUES (?,?)').run(
+          familyId,
+          at,
+        );
+        audit(actor.type, actor.id, 'family.delete', 'family', familyId, reason);
+      }),
+    );
   }
 
   // ---------- 记录写入 ----------
@@ -460,7 +596,7 @@ export function createApp({
     'INSERT OR REPLACE INTO key_stats (member_id, key, stat_json, updated_at) VALUES (?,?,?,?)',
   );
   const getRec = q(
-    'SELECT ver, applied, complete, kind, ref_id, coral FROM records WHERE member_id = ? AND client_id = ?',
+    'SELECT ver, applied, complete, kind, ref_id, coral, suspicious FROM records WHERE member_id = ? AND client_id = ?',
   );
 
   /** 写一条已校验的记录（upsert，只接受更高版本）；返回 'accepted' | 'stale' */
@@ -795,12 +931,19 @@ export function createApp({
     return out;
   }
 
-  function serverIslandBadges(familyId, memberId, overrideExposure) {
-    const memberRecords = q(
-      'SELECT * FROM records WHERE member_id=? AND complete=1 AND suspicious=0',
-    )
-      .all(memberId)
+  /** 海岛勋章只读取活动和邮局证据，普通正课、加练和游戏从不参与。 */
+  function islandBadgeRecords(memberId) {
+    return q(`SELECT * FROM records WHERE member_id=? AND complete=1 AND suspicious=0 AND kind='activity'
+      UNION ALL
+      SELECT * FROM records WHERE member_id=? AND complete=1 AND suspicious=0 AND kind!='activity'
+        AND (ref_id='${POSTCARD}' OR postcard_json IS NOT NULL)
+      ORDER BY started_at, client_id`)
+      .all(memberId, memberId)
       .map(recordOut);
+  }
+
+  /** 可复用批内已加载的证据，避免每写一局都从 SQLite 重新转换全史。 */
+  function serverIslandBadges(familyId, memberId, overrideExposure, memberRecords) {
     const routebooks = familyItems.list(familyId, 'routebook');
     let variantExposure = overrideExposure;
     if (variantExposure === undefined) {
@@ -810,15 +953,16 @@ export function createApp({
     return new Set(
       evaluateIslandBadges({
         memberId,
-        sessions: memberRecords,
+        sessions: memberRecords ?? islandBadgeRecords(memberId),
         familyItems: routebooks,
         variantExposure,
       }),
     );
   }
 
-  function awardIslandBadgesForMember(familyId, memberId, earnedAt) {
-    const earned = serverIslandBadges(familyId, memberId);
+  /** 每个获得时点仍按本次写入顺序评估，保留原有首次授章时间。 */
+  function awardIslandBadgesForMember(familyId, memberId, earnedAt, memberRecords) {
+    const earned = serverIslandBadges(familyId, memberId, undefined, memberRecords);
     if (!earned.size) return;
     const current = q('SELECT badges_json FROM members WHERE id=?').get(memberId);
     if (!current) return;
@@ -839,8 +983,64 @@ export function createApp({
     }
   }
 
+  /** 季节货按购买时点、成员加入时间和当时的解锁进度核验。 */
+  function isShopAvailableFor(m, item, at, serverNow) {
+    return (
+      shopItemAvailable(item, Math.min(at, serverNow)) &&
+      (!('season' in item) ||
+        (at <= serverNow &&
+          at >= serverNow - 3 * DAY &&
+          at >= m.created_at &&
+          rewardProgress(m.id)['3-6']?.firstPassedAt <= at))
+    );
+  }
+
+  /** 按提交时点核价，未通过校验的搭配不新增任何拥有记录。 */
+  function buyFitting(m, entries, badges, spend, serverNow) {
+    if (entries.some(([, at]) => at > serverNow + 300000))
+      return { status: 'invalid-order', spent: 0 };
+    const themes = entries.filter(([key]) => themeBadge.has(key) && !Object.hasOwn(badges, key));
+    // 核价时也考虑同笔订单中的套装，套装自带单件无需额外扣币。
+    const withThemes = { ...badges };
+    for (const [key, at] of themes) withThemes[key] = at;
+    const accessories = entries.filter(
+      ([key]) => shopBadge.has(key) && !ownsShopItem(key.slice(4), withThemes),
+    );
+    if (accessories.some(([key, at]) => !isShopAvailableFor(m, shopBadge.get(key), at, serverNow)))
+      return { status: 'item-unavailable', spent: 0 };
+    const price =
+      themes.reduce((sum, [key]) => sum + themeBadge.get(key).price, 0) +
+      accessories.reduce((sum, [key]) => sum + shopBadge.get(key).price, 0);
+    if (price && !spend(price)) return { status: 'insufficient-balance', spent: 0 };
+    for (const [key, at] of [...themes, ...accessories]) badges[key] = at;
+    return { status: 'accepted', spent: price };
+  }
+
+  /** 新版整单重复提交时返回原持久回执。 */
+  function settleFitting(m, order, badges, spend, serverNow) {
+    const requestJson = JSON.stringify(order);
+    const before = q(
+      'SELECT request_json, status, spent FROM fitting_orders WHERE member_id=? AND id=?',
+    ).get(m.id, order.id);
+    if (before)
+      return before.request_json === requestJson
+        ? { id: order.id, status: before.status, spent: before.spent }
+        : { id: order.id, status: 'invalid-order', spent: 0 };
+    const { status, spent } = buyFitting(
+      m,
+      order.items.map((id) => [`own:${id}`, order.at]),
+      badges,
+      spend,
+      serverNow,
+    );
+    q(
+      'INSERT INTO fitting_orders (member_id, id, request_json, status, spent) VALUES (?,?,?,?,?)',
+    ).run(m.id, order.id, requestJson, status, spent);
+    return { id: order.id, status, spent };
+  }
+
   /** 合并成员进度和偏好，衣橱商品和试衣间主题共用该成员的贝壳币。 */
-  function mergeMemberState(m, s) {
+  function mergeMemberState(m, s, memberRecords) {
     const serverNow = now();
     const games = JSON.parse(m.games_json);
     if (s.games && typeof s.games === 'object')
@@ -855,6 +1055,7 @@ export function createApp({
         };
       }
     const settings = memberSettings(m);
+    const previousExposure = settings.variantExposure;
     if (
       s.variantExposure !== undefined &&
       typeof s.variantExposure === 'object' &&
@@ -865,14 +1066,37 @@ export function createApp({
       if (Object.keys(mergedExp).length > 0) settings.variantExposure = mergedExp;
     }
     const badges = JSON.parse(m.badges_json);
-    const verifiedIsland = serverIslandBadges(m.family_id, m.id, settings.variantExposure);
-    if (s.badges && typeof s.badges === 'object') {
-      // 同批按获得时间结算，先写入的物品会占用后续物品的预算。
-      const entries = Object.entries(s.badges)
-        .filter(([, t]) => Number.isInteger(t) && t >= 0 && t <= serverNow + 300000)
-        .sort(([a, at], [b, bt]) => at - bt || a.localeCompare(b));
+    const fitting = readFittingOrders(s.fittingOrders);
+    const explicit = new Set(fitting.flatMap((order) => order.items.map((id) => `own:${id}`)));
+    const entries =
+      s.badges && typeof s.badges === 'object'
+        ? Object.entries(s.badges)
+            .filter(
+              ([key, t]) =>
+                !explicit.has(key) &&
+                Number.isInteger(t) &&
+                t >= 0 &&
+                (t <= serverNow + 300000 || shopBadge.has(key) || themeBadge.has(key)),
+            )
+            .sort(([a, at], [b, bt]) => at - bt || a.localeCompare(b))
+        : [];
+    // 新岛徽、活动收藏补发或变式曝光变化才需要重新核验活动历史。
+    const verifiedIsland =
+      JSON.stringify(settings.variantExposure) !== JSON.stringify(previousExposure) ||
+      entries.some(
+        ([key]) =>
+          !Object.hasOwn(badges, key) &&
+          (ISLAND_BADGE_SET.has(key) || COLLECTIONS.has(key.split(':')[0])),
+      )
+        ? serverIslandBadges(m.family_id, m.id, settings.variantExposure, memberRecords)
+        : new Set();
+    const receipts = [];
+    let rejectedWear = false;
+    let rejectedStyle = false;
+    if (entries.length || fitting.length) {
       const verifiedCollections = verifyCollections(m, entries, badges);
-      const orders = themeOrders(entries, badges);
+      const legacyOrders = legacyFittingGroups(entries, badges, s);
+      const settled = new Set();
       let balance;
       /** 在本次同步事务内从已核实的练习和已购标记计算一次余额，拒购不扣费。 */
       const spend = (price) => {
@@ -887,19 +1111,49 @@ export function createApp({
         balance -= price;
         return true;
       };
+      // 新订单和原有协议的拥有记录共用同一余额，并按提交的购买时间处理。
+      const settleThrough = (at) => {
+        while (fitting.length && fitting[0].at <= at) {
+          const order = fitting.shift();
+          const receipt = settleFitting(m, order, badges, spend, serverNow);
+          receipts.push(receipt);
+          if (receipt.status !== 'accepted') {
+            rejectedWear ||= order.wearAt !== undefined && order.wearAt === s.wearAt;
+            rejectedStyle ||=
+              order.islandStyleAt !== undefined && order.islandStyleAt === s.islandStyleAt;
+          }
+        }
+      };
       for (const [k, t] of entries) {
+        settleThrough(t);
+        const legacy = legacyOrders.get(k);
+        if (legacy) {
+          if (!settled.has(legacy)) {
+            settled.add(legacy);
+            const receipt = buyFitting(m, legacy, badges, spend, serverNow);
+            if (
+              receipt.status !== 'accepted' &&
+              legacy.some(([key]) => themeBadge.has(key)) &&
+              legacy.some(([key]) => shopBadge.has(key))
+            ) {
+              // 混合失败时也保留原搭配。旧端会依据未增加的拥有标记识别失败。
+              rejectedWear ||= legacy.some(([key]) =>
+                Object.values(s.wear ?? {}).includes(key.slice(4)),
+              );
+              rejectedStyle ||= legacy.some(([key]) =>
+                themeSlots.some((slot) => `own:theme-${s.islandStyle?.[slot]}` === key),
+              );
+            }
+          }
+          continue;
+        }
+        if (t > serverNow + 300000) continue;
         const keycap = keycapPurchaseItem(k);
         if (keycap) {
           if (!Object.hasOwn(badges, k) && spend(keycap.price)) badges[k] = t;
           continue;
         }
-        if (themeBadge.has(k)) {
-          // 只在订单的首个新主题处扣费，避免余额不足时仅解锁半套搭配。
-          const order = orders.get(t);
-          if (order?.keys[0] === k && spend(order.price))
-            for (const key of order.keys) badges[key] = t;
-          continue;
-        }
+        if (themeBadge.has(k)) continue;
         if (ISLAND_BADGE_SET.has(k)) {
           if (Object.hasOwn(badges, k)) {
             badges[k] = Math.min(t, badges[k]);
@@ -918,21 +1172,6 @@ export function createApp({
           badges[k] = Math.min(t, badges[k]);
           continue;
         }
-        if (item) {
-          // 套装已包含的单件可穿戴，不为重复的离线请求创建付费标记。
-          if (ownsShopItem(item.id, badges)) continue;
-          // 已购可以跨季穿戴；首次合并按离线购买时点校验货架和解锁。
-          if (
-            !shopItemAvailable(item, Math.min(t, serverNow)) ||
-            ('season' in item &&
-              (t > serverNow ||
-                t < serverNow - 3 * DAY ||
-                t < m.created_at ||
-                !(rewardProgress(m.id)['3-6']?.firstPassedAt <= t)))
-          )
-            continue;
-          if (!spend(item.price)) continue;
-        }
         if (lessonId) {
           const evidence = q(
             'SELECT * FROM records WHERE member_id=? AND ref_id=? AND complete=1 AND suspicious=0',
@@ -947,6 +1186,7 @@ export function createApp({
         }
         badges[k] = t;
       }
+      settleThrough(Infinity);
     }
     for (const id of verifiedIsland) {
       if (!Object.hasOwn(badges, id)) badges[id] = serverNow;
@@ -960,7 +1200,7 @@ export function createApp({
     // 连同拥有标记上传，穿戴和家长设置分别合并。
     let wearAt = Math.min(m.wear_at, serverNow);
     const incomingWearAt = Number.isInteger(s.wearAt) ? Math.min(s.wearAt, serverNow) : 0;
-    if (incomingWearAt > wearAt) {
+    if (!rejectedWear && incomingWearAt > wearAt) {
       const wear = checkWear(s.wear);
       if (wear && hasWearItems(wear, badges)) {
         settings.wear = wear;
@@ -977,7 +1217,7 @@ export function createApp({
       if (Object.keys(keycaps).length) settings.individualKeycaps = keycaps;
     }
     // 只按本次结算后的拥有标记换装。老搭配沿用原部位，切走后再选也需要购买。
-    if (Number.isSafeInteger(s.islandStyleAt) && isIslandStyle(s.islandStyle)) {
+    if (!rejectedStyle && Number.isSafeInteger(s.islandStyleAt) && isIslandStyle(s.islandStyle)) {
       const incoming = Math.min(s.islandStyleAt, serverNow);
       if (
         incoming > (settings.islandStyleAt ?? 0) &&
@@ -1052,17 +1292,23 @@ export function createApp({
     const gj = JSON.stringify(games);
     const bj = JSON.stringify(badges);
     const sj = JSON.stringify(settings);
+    let memberVersion = m.updated_at;
     if (
       gj !== m.games_json ||
       bj !== m.badges_json ||
       sj !== m.settings_json ||
+      soundAt !== m.sound_at ||
       wearAt !== m.wear_at
-    )
+    ) {
+      memberVersion = clock();
       q(
         'UPDATE members SET games_json=?, badges_json=?, settings_json=?, sound_at=?, wear_at=?, updated_at=? WHERE id=?',
-      ).run(gj, bj, sj, soundAt, wearAt, clock(), m.id);
+      ).run(gj, bj, sj, soundAt, wearAt, memberVersion, m.id);
+    }
     return {
       id: m.id,
+      memberVersion,
+      ...(s.fittingOrders !== undefined && { fittingOrders: receipts }),
       badges,
       settings: {
         wear: settings.wear,
@@ -1144,7 +1390,10 @@ export function createApp({
     const account = normAccount(body.account);
     const fam = await checkPassword(account, body.password, ip);
     if (!fam) fail(401, 'wrong account or password');
-    if (fam.status !== 'active') fail(403, 'disabled');
+    guardFamilyDeletion(fam.id);
+    const latest = q('SELECT status,pw_hash FROM families WHERE id=?').get(fam.id);
+    if (!latest || latest.pw_hash !== fam.pw_hash) fail(401, 'wrong account or password');
+    if (latest.status !== 'active') fail(403, 'disabled');
     // 临时密码只能用一次：登录后立刻作废（必须马上改密码）
     if (fam.temp_until !== null) q('UPDATE families SET temp_until = 0 WHERE id = ?').run(fam.id);
     return {
@@ -1211,6 +1460,12 @@ export function createApp({
       hashSecret(body.newPassword),
       hashSecret(normCode(recovery)),
     ]);
+    guardFamilyDeletion(fam.id);
+    if (
+      q('SELECT recovery_hash FROM families WHERE id=?').get(fam.id)?.recovery_hash !==
+      fam.recovery_hash
+    )
+      fail(401, 'wrong account or code');
     tx(db, () => {
       q(
         'UPDATE families SET pw_hash=?, recovery_hash=?, must_change_pw=0, temp_until=NULL, updated_at=? WHERE id=?',
@@ -1259,7 +1514,7 @@ export function createApp({
 
   // 交还电脑只撤销这个登录会话的家长权限，保留孩子的登录和其他设备的会话。
   route('POST', '/api/pin/lock', ({ req }) => {
-    const ctx = familyAuth(req);
+    const ctx = familyAuth(req, { allowDeleting: true });
     q('UPDATE logins SET pin_until = 0, pin_epoch=pin_epoch+1 WHERE token_hash = ?').run(
       ctx.tokenHash,
     );
@@ -1292,7 +1547,7 @@ export function createApp({
     if (!ok) fail(403, 'wrong password');
     checkPinEpoch(ctx);
     needPin(ctx);
-    deleteFamily(ctx.fam.id, { type: 'family', id: ctx.fam.id });
+    await deleteFamily(ctx.fam.id, { type: 'family', id: ctx.fam.id });
     return { status: 204 };
   });
 
@@ -1442,14 +1697,44 @@ export function createApp({
   });
 
   // 新版客户端在文件回读后提交版本，避免在下载期间删除另一设备刚同步的内容。
-  route('DELETE', '/api/members/:id', ({ req, params, body }) => {
+  const deleteArchivedMember = async ({ req, params, body }, requireConfirmation = false) => {
     const ctx = familyAuth(req);
     needPin(ctx);
     const m = ownMember(ctx, params.id);
     if (body?.archiveRevision !== undefined && body.archiveRevision !== memberArchive(m).revision)
       fail(409, 'archive changed');
-    deleteMember(ctx.fam.id, m.id, { type: 'family', id: ctx.fam.id });
+    if (requireConfirmation && typeof body.deletionId !== 'string') fail(400, 'bad input');
+    if (body.deletionId !== undefined) {
+      if (typeof body.archiveRevision !== 'string' || typeof body.deletionId !== 'string')
+        fail(400, 'bad input');
+      // 确认查询撤销的旧请求永远不能迟到重新执行。
+      const used = q('DELETE FROM member_deletion_tokens WHERE member_id=? AND token=?').run(
+        m.id,
+        body.deletionId,
+      );
+      if (!used.changes) fail(409, 'deletion cancelled');
+    }
+    await deleteMember(ctx.fam.id, m.id, { type: 'family', id: ctx.fam.id });
     return { status: 204 };
+  };
+  route('DELETE', '/api/members/:id', deleteArchivedMember);
+  route('DELETE', '/api/members/:id/confirmed', (ctx) => deleteArchivedMember(ctx, true));
+
+  // 只核对同家庭已发出的凭据。撤销仅影响尚未开始的请求。
+  route('POST', '/api/members/:id/deletion-check', ({ req, params, body }) => {
+    const ctx = familyAuth(req, { allowDeleting: true });
+    const { deletionId } = body;
+    if (typeof deletionId !== 'string' || !/^[\da-f-]{36}$/.test(deletionId))
+      fail(400, 'bad input');
+    const id = params.id;
+    if (q('SELECT 1 FROM deleted_members WHERE family_id=? AND member_id=?').get(ctx.fam.id, id))
+      return { body: { deletionId, state: 'removed' } };
+    // 恢复前新建的档案可能既没有本家庭成员行也没有墓碑。只查本家庭，其他家庭的 ID 与未知 ID 同样返回。
+    if (!q('SELECT 1 FROM members WHERE family_id=? AND id=?').get(ctx.fam.id, id))
+      return { body: { deletionId, state: 'absent' } };
+    if (deletingFamilies.has(ctx.fam.id)) return { body: { deletionId, state: 'pending' } };
+    q('DELETE FROM member_deletion_tokens WHERE member_id=? AND token=?').run(id, deletionId);
+    return { body: { deletionId, state: 'cancelled' } };
   });
 
   route('GET', '/api/members/:id/export', ({ req, params }) => {
@@ -1460,10 +1745,17 @@ export function createApp({
   });
 
   // 删前存档另走一个接口，保留旧版练习导出文件及其调用方的格式。
-  route('GET', '/api/members/:id/archive', ({ req, params }) => {
+  route('GET', '/api/members/:id/archive', ({ req, params, url }) => {
     const ctx = familyAuth(req);
     needPin(ctx);
-    return { body: memberArchive(ownMember(ctx, params.id)) };
+    const member = ownMember(ctx, params.id);
+    const archive = memberArchive(member);
+    if (url.searchParams.get('deletion') !== '1') return { body: archive };
+    // 每个成员只保留最近一次由家长签发的凭据，换一次文件会废弃旧凭据。
+    const deletionId = randomUUID();
+    q(`INSERT INTO member_deletion_tokens VALUES (?,?)
+      ON CONFLICT(member_id) DO UPDATE SET token=excluded.token`).run(member.id, deletionId);
+    return { body: { ...archive, deletionId } };
   });
 
   /** 一次同步读取单个孩子的可见内容，不导出家庭凭据、已删除作品或其他成员的记录。 */
@@ -1548,6 +1840,8 @@ export function createApp({
   // ---------- 上传 / 下载 ----------
   route('POST', '/api/sync', ({ req, body }) => {
     const ctx = familyAuth(req);
+    if (body?.generation !== undefined && body.generation !== pullGeneration)
+      fail(409, 'pull generation changed', { generation: pullGeneration });
     const records = Array.isArray(body?.records) ? body.records : [];
     const states = Array.isArray(body?.members) ? body.members : [];
     const items = Array.isArray(body?.familyItems) ? body.familyItems : [];
@@ -1584,7 +1878,18 @@ export function createApp({
       const recent = q(
         'SELECT COUNT(*) n FROM records WHERE member_id = ? AND received_at > ?',
       ).get(mid, receivedAt - 3600000).n;
-      if (recent + n > 60) fail(429, 'too many records');
+      if (recent + n > 60) {
+        // 某个成员积压时返回整批所需的最早恢复时刻。
+        const clears =
+          n <= 60 &&
+          q(
+            'SELECT received_at FROM records WHERE member_id=? AND received_at>? ORDER BY received_at LIMIT 1 OFFSET ?',
+          ).get(mid, receivedAt - 3600000, recent + n - 61);
+        fail(429, 'too many records', {
+          memberId: mid,
+          ...(clears && { retryAfterMs: clears.received_at + 3600000 - receivedAt }),
+        });
+      }
     }
     // 老客户端也按练习发生顺序重放；同时刻先应用课程解锁，再校验新挑战。
     const timestamp = (r) => (Number.isFinite(r?.startedAt) ? r.startedAt : Infinity);
@@ -1597,12 +1902,24 @@ export function createApp({
     // 与客户端的常规批量大小一致，超出的挑战保留在队列里供后续重传。
     let challengeReplays = 0;
     const allowChallengeReplay = () => challengeReplays++ < MAX_CHALLENGE_REPLAYS_PER_SYNC;
+    const badgeRecords = new Map();
+    // 相关历史在本批首次需要时加载一次，后续写入只更新当局证据。
+    const badgeRowsFor = (id) => {
+      if (!badgeRecords.has(id))
+        badgeRecords.set(id, new Map(islandBadgeRecords(id).map((row) => [row.clientId, row])));
+      return [...badgeRecords.get(id).values()];
+    };
     tx(db, () => {
       for (const item of items) {
         const ack = familyItems.write(fid, members, ctx.login.pin_until > receivedAt, item);
         itemAcks.push(ack);
         if (!ack.reason && ack.item && !ack.item.deleted && ack.item.type === 'routebook') {
-          awardIslandBadgesForMember(fid, ack.item.memberId, ack.item.createdAt);
+          awardIslandBadgesForMember(
+            fid,
+            ack.item.memberId,
+            ack.item.createdAt,
+            badgeRowsFor(ack.item.memberId),
+          );
         }
       }
       for (const r of records) {
@@ -1623,7 +1940,12 @@ export function createApp({
           r.ver >= 1 &&
           r.ver <= 1_000_000
         ) {
-          accepted.push({ memberId: mid, clientId: r.clientId, ver: r.ver });
+          accepted.push({
+            memberId: mid,
+            clientId: r.clientId,
+            ver: r.ver,
+            ...(existing.suspicious && { suspicious: true }),
+          });
           continue;
         }
         // 在事务内读取，包含同一批之前提交的解锁记录。
@@ -1674,7 +1996,13 @@ export function createApp({
             continue;
           }
         }
-        if (storeRecord(fid, mid, c) === 'accepted' && !c.suspicious) {
+        const status = storeRecord(fid, mid, c);
+        const badgeEvidence = c.activity || c.rec.postcard || c.rec.refId === POSTCARD;
+        if (status === 'accepted' && badgeEvidence && badgeRecords.has(mid)) {
+          if (c.suspicious || !c.rec.complete) badgeRecords.get(mid).delete(c.rec.clientId);
+          else badgeRecords.get(mid).set(c.rec.clientId, { ...c.rec, memberId: mid });
+        }
+        if (status === 'accepted' && !c.suspicious) {
           if (c.activity) {
             const ids = activityBadges(c.activity, c.rec.activity, c.result);
             if (ids.length) {
@@ -1688,35 +2016,74 @@ export function createApp({
               );
             }
           }
-          if (c.activity || c.rec.postcard || c.rec.refId === POSTCARD) {
-            awardIslandBadgesForMember(fid, mid, c.rec.startedAt);
+          if (badgeEvidence && c.rec.complete) {
+            awardIslandBadgesForMember(fid, mid, c.rec.startedAt, badgeRowsFor(mid));
           }
         }
         // 已存的版本更高也算确认：客户端可以清队列
-        accepted.push({ memberId: mid, clientId: c.rec.clientId, ver: c.rec.ver });
+        const suspicious = status === 'accepted' ? c.suspicious : existing?.suspicious;
+        accepted.push({
+          memberId: mid,
+          clientId: c.rec.clientId,
+          ver: c.rec.ver,
+          ...(suspicious && { suspicious: true }),
+        });
       }
       for (const s of states) {
         const mid = typeof s?.id === 'string' ? s.id : '';
         const m = members.get(mid);
-        if (m) merged.push(mergeMemberState(q('SELECT * FROM members WHERE id = ?').get(mid), s));
+        if (m)
+          merged.push(
+            mergeMemberState(
+              q('SELECT * FROM members WHERE id = ?').get(mid),
+              s,
+              badgeRecords.has(mid) ? badgeRowsFor(mid) : undefined,
+            ),
+          );
         else if (deleted.has(mid)) gone.add(mid);
+      }
+      // 沿用这次练习写入的事务，顺带归档少量已结束的统计日桶。
+      if (accepted.length) {
+        try {
+          compactDashboardDays(db, receivedAt);
+        } catch (error) {
+          log(`概览日汇总稍后重试：${error.message}`);
+        }
       }
     });
     return { body: { accepted, dropped, gone: [...gone], members: merged, familyItems: itemAcks } };
   });
 
+  const pullPage = createPullPager(db, { memberOut, recordOut, fail });
+  const publishPullCursor = db.prepare(`INSERT INTO pull_watermark (singleton,cursor) VALUES (1,?)
+    ON CONFLICT(singleton) DO UPDATE SET cursor=excluded.cursor WHERE excluded.cursor > pull_watermark.cursor`);
   route('GET', '/api/pull', ({ req, url }) => {
     const ctx = familyAuth(req);
     const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
+    const requestedGeneration = url.searchParams.get('generation');
+    if (since > 0 && requestedGeneration !== null && requestedGeneration !== pullGeneration)
+      fail(409, 'pull generation changed', { generation: pullGeneration });
     const fid = ctx.fam.id;
     const cursor = last;
+    if (url.searchParams.get('paged') === '1') {
+      if (!Number.isSafeInteger(since)) fail(400, 'bad pull page');
+      const after = url.searchParams.get('after');
+      const body = pullPage(fid, since, cursor, weekStart(now()), after, pullGeneration);
+      // 先保存实际发布的水位，再给客户端续页；从不接受客户端提出的水位作为新时钟。
+      if (after === null && cursor > publishedPullCursor) {
+        publishPullCursor.run(cursor);
+        publishedPullCursor = cursor;
+      }
+      return { body };
+    }
     const ids = q('SELECT id FROM members WHERE family_id = ?')
       .all(fid)
       .map((m) => m.id);
     const inIds = `(${ids.map(() => '?').join(',') || "''"})`;
     return {
       body: {
-        cursor,
+        cursor: Number.isSafeInteger(since) ? Math.max(since, cursor) : cursor,
+        generation: pullGeneration,
         familyItems: familyItems.changes(fid, since),
         members: q('SELECT * FROM members WHERE family_id = ? AND updated_at > ?')
           .all(fid, since)
@@ -1731,11 +2098,15 @@ export function createApp({
         keyStats: q(`SELECT * FROM key_stats WHERE member_id IN ${inIds} AND updated_at > ?`)
           .all(...ids, since)
           .map((r) => ({ ...JSON.parse(r.stat_json), profileId: r.member_id, key: r.key })),
-        records: q(`SELECT r.*, k.per_key_json AS posture_keys_json FROM records r
-          LEFT JOIN record_keys k ON r.posture_json IS NOT NULL
-            AND k.member_id = r.member_id AND k.client_id = r.client_id
+        // 姿势明细继续按原协议传输，其他英文记录只补本周推荐需要的分母。
+        records: q(`SELECT r.*, k.per_key_json AS pull_keys_json FROM records r
+          LEFT JOIN record_keys k ON k.member_id = r.member_id AND k.client_id = r.client_id
+            AND (r.posture_json IS NOT NULL OR (
+              r.kind IN ('lesson','drill') AND r.complete=1 AND r.suspicious=0 AND
+              r.started_at>=? AND ${NOT_IME}
+            ))
           WHERE r.family_id = ? AND r.updated_at > ?`)
-          .all(fid, since)
+          .all(weekStart(now()), fid, since)
           .map(recordOut),
         deleted: q('SELECT member_id FROM deleted_members WHERE family_id = ? AND deleted_at > ?')
           .all(fid, since)
@@ -1780,6 +2151,7 @@ export function createApp({
     fail,
     audit,
     deleteFamily,
+    guardFamilyDeletion,
     memberOut,
     recordOut,
     learningSummary,
@@ -1821,7 +2193,22 @@ export function createApp({
           return res.end();
         }
       }
-      if (url.pathname === '/api/health') return send(200, { ok: true });
+      if (req.method === 'GET' && url.pathname === '/api/health') {
+        try {
+          q('SELECT id FROM families LIMIT 1').get();
+          q('SELECT 1 FROM members LIMIT 1').get();
+          return send(200, {
+            ok: true,
+            database: 'ok',
+            ...(release !== undefined && { release }),
+            ...(writeDeletion && {
+              deletionJournal: deletionBlocked ? 'needs-recovery' : deletionBusy ? 'busy' : 'ok',
+            }),
+          });
+        } catch {
+          return send(503, { ok: false, database: 'unavailable' });
+        }
+      }
       // 后台用 Cookie，要防跨站请求；家庭接口用令牌，只要求 JSON（跨站必须先预检）
       if (isAdmin ? !csrfOk(req) : !jsonOk(req)) return send(403, { error: 'bad origin' });
       const ip = clientIp(req);

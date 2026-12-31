@@ -4,10 +4,17 @@ import {
   canRecommendDraft,
   lastMailAction,
   newActivityBadges,
+  prepareActivityReplay,
   settleActivity,
   sortHarborDrafts,
 } from './session-rules';
-import { ACTIVITY_MAX_MS, type ActivityRun, type Json } from './types';
+import {
+  ACTIVITY_MAX_MS,
+  type Activity,
+  type ActivityRun,
+  type FamilyItem,
+  type Json,
+} from './types';
 import { blankPart, blankMailInputs, type MailDraft } from '../engine/postcard';
 import { activityBadges, activityContext } from './index';
 import { emptyProgress } from '../engine/progress';
@@ -15,6 +22,7 @@ import { resolvePauseDialogState } from '../engine/restart';
 import { createEmptyShadowDraft, shadowLab } from './shadow-lab/logic';
 import { proofread } from './proofread/logic';
 import { shells } from './shells/logic';
+import { cardsActivity } from './cards/logic';
 
 /** 构造保存在本机的未完成练习。 */
 function sample(id: string, payload: Json, at?: number): ActivityRun {
@@ -95,6 +103,91 @@ it('邮袋按实际输入时间参与排序，单纯翻阅和退出不更新推�
 
 const passed = { ...emptyProgress(), firstPassedAt: 1 };
 const ctx = activityContext({ '1-1': passed, '1-3': passed, '1-5': passed });
+
+it('新增玩法由各版本自行核对草稿并声明空局处理，通用外壳不依赖玩法 ID', async () => {
+  const fixture: Activity<{ expected: string }> = {
+    ...shells,
+    id: 'generic-test-activity',
+    version: 2,
+    discardEmptyAtLimit: true,
+    replay: {
+      build: () => ({ expected: 'new' }),
+      validateCheckpoint: (task, payload) => payload === null || payload === task.expected,
+      verify: (task, payload) =>
+        payload === task.expected ? { score: 2, passed: true, chars: 1 } : null,
+    },
+    versions: {
+      1: {
+        build: () => ({ expected: 'old' }),
+        validateCheckpoint: (task, payload) => payload === null || payload === task.expected,
+        verify: (task, payload) =>
+          payload === task.expected ? { score: 1, passed: true, chars: 1 } : null,
+      },
+    },
+  };
+  const run = sample(fixture.id, 'old');
+  expect(prepareActivityReplay(fixture, run, {})?.task).toEqual({ expected: 'old' });
+  expect(prepareActivityReplay(fixture, { ...run, activityVer: 2 }, {})).toBeNull();
+  expect(prepareActivityReplay(fixture, { ...run, activityVer: 3 }, {})).toBeNull();
+  const save = vi.fn();
+  expect(
+    await settleActivity(fixture, { ...run, elapsedMs: ACTIVITY_MAX_MS, payload: null }, ctx, save),
+  ).toMatchObject({ status: 'empty' });
+  expect(await settleActivity(fixture, { ...run, payload: 'other' }, ctx, save)).toMatchObject({
+    status: 'invalid',
+  });
+  expect(await settleActivity(fixture, run, ctx, save)).toMatchObject({
+    status: 'saved',
+    result: { score: 1 },
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it.each(['deleted', 'new-version'])('换页后待交付的卡包沿用原题，当前包 %s', async (change) => {
+  const pack: FamilyItem = {
+    id: 'pack',
+    type: 'pack',
+    familyId: 'home',
+    memberId: 'a',
+    ver: 1,
+    deleted: false,
+    createdAt: 1,
+    updatedAt: 1,
+    json: { title: '家庭卡包', mode: 'en', cards: ['apple', 'dog', 'bird', 'tree'] },
+  };
+  const params = { kind: 'custom', packId: pack.id, ver: 1 };
+  const progress = { '3-6': passed };
+  const active = { ...sample('cards', null), params, activityVer: 2, elapsedMs: 12_000 };
+  const initial = prepareActivityReplay(cardsActivity, active, progress, () => pack, 'home');
+  expect(initial?.draftPatch?.cardPack).toEqual(pack);
+  const oldTask = cardsActivity.replay!.build(active.seed, params, initial!.ctx)!;
+  const evidence = oldTask.cards.map((card, index) => [1000 + index * 2000, index, card.answer]);
+  const submitted = {
+    ...active,
+    payload: evidence,
+    retryEvidence: evidence,
+    cardPack: initial!.draftPatch?.cardPack,
+  };
+  const current = change === 'deleted' ? { ...pack, deleted: true } : { ...pack, ver: 2 };
+  const resumed = prepareActivityReplay(cardsActivity, submitted, progress, () => current, 'home');
+  expect(resumed?.task).toEqual(oldTask);
+  expect(await settleActivity(cardsActivity, submitted, resumed!.ctx, vi.fn())).toMatchObject({
+    status: 'saved',
+    result: { passed: true },
+  });
+  expect(
+    prepareActivityReplay(cardsActivity, submitted, progress, () => current, 'other'),
+  ).toBeNull();
+  expect(
+    prepareActivityReplay(
+      cardsActivity,
+      { ...submitted, retryEvidence: undefined },
+      progress,
+      () => current,
+      'home',
+    ),
+  ).toBeNull();
+});
 
 it.each([shadowLab, proofread])(
   '$id 空等到时不写成绩，也不允许继续或重试结算',

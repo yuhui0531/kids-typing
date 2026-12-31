@@ -17,6 +17,14 @@
     v < 0.5
       ? `color-mix(in srgb,#7ED6A6 ${100 - v * 200}%,#FFE07A)`
       : `color-mix(in srgb,#FFE07A ${200 - v * 200}%,#FF8C7A)`;
+
+  /** 热度来自加权平滑值，文字档位不将它作为原始正确率展示。 */
+  export function heatLabel(value: number | undefined) {
+    if (value === undefined) return '暂无样本';
+    if (value <= 1 / 6) return '已较熟练';
+    if (value < 0.5) return '再练一练';
+    return '优先多练';
+  }
 </script>
 
 <script lang="ts">
@@ -201,6 +209,9 @@
           class:hit={shown?.ok && shown.code === k.code}
           class:wrong={shown && !shown.ok && shown.code === k.code}
           data-code={k.code}
+          title={heat && !k.mod && k.code !== 'Space'
+            ? `${k.label} · ${heatLabel(heat[k.code])}`
+            : undefined}
           data-f={fingerAttr(k.code)}
           data-individual-keycap={art ? design : undefined}
           style:--w={k.w}

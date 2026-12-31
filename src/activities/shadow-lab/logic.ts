@@ -535,6 +535,7 @@ export const shadowLab: Activity<ShadowTask> = {
   unlockHint: '通关 1-1（学会 F 和 J）后开放',
   harborPriority: (ctx) => (ctx.cleared('1-1') ? 12 : 0),
   scoring: 'replay',
+  discardEmptyAtLimit: true,
   ranked: false,
   coins: { perRun: () => 0, dailyFullCap: 0 },
   restartMode: 'round',

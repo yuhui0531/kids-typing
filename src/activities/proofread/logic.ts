@@ -681,6 +681,21 @@ export function hasProofreadMeaningfulAction(payload: Json): boolean {
   );
 }
 
+/** 存档题号只能核对，不能覆盖原版本重建出的题目。 */
+function validateCheckpoint(task: ProofreadTask, payload: Json, elapsedMs: number): boolean {
+  if (payload === null) return true;
+  if (!isObject(payload)) return false;
+  const ids = payload.itemIds;
+  if (
+    ids !== undefined &&
+    (!Array.isArray(ids) ||
+      ids.length !== task.items.length ||
+      !ids.every((item, i) => item === task.items[i]?.id))
+  )
+    return false;
+  return evaluateProofreadEvidence(task, payload, elapsedMs) !== null;
+}
+
 export const proofread: Activity<ProofreadTask> = {
   id: 'proofread',
   version: 1,
@@ -699,10 +714,13 @@ export const proofread: Activity<ProofreadTask> = {
   replay: {
     build: buildProofread,
     verify: verifyProofread,
+    validateCheckpoint,
   },
   params: (ctx) => proofreadParamsFor(ctx) as unknown as Json,
   coins: { perRun: () => 0, dailyFullCap: 0 },
   ranked: false,
+  discardEmptyAtLimit: true,
+  draftPolicy: { unavailable: { draft: '题目和上次的存档对不上。已保留原存档，可以新开一局。' } },
   restartMode: PROOFREAD_RESTART_MODE,
   hasMeaningfulAction: hasProofreadMeaningfulAction,
 };

@@ -1,10 +1,10 @@
 <script lang="ts">
   // 四种列表与指标下钻都由服务端分页。by AI.Coding
   import { getAbortSignal } from 'svelte';
-  import { TZ_OFFSET } from '../src/engine/time';
   import {
     actions,
     api,
+    AdminApiError,
     detail,
     href,
     kinds,
@@ -31,15 +31,6 @@
     drilling ? (Object.hasOwn(drillTypes, metric) ? drillTypes[metric]! : '') : path,
   );
   const field = $derived(params.field ?? 'total');
-  // 快照时间随下钻链接传入，手工编辑过的链接也能打开列表。
-  const snapshot = $derived(Number(params.asOf));
-  const snapshotTime = $derived(
-    Number.isSafeInteger(snapshot) &&
-      snapshot >= 0 &&
-      Number.isFinite(new Date(snapshot + TZ_OFFSET).getTime())
-      ? stamp(snapshot)
-      : '—',
-  );
   const card = $derived(
     groups
       .flatMap((g) => g.metrics)
@@ -75,7 +66,7 @@
   const page = $derived(
     Number.isSafeInteger(Number(params.page)) && Number(params.page) > 0 ? Number(params.page) : 1,
   );
-  /** 对已展示的表单条件构造 API 请求，卡片快照字段仅供页面比较。 */
+  /** 分页和排序继续使用打开卡片时签发的查询凭证。 */
   async function list(signal: AbortSignal) {
     const query: Params = { page: String(page) };
     if (sort) {
@@ -83,7 +74,7 @@
       query.dir = params.dir === 'asc' ? 'asc' : 'desc';
     }
     const keys = drilling
-      ? ['from', 'to', 'metric']
+      ? ['from', 'to', 'metric', 'field', 'snapshot', 'revision', 'asOf', 'expected']
       : section === 'families'
         ? ['q', 'status', 'suspicious']
         : section === 'members'
@@ -248,26 +239,20 @@
           </span>{/if}{/if}
       {#if data.section === 'audit'}<small>按最新操作排序</small>{/if}
     </div>
-    {#if drilling && params.expected !== undefined}
-      {@const actual =
-        data.section === 'records' &&
-        data.sum &&
-        (field === 'ms' || field === 'wpm' || field === 'accuracy')
-          ? data.sum[field]
-          : data.total}
-      {@const expected = params.expected === 'null' ? null : Number(params.expected)}
+    {#if drilling}
       {#if metric === 'practice' || metric === 'cumPractice'}
         <p class="comparison">
           正式课程及加练有练习目标，且已完成或练满 30
           秒，就计入有效练习。入门、游戏与活动不计入。可疑记录会单独标记。
         </p>
       {/if}
-      <p class="comparison">
-        概览卡片 {metricValue(expected, field)} · 数据截至 {snapshotTime}
-        {#if metricValue(actual, field) !== metricValue(expected, field)}<b>
-            · 当前列表汇总已变化
-          </b>{/if}
-      </p>
+      {#if data.expected !== undefined}
+        <p class="comparison">
+          概览卡片 {metricValue(data.expected, field)} · 查询时间 {stamp(data.queriedAt)}
+        </p>
+      {:else}
+        <p class="comparison">当前列表为实时查询。</p>
+      {/if}
     {/if}
     {#if data.section === 'families'}<FamilyTable rows={data.rows} />
     {:else if data.section === 'records'}<RecordTable rows={data.rows} />
@@ -343,5 +328,8 @@
       </div>
     </div>
   {:catch e}<p role="alert">{message(e)}</p>
-    <button onclick={() => retry++}>重试</button>{/await}
+    {#if !(e instanceof AdminApiError && e.code === 'dashboard snapshot expired')}
+      <button onclick={() => retry++}>重试</button>
+    {/if}
+  {/await}
 </section>

@@ -664,11 +664,17 @@ export function applyRecord(rec, obs, progressOf, keyStats, now) {
   return out;
 }
 
-/** 下载保留服务端可疑标记，并兼容早期只存位置数组的赏金记录。 */
+/** 下载保留可疑标记、早期赏金位置与姿势明细。本周的其他练习只返回逐键次数、错误数。 */
 export function recordOut(r) {
   const bounty = r.bounty_json && JSON.parse(r.bounty_json);
   const payload = r.payload_json && JSON.parse(r.payload_json);
   const rain = payload?.rain;
+  const pullKeys = r.pull_keys_json ? JSON.parse(r.pull_keys_json) : null;
+  const perKey = r.posture_keys_json
+    ? JSON.parse(r.posture_keys_json)
+    : pullKeys && !r.posture_json
+      ? Object.fromEntries(Object.entries(pullKeys).map(([key, { n, err }]) => [key, { n, err }]))
+      : pullKeys;
   return {
     ...(payload?.activity && {
       activity: payload.activity,
@@ -691,7 +697,7 @@ export function recordOut(r) {
     ...(r.coral && { coral: true, coralCorrect: r.coral_correct }),
     ...(r.postcard_json && { postcard: JSON.parse(r.postcard_json) }),
     ...(r.posture_json && { posture: JSON.parse(r.posture_json) }),
-    ...(r.posture_keys_json && { perKey: JSON.parse(r.posture_keys_json) }),
+    ...(perKey && Object.keys(perKey).length && { perKey }),
     ...(r.challenge_json && JSON.parse(r.challenge_json)),
     ...(Array.isArray(bounty) ? { bounty } : bounty),
     score: r.score ?? null,

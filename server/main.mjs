@@ -1,10 +1,18 @@
 // 服务入口。环境变量：PORT（8787）、DATA_DIR（./data）、ALLOW_ORIGINS（允许跨站调用家庭接口的网站，逗号分隔）、
-// MAX_FAMILIES、ADMIN_USER / ADMIN_INITIAL_PASSWORD（只在首次启动用）。
+// DELETION_JOURNAL、DELETION_JOURNAL_REPLICA、DEPLOY_RELEASE、MAX_FAMILIES、ADMIN_USER / ADMIN_INITIAL_PASSWORD（只在首次启动用）。
 import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { isMainThread } from 'node:worker_threads';
 import { createDashboardReader } from './dashboard-reader.mjs';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { createDeletionWriter } from './deletion-writer.mjs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  bindJournal,
+  hasBoundJournalFiles,
+  readJournal,
+  replayDeletions,
+} from '../deploy/deletion-journal.mjs';
 import { openDb } from './db.mjs';
 import { createApp } from './app.mjs';
 import { initAdmin } from './admin.mjs';
@@ -16,39 +24,65 @@ const DEFAULT_ORIGINS = ['https://yuhui0531.github.io'];
 export function replayTombstones(db, dataDir) {
   const f = join(dataDir, 'tombstones.log');
   if (!existsSync(f)) return 0;
-  let n = 0;
-  for (const line of readFileSync(f, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    const e = JSON.parse(line);
-    if (e.t === 'member') {
-      for (const t of ['records', 'record_keys', 'progress', 'key_stats', 'family_items'])
-        n += Number(db.prepare(`DELETE FROM ${t} WHERE member_id = ?`).run(e.memberId).changes);
-      n += Number(db.prepare('DELETE FROM members WHERE id = ?').run(e.memberId).changes);
-      db.prepare(
-        'INSERT OR IGNORE INTO deleted_members (family_id, member_id, deleted_at) VALUES (?,?,?)',
-      ).run(e.familyId, e.memberId, e.at);
-    } else if (e.t === 'family') {
-      const ids = db.prepare('SELECT id FROM members WHERE family_id = ?').all(e.familyId);
-      for (const { id } of ids)
-        for (const t of ['records', 'record_keys', 'progress', 'key_stats', 'family_items'])
-          db.prepare(`DELETE FROM ${t} WHERE member_id = ?`).run(id);
-      db.prepare('DELETE FROM members WHERE family_id = ?').run(e.familyId);
-      n += Number(db.prepare('DELETE FROM families WHERE id = ?').run(e.familyId).changes);
-      db.prepare('INSERT OR IGNORE INTO deleted_families (family_id, deleted_at) VALUES (?,?)').run(
-        e.familyId,
-        e.at,
-      );
-    }
-  }
-  return n;
+  return replayDeletions(db, readJournal(f, false).entries);
 }
 
+/** 在打开可写连接之前阻止丢失或挂错数据卷后接管现有日志。 */
+function checkStartupDatabase(dbPath, primary, replica) {
+  const logsExist = hasBoundJournalFiles(primary, replica);
+  if (!existsSync(dbPath)) {
+    if (logsExist) throw new Error('在用的家庭库缺失，不能绑定现有独立删除日志');
+    return;
+  }
+  // 错把备份复制到数据卷时，连 schema 迁移也不能改动这份备份。
+  const source = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const table = source.prepare("SELECT 1 FROM sqlite_schema WHERE name=? AND type='table'");
+    if (table.get('backup_manifest'))
+      throw new Error('此库是待恢复的备份，请先校验并重放独立删除日志');
+    if (
+      logsExist &&
+      (!table.get('deletion_journal') || !source.prepare('SELECT id FROM deletion_journal').get())
+    )
+      throw new Error('现有独立删除日志未绑定到当前家庭库，请先恢复正确的数据卷');
+  } finally {
+    source.close();
+  }
+}
+
+/** 启动前校验数据卷和删除水位，恢复文件必须先走显式恢复流程。 */
 export async function start(env = process.env) {
   const dataDir = env.DATA_DIR ?? './data';
   mkdirSync(dataDir, { recursive: true });
   const dbPath = join(dataDir, 'kids-typing.db');
+  checkStartupDatabase(dbPath, env.DELETION_JOURNAL, env.DELETION_JOURNAL_REPLICA);
   const db = openDb(dbPath);
-  const fixed = replayTombstones(db, dataDir);
+  let deletionJournal;
+  let fixed;
+  try {
+    if (env.DELETION_JOURNAL) {
+      const replica = env.DELETION_JOURNAL_REPLICA;
+      const journal = bindJournal(
+        db,
+        env.DELETION_JOURNAL,
+        join(dataDir, 'tombstones.log'),
+        replica,
+      );
+      deletionJournal = { path: env.DELETION_JOURNAL, id: journal.id, replica };
+      fixed = replayDeletions(db, journal.entries);
+    } else {
+      if (env.DELETION_JOURNAL_REPLICA) throw new Error('缺少主删除日志 DELETION_JOURNAL');
+      const bound = db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='deletion_journal' AND type='table'")
+        .get();
+      if (bound && db.prepare('SELECT 1 FROM deletion_journal').get())
+        throw new Error('该业务库需要配置独立删除日志 DELETION_JOURNAL');
+      fixed = replayTombstones(db, dataDir);
+    }
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   if (fixed) console.log(`重放墓碑：清掉 ${fixed} 行`);
   await initAdmin(db, env);
   const origins = env.ALLOW_ORIGINS?.split(',').map((s) => s.trim()) ?? DEFAULT_ORIGINS;
@@ -56,6 +90,9 @@ export async function start(env = process.env) {
   const app = createApp({
     db,
     dataDir,
+    deletionJournal,
+    writeDeletion: deletionJournal ? createDeletionWriter(deletionJournal) : undefined,
+    release: env.DEPLOY_RELEASE,
     origins,
     readDashboard: dashboard.read,
     maxFamilies: Number(env.MAX_FAMILIES ?? 10000),

@@ -1,12 +1,43 @@
 // 试穿只合并本次操作过的部位。与档案库共用商品、价格和穿戴规则。by AI.Coding
 import { normalizeWear, ownsShopItem, SHOP, type Wear } from '../engine/combo';
 import { missingThemes, themePrices, type IslandStyle } from '../engine/island-style';
-import type { Profile } from '../store/db';
+import type { FittingOrderSummary, Meta, Profile } from '../store/db';
 import type { FittingChanges } from '../store/repo';
 
 export type Outfit = Omit<IslandStyle, 'difficulty'>;
 export type Item = (typeof SHOP)[number];
 export type AccessoryPatch = FittingChanges['wear'];
+
+const fittingDenialText: Record<keyof FittingOrderSummary['reasons'], string> = {
+  'insufficient-balance': '家庭贝壳币余额不足',
+  'item-unavailable': '所选装扮暂不可购买',
+  'invalid-order': '确认单无效，请重新选择装扮',
+};
+
+export function fittingOrderFeedback(orders: Meta[`fitting-orders:${string}`]) {
+  if (!orders) return '';
+  const { pending, receipt, summary } = orders;
+  const count = summary ? summary.accepted + summary.rejected : 0;
+  const waiting = pending.length ? `还有 ${pending.length} 单待家庭确认` : '';
+  if (summary && (count > 1 || pending.length)) {
+    const reasons = (Object.keys(fittingDenialText) as (keyof typeof fittingDenialText)[])
+      .filter((status) => summary.reasons[status])
+      .map((status) => `${fittingDenialText[status]}（${summary.reasons[status]} 单）`);
+    return [
+      `已确认 ${count} 单，成功 ${summary.accepted} 单，失败 ${summary.rejected} 单`,
+      summary.spent ? `实付 ${summary.spent} 枚贝壳币` : '',
+      ...reasons,
+      waiting,
+    ]
+      .filter(Boolean)
+      .join('。');
+  }
+  if (waiting) return waiting;
+  if (!receipt) return '';
+  if (receipt.status === 'accepted')
+    return receipt.spent ? `购买已确认，花费 ${receipt.spent} 枚贝壳币` : '订单已确认，未重复扣币';
+  return `${fittingDenialText[receipt.status]}，整单未成交`;
+}
 
 /** 免费套装与已购套装均可以在收藏中查看。 */
 export function ownsTheme(profile: Pick<Profile, 'badges'>, index: number) {

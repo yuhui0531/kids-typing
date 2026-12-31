@@ -136,7 +136,7 @@
       } else notice = '已收下这周的奇观。';
       await repo.awardBadges(member, [`wonder:${key}`]);
       if (app.repo === repo) {
-        await app.afterDataReplaced();
+        await app.afterDataReplaced(false);
         app.requestSync(0);
         beep('ok');
       }

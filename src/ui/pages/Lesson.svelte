@@ -31,6 +31,7 @@
   import { CORAL_QUESTIONS } from '../../engine/coral';
   import { challengeText } from '../../content/challenge';
   import { ActiveSample } from '../../engine/rest';
+  import { practiceTicks } from '../practice-ticks';
   import { app, drillRef, isMac, type Route } from '../state.svelte';
   import Keyboard from '../components/Keyboard.svelte';
   import { pressCodesFor } from '../press-codes';
@@ -701,6 +702,14 @@
 
   const active = new ActiveSample();
 
+  // 暂停和准备页已经冻结成绩时钟，只在正常答题阶段周期采样。
+  $effect(() =>
+    practiceTicks(phase === 'run', 200, () => {
+      now = performance.now();
+      app.activeTick(active.sample(now, phase === 'run' && document.visibilityState === 'visible'));
+    }),
+  );
+
   onMount(() => {
     // 结算页已经主动选择短练，直接接题，不再多按一次起手键。
     if (review) void start();
@@ -739,10 +748,6 @@
     };
     window.addEventListener('keydown', onAnyKey, true);
     window.addEventListener('pointerdown', onPointer, true);
-    const tick = setInterval(() => {
-      now = performance.now();
-      app.activeTick(active.sample(now, phase === 'run' && document.visibilityState === 'visible'));
-    }, 200);
     const onHide = () => {
       resetChord();
       posture?.reset();
@@ -755,7 +760,6 @@
       clearTimeout(chordTimer);
       posture?.reset();
       shiftsHeld.clear();
-      clearInterval(tick);
       window.removeEventListener('pagehide', onHide);
       window.removeEventListener('keydown', onAnyKey, true);
       window.removeEventListener('pointerdown', onPointer, true);

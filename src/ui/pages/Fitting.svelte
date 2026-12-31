@@ -23,6 +23,7 @@
   import AccessoryArt from '../components/AccessoryArt.svelte';
   import BackgroundEffect from '../components/BackgroundEffect.svelte';
   import {
+    fittingOrderFeedback,
     keys,
     mascots,
     quote,
@@ -45,6 +46,25 @@
   const owner = app.profile!.id;
   const repo = app.repo;
   const profile = $derived(app.profiles.find((p) => p.id === owner) ?? app.profile!);
+  let fittingFeedback = $state('');
+  /** 刷新档案时重读同一事务保存的本机待办或服务端回执。 */
+  $effect(() => {
+    const id = profile.id;
+    void app.dataRev;
+    let current = true;
+    if (repo && app.family) {
+      void repo
+        .getMeta(`fitting-orders:${id}`)
+        .then((orders) => {
+          if (!current) return;
+          fittingFeedback = fittingOrderFeedback(orders);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      current = false;
+    };
+  });
   const children = $derived(
     [...app.profiles].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
   );
@@ -369,7 +389,11 @@
         return;
       }
       undo();
-      note = `已为${member}应用搭配` + (pending ? `，花费 ${pending.total} 枚贝壳币` : '');
+      if (pending && app.family) {
+        fittingFeedback = '装扮订单待家庭确认';
+      } else {
+        note = `已为${member}应用搭配` + (pending ? `，花费 ${pending.total} 枚贝壳币` : '');
+      }
       cheer++;
     } catch (error) {
       note = error instanceof Error && error.message ? error.message : '搭配没有存好，请再试一次。';
@@ -644,15 +668,22 @@
         {/each}
       </div>
     {/if}
-    <span role="status">
-      {replacing
-        ? '换下旧款后，穿回时需购买套装'
-        : note ||
-          (total
-            ? '试穿免费，确认购买后才扣币'
-            : editing
-              ? '正在试穿，应用后仅对当前孩子生效'
-              : '搭配在当前孩子的所有练习中生效')}
+    <span role="status" class:order-feedback={!!fittingFeedback}>
+      {#if replacing}
+        换下旧款后，穿回时需购买套装
+      {:else if note}
+        {note}
+      {:else if !fittingFeedback}
+        {total
+          ? '试穿免费，确认购买后才扣币'
+          : editing
+            ? '正在试穿，应用后仅对当前孩子生效'
+            : '搭配在当前孩子的所有练习中生效'}
+      {/if}
+      {#if fittingFeedback}
+        {#if replacing || note}<br />{/if}
+        {fittingFeedback}
+      {/if}
     </span>
   </footer>
 
@@ -785,6 +816,10 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  footer .order-feedback {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .balance {
     gap: 6px;
@@ -994,6 +1029,36 @@
   .summary {
     margin-right: auto;
     color: var(--ink);
+  }
+  /* 矮窗只压缩风景和货架。报价、购买动作和结果提示留在外层。 */
+  @media (min-width: 980px) and (max-height: 690px) {
+    .fitting {
+      gap: 9px;
+      padding-block: 10px;
+    }
+    main {
+      min-height: 435px;
+    }
+    .fitting-preview .kb-wrap {
+      padding-bottom: var(--row-step);
+    }
+    .closet :global(.outfits:not(.keyboard-catalog)) {
+      grid-template-rows: repeat(4, minmax(64px, 1fr));
+      overflow-y: auto;
+      scrollbar-width: thin;
+      padding: 2px 3px 4px 2px;
+    }
+    .quote,
+    .actions {
+      flex: none;
+    }
+    footer {
+      flex: none;
+    }
+    footer span {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
   /* 分屏时把预览挪到上方，货架内滚动，保留报价与应用按钮。 */
   @media (max-width: 979px) {

@@ -2,11 +2,14 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DB_VERSION, openDb, type Profile, type SessionRec } from './db';
+import type { FamilyItem } from '../activities/types';
+import { DB_VERSION, familyDbName, openDb, type Profile, type SessionRec } from './db';
+import { pushOutbox } from './family';
 import { prepareMemberArchive } from './member-archive';
 import { Repo, SNAPSHOT_KEEP } from './repo';
 import { coinsFor, SHOP } from '../engine/combo';
 import { missingThemes, themeItems, themePrices } from '../engine/island-style';
+import { LESSONS } from '../content/lessons';
 
 const session = (profileId: string, startedAt: number): SessionRec => ({
   profileId,
@@ -51,6 +54,43 @@ beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
   repo = new Repo(await openDb());
 });
+
+it.each(['云端已保存未计入', '云端永久拒收'] as const)(
+  '%s后结果页只信独立的同成员通关',
+  async (outcome) => {
+    const child = await mk('bear');
+    const sibling = await mk('cat');
+    const current = { ...session(child.id, 2), clientId: 'new-run', ver: 1, score: 300 };
+    await repo.saveResult(sibling.id, { session: { ...session(sibling.id, 1), score: 300 } });
+    await repo.saveResult(child.id, {
+      session: current,
+      lesson: { id: current.refId, progress },
+      outbox: { memberId: child.id, clientId: current.clientId, ver: 1, rec: {} },
+    });
+    expect(await repo.runSyncInfo(current.clientId, child.id)).toEqual({ status: 'pending' });
+    const suspicious = outcome === '云端已保存未计入';
+    const result = suspicious
+      ? { status: 'synced', suspicious: true }
+      : { status: 'rejected', reason: 'bad activity evidence' };
+    await repo.ackOutbox([
+      {
+        memberId: child.id,
+        clientId: current.clientId,
+        ver: 1,
+        ...(suspicious ? { suspicious: true } : { reason: 'bad activity evidence' }),
+      },
+    ]);
+    expect(await repo.runSyncInfo(current.clientId, child.id)).toEqual(result);
+    expect(await repo.runSyncStatus(current.clientId, child.id)).toBe(result.status);
+    await repo.saveResult(child.id, {
+      session: { ...session(child.id, 1), clientId: 'older-run', score: 300 },
+    });
+    expect(await repo.runSyncInfo(current.clientId, child.id)).toEqual({
+      ...result,
+      lessonCleared: true,
+    });
+  },
+);
 
 describe('删除前的文件回读', () => {
   it('只核对本次完整文件，隔离兄弟姐妹，待上传或草稿变化时中止', async () => {
@@ -99,6 +139,13 @@ describe('Repo', () => {
       const id = await writer.saveResult(p.id, { session: row });
       const first = await repo.progressSessions(p.id);
       expect(await repo.progressSessions(p.id)).toBe(first);
+      // 短时间返回沿用同一成员的快照，即使弱引用已被清理。
+      const weak = vi.spyOn(WeakRef.prototype, 'deref').mockReturnValue(undefined);
+      try {
+        expect(await repo.progressSessions(p.id)).toBe(first);
+      } finally {
+        weak.mockRestore();
+      }
       expect(await repo.progressSessions(q.id)).toEqual([]);
       expect(await repo.progressSessions(p.id)).toEqual(first);
       await writer.saveResult(p.id, {
@@ -646,6 +693,295 @@ it('PIN 过期时卡包成绩留待下次同步，离线删包先上传历史快
   }
 });
 
+it('先确认原件，再按作品和回执依赖上传；响应丢失时不发送依赖成绩', async () => {
+  const { pushOutbox } = await import('./family');
+  const root = await repo.saveFamilyItem({
+    id: 'z-source',
+    familyId: 'f',
+    memberId: 'a',
+    type: 'routebook',
+    json: { title: '路书原件', rev: 1 },
+    deleted: false,
+  });
+  const receipt = await repo.saveFamilyItem({
+    id: 'a-receipt',
+    familyId: 'f',
+    memberId: 'b',
+    type: 'routebook-receipt',
+    json: { routeItemId: root.id, routeRev: 1, note: '船靠岸啦。' },
+    deleted: false,
+  });
+  // 作者另存新版后，旧回执仍指向原有不可变版本。
+  await repo.saveFamilyItem({ ...root, id: 'zz-source-v2', json: { title: '补充航线', rev: 2 } });
+  await repo.db.put('outbox', {
+    memberId: 'b',
+    clientId: receipt.id,
+    ver: 1,
+    rec: { clientId: receipt.id, kind: 'activity', refId: 'route-book', startedAt: 1 },
+  });
+  for (let n = 0; n < 22; n++)
+    await repo.saveFamilyItem({ ...root, id: `x-filler-${n}`, type: 'creation' });
+  const stored = new Map<string, FamilyItem>();
+  const sent: string[] = [];
+  let responseLost = true;
+  vi.stubGlobal('fetch', async (_url: string, req: RequestInit) => {
+    const body = JSON.parse(String(req.body));
+    if (body.familyItems) {
+      const familyItems = (body.familyItems as FamilyItem[]).map((item) => {
+        if (item.id === root.id || item.id === receipt.id) sent.push(item.id);
+        if (item.id === receipt.id && !stored.has(root.id))
+          return { id: item.id, ver: item.ver, reason: 'bad family item content' };
+        stored.set(item.id, item);
+        return { id: item.id, ver: item.ver, item };
+      });
+      if (responseLost && stored.has(root.id)) {
+        responseLost = false;
+        throw new TypeError('response lost');
+      }
+      return Response.json({ familyItems });
+    }
+    sent.push('result');
+    return Response.json({ accepted: [{ clientId: receipt.id, ver: 1 }], dropped: [], gone: [] });
+  });
+  try {
+    await expect(pushOutbox(repo)).rejects.toThrow('response lost');
+    expect(sent).toEqual([root.id]);
+    expect(await repo.countOutbox()).toBe(1);
+    await pushOutbox(repo);
+    expect(sent).toEqual([root.id, root.id, receipt.id, 'result']);
+    expect(stored.get(receipt.id)?.json).toEqual(receipt.json);
+    expect(await repo.listFamilyItems('routebook-receipt')).toMatchObject([{ json: receipt.json }]);
+    expect(await repo.countOutbox()).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('回执永久拒绝后保留作者原文，明确重试后才回上传队列', async () => {
+  const p = await mk('bear');
+  const draft = await repo.saveFamilyItem({
+    id: 'receipt-invalid',
+    familyId: 'f',
+    memberId: p.id,
+    type: 'routebook-receipt',
+    json: { routeItemId: 'bad-origin', routeRev: 1, note: '原文  照样保留。' },
+    deleted: false,
+  });
+  await repo.ackFamilyItems([{ id: draft.id, ver: draft.ver, reason: 'bad family item content' }]);
+  expect(await repo.listPendingFamilyItems()).toEqual([]);
+  expect(await repo.listFamilyItems('routebook-receipt')).toEqual([]);
+  expect(await repo.listRejectedFamilyItems(p.id)).toMatchObject([
+    { item: { json: draft.json }, reason: 'bad family item content' },
+  ]);
+  await expect(repo.retryRejectedFamilyItem('other-child', draft.id)).resolves.toBe(false);
+  await expect(repo.retryRejectedFamilyItem(p.id, draft.id)).resolves.toBe(true);
+  expect(await repo.listPendingFamilyItems()).toMatchObject([{ id: draft.id, json: draft.json }]);
+});
+
+it('确认原件永久拒绝时回执进入自己的草稿，纯缺原件仍等待下载', async () => {
+  const { pushOutbox } = await import('./family');
+  const source = await repo.saveFamilyItem({
+    id: 'refused-source',
+    familyId: 'f',
+    memberId: 'author',
+    type: 'routebook',
+    json: { title: '没能发出的原件', rev: 1 },
+    deleted: false,
+  });
+  for (const id of [source.id, 'still-missing'])
+    await repo.saveFamilyItem({
+      id: `reply-${id}`,
+      familyId: 'f',
+      memberId: 'child',
+      type: 'routebook-receipt',
+      json: { routeItemId: id, routeRev: 1, authorId: source.memberId, note: '留言原文' },
+      deleted: false,
+    });
+  const fetcher = vi.fn(async () =>
+    Response.json({
+      familyItems: [{ id: source.id, ver: source.ver, reason: 'bad family item content' }],
+    }),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await pushOutbox(repo);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(await repo.listPendingFamilyItems()).toMatchObject([{ id: 'reply-still-missing' }]);
+    expect(await repo.listRejectedFamilyItems('child')).toMatchObject([
+      {
+        item: { id: 'reply-refused-source', json: { note: '留言原文' } },
+        reason: 'family item source rejected',
+      },
+    ]);
+    expect(await repo.listRejectedFamilyItems('author')).toMatchObject([
+      { item: { id: source.id } },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('成员 A 到达上传限额时继续确认 B 的记录，并遵守 A 的重试时间', async () => {
+  const { pushOutbox } = await import('./family');
+  for (const [memberId, clientId] of [
+    ['a', 'a1'],
+    ['b', 'b1'],
+  ] as const) {
+    await repo.db.put('outbox', {
+      memberId,
+      clientId,
+      ver: 1,
+      rec: { memberId, clientId, startedAt: 1, kind: 'lesson' },
+    });
+  }
+  const sent: string[][] = [];
+  const fetcher = vi.fn(async (_url: string, req: RequestInit) => {
+    const { records } = JSON.parse(String(req.body)) as {
+      records: { memberId: string; clientId: string }[];
+    };
+    const members = records.map((r) => r.memberId);
+    sent.push(members);
+    return members.includes('a')
+      ? Response.json({ error: 'too many records', retryAfterMs: 60000 }, { status: 429 })
+      : Response.json({ accepted: [{ clientId: 'b1', ver: 1 }], dropped: [], gone: [] });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await pushOutbox(repo);
+    await pushOutbox(repo);
+    expect(sent).toEqual([['a'], ['b']]);
+    expect(await repo.listOutbox()).toMatchObject([{ clientId: 'a1' }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('拒收后用完整权威状态清理缺失星级和熟练度，保留本机历史和其他成员待传', async () => {
+  const { pullFamily } = await import('./family');
+  const member = await mk('bear');
+  const sibling = await mk('cat');
+  for (const p of [member, sibling]) {
+    await repo.saveResult(p.id, {
+      session: { ...session(p.id, 1), clientId: p.id, ver: 1 },
+      lesson: { id: '1-1', progress },
+      keyStats: { f: stat },
+      outbox: { clientId: p.id, ver: 1, memberId: p.id, rec: {} },
+    });
+  }
+  await repo.setMeta('pullCursor', 12);
+  await repo.ackOutbox([{ clientId: member.id, ver: 1, reason: 'bad record' }]);
+  const fetcher = vi.fn(async () =>
+    Response.json({
+      members: [],
+      progress: [],
+      keyStats: [],
+      records: [],
+      deleted: [],
+      cursor: 13,
+    }),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await pullFamily(repo);
+    expect(fetcher).toHaveBeenCalledWith('/api/pull?since=0&paged=1', expect.anything());
+    expect(await repo.getProgress(member.id)).toEqual({});
+    expect(await repo.getKeyStats(member.id)).toEqual({});
+    expect(await repo.listSessions(member.id)).toMatchObject([{ syncRejection: 'bad record' }]);
+    expect(await repo.getProgress(sibling.id)).toMatchObject({ '1-1': progress });
+    expect(await repo.listOutbox()).toMatchObject([{ clientId: sibling.id }]);
+    await pullFamily(repo);
+    expect(fetcher).toHaveBeenLastCalledWith(
+      '/api/pull?since=13&paged=1&generation=base',
+      expect.anything(),
+    );
+    expect(await repo.getProgress(member.id)).toEqual({});
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('同成员还有待传局时也清除被拒首过，只叠加待传课程和未确认按键', async () => {
+  const { pullFamily } = await import('./family');
+  const member = await mk('bear');
+  const first = LESSONS.find((lesson) => lesson.id === '1-1')!;
+  const second = LESSONS.find((lesson) => lesson.id === '1-2')!;
+  await repo.commitPractice({
+    session: { ...session(member.id, 1), clientId: 'rejected-run' },
+    observations: [{ key: 'f', err: false, confusions: [] }],
+    lesson: { ref: first, attempt: { stars: 3, accuracy: 1, wpm: 30 } },
+  });
+  await repo.commitPractice({
+    session: { ...session(member.id, 2), refId: second.id, clientId: 'pending-run' },
+    observations: [{ key: 'j', err: false, confusions: [] }],
+    lesson: { ref: second, attempt: { stars: 2, accuracy: 1, wpm: 20 } },
+  });
+  await repo.ackOutbox([{ clientId: 'rejected-run', ver: 1, reason: 'bad record' }]);
+  vi.stubGlobal('fetch', async () =>
+    Response.json({
+      members: [],
+      progress: [],
+      keyStats: [],
+      records: [],
+      deleted: [],
+      cursor: 13,
+    }),
+  );
+  try {
+    await pullFamily(repo);
+    const currentProgress = await repo.getProgress(member.id);
+    expect(currentProgress[first.id]).toBeUndefined();
+    expect(currentProgress[second.id]?.stars).toBe(2);
+    const currentKeys = await repo.getKeyStats(member.id);
+    expect(currentKeys.f).toBeUndefined();
+    expect(currentKeys.j?.n).toBe(1);
+    expect(await repo.listOutbox()).toMatchObject([{ clientId: 'pending-run' }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('迟到的家长回执不会倒退相同 editedAt 的档案，也不覆盖待传音效', async () => {
+  const member = await mk('bear');
+  const newer = { ...member, memberVersion: 122, editedAt: 121, name: '新的昵称' };
+  await repo.applyPull({
+    members: [newer],
+    progress: [],
+    keyStats: [],
+    records: [],
+    deleted: [],
+    cursor: 122,
+  });
+  await repo.patchSettings(member.id, { sound: false });
+  await repo.mergeProfile({ ...newer, name: '旧的昵称', memberVersion: 121 });
+  expect(await repo.listProfiles()).toMatchObject([
+    { name: '新的昵称', memberVersion: 122, settings: { sound: false } },
+  ]);
+});
+
+it('旧成员协议拒绝更早的编辑回执，同一时间回执仍可合入并保留离线音效', async () => {
+  const member = await mk('bear');
+  const remote = { ...member, editedAt: 122, name: '新的昵称' };
+  await repo.applyPull({
+    members: [remote],
+    progress: [],
+    keyStats: [],
+    records: [],
+    deleted: [],
+    cursor: 122,
+  });
+  await repo.patchSettings(member.id, { sound: false });
+  await repo.mergeProfile({ ...remote, editedAt: 121, name: '旧的昵称' });
+  expect((await repo.listProfiles())[0]).toMatchObject({
+    name: '新的昵称',
+    settings: { sound: false },
+  });
+  await repo.mergeProfile({ ...remote, name: '相同时刻的合法响应' });
+  expect((await repo.listProfiles())[0]).toMatchObject({
+    name: '相同时刻的合法响应',
+    settings: { sound: false },
+  });
+});
+
 it('一次性重排服务端没确认过的旧格式完成课程', async () => {
   const p = await mk('octopus');
   const base = { ...session(p.id, 1000), ver: 1 };
@@ -906,6 +1242,211 @@ describe('试衣间主题购买', () => {
     expect(coinsFor(await repo.listCoinRecords(child.id), child.id)).toBe(balance);
     return child;
   }
+
+  it('家庭混合订单不回退旧扣币协议，拒购返还余额并保留其间的新选择', async () => {
+    repo = new Repo(await openDb({}, familyDbName('fitting-fake')));
+    const child = await fund(360);
+    const pendingKey = `fitting-orders:${child.id}` as const;
+    await repo.setIslandStyle(child.id, { keyboard: 2 }, [2], {
+      wear: { head: 'straw-hat' },
+      purchase: ['straw-hat'],
+    });
+    const [first] = (await repo.getMeta(pendingKey))!.pending;
+    expect(first?.items).toEqual(['theme-2', 'straw-hat']);
+    const reject = { id: first!.id, status: 'insufficient-balance', spent: 0 };
+    const oldReply = {
+      id: child.id,
+      badges: {},
+      settings: {},
+      wearAt: 0,
+      islandStyle: {},
+      islandStyleAt: 0,
+    };
+    let legacy = true;
+    const calls = vi.fn(async (_url: string, init: RequestInit) => {
+      const { members } = JSON.parse(String(init.body));
+      expect(members[0].badges).toEqual({});
+      expect(members[0].fittingOrders).toEqual([first]);
+      if (!legacy) {
+        // 请求在途时，另一个窗口在同一个家庭库保存第二笔及新的搭配难度。
+        const other = new Repo(await openDb({}, familyDbName('fitting-fake')));
+        try {
+          await other.setIslandStyle(child.id, { keyboard: 2, difficulty: 1 }, undefined, {
+            wear: { neck: 'scarf' },
+            purchase: ['scarf'],
+          });
+        } finally {
+          other.db.close();
+        }
+      }
+      return Response.json({
+        gone: [],
+        members: [legacy ? oldReply : { ...oldReply, memberVersion: 5, fittingOrders: [reject] }],
+      });
+    });
+    vi.stubGlobal('fetch', calls);
+    try {
+      await pushOutbox(repo);
+      expect((await repo.getMeta(pendingKey))?.pending).toEqual([first]);
+      expect((await repo.listProfiles())[0]?.badges).toHaveProperty('own:straw-hat');
+      // 旧标签页读取公共档案，收不到新订单的拟购标记。清理普通待办也不能清掉订单。
+      const legacyProfile = (await repo.db.get('profiles', child.id))!;
+      expect(legacyProfile.badges?.['own:straw-hat']).toBeUndefined();
+      expect(legacyProfile.badges?.['own:theme-2']).toBeUndefined();
+      await repo.db.put('profiles', {
+        ...legacyProfile,
+        settings: { ...legacyProfile.settings, wear: {} },
+        wearAt: 0,
+        islandStyle: undefined,
+        islandStyleAt: 0,
+      });
+      await repo.setMeta('dirtyMembers', {});
+      expect((await repo.countSyncItems()).members).toBe(1);
+      legacy = false;
+      await pushOutbox(repo);
+      expect(calls).toHaveBeenCalledTimes(2);
+      expect(await repo.getMeta(pendingKey)).toMatchObject({
+        pending: [{ items: ['scarf'] }],
+        receipt: reject,
+      });
+      const [saved] = await repo.listProfiles();
+      expect(saved?.settings.wear).toEqual({ neck: 'scarf' });
+      expect(saved?.islandStyle?.difficulty).toBe(1);
+      expect(saved?.badges).toEqual({ 'own:scarf': expect.any(Number) });
+      expect(coinsFor(await repo.listCoinRecords(child.id), child.id, saved?.badges)).toBe(320);
+    } finally {
+      vi.unstubAllGlobals();
+      repo.db.close();
+    }
+  });
+
+  it.each(['同批回包', '分两次回包'] as const)(
+    '先拒绝高价套装再确认低价单件（%s），保留整轮回执摘要且重放不重复计数',
+    async (delivery) => {
+      repo = new Repo(await openDb({}, familyDbName(`mixed-fitting-receipts-${delivery}`)));
+      try {
+        const child = await fund(360);
+        await repo.setIslandStyle(child.id, { keyboard: 2 }, [2]);
+        const first = await repo.listDirtyMembers();
+        await repo.setIslandStyle(child.id, undefined, undefined, {
+          wear: { neck: 'scarf' },
+          purchase: ['scarf'],
+        });
+        const key = `fitting-orders:${child.id}` as const;
+        const [expensive, cheap] = (await repo.getMeta(key))!.pending;
+        const denial = { id: expensive!.id, status: 'insufficient-balance', spent: 0 } as const;
+        const purchase = { id: cheap!.id, status: 'accepted', spent: 40 } as const;
+        if (delivery === '分两次回包') {
+          await repo.confirmMemberState(first, [
+            {
+              id: child.id,
+              memberVersion: 7,
+              badges: {},
+              settings: { wear: {} },
+              wearAt: 0,
+              islandStyle: {},
+              islandStyleAt: 0,
+              fittingOrders: [denial],
+            },
+          ]);
+          expect(await repo.getMeta(key)).toMatchObject({
+            pending: [{ id: cheap!.id }],
+            summary: { accepted: 0, rejected: 1, spent: 0 },
+          });
+        }
+        const submitted = await repo.listDirtyMembers();
+        const acks = [
+          {
+            id: child.id,
+            memberVersion: 8,
+            badges: { 'own:scarf': 8 },
+            settings: { wear: { neck: 'scarf' as const } },
+            wearAt: cheap!.wearAt,
+            islandStyle: {},
+            islandStyleAt: 0,
+            fittingOrders: delivery === '同批回包' ? [denial, purchase] : [purchase],
+          },
+        ];
+        await repo.confirmMemberState(submitted, acks);
+        await repo.confirmMemberState(submitted, acks);
+        expect(await repo.getMeta(key)).toMatchObject({
+          pending: [],
+          receipt: { id: cheap!.id, status: 'accepted' },
+          summary: { accepted: 1, rejected: 1, spent: 40, reasons: { 'insufficient-balance': 1 } },
+        });
+        expect((await repo.listProfiles())[0]?.badges).toEqual({ 'own:scarf': 8 });
+        expect(await repo.listDirtyMembers()).toEqual([]);
+      } finally {
+        repo.db.close();
+      }
+    },
+  );
+
+  it('后续免费换装与拒购订单同批到达时，独立设置会补传', async () => {
+    repo = new Repo(await openDb({}, familyDbName('fitting-coalesced')));
+    const child = await fund(360);
+    await repo.updateProfile({ ...child, badges: { 'own:scarf': 1 } });
+    await repo.setIslandStyle(child.id, { keyboard: 2 }, [2], {
+      wear: { head: 'straw-hat' },
+      purchase: ['straw-hat'],
+    });
+    const initial = (await repo.getMeta(`fitting-orders:${child.id}`))!.pending[0]!;
+    await repo.setIslandStyle(child.id, { keyboard: 2, difficulty: 1 }, undefined, {
+      wear: { neck: 'scarf' },
+      purchase: [],
+    });
+    const stored = {
+      id: child.id,
+      memberVersion: 5,
+      badges: { 'own:scarf': 1 },
+      settings: { wear: {} },
+      wearAt: 0,
+      islandStyle: {},
+      islandStyleAt: 0,
+    };
+    const sync = vi.fn(async (_path: string, options: RequestInit) => {
+      const [member] = JSON.parse(String(options.body)).members;
+      if (member.fittingOrders)
+        return Response.json({
+          gone: [],
+          members: [
+            {
+              ...stored,
+              fittingOrders: [{ id: initial.id, status: 'insufficient-balance', spent: 0 }],
+            },
+          ],
+        });
+      expect(member.wear).toEqual({ neck: 'scarf' });
+      expect(member.islandStyle).toEqual({ keyboard: 0, difficulty: 1 });
+      return Response.json({
+        gone: [],
+        members: [
+          {
+            ...stored,
+            memberVersion: 6,
+            settings: { wear: member.wear },
+            wearAt: member.wearAt,
+            islandStyle: member.islandStyle,
+            islandStyleAt: member.islandStyleAt,
+          },
+        ],
+      });
+    });
+    vi.stubGlobal('fetch', sync);
+    try {
+      await pushOutbox(repo);
+      const [retry] = await repo.listDirtyMembers();
+      expect(retry?.fittingOrders).toEqual([]);
+      expect(retry?.profile.settings.wear).toEqual({ neck: 'scarf' });
+      expect(retry?.profile.islandStyle).toEqual({ keyboard: 0, difficulty: 1 });
+      await pushOutbox(repo);
+      expect(sync).toHaveBeenCalledTimes(2);
+      expect(await repo.listDirtyMembers()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      repo.db.close();
+    }
+  });
 
   it('同款个性键帽按键位收费，跨标签页重买原键不扣币，余额不足时不更改键盘', async () => {
     const child = await fund(100);

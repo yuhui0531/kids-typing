@@ -4,7 +4,7 @@ import { LESSONS } from '../src/content/lessons';
 import { ACTIVITIES } from '../src/activities/index';
 import { GAMES } from '../src/content/games';
 import { POSTCARD } from '../src/engine/postcard';
-import { imeDrillLessonId, unitOf, IME_UNIT } from '../src/engine/metrics';
+import { imeDrillLessonId, isIme, unitOf, IME_UNIT } from '../src/engine/metrics';
 
 export type Params = Record<string, string>;
 export const titles = {
@@ -16,7 +16,8 @@ export const titles = {
   account: '账户设置',
 } as const;
 export const kinds = { lesson: '课程', drill: '加练', game: '游戏', activity: '活动' };
-export function projectLabel(r: { kind: keyof typeof kinds; refId: string }) {
+/** 加练标签区分同课号的历史英文按键、中文错词与修补珊瑚。 */
+export function projectLabel(r: { kind: keyof typeof kinds; refId: string; coral?: true }) {
   if (r.kind === 'lesson') {
     const lesson = LESSONS.find((item) => item.id === r.refId);
     return lesson ? lesson.id + ' · ' + lesson.title : r.refId;
@@ -27,6 +28,7 @@ export function projectLabel(r: { kind: keyof typeof kinds; refId: string }) {
   if (r.refId === 'daily') return '今日加练';
   if (r.refId === POSTCARD) return '漂流瓶邮局';
   const lesson = imeDrillLessonId(r.refId);
+  if (r.coral) return (lesson ?? r.refId) + (isIme(r) ? ' · 中文修补珊瑚' : ' · 修补珊瑚');
   if (lesson !== null) return lesson + ' · 中文错词';
   return unitOf(r.refId) === IME_UNIT ? r.refId + ' · 英文按键' : r.refId;
 }
@@ -49,10 +51,25 @@ const errors: Record<string, string> = {
   'wrong user or password': '账号或密码不正确',
   'name mismatch': '家庭名称不匹配',
   'reason required': '请填写操作原因',
+  'deletion pending': '删除结果待确认，请稍后刷新查看。请勿重复提交。',
+  'deletion busy': '还有一笔删除正在确认，请稍后再操作。',
+  'deletion journal unavailable': '删除日志暂不可用，请核对主日志和异机副本。',
   'bad range': '请选择有效日期范围',
   'must change password': '请先修改密码',
+  'dashboard snapshot expired': '这份概览已过期，请返回数据概览重新查询。',
+  'dashboard data changed': '数据正在更新，请重新查询。',
+  'dashboard busy': '后台查询繁忙，请稍后重试。',
   locked: '尝试次数过多，请稍后再试',
 };
+/** 保留管理接口错误码，用于区分快照过期和可原位重试的故障。 */
+export class AdminApiError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 let sessionEpoch = 0;
 export function advanceSession() {
   sessionEpoch++;
@@ -98,7 +115,8 @@ export async function api<T>(
       if (res.status === 403 && reason === 'must change password')
         window.dispatchEvent(new Event('admin-password'));
     }
-    throw new Error(
+    throw new AdminApiError(
+      reason,
       errors[reason] ??
         {
           400: '请求参数有误',

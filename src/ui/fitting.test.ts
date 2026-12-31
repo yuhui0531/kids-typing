@@ -1,6 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import type { Wear } from '../engine/combo';
-import { quote, tryOn, uncover } from './fitting';
+import { fittingOrderFeedback, quote, tryOn, uncover } from './fitting';
+
+it('试衣间回执展示整批成功失败、实付和原因，仍兼容旧订单回执', () => {
+  expect(
+    fittingOrderFeedback({
+      pending: [],
+      receipt: { id: 'cheap', status: 'accepted', spent: 40 },
+      summary: { accepted: 1, rejected: 1, spent: 40, reasons: { 'insufficient-balance': 1 } },
+    }),
+  ).toBe('已确认 2 单，成功 1 单，失败 1 单。实付 40 枚贝壳币。家庭贝壳币余额不足（1 单）');
+  expect(
+    fittingOrderFeedback({
+      pending: [{ id: 'slow', at: 2, items: ['scarf'] }],
+      receipt: { id: 'gone', status: 'item-unavailable', spent: 0 },
+      summary: { accepted: 0, rejected: 1, spent: 0, reasons: { 'item-unavailable': 1 } },
+    }),
+  ).toBe('已确认 1 单，成功 0 单，失败 1 单。所选装扮暂不可购买（1 单）。还有 1 单待家庭确认');
+  expect(
+    fittingOrderFeedback({
+      pending: [],
+      receipt: { id: 'replayed', status: 'accepted', spent: 0 },
+    }),
+  ).toBe('订单已确认，未重复扣币');
+});
 
 const outfit: Wear = {
   head: 'straw-hat',

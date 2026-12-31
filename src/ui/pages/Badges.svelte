@@ -107,7 +107,7 @@
         if (missing.length > 0) {
           const { fresh } = await repo.awardBadges(profileId, missing);
           if (live && fresh.length > 0) {
-            await app.afterDataReplaced();
+            await app.afterDataReplaced(false);
           }
         }
       })

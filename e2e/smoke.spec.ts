@@ -74,7 +74,7 @@ async function register(page: Page) {
 }
 const PASSWORD = 'e2e-password-1';
 
-async function newProfileThrough11(page: Page, delay = 0) {
+async function newProfileThrough11(page: Page, delay = HUMAN) {
   const account = await register(page);
   await page.locator('.kid').first().click();
   await page.getByRole('button', { name: '开始 →' }).click();

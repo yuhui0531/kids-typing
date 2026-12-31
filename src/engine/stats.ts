@@ -3,7 +3,7 @@ import { LESSONS } from '../content/lessons';
 import type { KeyStat } from './adaptive';
 import { fingerFor, keyFor, type FingerKind, type Hand } from './fingers';
 import { handOf } from './hand-balance';
-import { weekMinutes, type SessionLite } from './goal';
+import { weekMinutes, weekPracticeDays, type SessionLite } from './goal';
 import { hintLevel } from './mastery';
 import {
   accuracy,
@@ -62,13 +62,16 @@ export function calendar(sessions: readonly SessionLite[], now: number, weeks = 
   const t = dayStart(now);
   const cells = Array.from({ length: weeks * 7 }, (_, i) => {
     const day = first + i * DAY;
-    return { day, minutes: day > t ? null : 0, today: day === t };
+    return { day, minutes: day > t ? null : 0, today: day === t, practiced: false };
   });
   const index = new Map(cells.map((c, i) => [c.day, i]));
   for (const s of sessions) {
     const i = index.get(dayStart(s.startedAt));
-    if (i !== undefined && played(s) && cells[i]!.minutes !== null)
-      cells[i]!.minutes! += s.durationMs / 60000;
+    const cell = i === undefined ? undefined : cells[i];
+    if (cell && played(s) && cell.minutes !== null) {
+      cell.practiced = true;
+      cell.minutes += s.durationMs / 60000;
+    }
   }
   return cells;
 }
@@ -209,12 +212,14 @@ export function weeklyConfusion(
   const keys = new Set(learned.filter((key) => handOf(key)));
   const stats = new Map<string, { n: number; pairs: Map<string, number> }>();
   for (const row of inRange(sessions, weekStart(now), now + 1)) {
-    if (!isSample(row) || row.syncRejection || !row.perKey || !row.sessionConfusions) continue;
-    for (const [key, { n }] of Object.entries(row.perKey)) {
+    if (!isSample(row) || row.syncRejection || !row.perKey) continue;
+    for (const [key, { n, err }] of Object.entries(row.perKey)) {
       if (!keys.has(key) || n <= 0) continue;
+      // 没有错的键有完整分母。旧记录有错却没有错按对证据时，不推定对方按了什么。
+      if (err > 0 && !row.sessionConfusions) continue;
       const stat = stats.get(key) ?? { n: 0, pairs: new Map<string, number>() };
       stat.n += n;
-      for (const [other, count] of Object.entries(row.sessionConfusions[key] ?? {})) {
+      for (const [other, count] of Object.entries(row.sessionConfusions?.[key] ?? {})) {
         // 同一物理键的大小写差异不能生成「把 D 按成 D」的两键练习。
         if (keys.has(other) && keyFor(other)?.code !== keyFor(key)?.code)
           stat.pairs.set(other, (stat.pairs.get(other) ?? 0) + count);
@@ -550,6 +555,7 @@ export function weekReport(
   options?: FeedbackStatsOptions & { guides?: number },
 ) {
   const week = weekMinutes(sessions, now);
+  const practiced = weekPracticeDays(sessions, now);
   const last = Math.max(0, ...sessions.filter(played).map((s) => s.startedAt));
   const w0 = weekStart(now);
   const completed = new Set(
@@ -567,8 +573,9 @@ export function weekReport(
     .map(([k]) => k);
   return {
     week,
+    practiced,
     minutes: week.reduce((a, m) => a + m, 0),
-    days: week.filter((m) => m > 0).length,
+    days: practiced.filter(Boolean).length,
     streak: streak(sessions, now),
     lastAt: last || null,
     stage,

@@ -22,6 +22,8 @@ import { LESSONS, legacyChallengeText, pickBounty } from '../src/content/lessons
 import { challengeText } from '../src/content/challenge';
 import { emptyProgress } from '../src/engine/progress';
 import { Session } from '../src/engine/session';
+import { buildCoral } from '../src/engine/coral';
+import { weeklyConfusion } from '../src/engine/stats';
 import { weekStart, ymd } from '../src/engine/time';
 import { FINGER_IDS } from '../src/engine/fingers';
 import { uploadShape } from '../src/store/family';
@@ -33,7 +35,7 @@ let dir, server, base, db, request;
 const errors = [];
 
 /** 沙箱禁止监听时，把相同的请求交给真实路由和 SQLite。 */
-function inProcess(app) {
+function inProcess(app, observe) {
   return async (url, { method = 'GET', headers = {}, body } = {}) => {
     const target = new URL(url);
     const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(body)]), {
@@ -56,6 +58,7 @@ function inProcess(app) {
         result = data;
       },
     });
+    observe?.(req, res);
     await app(req, res);
     return new Response(status === 204 ? null : result, { status, headers: out });
   };
@@ -94,11 +97,11 @@ afterAll(async () => {
 beforeEach(() => db.exec('DELETE FROM limits'));
 
 /** 一个"设备"：家庭令牌（请求头）+ 后台 Cookie */
-function client() {
+function client(send = request) {
   const jar = {};
   let token;
   const call = async (method, path, body, headers = {}) => {
-    const res = await request(base + path, {
+    const res = await send(base + path, {
       method,
       headers: {
         origin: base,
@@ -126,8 +129,8 @@ function client() {
 }
 
 let n = 0;
-async function family(name = 'F' + ++n) {
-  const c = client();
+async function family(name = 'F' + ++n, send = request) {
+  const c = client(send);
   const account = 'acct' + n + Math.random().toString(36).slice(2, 6);
   const r = await c.call('POST', '/api/auth/register', {
     familyName: name,
@@ -1006,11 +1009,73 @@ describe('上传和下载', () => {
     expect(bad.body.dropped[3].retryable).toBeUndefined();
     expect(bad.body.accepted).toMatchObject([{ clientId: normal.clientId }]);
     const fast = rec(f.member.id, { durationMs: 2000, wpm: L / 5 / (2000 / 60000) });
-    await f.c.call('POST', '/api/sync', { records: [fast] });
+    for (let i = 0; i < 2; i++) {
+      const reply = await f.c.call('POST', '/api/sync', { records: [fast] });
+      expect(reply.body.accepted).toEqual([
+        { memberId: f.member.id, clientId: fast.clientId, ver: fast.ver, suspicious: true },
+      ]);
+    }
     const row = db
       .prepare('SELECT suspicious, applied FROM records WHERE client_id = ?')
       .get(fast.clientId);
     expect(row).toEqual({ suspicious: 1, applied: 0 });
+  });
+
+  it('换机下载无姿势课的本周错按证据，加入全对局后分母保持一致', async () => {
+    const { c, member, account } = await family();
+    const course = LESSONS.find(({ id }) => id === '1-1');
+    const make = (errors, startedAt) => {
+      const run = new Session(course.text, { unit: course.unit });
+      let mistakes = 0;
+      for (const [i, key] of [...course.text].entries()) {
+        if (errors && key === 'f' && mistakes < 5) {
+          run.press('j', i * 250);
+          mistakes++;
+        }
+        run.press(key, i * 250);
+      }
+      const {
+        activeMs,
+        observations,
+        breakdown: _breakdown,
+        correctChars: _correctChars,
+        ...summary
+      } = run.summary(Infinity);
+      return uploadShape(
+        {
+          ...summary,
+          profileId: member.id,
+          clientId: randomUUID(),
+          ver: 1,
+          kind: 'lesson',
+          refId: course.id,
+          scoreVer: 1,
+          startedAt,
+          durationMs: activeMs,
+          ...(errors && { sessionConfusions: { f: { j: mistakes } } }),
+        },
+        observations,
+      );
+    };
+    const wrong = make(true, T - 300000);
+    const correct = make(false, T - 120000);
+    const second = client();
+    await second.call('POST', '/api/auth/login', { account, password: 'password1' });
+    expect(
+      (await c.call('POST', '/api/sync', { records: [wrong] })).body.accepted[0].suspicious,
+    ).toBeUndefined();
+    const first = (await second.call('GET', '/api/pull?since=0')).body;
+    expect(first.records[0].perKey.f).toEqual({ n: wrong.perKey.f.n, err: 5 });
+    expect(first.records[0].posture).toBeUndefined();
+    expect(weeklyConfusion(first.records, T, ['f', 'j'])).toEqual({
+      key: 'f',
+      other: 'j',
+      count: 5,
+    });
+    await c.call('POST', '/api/sync', { records: [correct] });
+    const full = (await second.call('GET', '/api/pull?since=0')).body;
+    expect(full.records).toHaveLength(2);
+    expect(weeklyConfusion(full.records, T, ['f', 'j'])).toBeNull();
   });
 
   it('乱序批次按开始时间处理，保留最早通关时间和正确的失败连续次数', async () => {
@@ -1382,6 +1447,108 @@ describe('试衣间主题', () => {
     }
     throw new Error('测试课程不足');
   }
+
+  it.each([
+    [false, 0],
+    [false, 1],
+    [false, 6000],
+    [true, 0],
+    [true, 1],
+    [true, 6000],
+  ])('旧版同次混合确认不拆单（余额足够 %s，套装时间偏移 %i ms）', async (affordable, offset) => {
+    const {
+      c,
+      account,
+      member: { id },
+    } = await family();
+    const second = client();
+    await second.call('POST', '/api/auth/login', { account, password: 'password1' });
+    const records = earn(id, 270);
+    expect(coinsFor(records, id)).toBe(324);
+    await c.call('POST', '/api/sync', { records });
+    if (!affordable)
+      await second.call('POST', '/api/sync', {
+        members: [{ id, badges: { 'own:crown': T - 4 } }],
+      });
+    const at = T - 2;
+    const purchase = { 'own:theme-2': at + offset, 'own:straw-hat': at };
+    const members = [
+      {
+        id,
+        badges: purchase,
+        wear: { head: 'straw-hat' },
+        wearAt: at + offset + 2,
+        islandStyle: { island: 2 },
+        islandStyleAt: at + 3,
+      },
+    ];
+    const expected = affordable ? purchase : { 'own:crown': T - 4 };
+    for (let replay = 0; replay < 2; replay++) {
+      const { body } = await c.call('POST', '/api/sync', { members });
+      expect(body.members[0].badges).toEqual(expected);
+      expect(body.members[0].settings.wear ?? {}).toEqual(affordable ? members[0].wear : {});
+      expect(body.members[0].islandStyle).toEqual(affordable ? members[0].islandStyle : {});
+    }
+    const { body } = await c.call('GET', '/api/pull');
+    expect(coinsFor(body.records, id, body.members[0].badges)).toBe(affordable ? 54 : 174);
+  });
+
+  it.each([false, true])(
+    '混合订单整体确认，十次重试仍只结算一笔（余额足够 %s）',
+    async (affordable) => {
+      const {
+        c,
+        account,
+        member: { id },
+      } = await family();
+      const second = client();
+      await second.call('POST', '/api/auth/login', { account, password: 'password1' });
+      const records = earn(id, 270);
+      const initial = coinsFor(records, id);
+      expect(initial).toBeLessThan(420);
+      await c.call('POST', '/api/sync', { records });
+      if (!affordable) {
+        // 老客户端用原协议买皇冠，占用新版离线确认单的旧余额。
+        await second.call('POST', '/api/sync', {
+          members: [{ id, badges: { 'own:crown': T - 3 } }],
+        });
+      }
+      const order = {
+        id: randomUUID(),
+        at: T - 2,
+        items: ['theme-2', 'straw-hat'],
+        wearAt: T - 2,
+        islandStyleAt: T - 2,
+      };
+      const message = {
+        id,
+        fittingOrders: [order],
+        badges: { 'own:theme-2': T - 2, 'own:straw-hat': T - 2 },
+        wear: { head: 'straw-hat' },
+        wearAt: T - 2,
+        islandStyle: { island: 2 },
+        islandStyleAt: T - 2,
+      };
+      for (let repeat = 0; repeat <= 10; repeat++) {
+        const result = await c.call('POST', '/api/sync', { members: [message] });
+        expect(result.status).toBe(200);
+        expect(result.body.members[0].fittingOrders).toEqual([
+          {
+            id: order.id,
+            status: affordable ? 'accepted' : 'insufficient-balance',
+            spent: affordable ? 270 : 0,
+          },
+        ]);
+      }
+      const pulled = (await c.call('GET', '/api/pull')).body;
+      expect(pulled.members[0].badges).toEqual(
+        affordable ? message.badges : { 'own:crown': T - 3 },
+      );
+      expect(coinsFor(pulled.records, id, pulled.members[0].badges)).toBe(
+        initial - (affordable ? 270 : 150),
+      );
+    },
+  );
 
   it('独立键盘和键帽可混搭，只有实付购买后才同步到家庭档案', async () => {
     const {
@@ -1829,6 +1996,191 @@ describe('家长交还和删除前核对', () => {
 });
 
 describe('删除', () => {
+  it('删除核对先到时撤销本次档案凭据，迟到删除不能执行', async () => {
+    const f = await family();
+    const path = '/api/members/' + f.member.id;
+    const first = await f.c.call('GET', path + '/archive?deletion=1');
+    const { deletionId, revision } = first.body;
+    expect(deletionId).toMatch(/^[\da-f-]{36}$/);
+    const stranger = await family();
+    const foreign = await stranger.c.call('POST', path + '/deletion-check', { deletionId });
+    const unknown = await stranger.c.call(
+      'POST',
+      '/api/members/missing-after-restore/deletion-check',
+      { deletionId },
+    );
+    expect(foreign).toMatchObject({ status: 200, body: { deletionId, state: 'absent' } });
+    expect(foreign.body).toEqual(unknown.body);
+    const sameFamily = client();
+    await sameFamily.call('POST', '/api/auth/login', { account: f.account, password: 'password1' });
+    const checked = await sameFamily.call('POST', path + '/deletion-check', { deletionId });
+    expect(checked.body).toEqual({ deletionId, state: 'cancelled' });
+    expect(
+      (await f.c.call('DELETE', path + '/confirmed', { archiveRevision: revision, deletionId }))
+        .body.error,
+    ).toBe('deletion cancelled');
+    expect((await f.c.call('GET', '/api/pull')).body.members[0].id).toEqual(f.member.id);
+    const issued = (await f.c.call('GET', path + '/archive?deletion=1')).body;
+    expect(issued.deletionId).not.toBe(deletionId);
+    expect(
+      (
+        await f.c.call('DELETE', path + '/confirmed', {
+          archiveRevision: issued.revision,
+          deletionId: issued.deletionId,
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (await sameFamily.call('POST', path + '/deletion-check', { deletionId: issued.deletionId }))
+        .body.state,
+    ).toBe('removed');
+  });
+
+  it('异机日志等待超时后保持单笔删除，其余家庭仍能同步', async () => {
+    const isolated = openDb(':memory:');
+    const waiting = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const writer = vi.fn((entry) => {
+      entered.resolve(entry);
+      return waiting.promise;
+    });
+    try {
+      await initAdmin(
+        isolated,
+        { ADMIN_USER: 'root', ADMIN_INITIAL_PASSWORD: 'initial-pass-1' },
+        () => {},
+      );
+      const send = inProcess(
+        createApp({
+          db: isolated,
+          now: () => T,
+          writeDeletion: writer,
+          deletionResponseMs: 20,
+          log: () => {},
+        }),
+      );
+      const a = await family('首个家庭', send);
+      const b = await family('另一个家庭', send);
+      const adm = client(send);
+      await adm.call('POST', '/api/admin/login', { user: 'root', password: 'initial-pass-1' });
+      expect(
+        (
+          await adm.call('POST', '/api/admin/password', {
+            old: 'initial-pass-1',
+            new: 'better-pass-22',
+          })
+        ).status,
+      ).toBe(204);
+      const path = '/api/members/' + a.member.id;
+      const confirmation = (await a.c.call('GET', path + '/archive?deletion=1')).body;
+      const deleting = a.c.call('DELETE', path, {
+        archiveRevision: confirmation.revision,
+        deletionId: confirmation.deletionId,
+      });
+      expect(await entered.promise).toMatchObject({ t: 'member', memberId: a.member.id });
+      expect((await deleting).body.error).toBe('deletion pending');
+      expect((await a.c.call('PATCH', path, { nickname: '过期改名' })).body.error).toBe(
+        'deletion pending',
+      );
+      expect((await a.c.call('GET', '/api/pull')).body.error).toBe('deletion pending');
+      expect(
+        (await a.c.call('POST', path + '/deletion-check', { deletionId: confirmation.deletionId }))
+          .body.state,
+      ).toBe('pending');
+      expect(
+        (
+          await adm.call('POST', '/api/admin/families/' + a.id + '/reset-password', {
+            reason: 'test',
+          })
+        ).body.error,
+      ).toBe('deletion pending');
+      expect(
+        (await b.c.call('POST', '/api/sync', { records: [rec(b.member.id)] })).body.accepted,
+      ).toHaveLength(1);
+      expect((await b.c.call('DELETE', '/api/members/' + b.member.id, {})).body.error).toBe(
+        'deletion busy',
+      );
+      expect((await a.c.call('POST', '/api/pin/lock', {})).status).toBe(204);
+      expect((await a.c.call('DELETE', path, {})).body.error).toBe('deletion pending');
+      expect(writer).toHaveBeenCalledOnce();
+      waiting.resolve();
+      await expect
+        .poll(async () => (await a.c.call('GET', '/api/pull')).body.deleted)
+        .toContain(a.member.id);
+      expect(
+        (await a.c.call('POST', path + '/deletion-check', { deletionId: confirmation.deletionId }))
+          .body.state,
+      ).toBe('removed');
+      expect(
+        (await a.c.call('PATCH', '/api/members/' + a.member.id + '/avatar', { avatar: 'cat' }))
+          .status,
+      ).toBe(404);
+      expect((await adm.call('GET', '/api/admin/families/' + a.id)).body.members).toEqual([]);
+    } finally {
+      waiting.resolve();
+      isolated.close();
+    }
+  });
+
+  it('删除日志工作线程不确定失败时明确待确认且不重复写入', async () => {
+    const isolated = openDb(':memory:');
+    const writer = vi.fn(async () => {
+      throw Object.assign(new Error('工作线程提前退出'), { deletionMayHaveStarted: true });
+    });
+    try {
+      const send = inProcess(
+        createApp({ db: isolated, now: () => T, writeDeletion: writer, log: () => {} }),
+      );
+      const a = await family('受影响家庭', send);
+      const b = await family('仍可用家庭', send);
+      const deletion = '/api/members/' + a.member.id;
+      expect((await a.c.call('DELETE', deletion, {})).body.error).toBe('deletion pending');
+      expect((await a.c.call('DELETE', deletion, {})).body.error).toBe('deletion pending');
+      expect(writer).toHaveBeenCalledOnce();
+      expect((await b.c.call('GET', '/api/pull')).status).toBe(200);
+      expect((await b.c.call('DELETE', '/api/members/' + b.member.id, {})).body.error).toBe(
+        'deletion journal unavailable',
+      );
+      expect((await b.c.call('GET', '/api/health')).body.deletionJournal).toBe('needs-recovery');
+      expect(isolated.prepare('SELECT id FROM members WHERE id=?').get(a.member.id)).toBeDefined();
+    } finally {
+      isolated.close();
+    }
+  });
+
+  it('发起删除后关闭连接，确认的墓碑仍完成数据库事务', async () => {
+    const isolated = openDb(':memory:');
+    const pending = Promise.withResolvers();
+    const arrived = Promise.withResolvers();
+    try {
+      const send = inProcess(
+        createApp({
+          db: isolated,
+          now: () => T,
+          log: () => {},
+          writeDeletion: () => pending.promise,
+        }),
+        (req, res) => {
+          if (req.method === 'DELETE') arrived.resolve(res);
+        },
+      );
+      const f = await family('关闭连接前已确认', send);
+      const path = '/api/members/' + f.member.id;
+      const request = f.c.call('DELETE', path, {});
+      const response = await arrived.promise;
+      await expect
+        .poll(async () => (await f.c.call('GET', '/api/pull')).body.error)
+        .toBe('deletion pending');
+      response.destroyed = true;
+      response.emit('close');
+      pending.resolve();
+      await request;
+      expect((await f.c.call('GET', '/api/pull')).body.deleted).toEqual([f.member.id]);
+    } finally {
+      pending.resolve();
+      isolated.close();
+    }
+  });
   it('删除成员：之后上传这个成员被拒（gone），墓碑写进日志', async () => {
     const f = await family();
     await f.c.call('POST', '/api/sync', { records: [rec(f.member.id)] });
@@ -2073,19 +2425,39 @@ describe('管理员', () => {
     const dashboardUrl = '/api/admin/dashboard?from=2026-11-01&to=2026-11-30';
     const before = (await adm.call('GET', dashboardUrl)).body;
     expect((await upload([chinese])).body.accepted).toHaveLength(1);
+    const lesson = LESSONS.find(({ id }) => id === '10-1');
+    const words = buildCoral(lesson, []).ime.map((word) => word.hanzi);
+    const coral = scoredRec(
+      f.member.id,
+      words.join(''),
+      {
+        unit: lesson.unit,
+        ime: words.map((word) => word.length),
+      },
+      { kind: 'drill', refId: '10-1', coral: true, startedAt: T - 900000 },
+    ).upload;
+    expect((await upload([coral])).body.accepted).toEqual([
+      { memberId: f.member.id, clientId: coral.clientId, ver: coral.ver },
+    ]);
     expect(
       (await upload([rec(f.member.id, { kind: 'drill', refId: 'ime:1-1' })])).body.dropped[0]
         .reason,
     ).toBe('bad refId');
     const after = (await adm.call('GET', dashboardUrl)).body;
     expect(after.cards.wpm.value).toBe(before.cards.wpm.value);
-    expect(after.cards.practice.n).toBe(before.cards.practice.n + 1);
+    expect(after.cards.practice.n).toBe(before.cards.practice.n + 2);
+    expect(after.charts.learning.at(-1).wpm).toBe(before.charts.learning.at(-1).wpm);
     const list = (await adm.call('GET', '/api/admin/records?member=' + f.member.id)).body;
     expect(list.sum.wpm).toBeCloseTo(legacy.wpm);
     expect(list.rows.find((r) => r.refId === 'ime:10-1')).toMatchObject({
       suspicious: false,
     });
     expect(list.rows.find((r) => r.refId === 'ime:10-1').cpm).toBeCloseTo(321);
+    expect(list.rows.find((r) => r.clientId === coral.clientId)).toMatchObject({
+      refId: '10-1',
+      coral: true,
+      suspicious: false,
+    });
     const pull = (await f.c.call('GET', '/api/pull')).body;
     expect(pull.progress.map((p) => p.lessonId)).toEqual(['10-1']);
   });
@@ -2123,6 +2495,76 @@ describe('管理员', () => {
     expect(
       (await adm.call('GET', '/api/admin/dashboard?from=2025-01-01&to=2026-11-30')).status,
     ).toBe(400);
+  });
+
+  it('概览复用同一快照，跨会话、改日期、过期和等值更新都拒绝下钻', async () => {
+    const adm = client();
+    if (
+      (await adm.call('POST', '/api/admin/login', { user: 'root', password: 'better-pass-22' }))
+        .status !== 200
+    ) {
+      // 单独运行此用例时，先完成本套件首登设置。
+      expect(
+        (await adm.call('POST', '/api/admin/login', { user: 'root', password: 'initial-pass-1' }))
+          .status,
+      ).toBe(200);
+      expect(
+        (
+          await adm.call('POST', '/api/admin/password', {
+            old: 'initial-pass-1',
+            new: 'better-pass-22',
+          })
+        ).status,
+      ).toBe(204);
+    }
+    const { member } = await family();
+    const range = 'from=2026-11-01&to=2026-11-30';
+    const overview = () => adm.call('GET', '/api/admin/dashboard?' + range);
+    const { body: first } = await overview();
+    const drill = (snapshot, filters = range) =>
+      `/api/admin/drill?${filters}&metric=members&snapshot=${snapshot}`;
+    const originalTime = T;
+    try {
+      expect(first.snapshot).toEqual(expect.any(String));
+      for (let i = 0; i < 10; i++) {
+        T += 111;
+        expect((await overview()).body).toEqual(first);
+      }
+      const query = drill(first.snapshot);
+      const same = await adm.call('GET', query);
+      expect(same.status).toBe(200);
+      expect(same.body).toMatchObject({ revision: first.revision, asOf: first.asOf });
+      expect((await adm.call('GET', query)).body.rows).toEqual(same.body.rows);
+      const other = client();
+      expect(
+        (await other.call('POST', '/api/admin/login', { user: 'root', password: 'better-pass-22' }))
+          .status,
+      ).toBe(200);
+      expect(await other.call('GET', query)).toMatchObject({
+        status: 409,
+        body: { error: 'dashboard snapshot expired' },
+      });
+      expect(
+        (await adm.call('GET', drill(first.snapshot, 'from=2026-11-02&to=2026-11-30'))).status,
+      ).toBe(409);
+      db.prepare('UPDATE members SET nickname=? WHERE id=?').run('等值更新', member.id);
+      const stale = await adm.call('GET', query);
+      expect(stale).toMatchObject({ status: 409, body: { error: 'dashboard snapshot expired' } });
+      expect(stale.body.rows).toBeUndefined();
+      const { body: changed } = await overview();
+      expect(changed.cards.members.value).toBe(first.cards.members.value);
+      expect(changed.revision).not.toBe(first.revision);
+      const next = drill(changed.snapshot);
+      expect((await adm.call('GET', next)).status).toBe(200);
+      expect((await adm.call('GET', `${next}&page=2`)).body).toMatchObject({
+        revision: changed.revision,
+        asOf: changed.asOf,
+      });
+      T += 60001;
+      expect((await adm.call('GET', next)).status).toBe(409);
+    } finally {
+      T = originalTime;
+    }
   });
 });
 

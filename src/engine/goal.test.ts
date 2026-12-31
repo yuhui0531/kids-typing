@@ -24,6 +24,15 @@ describe('goal', () => {
   it('完成 1 节课即达成', () => {
     expect(today([s(at(2026, 11, 26), 3)], now).met).toBe(true);
   });
+  it('一次上屏完成的中文课达标，取消或空局不计', () => {
+    const completed = { ...s(now, 0), refId: '10-1' };
+    expect(today([completed], now)).toEqual({ minutes: 0, lessons: 1, met: true });
+    for (const row of [
+      { ...completed, complete: false },
+      { ...completed, targetChars: 0 },
+    ])
+      expect(today([row], now)).toEqual({ minutes: 0, lessons: 0, met: false });
+  });
   it('没完成课，练满 10 分钟也达成；游戏不算', () => {
     const t = (xs: SessionLite[]) => today(xs, now);
     expect(t([s(at(2026, 11, 26), 6, 'lesson', false)]).met).toBe(false);

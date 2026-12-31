@@ -72,7 +72,12 @@ export interface ActivityEvidence {
   payload: Json;
 }
 
-export interface ActivityRun extends ActivityEvidence {
+export interface ActivityDraftEvidence {
+  /** 自建卡包交付时可用原题恢复，只存在于本机存档，不进入上传证据。 */
+  cardPack?: FamilyItem;
+}
+
+export interface ActivityRun extends ActivityEvidence, ActivityDraftEvidence {
   id: string;
   runId: string;
   profileId: string;
@@ -131,6 +136,20 @@ export interface SuggestionContext extends UnlockCtx {
 export interface ActivityReplay<Task = unknown> {
   build(seed: number, params: unknown, ctx: ActivityContext): Task | null;
   verify(task: Task, evidence: unknown, elapsedMs: number): ActivityResult | null;
+  /** 还没交卷的本机草稿也可能存在玩法特有的完整性约束，沿用该局出题版本。 */
+  validateCheckpoint?(task: Task, payload: Json, elapsedMs: number): boolean;
+}
+
+interface ActivityDraftPolicy {
+  prepare?(
+    run: ActivityRun,
+    context: ActivityContext,
+    familyId?: string,
+  ): {
+    context: ActivityContext;
+    draftPatch?: ActivityDraftEvidence;
+  };
+  unavailable?: { draft: string; submitted?: string; restartWithDefault?: boolean };
 }
 
 export interface VariantExposure {
@@ -167,6 +186,9 @@ export interface Activity<Task = unknown> {
   durationMs?: number;
   coins: { perRun(result: ActivityResult): number; dailyFullCap: number };
   ranked: boolean;
+  /** 到时仍无有效行动的空局不生成结算。 */
+  discardEmptyAtLimit?: true;
+  draftPolicy?: ActivityDraftPolicy;
   rankEvidence?(evidence: ActivityEvidence): boolean;
   /** 验证新上传的参数快照，历史重放仍使用原版本。 */
   uploadParams?(params: Json, ctx: ActivityContext): boolean;

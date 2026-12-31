@@ -6,8 +6,41 @@
     <title>小八打字岛</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <meta name="theme-color" content="#FFF7E8" />
+    <style>
+      /* 入口脚本或样式没下载时，本页仍能提供重试。by AI.Coding */
+      #boot-help {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        align-content: center;
+        justify-items: center;
+        gap: 12px;
+        padding: 24px;
+        color: #2a2838;
+        background: #fff7e8;
+        text-align: center;
+        visibility: hidden;
+        animation: boot-help-visible 0s 1.2s forwards;
+      }
+      @keyframes boot-help-visible {
+        to {
+          visibility: visible;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-help {
+          /* 只有延时显示，时长为零，没有需要减弱的动态。 */
+          animation: boot-help-visible 0s 1.2s forwards !important;
+        }
+      }
+    </style>
   </head>
   <body>
+    <section id="boot-help" aria-label="打开打字岛">
+      <h1>正在打开小八打字岛</h1>
+      <p>如果一直没有打开，请检查网络后重试。</p>
+      <a href="./">重新打开</a>
+    </section>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

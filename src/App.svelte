@@ -64,7 +64,8 @@
 {:else if app.ready}
   <div
     class="route-view"
-    inert={!!app.rest?.ready}
+    class:checking-session={app.sessionChecking}
+    inert={!!app.rest?.ready || app.sessionChecking}
     style:--popup-sky={popupPalette?.sky}
     style:--popup-sea={popupPalette?.sea}
     style:--popup-foam={popupPalette?.foam}
@@ -127,7 +128,7 @@
       </svelte:boundary>
     {/key}
   </div>
-  {#if app.rest?.ready}
+  {#if app.rest?.ready && !app.sessionChecking}
     <div
       class="veil on eye-rest"
       role="dialog"
@@ -146,11 +147,11 @@
       </div>
     </div>
   {/if}
-  {#if app.pinLockPending && !app.busy}
+  {#if app.pinLockPending && !app.busy && !app.sessionChecking}
     <div class="cap notice" role="status">
       本机家长区已锁定，{app.online ? '正在等待服务器确认，将自动重试。' : '联网后将同步锁定状态。'}
     </div>
-  {:else if app.notice && !app.busy}
+  {:else if app.notice && !app.busy && !app.sessionChecking}
     <div class="cap notice" role="status">
       <Mascot cheer={1} size={56} dressed={false} />
       {app.notice}
@@ -163,6 +164,10 @@
 <style>
   .route-view {
     display: contents;
+  }
+  /* 恢复前台时先校验共享会话版本，不重挂正在练习的组件。 */
+  .route-view.checking-session {
+    display: none;
   }
   .eye-rest {
     z-index: 40;

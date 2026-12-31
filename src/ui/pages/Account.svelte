@@ -1,7 +1,8 @@
 <!-- 家庭账户（家长用）：登录 / 注册（→ 设 PIN → 记下恢复码）/ 用恢复码重置密码 / 必须改密码。by AI.Coding -->
 <script lang="ts">
+  import OfflineStatus from '../../pwa/OfflineStatus.svelte';
   import { focusControl } from '../../input/keyboard';
-  import { app } from '../state.svelte';
+  import { app, type AccountRequest } from '../state.svelte';
   import { api, errorText, type FamilyInfo } from '../../store/family';
   import PinField from '../components/PinField.svelte';
   import { copyText } from '../clipboard';
@@ -35,6 +36,7 @@
   }
   let step = $state<'form' | 'pin' | 'code'>('form');
   let fam: FamilyInfo | null = null;
+  let setupRequest: AccountRequest | undefined;
   let pinUntil = 0;
 
   const TITLES: Record<Mode, string> = {
@@ -45,14 +47,21 @@
     pin: '设一个家长 PIN',
   };
 
-  async function run(fn: () => Promise<void>) {
+  /** 切换家庭或主动退出时，旧表单停止采用网络回执。 */
+  async function run(fn: (request: AccountRequest) => Promise<void>) {
     if (busy) return;
+    const current = app.accountRequest;
+    const request = setupRequest ?? current;
+    const { signal } = request;
     busy = true;
     msg = '';
     try {
-      await fn();
+      signal.throwIfAborted();
+      const prepared = setupRequest ? request : await app.beginAccountRequest(request);
+      signal.throwIfAborted();
+      await fn(prepared);
     } catch (e) {
-      msg = errorText(e);
+      if (!signal.aborted) msg = errorText(e);
     } finally {
       busy = false;
     }
@@ -65,41 +74,47 @@
   }
 
   const submit = () =>
-    run(async () => {
+    run(async (request) => {
+      const { signal } = request;
       if (mode === 'login') {
         const r = await api<{ family: FamilyInfo; mustChangePassword: boolean; token: string }>(
           'POST',
           '/api/auth/login',
           { account, password },
+          signal,
         );
         if (r.mustChangePassword) {
           // 先在这页改密码，改好了再进家庭（进家庭会换页面，填的内容会丢）
+          if (!(await app.rememberFamily(r.family, r.token, true, request))) return;
+          setupRequest = app.accountRequest;
           fam = r.family;
-          await app.rememberFamily(r.family, r.token, r.mustChangePassword);
           oldPassword = password;
           password = password2 = '';
           mode = 'change';
           return;
         }
-        await app.enterFamily(r.family, 0, r.token);
+        await app.enterFamily(r.family, 0, r.token, false, request);
       } else if (mode === 'register') {
         if (!samePw(password)) return;
         const r = await api<{ family: FamilyInfo; recoveryCode: string; token: string }>(
           'POST',
           '/api/auth/register',
           { familyName, account, password },
+          signal,
         );
+        if (!(await app.rememberFamily(r.family, r.token, false, request))) return;
+        setupRequest = app.accountRequest;
         fam = r.family;
         recovery = r.recoveryCode;
-        await app.rememberFamily(r.family, r.token);
         step = 'pin';
       } else if (mode === 'recover') {
         if (!samePw(password)) return;
-        const r = await api<{ recoveryCode: string }>('POST', '/api/auth/recover', {
-          account,
-          recoveryCode: code,
-          newPassword: password,
-        });
+        const r = await api<{ recoveryCode: string }>(
+          'POST',
+          '/api/auth/recover',
+          { account, recoveryCode: code, newPassword: password },
+          signal,
+        );
         recovery = r.recoveryCode;
         step = 'code';
       } else if (mode === 'pin') {
@@ -110,11 +125,13 @@
         void app.syncNow();
       } else {
         if (!samePw(password)) return;
-        const r = await api<{ token: string }>('POST', '/api/auth/password', {
-          old: oldPassword,
-          new: password,
-        });
-        await app.setFamilyToken(r.token);
+        const r = await api<{ token: string }>(
+          'POST',
+          '/api/auth/password',
+          { old: oldPassword, new: password },
+          signal,
+        );
+        if (!(await app.setFamilyToken(r.token, request))) return;
         if (fam) return void (await app.enterFamily(fam));
         back();
         await app.checkSession();
@@ -122,9 +139,9 @@
     });
 
   const setPin = () =>
-    run(async () => {
+    run(async ({ signal }) => {
       if (!/^\d{4}$/.test(pin)) return void (msg = 'PIN 是 4 位数字');
-      const r = await api<{ pinUntil: number }>('PUT', '/api/pin', { pin, password });
+      const r = await api<{ pinUntil: number }>('PUT', '/api/pin', { pin, password }, signal);
       pinUntil = r.pinUntil;
       pin = password = password2 = '';
       step = 'code';
@@ -132,8 +149,8 @@
 
   /** 恢复码记好了：注册的直接进家庭，恢复的回登录 */
   const codeSaved = () =>
-    run(async () => {
-      if (fam) await app.enterFamily(fam, pinUntil);
+    run(async (request) => {
+      if (fam) await app.enterFamily(fam, pinUntil, undefined, true, request);
       else {
         password = password2 = '';
         recovery = '';
@@ -169,6 +186,7 @@
 
   function go(m: Mode) {
     mode = m;
+    setupRequest = undefined;
     pin = password = password2 = oldPassword = code = copyStatus = '';
     msg = '';
   }
@@ -279,6 +297,7 @@
       {/if}
     {/if}
     {#if msg}<div class="err-msg" role="alert">{msg}</div>{/if}
+    {#if mode === 'login' && step === 'form'}<OfflineStatus showReady={false} />{/if}
   </form>
 {/snippet}
 

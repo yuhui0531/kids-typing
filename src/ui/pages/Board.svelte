@@ -62,7 +62,7 @@
     untrack(() => {
       if (!firstLoad) return;
       firstLoad = false;
-      if (app.pending) entrySync = app.syncNow();
+      if (app.pending) entrySync = app.syncNow('full', 'passive');
       else app.syncIfStale();
     });
     let live = true;

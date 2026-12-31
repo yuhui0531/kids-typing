@@ -91,3 +91,96 @@ it('常用头像已被三位家人选完时，首屏仍能直接选新头像', (
   expect(featuredAvatarIds(alternatives[0]!, taken)).toContain(alternatives[0]);
   expect(featuredAvatarIds('', new Set(defaults.slice(0, 2)))).toEqual(defaults);
 });
+
+it.each([
+  ['idle', true],
+  ['syncing', true],
+  ['error', true],
+  ['idle', false],
+] as const)('已有家庭首次同步 %s、联网 %s 时，空名单不显示新建档案', (syncState, online) => {
+  const previous = { online: app.online, syncState: app.syncState, lastSyncAt: app.lastSyncAt };
+  app.family = { id: 'initial-roster', name: '测试家庭', account: 'test' };
+  app.profiles = [];
+  app.online = online;
+  app.syncState = syncState;
+  app.lastSyncAt = undefined;
+  try {
+    const html = render(Profiles).body;
+    expect(html).toContain('家庭档案');
+    expect(html).not.toContain('选一个头像吧');
+    expect(html).not.toContain('新的小伙伴');
+    expect(html).not.toContain('家长 PIN');
+    if (syncState === 'error') expect(html).toContain('重试同步');
+    if (!online) expect(html).toContain('联网后继续');
+  } finally {
+    app.family = null;
+    Object.assign(app, previous);
+  }
+});
+
+it('已有本机档案可离线选人，确认家庭为空后可创建第一位成员', () => {
+  const previous = { online: app.online, syncState: app.syncState, lastSyncAt: app.lastSyncAt };
+  app.family = { id: 'known-roster', name: '测试家庭', account: 'test' };
+  app.online = false;
+  app.lastSyncAt = undefined;
+  app.profiles = [
+    {
+      id: 'cached',
+      name: '缓存的孩子',
+      avatar: 'bear',
+      createdAt: 1,
+      settings: { sound: false, voice: false, animations: true },
+    },
+  ];
+  try {
+    expect(render(Profiles).body).toContain('aria-label="缓存的孩子"');
+    expect(render(Profiles).body).not.toContain('新的小伙伴');
+    app.profiles = [];
+    app.lastSyncAt = 5;
+    app.online = true;
+    expect(render(Profiles).body).toContain('选一个头像吧');
+  } finally {
+    app.family = null;
+    app.profiles = [];
+    Object.assign(app, previous);
+  }
+});
+
+it('注册成功的已知空家庭可以直接加人，已有家庭中断重开不误建', async () => {
+  const created = { id: 'new-roster', name: '新家庭', account: 'new-test' };
+  const existing = { id: 'partial-roster', name: '已有家庭', account: 'existing-test' };
+  const state = new AppState();
+  const partial = new Repo(await openDb({}, familyDbName(existing.id)));
+  state.localRepo = new Repo(await openDb({}, 'roster-local'));
+  vi.stubGlobal('BroadcastChannel', undefined);
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  vi.spyOn(state, 'checkSession').mockResolvedValue();
+  try {
+    await state.enterFamily(created, 0, undefined, true);
+    expect(state.familyRosterPending).toBe(false);
+    await partial.setMeta('pullCheckpoint', {
+      base: 0,
+      since: 0,
+      cursor: 14,
+      next: 'some-page',
+      skipped: false,
+      changed: true,
+      fresh: {},
+      targets: {},
+      progress: [],
+      keyStats: [],
+      remoteComplete: {},
+    });
+    await state.enterFamily(existing);
+    expect(state.syncIncomplete).toBe(true);
+    expect(state.familyRosterPending).toBe(true);
+    await expect(state.createProfile('bear')).rejects.toThrow('请先同步家庭档案');
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    state.repo?.db.close();
+    state.localRepo.db.close();
+    partial.db.close();
+  }
+});

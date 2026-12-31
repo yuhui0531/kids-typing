@@ -10,6 +10,8 @@ import type { ActivityRun } from '../activities/types';
 import { resolveActivityRestartMode, resolvePauseDialogState } from '../engine/restart';
 import { shells } from '../activities/shells/logic';
 import { LESSONS } from '../content/lessons';
+import { makeBottle } from '../content/bottle';
+import { newMail } from '../engine/postcard';
 import { emptyProgress } from '../engine/progress';
 import { Session } from '../engine/session';
 import type { Posture } from '../engine/posture';
@@ -117,11 +119,166 @@ function shellRound() {
     payload: task.targets.map((key, i) => [(i + 1) * 250, key]),
   };
   const submit = (saved: ActivityRun = run) =>
-    settleActivity(shells, saved, ctx, (score) =>
-      app.finishActivity(shells, saved, score, 'activity:child:shells'),
+    settleActivity(
+      shells,
+      saved,
+      ctx,
+      (score) => app.finishActivity(shells, saved, score, 'activity:child:shells', ctx),
+      (settled) => settled.result,
     );
   return { run, submit };
 }
+
+it.each([false, true])('同局交付冲突沿用先交的凭证，暂存槽 %s', async (stashed) => {
+  const { run, submit } = shellRound();
+  const key = 'activity:child:shells';
+  const early = { ...run, payload: run.payload.slice(0, 3), elapsedMs: 1_000 };
+  await repo.saveActivityDraft(key, early);
+  vi.spyOn(repo, 'commitPractice').mockRejectedValueOnce(new Error('quota'));
+  expect((await submit()).status).toBe('retry');
+  const held = app.restoreActivityDraft(shells, early);
+  await repo.saveActivityDraft(key, held);
+  if (stashed)
+    await repo.saveActivityDraft(key, {
+      ...early,
+      runId: 'other-run',
+      startedAt: early.startedAt + 1,
+    });
+  const later = { ...early, elapsedMs: 30_000 };
+  const other = new Repo(await openDb({}, familyDbName(family.id)));
+  try {
+    app.repo = other;
+    expect(await submit(later)).toMatchObject({
+      status: 'saved',
+      result: { score: 200 },
+      saved: { conflict: true },
+    });
+    expect(await submit()).toMatchObject({ status: 'saved', result: { score: 200 } });
+    expect((await repo.listSessions(member.id)).map((row) => row.score)).toEqual([200]);
+    expect(await repo.listOutbox()).toHaveLength(1);
+    expect(await repo.listCoinRecords(member.id)).toHaveLength(1);
+  } finally {
+    app.repo = repo;
+    other.db.close();
+  }
+});
+
+it('启动恢复遇到同局较早草稿时保存较早的有效答案，不反复重试另一份答案', async () => {
+  const { run, submit } = shellRound();
+  const key = 'activity:child:shells';
+  await repo.db.put('progress', {
+    ...emptyProgress(),
+    lessonId: '1-3',
+    profileId: member.id,
+    firstPassedAt: 1,
+  });
+  vi.spyOn(repo, 'commitPractice').mockRejectedValueOnce(new Error('quota'));
+  vi.spyOn(repo, 'stagePractice').mockRejectedValueOnce(new Error('quota'));
+  expect(
+    await submit({ ...run, elapsedMs: 30_000, payload: run.payload.slice(0, 3) }),
+  ).toMatchObject({
+    status: 'retry',
+  });
+  await repo.saveActivityDraft(key, { ...run, retryEvidence: run.payload });
+  await app.recoverResults();
+  expect(app.recoveryPending).toBe(0);
+  expect(await repo.listSessions(member.id)).toMatchObject([{ score: 200 }]);
+  expect(await repo.listOutbox()).toHaveLength(1);
+});
+
+it.each(['1-3', '10-1'])('课程 %s 写失败立刻显示待保存且其他窗口可恢复', async (refId) => {
+  const run = app.newRun();
+  vi.spyOn(repo, 'commitPractice').mockRejectedValueOnce(new Error('quota'));
+  await expect(app.save(run, 'lesson', refId, summary())).rejects.toThrow('quota');
+  expect(app.recoveryPending).toBe(1);
+  const other = new Repo(await openDb({}, familyDbName(family.id)));
+  try {
+    app.repo = other;
+    vi.stubGlobal('sessionStorage', tabStorage());
+    await app.recoverResults();
+    await app.recoverResults();
+    expect(app.recoveryPending).toBe(0);
+    expect(await repo.listSessions(member.id)).toHaveLength(1);
+    expect(await repo.listOutbox()).toHaveLength(1);
+  } finally {
+    app.repo = repo;
+    other.db.close();
+  }
+});
+
+it('两处持久存储同时失败时回地图保留唯一的内存凭证', async () => {
+  vi.stubGlobal('sessionStorage', {
+    setItem() {
+      throw new Error('quota');
+    },
+    getItem() {
+      throw new Error('blocked');
+    },
+    removeItem() {
+      throw new Error('blocked');
+    },
+  });
+  vi.spyOn(repo, 'commitPractice').mockRejectedValueOnce(new Error('quota'));
+  vi.spyOn(repo, 'stagePractice').mockRejectedValueOnce(new Error('quota'));
+  await expect(app.save(app.newRun(), 'lesson', lesson.id, summary())).rejects.toThrow('quota');
+  app.route = { name: 'map' };
+  expect(app.recoveryPending).toBe(1);
+  expect(await repo.pendingPractice()).toEqual([]);
+  await app.recoverResults();
+  await app.recoverResults();
+  expect(app.recoveryPending).toBe(0);
+  expect(await repo.listSessions(member.id)).toHaveLength(1);
+  expect(await repo.listOutbox()).toHaveLength(1);
+});
+
+it('邮局旧窗口的输入被单独保留，投递终态和奖励只写一次', async () => {
+  const key = `postcard:${member.id}` as const;
+  const original = newMail(makeBottle(1, 4), app.newRun(), []);
+  expect(await repo.saveMailDraft(key, original, undefined, 'first')).toMatchObject({
+    step: 'cover',
+  });
+  const first = (await repo.loadMailDraft(key))!;
+  const other = new Repo(await openDb({}, familyDbName(family.id)));
+  try {
+    const stale = (await other.loadMailDraft(key))!;
+    const sealed = { ...first, step: 'seal' as const };
+    sealed.parts.english = { chars: 10, first: 10, extra: 0, ms: 5000, missed: '' };
+    sealed.parts.pinyin = { ...sealed.parts.english };
+    expect(await repo.saveMailDraft(key, sealed, first, 'first')).toMatchObject({ step: 'seal' });
+    const newest = (await repo.loadMailDraft(key))!;
+    await app.deliverMail(newest);
+    await app.deliverMail(newest);
+    stale.inputs!.english.push([Date.now(), 30, 'a']);
+    expect(
+      await other.saveMailDraft(key, { ...stale, step: 'english' }, stale, 'other'),
+    ).toBeUndefined();
+    expect((await other.mailConflicts(member.id))[0]?.inputs?.english.at(-1)?.[2]).toBe('a');
+    expect(await other.loadMailDraft(key)).toMatchObject({ step: 'delivered' });
+    expect(await other.listSessions(member.id)).toHaveLength(1);
+    expect(await other.listOutbox()).toHaveLength(1);
+  } finally {
+    other.db.close();
+  }
+});
+
+it('邮局回执仅留在标签页且邮袋已换版时保留旧输入并取消无效待办', async () => {
+  const key = `postcard:${member.id}` as const;
+  const original = newMail(makeBottle(1, 4), app.newRun(), []);
+  original.step = 'seal';
+  original.inputs!.english.push([Date.now(), 25, 'a']);
+  const first = (await repo.saveMailDraft(key, original, undefined, 'first'))!;
+  vi.spyOn(repo, 'commitPractice').mockRejectedValueOnce(new Error('quota'));
+  vi.spyOn(repo, 'stagePractice').mockRejectedValueOnce(new Error('quota'));
+  await expect(app.deliverMail(first)).rejects.toThrow('quota');
+  expect(app.recoveryPending).toBe(1);
+  const newDraft = newMail(makeBottle(2, 4), app.newRun(), []);
+  expect(await repo.saveMailDraft(key, newDraft, first, 'second')).toBeDefined();
+  await app.recoverResults();
+  expect(app.recoveryPending).toBe(0);
+  expect(await repo.listSessions(member.id)).toHaveLength(0);
+  expect(await repo.loadMailDraft(key)).toMatchObject({ run: { runId: newDraft.run.runId } });
+  expect((await repo.mailConflicts(member.id))[0]?.inputs?.english.at(-1)?.[2]).toBe('a');
+});
 
 it('交付失败回码头后同页和另一标签续玩都只能重试，旧草稿不能撤销交付或重复计分', async () => {
   const { run, submit } = shellRound();
@@ -319,7 +476,7 @@ it('一次成员历史同时用于勋章、姿势和里程碑，慢备份不阻�
         posture: i < 4 ? posture : undefined,
       },
     });
-  const read = vi.spyOn(repo, 'listSessions');
+  const read = vi.spyOn(repo, 'settlementSessions');
   let finish!: () => void;
   const wait = new Promise<void>((done) => (finish = done));
   const backup = repo.snapshot.bind(repo);
@@ -329,7 +486,7 @@ it('一次成员历史同时用于勋章、姿势和里程碑，慢备份不阻�
   });
   const run = app.newRun();
   const result = await app.finishLesson(lesson, summary(), run);
-  expect(read).toHaveBeenCalledExactlyOnceWith(member.id);
+  expect(read).toHaveBeenCalledExactlyOnceWith(member.id, {});
   expect(result.postureTip).toBe('hunt');
   expect(result.fingerDrill).toBeUndefined();
   expect(result.badges?.map((b) => b.id)).toContain('first-lesson');
@@ -440,9 +597,9 @@ it('加练时授章失败仍可显示提示，备份与成绩照常完成', asyn
 it('历史读取期间更换家庭，同 ID 新成员不会收到旧局的奖励、备份或邀请', async () => {
   const other = new Repo(await openDb({}, familyDbName('other')));
   await other.updateProfile(member);
-  const read = repo.listSessions.bind(repo);
-  vi.spyOn(repo, 'listSessions').mockImplementationOnce(async (id) => {
-    const rows = await read(id);
+  const read = repo.settlementSessions.bind(repo);
+  vi.spyOn(repo, 'settlementSessions').mockImplementationOnce(async (id, badges) => {
+    const rows = await read(id, badges);
     app.family = { ...family, id: 'other' };
     app.repo = other;
     return rows;

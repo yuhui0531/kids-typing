@@ -1,6 +1,7 @@
 <!-- 多人家庭先选成员，再按需编辑当前档案的外观。by AI.Coding -->
 <script lang="ts">
   import { tick } from 'svelte';
+  import OfflineStatus from '../../pwa/OfflineStatus.svelte';
   import { AVATARS, featuredAvatarIds } from '../art';
   import { app } from '../state.svelte';
   import { memberLabel } from '../../activities/islands/history';
@@ -541,6 +542,7 @@
   </form>
 
   <footer class="sheet-footer">
+    <OfflineStatus />
     {#if message || unavailable}
       <p class="error" role="alert">{message || '刚选的样式已被家人使用，请换一个。'}</p>
     {/if}
@@ -667,11 +669,17 @@
   .trigger-info {
     display: grid;
     min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
   }
+  /* 海岛页的顶栏空间有限，允许昵称和同名编号换行以保留区分信息。 */
   .trigger-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    line-height: 1.1;
+  }
+  .member-trigger:not(.prominent) .trigger-name.long {
+    font-size: 0.9em;
   }
   .member-trigger :global(svg) {
     flex: none;
@@ -701,13 +709,6 @@
     .prominent .trigger-info {
       flex: 1;
       container-type: inline-size;
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .prominent .trigger-name {
-      overflow: visible;
-      white-space: normal;
-      text-wrap: balance;
-      overflow-wrap: anywhere;
     }
     .prominent .trigger-name.long {
       font-size: 16px;

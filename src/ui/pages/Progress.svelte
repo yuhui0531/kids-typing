@@ -1,10 +1,11 @@
-<!-- 我的进步：按成员读取全部记录，家长查看时保留只读视角。by AI.Coding -->
+<!-- 我的进步按成员读取摘要与近期明细，家长查看时保留只读视角。by AI.Coding -->
 <script lang="ts">
   import PageHeader from '../components/PageHeader.svelte';
   import type { FamilyItem, VariantExposure } from '../../activities/types';
   import type { KeyStat } from '../../engine/adaptive';
   import type { LessonProgress } from '../../engine/progress';
   import type { Profile, SessionRec } from '../../store/db';
+  import type { ProgressOverview } from '../../store/history';
   import { app } from '../state.svelte';
   import { fingeringLearned, suggestedFinger } from '../../content/fingering';
   import ProgressView from '../components/ProgressView.svelte';
@@ -21,32 +22,52 @@
     memberId: string;
     progress: Record<string, LessonProgress>;
     keyStats: Record<string, KeyStat>;
-    sessions: readonly SessionRec[];
+    overview: ProgressOverview;
+    growth?: readonly SessionRec[];
     variantExposure: Record<string, VariantExposure>;
     familyItems: FamilyItem[];
   } | null>(null);
 
   let failed = $state(false);
+  let growthFailed = $state(false);
   let retry = $state(0);
   app.syncIfStale();
   $effect(() => {
     const id = member?.id;
     void retry;
     void app.dataRev; // 同步拉到新数据时重读
-    if (!id || !app.repo) return;
+    const repo = app.repo;
+    if (!id || !repo) return;
     let live = true;
     failed = false;
+    growthFailed = false;
     void Promise.all([
-      app.repo.getProgress(id),
-      app.repo.getKeyStats(id),
-      app.repo.progressSessions(id),
-      app.repo.getVariantExposure(id),
-      app.repo.listFamilyItems('routebook'),
+      repo.getProgress(id),
+      repo.getKeyStats(id),
+      repo.progressOverview(id, Date.now()),
+      repo.getVariantExposure(id),
+      repo.listFamilyItems('routebook'),
     ])
-      .then(([progress, keyStats, sessions, variantExposure, familyItems]) => {
-        if (live) {
-          data = { memberId: id, progress, keyStats, sessions, variantExposure, familyItems };
-        }
+      .then(([progress, keyStats, overview, variantExposure, familyItems]) => {
+        if (!live) return;
+        const current = {
+          memberId: id,
+          progress,
+          keyStats,
+          overview,
+          variantExposure,
+          familyItems,
+        };
+        data = current;
+        if (overview.growthCount)
+          void repo
+            .progressGrowth(id)
+            .then((growth) => {
+              if (live) data = { ...current, growth };
+            })
+            .catch(() => {
+              if (live) growthFailed = true;
+            });
       })
       .catch(() => {
         if (live) failed = true;
@@ -79,7 +100,7 @@
     {@const finger = viewer
       ? undefined
       : suggestedFinger(
-          data.sessions,
+          data.overview.latest,
           fingeringLearned(data.progress),
           member.settings.postureChecks?.at(-1)?.fingers,
         )}
@@ -87,7 +108,10 @@
       {finger}
       progress={data.progress}
       keyStats={data.keyStats}
-      sessions={data.sessions}
+      snapshot={data.overview}
+      growthSessions={data.growth}
+      {growthFailed}
+      retryGrowth={() => retry++}
       variantExposure={data.variantExposure}
       familyItems={data.familyItems}
       alwaysHint={member.settings.alwaysHint ?? false}

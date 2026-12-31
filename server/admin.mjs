@@ -1,6 +1,6 @@
-// 管理后台 API（/api/admin/*）。管理员与家庭分表、不同 Cookie。family-design 3.3、6.x。
+// 管理后台 API、会话和统计查询的快照授权。by AI.Coding
 import { randomUUID } from 'node:crypto';
-import { tx, prepareNamed } from './db.mjs';
+import { metricsPrivacyRevision, metricsRevision, tx, prepareNamed } from './db.mjs';
 import {
   LIMITS,
   cookie,
@@ -12,14 +12,14 @@ import {
   sha256,
   verifySecret,
 } from './security.mjs';
-import { DAY, parseYmd } from '../src/engine/time';
-import { LESSONS } from '../src/content/lessons';
+import { DAY, dayStart, parseYmd } from '../src/engine/time';
+import { PAGE, readAdminQuery } from './admin-directory.mjs';
+import { createDashboardSnapshots, DASHBOARD_TTL_MS } from './dashboard-snapshots.mjs';
 
-import { computeDashboard, EFF, SAMPLE, FAMSET, NOT_IME } from './dashboard.mjs';
+import { EFF, SAMPLE, FAMSET } from './dashboard.mjs';
 export { EFF, SAMPLE };
 
 const ADMIN_SESSION_MS = 7 * DAY;
-const PAGE = 20;
 /** 自定义范围：from/to 为 'YYYY-MM-DD'（含 to 这一天），最长 366 天 */
 export function parseRange(url, now) {
   const from = parseYmd(url.searchParams.get('from') ?? '');
@@ -29,14 +29,13 @@ export function parseRange(url, now) {
   return { from, end, asOf: Math.min(end, now) };
 }
 
-const COUNTED_LESSONS = JSON.stringify(LESSONS.filter((l) => l.kind !== 'guide').map((l) => l.id));
-
 export function adminRoutes({
   db,
   now,
   fail,
   audit,
   deleteFamily,
+  guardFamilyDeletion,
   memberOut,
   recordOut,
   learningSummary,
@@ -53,7 +52,8 @@ export function adminRoutes({
       fn,
     });
 
-  function auth(req, { allowMustChange = false } = {}) {
+  /** 工作线程返回后只核查会话，避免后台等待中已经退出的请求继续接收行。 */
+  function auth(req, { allowMustChange = false, renew = true, withSession = false } = {}) {
     const token = parseCookies(req.headers.cookie).kt_a;
     if (!token) fail(401, 'login required');
     const h = sha256(token);
@@ -62,11 +62,13 @@ export function adminRoutes({
     const admin = q('SELECT * FROM admins WHERE id = ?').get(login.admin_id);
     if (!admin) fail(401, 'login required', { clear: true });
     if (admin.must_change_pw && !allowMustChange) fail(403, 'must change password');
-    q('UPDATE admin_logins SET expires_at = ? WHERE token_hash = ?').run(
-      now() + ADMIN_SESSION_MS,
-      h,
-    );
-    return admin;
+    if (renew) {
+      q('UPDATE admin_logins SET expires_at = ? WHERE token_hash = ?').run(
+        now() + ADMIN_SESSION_MS,
+        h,
+      );
+    }
+    return withSession ? { admin, session: h } : admin;
   }
   const startSession = (adminId) => {
     const token = newToken();
@@ -137,22 +139,50 @@ export function adminRoutes({
   // ---------- Dashboard ----------
   const rangeOr400 = (url) => parseRange(url, now()) ?? fail(400, 'bad range');
 
-  const dashCache = new Map();
-  const dbChanges = db.prepare('SELECT total_changes() AS value');
+  const snapshots = createDashboardSnapshots(now);
+  /** 普通业务更新使概览缓存失效，隐私修改同时撤销原快照。 */
+  function currentRevision() {
+    const revision = metricsRevision(db);
+    const privacyRevision = metricsPrivacyRevision(db);
+    snapshots.retain(revision, privacyRevision);
+    return { revision, privacyRevision };
+  }
+  const performRead = (query, signal) =>
+    readDashboard ? readDashboard(query, signal) : readAdminQuery(db, query);
+  const rangeKey = ({ from, end, asOf }) => `${from}/${end}/${dayStart(asOf - 1)}`;
+  const overviewBody = (entry, session) => ({
+    ...entry.body,
+    queriedAt: entry.at,
+    snapshot: snapshots.issue(entry, session),
+  });
 
   route('GET', '/api/admin/dashboard', async ({ req, url, signal }) => {
-    auth(req);
-    const range = rangeOr400(url);
-    const key = range.from + '/' + range.end;
-    const hit = dashCache.get(key);
-    const revision = dbChanges.get().value;
-    if (hit && hit.revision === revision && hit.at > now() - 60000) return { body: hit.body };
-    const body = readDashboard ? await readDashboard(range, signal) : computeDashboard(db, range);
-    if (body) {
-      if (dashCache.size >= 50) dashCache.clear();
-      dashCache.set(key, { at: now(), revision, body });
+    const { session } = auth(req, { withSession: true });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const range = rangeOr400(url);
+      const key = rangeKey(range);
+      const { revision } = currentRevision();
+      const hit = snapshots.get(key);
+      if (hit) return { body: overviewBody(hit, session) };
+      const result = await performRead({ ...range, revision, pin: true }, signal);
+      if (!result || signal?.aborted) return { body: undefined };
+      auth(req, { renew: false });
+      const { lease, remainingMs, privacyRevision, ...body } = result;
+      const live = currentRevision();
+      if (privacyRevision !== live.privacyRevision || key !== rangeKey(rangeOr400(url))) continue;
+      // 普通写入期间，可显示本次一致读取的概览，但后续新请求要计算新修订。
+      const cached = snapshots.get(key);
+      const at = now();
+      const entry = cached ?? {
+        at,
+        expiresAt: at + (remainingMs ?? DASHBOARD_TTL_MS),
+        lease,
+        body,
+      };
+      if (!cached && body.revision === live.revision) snapshots.save(key, entry);
+      return { body: overviewBody(entry, session) };
     }
-    return { body };
+    fail(409, 'dashboard data changed');
   });
 
   // 下钻：卡片和列表用同一个家庭集合、时间范围、有效规则和截至时间
@@ -178,7 +208,7 @@ export function adminRoutes({
       where: `m.joined_at < $end AND NOT EXISTS (SELECT 1 FROM records r WHERE r.member_id = m.id AND ${EFF} AND r.started_at >= $from AND r.started_at < $end)`,
     },
     practice: { type: 'record', where: `${EFF} AND r.started_at >= $from AND r.started_at < $end` },
-    cumPractice: { type: 'record', where: `${EFF} AND r.started_at < $end` },
+    cumPractice: { type: 'record', where: `${EFF} AND r.started_at >= 0 AND r.started_at < $end` },
     games: {
       type: 'record',
       where: `r.kind = 'game' AND r.started_at >= $from AND r.started_at < $end`,
@@ -189,107 +219,117 @@ export function adminRoutes({
     },
   };
 
-  const pageOf = (url) => Math.max(1, Number(url.searchParams.get('page')) || 1);
-  const FAMILY_SORT = {
-    created: 'f.created_at',
-    name: 'f.name',
-    members: 'members',
-    active: 'last_active',
-    suspicious: 'suspicious',
-  };
-  const familyRows = (where, params, url) => {
-    const sort = FAMILY_SORT[url.searchParams.get('sort')] ?? 'f.created_at';
-    const dir = url.searchParams.get('dir') === 'asc' ? 'ASC' : 'DESC';
-    const base = `FROM families f WHERE ${where}`;
-    const total = q(`SELECT COUNT(*) n ${base}`).get(params).n;
-    const rows = q(
-      `SELECT f.id, f.name, f.account, f.status, f.created_at createdAt,
-        (SELECT COUNT(*) FROM members m WHERE m.family_id = f.id) members,
-        (SELECT MAX(r.started_at) FROM records r WHERE r.family_id = f.id AND ${EFF}) last_active,
-        (SELECT COUNT(*) FROM records r WHERE r.family_id = f.id AND r.suspicious = 1) suspicious
-       ${base} ORDER BY ${sort} ${dir}, f.id LIMIT ${PAGE} OFFSET ${(pageOf(url) - 1) * PAGE}`,
-    )
-      .all(params)
-      .map(({ last_active, ...r }) => ({ ...r, lastActiveAt: last_active }));
-    return { total, page: pageOf(url), pageSize: PAGE, rows };
-  };
-  const memberRows = (where, params, url) => {
-    const base = `FROM members m JOIN families f ON f.id = m.family_id WHERE ${where}`;
-    const total = q(`SELECT COUNT(*) n ${base}`).get(params).n;
-    const sort =
-      { created: 'm.created_at', active: 'last_active', name: 'm.nickname' }[
-        url.searchParams.get('sort')
-      ] ?? 'm.joined_at';
-    const dir = url.searchParams.get('dir') === 'asc' ? 'ASC' : 'DESC';
-    const rows = q(
-      `SELECT m.*, f.name family_name,
-        (SELECT MAX(r.started_at) FROM records r WHERE r.member_id = m.id AND ${EFF}) last_active,
-        (SELECT COUNT(*) FROM progress p WHERE p.member_id = m.id
-         AND p.lesson_id IN (SELECT value FROM json_each($countedLessons))
-         AND (json_extract(p.data_json, '$.firstPassedAt') IS NOT NULL OR json_extract(p.data_json, '$.provisional') = 1)) passed
-       ${base} ORDER BY ${sort} ${dir}, m.id LIMIT ${PAGE} OFFSET ${(pageOf(url) - 1) * PAGE}`,
-    )
-      .all({ ...params, $countedLessons: COUNTED_LESSONS })
-      .map((m) => ({
-        ...memberOut(m),
-        familyId: m.family_id,
-        familyName: m.family_name,
-        lastActiveAt: m.last_active,
-        passedLessons: m.passed,
-      }));
-    return { total, page: pageOf(url), pageSize: PAGE, rows };
-  };
-  const recordRows = (where, params, url, includeSummary) => {
-    const base = `FROM records r JOIN families f ON f.id = r.family_id JOIN members m ON m.id = r.member_id WHERE ${where}`;
-    const sum = includeSummary
-      ? q(
-          `SELECT COUNT(*) n, COALESCE(SUM(r.duration_ms), 0) ms, SUM(r.first_try_correct) ftc, SUM(r.target_chars) tc,
-        SUM(CASE WHEN ${NOT_IME} THEN r.wpm * r.target_chars END) wn, SUM(CASE WHEN ${NOT_IME} THEN r.target_chars END) wd ${base}`,
-        ).get(params)
-      : null;
-    const total = sum?.n ?? q(`SELECT COUNT(*) n FROM records r WHERE ${where}`).get(params).n;
-    const rows = q(
-      `SELECT r.*, f.name family_name, m.nickname, m.avatar ${base}
-       ORDER BY r.started_at ${url.searchParams.get('dir') === 'asc' ? 'ASC' : 'DESC'}, r.client_id
-       LIMIT ${PAGE} OFFSET ${(pageOf(url) - 1) * PAGE}`,
-    )
-      .all(params)
-      .map((r) => ({
-        ...recordOut(r),
-        familyId: r.family_id,
-        familyName: r.family_name,
-        nickname: r.nickname,
-        avatar: r.avatar,
-      }));
-    return {
-      total,
-      ...(sum && {
-        sum: {
-          ms: sum.ms,
-          accuracy: sum.tc ? sum.ftc / sum.tc : null,
-          wpm: sum.wd ? sum.wn / sum.wd : null,
-        },
-      }),
-      page: pageOf(url),
-      pageSize: PAGE,
-      rows,
-    };
-  };
+  /** 避免异常页码生成非安全整数的 SQL 偏移量。 */
+  function pageOf(url) {
+    const n = Number(url.searchParams.get('page'));
+    return Number.isSafeInteger(n) && n > 0
+      ? Math.min(n, Math.floor(Number.MAX_SAFE_INTEGER / PAGE))
+      : 1;
+  }
 
-  route('GET', '/api/admin/drill', ({ req, url }) => {
-    auth(req);
-    const { from, end } = rangeOr400(url);
-    const d = DRILL[url.searchParams.get('metric')] ?? fail(400, 'bad metric');
-    const params = { $from: from, $end: end };
-    const famFilter = `f.status = 'active' AND f.created_at < $end`;
-    if (d.type === 'family') return { body: familyRows(d.where, params, url) };
-    if (d.type === 'member')
-      return { body: memberRows(`${famFilter} AND ${d.where}`, params, url) };
-    return { body: recordRows(`${famFilter} AND ${d.where}`, params, url, true) };
+  /** worker 保持有界分页，返回前再次核对会话和修订，防止并行查询返回已删资料。 */
+  async function directory(ctx, criteria, getAnchor, cardValue) {
+    const { req, url, signal } = ctx;
+    const query = {
+      kind: 'directory',
+      ...criteria,
+      page: pageOf(url),
+      sort: url.searchParams.get('sort'),
+      dir: url.searchParams.get('dir'),
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      currentRevision();
+      const anchor = getAnchor?.();
+      const result = await performRead(
+        { ...query, revision: anchor?.revision, lease: anchor?.lease },
+        signal,
+      );
+      if (!result || signal?.aborted) return { body: undefined };
+      auth(req, { renew: false });
+      const live = currentRevision();
+      getAnchor?.();
+      if (result.expired) {
+        snapshots.dropLease(anchor?.lease);
+        fail(409, 'dashboard snapshot expired');
+      }
+      if (result.privacyRevision !== live.privacyRevision) continue;
+      const { privacyRevision: _private, rows: source, ...data } = result;
+      const rows =
+        criteria.section === 'members'
+          ? source.map((m) => ({
+              ...(anchor
+                ? {
+                    id: m.id,
+                    name: m.nickname,
+                    avatar: m.avatar,
+                    createdAt: m.created_at,
+                    joinedAt: m.joined_at,
+                  }
+                : memberOut(m)),
+              familyId: m.family_id,
+              familyName: m.family_name,
+              lastActiveAt: m.last_active,
+              passedLessons: m.passed,
+            }))
+          : source;
+      return {
+        body: {
+          ...data,
+          rows,
+          ...(anchor && {
+            asOf: anchor.asOf,
+            queriedAt: anchor.at,
+            snapshotChanged: false,
+            expected: cardValue(anchor.cards),
+          }),
+        },
+      };
+    }
+    fail(409, getAnchor ? 'dashboard snapshot expired' : 'dashboard data changed');
+  }
+
+  route('GET', '/api/admin/drill', (ctx) => {
+    const { req, url } = ctx;
+    const { session } = auth(req, { withSession: true });
+    const range = rangeOr400(url);
+    const { from, end } = range;
+    const metric = url.searchParams.get('metric');
+    const d = Object.hasOwn(DRILL, metric) ? DRILL[metric] : fail(400, 'bad metric');
+    const token = url.searchParams.get('snapshot');
+    // 没有凭证的纯实时 API 链接兼容旧调用；原版本的卡片链接必须返回概览重开。
+    if (
+      !token &&
+      ['snapshot', 'revision', 'asOf', 'expected'].some((key) => url.searchParams.has(key))
+    )
+      fail(409, 'dashboard snapshot expired');
+    const getAnchor = token
+      ? () => snapshots.read(token, session, range) ?? fail(409, 'dashboard snapshot expired')
+      : undefined;
+    const field = url.searchParams.get('field');
+    /** 供下钻展示的卡片值来自服务端快照，不读取链接上的数字。 */
+    function cardValue(cards) {
+      if (metric === 'learning') return cards[field === 'wpm' ? 'wpm' : 'accuracy'].value;
+      const card = cards[metric];
+      if ('value' in card) return card.value;
+      return field === 'ms' ? card.ms : card.n;
+    }
+
+    return directory(
+      ctx,
+      {
+        section: d.type === 'family' ? 'families' : d.type === 'member' ? 'members' : 'records',
+        where: d.type === 'family' ? d.where : `${FAMSET} AND ${d.where}`,
+        params: { $from: from, $end: end },
+        includeSummary: d.type === 'record',
+      },
+      getAnchor,
+      cardValue,
+    );
   });
 
   // ---------- 家庭 ----------
-  route('GET', '/api/admin/families', ({ req, url }) => {
+  route('GET', '/api/admin/families', (ctx) => {
+    const { req, url } = ctx;
     auth(req);
     const conds = ['1 = 1'];
     const params = {};
@@ -304,7 +344,7 @@ export function adminRoutes({
     }
     if (s.get('suspicious') === '1')
       conds.push('EXISTS (SELECT 1 FROM records r WHERE r.family_id = f.id AND r.suspicious = 1)');
-    return { body: familyRows(conds.join(' AND '), params, url) };
+    return directory(ctx, { section: 'families', where: conds.join(' AND '), params });
   });
 
   const ownFamily = (id) =>
@@ -345,6 +385,7 @@ export function adminRoutes({
     ({ req, params }) => {
       const a = auth(req);
       const f = ownFamily(params.id);
+      guardFamilyDeletion(f.id);
       tx(db, () => {
         q('UPDATE families SET status = ?, updated_at = ? WHERE id = ?').run(status, now(), f.id);
         if (status !== 'active') q('DELETE FROM logins WHERE family_id = ?').run(f.id);
@@ -364,10 +405,15 @@ export function adminRoutes({
   route('POST', '/api/admin/families/:id/reset-password', async ({ req, params, body }) => {
     const a = auth(req);
     const f = ownFamily(params.id);
+    guardFamilyDeletion(f.id);
     const reason = String(body.reason ?? '').trim();
     if (!reason || reason.length > 200) fail(400, 'reason required');
     const temp = newCode(3);
     const h = await hashSecret(temp);
+    // 旧请求完成密码散列时，删除可能已经接受或提交。
+    auth(req, { renew: false });
+    ownFamily(f.id);
+    guardFamilyDeletion(f.id);
     tx(db, () => {
       q(
         'UPDATE families SET pw_hash = ?, must_change_pw = 1, temp_until = ?, updated_at = ? WHERE id = ?',
@@ -378,18 +424,19 @@ export function adminRoutes({
     return { body: { tempPassword: temp, expiresAt: now() + DAY } };
   });
 
-  route('DELETE', '/api/admin/families/:id', ({ req, params, body }) => {
+  route('DELETE', '/api/admin/families/:id', async ({ req, params, body }) => {
     const a = auth(req);
     const f = ownFamily(params.id);
     const reason = String(body.reason ?? '').trim();
     if (String(body.confirmName ?? '').trim() !== f.name) fail(400, 'name mismatch');
     if (!reason || reason.length > 200) fail(400, 'reason required');
-    deleteFamily(f.id, { type: 'admin', id: a.id }, reason);
+    await deleteFamily(f.id, { type: 'admin', id: a.id }, reason);
     return { status: 204 };
   });
 
   // ---------- 成员 ----------
-  route('GET', '/api/admin/members', ({ req, url }) => {
+  route('GET', '/api/admin/members', (ctx) => {
+    const { req, url } = ctx;
     auth(req);
     const s = url.searchParams;
     const conds = ['1 = 1'];
@@ -407,7 +454,7 @@ export function adminRoutes({
       conds.push(s.get('active') === '1' ? week : `NOT ${week}`);
       params.$since = now() - 7 * DAY;
     }
-    return { body: memberRows(conds.join(' AND '), params, url) };
+    return directory(ctx, { section: 'members', where: conds.join(' AND '), params });
   });
 
   route('GET', '/api/admin/members/:id', ({ req, params, url }) => {
@@ -430,7 +477,8 @@ export function adminRoutes({
   });
 
   // ---------- 练习记录 ----------
-  route('GET', '/api/admin/records', ({ req, url }) => {
+  route('GET', '/api/admin/records', (ctx) => {
+    const { req, url } = ctx;
     auth(req);
     const s = url.searchParams;
     const conds = ['1 = 1'];
@@ -455,7 +503,12 @@ export function adminRoutes({
       params.$to = to + DAY;
     }
     if (s.get('suspicious') === '1') conds.push('r.suspicious = 1');
-    return { body: recordRows(conds.join(' AND '), params, url, s.get('summary') !== '0') };
+    return directory(ctx, {
+      section: 'records',
+      where: conds.join(' AND '),
+      params,
+      includeSummary: s.get('summary') !== '0',
+    });
   });
 
   route('GET', '/api/admin/records/:member/:client', ({ req, params }) => {

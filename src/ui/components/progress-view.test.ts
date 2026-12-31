@@ -80,6 +80,27 @@ it('孩子和家长都能区分大小写及上档符号，热图不再把不同�
   }
 });
 
+it.each([true, false])('逐键熟练度提供无颜色的说明，家长只读=%s', (readonly) => {
+  const stat = { n: 20, emaErr: 0, emaMs: 400, confusions: {}, updatedAt: 0 };
+  const props = { sessions: [], progress: {}, readonly };
+  const empty = render(ProgressView, { props: { ...props, keyStats: {} } }).body;
+  expect(empty).toContain('暂无逐键练习样本');
+  const keyStats = { f: stat, j: stat, D: { ...stat, emaErr: 0.2 }, d: { ...stat, emaErr: 0.2 } };
+  const { body } = render(ProgressView, { props: { ...props, keyStats } });
+  const list = body.match(/<details class="key-mastery\b[^>]*>[\s\S]+?<\/details>/)?.[0];
+  /** 按物理键取单项，防止不小心比对到了后续键的状态。 */
+  const item = (key: string) =>
+    list?.match(new RegExp(`<li[^>]*data-key="${key}"[^>]*>.*?<\\/li>`, 's'))?.[0];
+  expect(list).toContain('查看逐键熟练度');
+  expect(item('KeyF')).toContain('已较熟练');
+  expect(item('KeyJ')).toContain('已较熟练');
+  expect(item('KeyD')).toContain('优先多练');
+  expect(list?.match(/data-key="KeyD"/g)).toHaveLength(1);
+  expect(item('KeyK')).toContain('暂无样本');
+  expect(body).not.toContain('最熟练');
+  expect(body).not.toContain('还要多练</div>');
+});
+
 it('本周没有有效练习给出引导，保留入门目标、家长只读及首条短练习的秒数', () => {
   const now = Date.now();
   const sample = samples(now)[0]!;

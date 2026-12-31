@@ -2,6 +2,7 @@
 <script lang="ts">
   import { memberLabel } from '../../activities/islands/history';
   import { tick } from 'svelte';
+  import OfflineStatus from '../../pwa/OfflineStatus.svelte';
   import { unlockAudio } from '../../audio/sound';
   import { AVATARS, featuredAvatarIds } from '../art';
   import {
@@ -23,8 +24,22 @@
   import { ownedShowcaseItems, selectedShowcaseItems } from '../showcase';
 
   let wantAdd = $state(false);
-  // 还没有成员就直接选头像；新设备刚登录、正在拉别的设备上的成员时先别弹
-  const adding = $derived(wantAdd || (!app.profiles.length && app.syncState !== 'syncing'));
+  // 未确认云端名单时只显示已存在的本机成员，不把暂时空白的名单当作空家庭。
+  const waitingForRoster = $derived(app.familyRosterPending && !app.profiles.length);
+  const adding = $derived(!app.familyRosterPending && (wantAdd || !app.profiles.length));
+  const rosterHelp = $derived(
+    app.authRequired === 'change'
+      ? '请改密后继续同步。'
+      : app.authRequired
+        ? '请重新登录后继续同步。'
+        : !app.online
+          ? '联网后继续同步。'
+          : app.syncState === 'error'
+            ? '同步中断，可以从上次的位置继续。'
+            : app.syncWaiting
+              ? '家庭档案还在下载，请稍等。'
+              : '同步完成后就能选人。',
+  );
   // 没登录：首页直接是登录框
   const loginFirst = $derived(!app.family);
   // 选人前先看看别的设备上有没有新成员、新成绩
@@ -76,13 +91,15 @@
 
   /** 回车和点击都提交一次，PIN 验证完成后立即清空。 */
   async function start() {
-    if (entering || !avatar || unavailableAvatars.has(avatar)) return;
+    if (entering || app.familyRosterPending || !avatar || unavailableAvatars.has(avatar)) return;
+    const family = app.family?.id;
     entering = true;
     unlockAudio();
     addMsg = '';
     try {
       if (!app.pinOk) await app.verifyPin(pin);
       pin = '';
+      if (app.family?.id !== family || app.familyRosterPending) return;
       await app.createProfile(avatar, name.trim() || undefined);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'appearance in use') app.requestSync(0);
@@ -143,13 +160,29 @@
           <Mascot size={110} dressed={false} />
           <span class="wl-sand"></span>
         </button>
-        <div class="bubble">
-          <div class="say">{adding ? '选一个头像吧！' : '谁来练打字？'}</div>
-          <div class="sub">{adding ? '名字可以不写' : '点一下你的头像就开始'}</div>
+        <div class="bubble" role={waitingForRoster ? 'status' : undefined}>
+          <div class="say">
+            {waitingForRoster ? '同步家庭档案' : adding ? '选一个头像吧！' : '谁来练打字？'}
+          </div>
+          <div class="sub">
+            {waitingForRoster ? rosterHelp : adding ? '名字可以不写' : '点一下你的头像就开始'}
+          </div>
         </div>
       </div>
 
-      {#if adding}
+      {#if waitingForRoster}
+        {#if app.online && (app.authRequired || app.syncState !== 'syncing' || app.syncWaiting)}
+          <button type="button" class="cap btn primary" onclick={() => app.retrySync()}>
+            {app.authRequired === 'change'
+              ? '前往改密'
+              : app.authRequired
+                ? '前往登录'
+                : app.syncState === 'error' || app.syncWaiting
+                  ? '重试同步'
+                  : '继续同步'}
+          </button>
+        {/if}
+      {:else if adding}
         <div class="kids">
           {#each featured as a, i (a)}
             {@const taken = unavailableAvatars.has(a)}
@@ -239,7 +272,7 @@
             {@const badges = selectedShowcaseItems(ownedShowcaseItems(p.badges), p.showcase)}
             <button
               class="kid"
-              aria-label={label}
+              aria-label={p.recoveryLocalOnly ? label + '，档案仅存本机，请家长核对' : label}
               disabled={entering}
               style:--bg={AVATARS[p.avatar]?.bg}
               style:--d="{0.06 * i}s"
@@ -264,18 +297,24 @@
                   <span class="member-number">{label.slice(nickname.length)}</span>
                 {/if}
               </span>
-              <MiniBadgeStrip items={badges} decorative />
+              {#if p.recoveryLocalOnly}
+                <small>仅本机 · 请家长核对</small>
+              {:else}
+                <MiniBadgeStrip items={badges} decorative />
+              {/if}
             </button>
           {/each}
-          <button
-            class="kid add"
-            disabled={entering}
-            style:--d="{0.06 * app.profiles.length}s"
-            onclick={() => (wantAdd = true)}
-          >
-            <span class="plus">+</span>
-            <span class="tag">新的小伙伴</span>
-          </button>
+          {#if !app.familyRosterPending}
+            <button
+              class="kid add"
+              disabled={entering}
+              style:--d="{0.06 * app.profiles.length}s"
+              onclick={() => (wantAdd = true)}
+            >
+              <span class="plus">+</span>
+              <span class="tag">新的小伙伴</span>
+            </button>
+          {/if}
         </div>
       {/if}
       {#if addMsg}<div class="err-msg" role="alert">{addMsg}</div>{/if}
@@ -290,6 +329,7 @@
           <Icon name="lock" size={16} /> 家长区
         </button>
       </footer>
+      <OfflineStatus />
     </div>
   {/if}
   <svg class="wl-sea" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true">

@@ -18,6 +18,7 @@ import {
 } from './stats';
 import { DAY, weekday, weekStart } from './time';
 import { POSTCARD } from './postcard';
+import { imeCpm } from './metrics';
 
 const at = (y: number, m: number, d: number, h = 10) => Date.UTC(y, m - 1, d, h - 8); // UTC+8;
 const s = (
@@ -155,6 +156,14 @@ describe('stats', () => {
     };
     const learned = ['d', 'k'];
     expect(weeklyConfusion([pair], now, learned)).toEqual({ key: 'd', other: 'k', count: 3 });
+    const allCorrect = { ...s(now), perKey: { d: { n: 28, err: 0 } } };
+    expect(weeklyConfusion([pair, allCorrect], now, learned)).toBeNull();
+    const missingEvidence = { ...s(now), perKey: { d: { n: 28, err: 1 } } };
+    expect(weeklyConfusion([pair, missingEvidence], now, learned)).toEqual({
+      key: 'd',
+      other: 'k',
+      count: 3,
+    });
     expect(weeklyConfusion([pair], now, ['d'])).toBeNull();
     expect(
       weeklyConfusion([{ ...pair, sessionConfusions: { d: { D: 3 } } }], now, ['d', 'D']),
@@ -169,6 +178,15 @@ describe('stats', () => {
       { ...pair, refId: '0-2' },
     ])
       expect(weeklyConfusion([row], now, learned)).toBeNull();
+  });
+
+  it('有效的单次中文上屏计作练了一天，零时长不参与速度', () => {
+    const now = at(2026, 11, 26, 20);
+    const complete = { ...s(now), refId: '10-1', durationMs: 0, cpm: 0 };
+    const report = weekReport([complete], {}, 1, now);
+    expect(report.days).toBe(1);
+    expect(report.minutes).toBe(0);
+    expect(imeCpm([complete])).toBeNull();
   });
 
   it('连续天数：今天没练从昨天数，断一天就停', () => {

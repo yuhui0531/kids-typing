@@ -4,6 +4,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { ActiveSample } from '../../engine/rest';
+  import { practiceTicks } from '../practice-ticks';
   import { Session } from '../../engine/session';
   import { CORAL_QUESTIONS } from '../../engine/coral';
   import { focusControl } from '../../input/keyboard';
@@ -298,13 +299,18 @@
   }
 
   const active = new ActiveSample();
+
+  // 输入法暂停或等待起手时不刷新已经冻结的时长。
+  $effect(() =>
+    practiceTicks(phase === 'run', 200, () => {
+      now = performance.now();
+      app.activeTick(active.sample(now, phase === 'run' && document.visibilityState === 'visible'));
+    }),
+  );
+
   onMount(() => {
     // 刚在中文课选择了错词短练，自动聚焦输入框。
     if (review) void start();
-    const tick = setInterval(() => {
-      now = performance.now();
-      app.activeTick(active.sample(now, phase === 'run' && document.visibilityState === 'visible'));
-    }, 200);
     /** 候选窗优先处理 Esc。按钮保留原生空格和回车激活。 */
     const onKey = (e: KeyboardEvent) => {
       if (app.rest || leaving || saveError || restartOpen) return;
@@ -323,7 +329,6 @@
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pagehide', onHide);
     return () => {
-      clearInterval(tick);
       window.removeEventListener('keydown', onKey);
       detachInactive();
       document.removeEventListener('visibilitychange', onVis);

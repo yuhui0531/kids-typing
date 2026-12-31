@@ -6,7 +6,7 @@ import { leaderboard } from '../engine/metrics';
 import { emptyProgress } from '../engine/progress';
 import { openDb, type SessionRec } from './db';
 import { Repo, type ExportData } from './repo';
-import { prepareMemberArchive } from './member-archive';
+import { prepareMemberArchive, reconcilePendingMemberDeletions } from './member-archive';
 
 const members = [
   { id: 'child-a', avatar: 'bear', nickname: '小明' },
@@ -160,7 +160,11 @@ const work = {
 };
 
 /** 模拟已下载并正确回读的本次文件，不请求真实服务器。 */
-async function verifiedArchive(onDelete: (signal: AbortSignal) => Promise<Response>) {
+async function verifiedArchive(
+  onDelete: (signal: AbortSignal, url: string) => Promise<Response>,
+  check?: () => 'pending' | 'cancelled' | 'removed' | 'absent',
+  legacy = false,
+) {
   const profile = await repo.db.get('profiles', 'child-a');
   const data = {
     profile,
@@ -170,10 +174,14 @@ async function verifiedArchive(onDelete: (signal: AbortSignal) => Promise<Respon
     progress: [],
     keyStats: [],
   };
-  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) =>
-    init.method === 'DELETE' ? onDelete(init.signal!) : Response.json({ revision: 'rev-1', data }),
-  );
+  const deletionId = 'fixture-delete';
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (init.method === 'DELETE') return onDelete(init.signal!, url);
+    if (init.method === 'POST' && check) return Response.json({ deletionId, state: check() });
+    return Response.json({ revision: 'rev-1', data, ...(!legacy && { deletionId }) });
+  });
   const archive = await prepareMemberArchive(repo, 'family', 'child-a');
+  expect(await archive.file.text()).not.toContain('fixture-delete');
   expect(await archive.matches(archive.file)).toBe(true);
   return archive;
 }
@@ -234,6 +242,69 @@ it('最终核对到远端响应期间只拦被删成员，删除后拒绝另一�
   }
 });
 
+it('旧家庭服务可导出档案，缺少删除凭据时不请求删除也不保留锁', async () => {
+  const send = vi.fn();
+  const confirm = vi.fn();
+  const archive = await verifiedArchive(send, undefined, true);
+  expect(await archive.file.text()).toContain('member-archive-1');
+  expect(archive.canDelete).toBe(false);
+  await expect(archive.remove(new AbortController(), confirm)).rejects.toThrow(
+    'deletion protocol required',
+  );
+  expect(confirm).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(await repo.pendingMemberDeletions()).toEqual([]);
+  // 下载和本地复核阶段仍可完成此前的同步。
+  await repo.deleteAfterConfirmation('child-a', async () => {
+    expect((await repo.membersHeldFromUpload()).has('child-a')).toBe(false);
+    return false;
+  });
+  await repo.saveFamilyItem(work);
+});
+
+it('发出删除前最终检查抛错时释放同机保护，另一窗口仍可保存', async () => {
+  const send = vi.fn();
+  const archive = await verifiedArchive(send);
+  await expect(
+    archive.remove(new AbortController(), () => {
+      throw new Error('窗口已失去家长权限');
+    }),
+  ).rejects.toThrow('窗口已失去家长权限');
+  expect(send).not.toHaveBeenCalled();
+  expect(await repo.pendingMemberDeletions()).toEqual([]);
+  const other = new Repo(await openDb());
+  try {
+    await other.saveResult('child-a', { session: session('child-a', 11) });
+    expect(await other.listSessions('child-a')).toHaveLength(2);
+  } finally {
+    other.db.close();
+  }
+});
+
+it('恢复后核对明确缺少档案，留存记录与待传并解除旧删除请求保护', async () => {
+  const archive = await verifiedArchive(
+    async (_signal, url) => {
+      expect(url).toMatch(/\/confirmed$/);
+      return Response.json({ error: 'deletion pending' }, { status: 503 });
+    },
+    () => 'absent',
+  );
+  await expect(archive.remove(new AbortController(), () => true)).rejects.toThrow(
+    'deletion pending',
+  );
+  // 模拟恢复期间保留的旧版待传和另一个成员的状态。
+  await repo.db.put('outbox', { clientId: 'kept', ver: 1, memberId: 'child-a', rec: {} });
+  await repo.setMeta('restoreRoster', ['child-b']);
+  expect(await repo.membersHeldFromUpload()).toEqual(new Set(['child-a', 'child-b']));
+  expect(await reconcilePendingMemberDeletions(repo)).toBe(true);
+  expect(await repo.pendingMemberDeletions()).toEqual([]);
+  expect(await repo.getMeta('restoreRoster')).toEqual(['child-b', 'child-a']);
+  expect(await repo.membersHeldFromUpload()).toEqual(new Set(['child-a', 'child-b']));
+  expect(await repo.db.get('profiles', 'child-a')).toMatchObject({ recoveryLocalOnly: true });
+  expect(await repo.listSessions('child-a')).toHaveLength(1);
+  expect(await repo.listOutbox()).toMatchObject([{ memberId: 'child-a', clientId: 'kept' }]);
+});
+
 it('核对前已经排队的草稿令备份失效，不发 DELETE 并恢复写入', async () => {
   const send = vi.fn();
   const archive = await verifiedArchive(send);
@@ -248,25 +319,45 @@ it('核对前已经排队的草稿令备份失效，不发 DELETE 并恢复写�
 
 it('取消、网络中断与重复删除都不会误删或提前解除其他窗口的保护', async () => {
   const controller = new AbortController();
+  const check = vi.fn(() => 'cancelled' as const);
   const archive = await verifiedArchive(async (signal) => {
     await expect(archive.remove(new AbortController(), () => true)).rejects.toThrow();
     await expect(repo.saveFamilyItem(work)).rejects.toThrow();
+    expect(await reconcilePendingMemberDeletions(repo)).toBe(false);
+    expect(check).not.toHaveBeenCalled();
     controller.abort();
     signal.throwIfAborted();
     return Response.json({});
-  });
+  }, check);
   expect(await archive.remove(new AbortController(), () => false)).toBe(false);
   await expect(archive.remove(controller, () => true)).rejects.toThrow();
+  await expect(repo.saveFamilyItem(work)).rejects.toThrow();
+  expect(await reconcilePendingMemberDeletions(repo)).toBe(true);
   await repo.saveFamilyItem(work);
   expect(await repo.listProfiles()).toHaveLength(2);
 });
 
-it('窗口消失后超时恢复写入，过期删除不能再清理新成绩', async () => {
-  const archive = await verifiedArchive(async () => {
+it('服务端删除待确认超过旧保护期限时，另一窗口仍无法保存新成绩', async () => {
+  const other = new Repo(await openDb());
+  const status = { state: 'pending' as 'pending' | 'removed' };
+  try {
+    const archive = await verifiedArchive(
+      async () => Response.json({ error: 'deletion pending' }, { status: 503 }),
+      () => status.state,
+    );
+    await expect(archive.remove(new AbortController(), () => true)).rejects.toThrow(
+      'deletion pending',
+    );
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120000);
-    await repo.saveResult('child-a', { session: session('child-a', 9) });
-    return Response.json({});
-  });
-  await expect(archive.remove(new AbortController(), () => true)).rejects.toThrow();
-  expect(await repo.listSessions('child-a')).toHaveLength(2);
+    await blockedWrites(other);
+    expect(await reconcilePendingMemberDeletions(other)).toBe(false);
+    await blockedWrites(other);
+    expect(await other.listSessions('child-a')).toHaveLength(1);
+    status.state = 'removed';
+    expect(await reconcilePendingMemberDeletions(other)).toBe(true);
+    expect(await other.listSessions('child-a')).toHaveLength(0);
+    expect(await other.listSessions('child-b')).toHaveLength(1);
+  } finally {
+    other.db.close();
+  }
 });

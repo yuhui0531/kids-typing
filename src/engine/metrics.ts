@@ -92,7 +92,7 @@ export const wpm = (rs: readonly RecLite[]) =>
 /** 中文课速度（字/分钟） */
 export const imeCpm = (rs: readonly RecLite[]) =>
   weighted(
-    rs.filter((r) => isSample(r) && isIme(r)),
+    rs.filter((r) => isSample(r) && r.durationMs > 0 && isIme(r)),
     (r) => r.cpm,
   );
 

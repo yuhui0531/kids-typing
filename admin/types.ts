@@ -50,7 +50,17 @@ export type Audit = {
   targetId: string | null;
   reason: string | null;
 };
-export type Page<T> = { rows: T[]; total: number; page: number; pageSize: number };
+export type Page<T> = {
+  rows: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** 仅指标下钻提供列表时间和修订比对结果。 */
+  asOf?: number;
+  queriedAt?: number;
+  snapshotChanged?: boolean;
+  expected?: number | null;
+};
 export type Summary = { ms: number; accuracy: number | null; wpm: number | null };
 export type FamilyDetail = {
   family: Family;
@@ -92,6 +102,9 @@ type Cards = Record<
 };
 export type Dashboard = {
   asOf: number;
+  queriedAt: number;
+  revision: string;
+  snapshot: string;
   cards: Cards;
   unitCleared: { unit: number; members: number }[];
   charts: {

@@ -5,7 +5,7 @@
   import { MediaQuery } from 'svelte/reactivity';
   import { buildDrill, drillWeakKeys } from '../../engine/adaptive';
   import { detectWeakHand, practiceKeyLabel } from '../../engine/stats';
-  import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
+  import { GOAL_MINUTES, today, weekPracticeDays } from '../../engine/goal';
   import { lessonBestsById, unitCleared } from '../../engine/metrics';
   import { weekStart, DAY } from '../../engine/time';
   import { isCleared, prerequisite } from '../../engine/progress';
@@ -60,8 +60,8 @@
   });
   const weekFrom = $derived(weekStart(now));
   const goal = $derived(today(app.sessions, now));
-  const week = $derived(weekMinutes(app.sessions, now));
-  const days = $derived(daysPracticed(week));
+  const week = $derived(weekPracticeDays(app.sessions, now));
+  const days = $derived(week.filter(Boolean).length);
   const intro = $derived(guideMessage(app.progress, days));
   const islandsOpen = $derived(isCleared(app.progress['1-1']));
   const cur = $derived(app.currentLesson);
@@ -301,7 +301,7 @@
           {#if intro}<span>{intro}</span>
           {:else}
             <span>本周练了 {days} 天</span>
-            {#each week as m, i (i)}<i class:y={m > 0}></i>{/each}
+            {#each week as practiced, i (i)}<i class:y={practiced}></i>{/each}
           {/if}
         </div>
       </div>

@@ -14,7 +14,6 @@ import {
   type Json,
 } from './types';
 import { ACTIVITIES, activityContext, replayActivity, replayVersion } from './index';
-import { evaluateProofreadEvidence, type ProofreadTask } from './proofread/logic';
 
 /** 用单调时钟在两个界面刷新之间取按键时刻。 */
 export function activityTime(elapsed: number, lastTick: number, now: number, limit: number) {
@@ -34,36 +33,28 @@ function sameStringList(a: unknown, b: unknown): boolean {
   );
 }
 
-/** 与服务端一样按开局时已学的键构建题目。校对存档中的题号只能用来核对，不能覆盖重放结果。 */
+/** 按开局时已学的键及原版本构建题目，玩法可核验或补足本机恢复依赖。 */
 export function prepareActivityReplay(
   activity: Activity,
   run: ActivityRun,
   progress: Readonly<Record<string, LessonProgress>>,
   familyItem?: ActivityContext['familyItem'],
+  familyId?: string,
 ) {
-  const ctx = activityContext(
+  const context = activityContext(
     progress,
     familyItem,
     { memberId: run.profileId, runId: run.runId },
     run.startedAt,
   );
-  const task = replayVersion(activity, run.activityVer)?.build(run.seed, run.params, ctx);
+  const prepared = activity.draftPolicy?.prepare?.(run, context, familyId);
+  const ctx = prepared?.context ?? context;
+  const replay = replayVersion(activity, run.activityVer);
+  const task = replay?.build(run.seed, run.params, ctx);
   if (task == null) return null;
-  if (activity.id === 'proofread' && run.payload !== null) {
-    const proof = task as ProofreadTask;
-    const saved = run.payload;
-    if (
-      !isPlainObj(saved) ||
-      (saved.itemIds !== undefined &&
-        !sameStringList(
-          saved.itemIds,
-          proof.items.map((item) => item.id),
-        )) ||
-      !evaluateProofreadEvidence(proof, saved, run.elapsedMs)
-    )
-      return null;
-  }
-  return { task, ctx };
+  if (replay?.validateCheckpoint && !replay.validateCheckpoint(task, run.payload, run.elapsedMs))
+    return null;
+  return { task, ctx, draftPatch: prepared?.draftPatch };
 }
 
 /** 区分空局、无法重放和有效成绩，只有有效成绩才进入写盘流程。 */
@@ -72,9 +63,10 @@ export async function settleActivity<T>(
   run: ActivityRun,
   ctx: ActivityContext,
   save: (result: ActivityResult) => Promise<T>,
+  resultFromSave?: (saved: T) => ActivityResult | undefined,
 ) {
   if (
-    (activity.id === 'proofread' || activity.id === 'shadow-lab') &&
+    activity.discardEmptyAtLimit &&
     run.elapsedMs >= activityLimit(activity, run.activityVer) &&
     !hasActivityAction(activity, run.payload)
   )
@@ -86,7 +78,7 @@ export async function settleActivity<T>(
   if (!result) return { status: 'invalid' as const };
   try {
     const saved = await save(result);
-    return { status: 'saved' as const, result, saved };
+    return { status: 'saved' as const, result: resultFromSave?.(saved) ?? result, saved };
   } catch {
     return { status: 'retry' as const, payload: run.payload };
   }

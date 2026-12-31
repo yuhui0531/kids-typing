@@ -13,6 +13,7 @@ import type {
   ActivityContext,
   ActivityEvidence,
   ActivityResult,
+  ActivityRun,
   FamilyItem,
   Json,
 } from '../types';
@@ -465,6 +466,42 @@ function cardBadges(record: ActivityEvidence, result: ActivityResult): string[] 
   return replayCards(task, record.payload, CARD_MS)?.earnedBadges ?? [];
 }
 
+/** 待交付局可使用已核对的本家庭原版本，普通续玩不得重新打开已下架包。 */
+function prepareCardDraft(run: ActivityRun, context: ActivityContext, familyId?: string) {
+  const params = run.params;
+  if (
+    !familyId ||
+    !isObject(params) ||
+    params.kind !== 'custom' ||
+    typeof params.packId !== 'string' ||
+    typeof params.ver !== 'number'
+  )
+    return { context };
+  const { packId, ver } = params;
+  const matches = (item: FamilyItem | undefined): item is FamilyItem =>
+    !!item &&
+    item.familyId === familyId &&
+    item.id === packId &&
+    item.ver === ver &&
+    item.type === 'pack' &&
+    !item.deleted;
+  const current = context.familyItem(packId, ver);
+  const cardPack = matches(current)
+    ? current
+    : run.retryEvidence !== undefined && matches(run.cardPack)
+      ? run.cardPack
+      : undefined;
+  if (!cardPack) return { context };
+  return {
+    context: {
+      ...context,
+      familyItem: (id: string, version?: number) =>
+        id === packId && version === ver ? cardPack : context.familyItem(id, version),
+    },
+    draftPatch: { cardPack },
+  };
+}
+
 export const cardsActivity: Activity<CardsTask> = {
   id: 'cards',
   version: 2,
@@ -482,6 +519,14 @@ export const cardsActivity: Activity<CardsTask> = {
   unlock: (ctx) => ctx.cleared('3-6'),
   unlockHint: '通关 3-6 后开放（古诗与成语卡包需通关 10-1）',
   scoring: 'replay',
+  draftPolicy: {
+    prepare: prepareCardDraft,
+    unavailable: {
+      draft: '这份旧存档打不开，可以重新开一局。',
+      submitted: '无法核对旧卡包的题目或答案。交付记录已保留，可以新开一局内置卡包。',
+      restartWithDefault: true,
+    },
+  },
   durationMs: CARD_MS,
   replay: {
     build: buildCards,

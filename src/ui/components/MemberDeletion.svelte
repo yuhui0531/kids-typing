@@ -17,6 +17,7 @@
   let verified = $state(false);
   let busy = $state(false);
   let deleting = $state(false);
+  let awaiting = $state(false);
   let message = $state('');
   let keepButton: HTMLButtonElement;
   let fileField = $state<HTMLInputElement>();
@@ -28,6 +29,22 @@
   onDestroy(() => {
     live = false;
     deletion?.abort();
+  });
+
+  /** 新开弹窗可以显示另一个标签页或前次会话发出的待核对请求。 */
+  $effect(() => {
+    void app.dataRev;
+    const id = member.id;
+    let current = true;
+    void repo
+      .pendingMemberDeletions()
+      .then((requests) => {
+        if (live && current) awaiting = requests.some((request) => request.id === id);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
   });
 
   /** 等待文件与网络时，切换家庭、重新锁定或关闭窗口都要终止原操作。 */
@@ -49,21 +66,47 @@
     busy = true;
     message = '正在核对同步状态…';
     try {
-      await app.syncNow();
+      const checkingDeletion =
+        awaiting ||
+        (await repo.pendingMemberDeletions()).some((request) => request.id === member.id);
+      await app.recoverResults();
       if (!active()) return;
+      await app.syncNow();
+      if (!active()) {
+        if (
+          checkingDeletion &&
+          live &&
+          repo === app.repo &&
+          !app.profiles.some((p) => p.id === member.id)
+        )
+          onClose();
+        return;
+      }
+      awaiting = (await repo.pendingMemberDeletions()).some((request) => request.id === member.id);
+      if (awaiting) throw new ApiError(503, 'deletion pending');
+      if (app.profiles.find((p) => p.id === member.id)?.recoveryLocalOnly) {
+        message = '恢复后的云端暂缺这个档案，记录仍保留在本机。请先在家长区导出本机记录。';
+        return;
+      }
+      if (checkingDeletion) {
+        message = '删除请求已撤销，档案已保留。';
+        return;
+      }
       if (!app.online || app.syncState !== 'ok' || app.recoveryPending)
         throw new ApiError(409, 'pending archive');
       const result = await prepareMemberArchive(repo, familyId, member.id);
       if (!active()) return;
       downloadFile(result.file, filename);
       archive = result;
-      message = '已发起下载。请从下载位置选回刚才的文件，内容只在本机核对。';
+      message = result.canDelete
+        ? '已发起下载。请从下载位置选回刚才的文件，内容只在本机核对。'
+        : '已发起下载。当前家庭服务需升级后才能删除档案。';
     } catch (error) {
       if (active() && !(await app.onApiError(error))) message = errorText(error);
     } finally {
       busy = false;
       await tick();
-      if (active()) (archive ? fileField : keepButton)?.focus();
+      if (active()) (archive?.canDelete ? fileField : keepButton)?.focus();
     }
   }
 
@@ -72,7 +115,7 @@
     const chosen = input.files?.[0];
     input.value = '';
     verified = false;
-    if (!chosen || !archive || busy) return;
+    if (!chosen || !archive?.canDelete || busy) return;
     busy = true;
     try {
       verified = await archive.matches(chosen);
@@ -91,10 +134,12 @@
 
   /** 确认一次只发送一次。若响应中断，先同步确认状态，禁止盲目重复。 */
   async function remove() {
-    if (busy || !verified || !archive || !active() || !app.online) return;
+    if (busy || !verified || !archive?.canDelete || !active() || !app.online) return;
     busy = deleting = true;
     let requested = false;
     try {
+      await app.recoverResults();
+      if (!active()) return;
       deletion = new AbortController();
       const removed = await archive.remove(deletion, () => {
         if (!active()) return false;
@@ -103,11 +148,15 @@
         return true;
       });
       if (!removed) return;
-      if (repo === app.repo) await app.afterDataReplaced();
+      if (repo === app.repo) await app.afterDataReplaced(false);
       if (live) onClose();
     } catch (error) {
       verified = false;
       archive = undefined;
+      if (requested)
+        awaiting = (await repo.pendingMemberDeletions()).some(
+          (request) => request.id === member.id,
+        );
       if (live && !(await app.onApiError(error)))
         message =
           requested && !(error instanceof ApiError)
@@ -138,7 +187,7 @@
   </div>
   {#if archive}
     <strong>练习 {archive.sessions} 条 · 作品 {archive.works} 件</strong>
-    {#if !verified}
+    {#if archive.canDelete && !verified}
       <label>
         选择刚下载的 JSON 文件
         <input
@@ -162,9 +211,9 @@
       disabled={deleting}
       onclick={onClose}
     >
-      保留档案
+      {awaiting ? '关闭' : '保留档案'}
     </button>
-    {#if verified}
+    {#if verified && archive?.canDelete}
       <button
         type="button"
         class="cap btn small danger"
@@ -180,7 +229,7 @@
         disabled={busy || !app.online}
         onclick={prepare}
       >
-        {archive ? '重新下载' : '下载这个孩子的档案'}
+        {awaiting ? '核对删除结果' : archive ? '重新下载' : '下载这个孩子的档案'}
       </button>
     {/if}
   </div>

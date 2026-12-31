@@ -44,6 +44,8 @@ export interface MailEvidence {
 export interface MailDraft extends Postcard {
   inputs?: MailEvidence['inputs'];
   savedAt?: number;
+  /** 本机邮袋写入版本，旧草稿用 savedAt 对照。 */
+  revision?: string;
   gate?: boolean;
   run: { runId: string; startedAt: number; profileId: string };
   step: 'cover' | Part | 'neighbors' | 'choose' | 'seal' | 'delivered';
@@ -51,6 +53,16 @@ export interface MailDraft extends Postcard {
   wrong: boolean;
   combo: number;
   best: number;
+}
+
+export type MailDraftVersion = Pick<MailDraft, 'run' | 'revision' | 'savedAt'>;
+
+export function sameMailDraftVersion(
+  a: MailDraftVersion | undefined,
+  b: MailDraftVersion | undefined,
+) {
+  if (!a || !b) return a === b;
+  return a.run.runId === b.run.runId && (a.revision ?? a.savedAt) === (b.revision ?? b.savedAt);
 }
 /** 没有旧输入的封面可以从首键开始记录证据。 */
 export function blankMailInputs(): MailEvidence['inputs'] {

@@ -5,12 +5,7 @@
   import ModalSheet from '../components/ModalSheet.svelte';
   import ShellCoin from '../components/ShellCoin.svelte';
   import { onMount, tick, type Component } from 'svelte';
-  import {
-    ACTIVITIES,
-    activityContext,
-    COLLECTIONS,
-    suspiciousActivity,
-  } from '../../activities/index';
+  import { ACTIVITIES, activityContext, COLLECTIONS } from '../../activities/index';
   import {
     activityTime,
     hasHarborProgress,
@@ -35,6 +30,7 @@
   import { SHOWCASE_LIMIT } from '../../engine/member-appearance';
   import { initialActive, snapshotActive } from '../../engine/active-intervals';
   import { ActiveSample } from '../../engine/rest';
+  import { practiceTicks } from '../practice-ticks';
   import { readStashedList } from '../../engine/stash';
   import {
     canOpenRestart,
@@ -47,11 +43,13 @@
   } from '../../engine/restart';
   import { unlockAudio } from '../../audio/sound';
   import { plainShortcut } from '../../input/keyboard';
+  import { routeBookGradeRejectionText } from '../../store/family';
   import { app, type Route } from '../state.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import SyncChip from '../components/SyncChip.svelte';
   import Icon from '../components/Icon.svelte';
   import RestartDialog from '../components/RestartDialog.svelte';
+  import RejectedFamilyDrafts from '../components/RejectedFamilyDrafts.svelte';
   import ActivityEmblem from '../../activities/ActivityEmblem.svelte';
   import { lookStyle } from '../../activities/look';
 
@@ -71,6 +69,10 @@
   // svelte-ignore state_referenced_locally
   const entry = route;
   const activity = ACTIVITIES.get(entry.id);
+  const recoverableItemTypes =
+    activity?.id !== 'route-book'
+      ? Object.keys(activity?.familyItems ?? {}).filter((type) => type !== 'pack')
+      : [];
   const backRoute = $derived<Route>(entry.back?.route ?? { name: 'harbor' });
   const backShortLabel = $derived(entry.back?.label ?? '码头');
   const backButtonLabel = $derived(entry.back ? `回${entry.back.label}` : '回出海码头');
@@ -161,6 +163,8 @@
   const restartMode = $derived(resolveActivityRestartMode(activity, retryEvidence !== undefined));
   const retryMessage = '成绩没有存好，点这里重新结算。';
   let result = $state<ActivityResult>();
+  let resultConflict = $state(false);
+  let resultSuspicious = $state(false);
   let summary = $state<{
     coins: number;
     freshBadgeIds: string[];
@@ -170,6 +174,7 @@
   let showcaseBusy = $state(false);
   let rank = $state<number>();
   let pending = $state<string>();
+  let rejection = $state<string>();
   let blocked = $state<'empty' | 'invalid'>();
   let phase = $state<'loading' | 'ready' | 'run' | 'paused' | 'saving' | 'result'>('loading');
   const interactive = $derived(phase === 'run' && !app.rest && !restarting && !leaving);
@@ -240,7 +245,7 @@
                 (saved.runId === draft.runId &&
                   (saved.retryEvidence !== undefined || saved.elapsedMs >= draft.elapsedMs)))))
         ) {
-          if (!(await repo.runSyncStatus(saved.runId))) draft = saved;
+          if (!(await repo.runSyncStatus(saved.runId, profile.id))) draft = saved;
         }
       } catch {
         // IndexedDB 是主存档。
@@ -323,7 +328,11 @@
         app.route = backRoute;
         return;
       }
-      if (draft && activity) draft = app.restoreActivityDraft(activity, draft);
+      if (draft && activity) {
+        const pending = await repo.pendingActivityPractice(profile.id, draft.runId);
+        if (!currentRequest(mountEpoch)) return;
+        draft = app.restoreActivityDraft(activity, draft, pending);
+      }
       if (draft?.retryEvidence !== undefined && View) start(draft);
       else if (entry.fresh && View) start(entry.id === 'cards' ? draft : undefined);
       else if (entry.resume && View && (draft || (entry.id === 'islands' && entry.params)))
@@ -376,7 +385,7 @@
     }
     const rawParams =
       pendingRestartConfig?.params ?? entry.params ?? activity.params?.(ctx, app.keyStats) ?? null;
-    const initial: ActivityRun = saved
+    let initial: ActivityRun = saved
       ? plainJson(app.restoreActivityDraft(activity, saved))
       : {
           id: activity.id,
@@ -389,17 +398,23 @@
         };
     const replay =
       activity.scoring === 'replay'
-        ? prepareActivityReplay(activity, initial, app.progress, ctx.familyItem)
+        ? prepareActivityReplay(activity, initial, app.progress, ctx.familyItem, app.family?.id)
         : null;
+    const unavailable = activity.draftPolicy?.unavailable;
+    if (unavailable?.submitted && saved && !replay && initial.retryEvidence !== undefined) {
+      draft = initial;
+      incompatibleId = initial.runId;
+      error = unavailable.submitted;
+      return;
+    }
     if (activity.scoring === 'replay' && !replay && initial.retryEvidence === undefined) {
-      if (saved && activity.id === 'proofread') incompatibleId = saved.runId;
+      if (saved && unavailable) incompatibleId = saved.runId;
       error = saved
-        ? activity.id === 'proofread'
-          ? '题目和上次的存档对不上。已保留原存档，可以新开一局。'
-          : '这份旧存档打不开，可以重新开一局。'
+        ? (unavailable?.draft ?? '这份旧存档打不开，可以重新开一局。')
         : '这局暂时不能开始。';
       return;
     }
+    if (replay?.draftPatch) initial = { ...initial, ...plainJson(replay.draftPatch) };
     task = replay?.task ?? null;
     replayContext = replay?.ctx;
     pendingRestartConfig = undefined;
@@ -409,8 +424,10 @@
     app.activitySettled = activity.scoring === 'none' || activity.category === 'family';
     if (app.activitySettled) app.syncIfStale();
     result = summary = undefined;
+    resultConflict = resultSuspicious = false;
     rank = undefined;
     pending = undefined;
+    rejection = undefined;
     blocked = undefined;
     error = initial.retryEvidence !== undefined ? retryMessage : '';
     held = false;
@@ -439,6 +456,12 @@
       stashedDrafts = list;
       incompatibleId = undefined;
       draft = undefined;
+      if (activity?.draftPolicy?.unavailable?.restartWithDefault && activity.params)
+        pendingRestartConfig = {
+          seed: crypto.getRandomValues(new Uint32Array(1))[0]!,
+          activityVer: activity.version,
+          params: activity.params(ctx, app.keyStats),
+        };
       clearJournal();
     } catch {
       if (currentRequest(epoch)) error = '暂时没存好，请再试一次。';
@@ -463,7 +486,9 @@
         return;
       }
       clearJournal();
-      draft = swapped.draft;
+      const pending = await repo.pendingActivityPractice(profile.id, swapped.draft.runId);
+      if (!currentRequest(epoch) || phase !== 'ready') return;
+      draft = app.restoreActivityDraft(activity, swapped.draft, pending);
     } catch {
       if (currentRequest(epoch)) error = '暂时没法恢复刚才那局，请再试一次。';
       return;
@@ -875,13 +900,19 @@
       }
       if (app.route !== entry || restartEpoch !== myEpoch) return;
       const viewing = activity.scoring === 'none';
-      const checked = await settleActivity(activity, submitted, context, async (score) => {
-        if (viewing) {
-          await repo.clearActivityDraft(key, submitted.runId);
-          return;
-        }
-        return app.finishActivity(activity, submitted, score, key);
-      });
+      const checked = await settleActivity(
+        activity,
+        submitted,
+        context,
+        async (score) => {
+          if (viewing) {
+            await repo.clearActivityDraft(key, submitted.runId);
+            return;
+          }
+          return app.finishActivity(activity, submitted, score, key, context);
+        },
+        (saved) => saved?.result,
+      );
       if (app.route !== entry || restartEpoch !== myEpoch) return;
       if (checked.status === 'retry') {
         if (!viewing) run = { ...run, retryEvidence: checked.payload };
@@ -892,6 +923,14 @@
         return;
       }
       if (checked.status !== 'saved') {
+        const pendingError = activity.draftPolicy?.unavailable?.submitted;
+        if (pendingError && retryEvidence !== undefined) {
+          draft = run;
+          incompatibleId = run?.runId;
+          phase = 'ready';
+          error = pendingError;
+          return;
+        }
         blocked =
           activity.scoring === 'replay' && retryEvidence === undefined ? checked.status : undefined;
         phase = 'paused';
@@ -902,7 +941,10 @@
       }
       const saved = checked.saved;
       clearJournal();
+      if (saved) run = saved.run;
       summary = saved ? { coins: saved.coins, ...newActivityBadges(saved) } : undefined;
+      resultConflict = saved?.conflict ?? false;
+      resultSuspicious = saved?.suspicious ?? false;
       result = checked.result;
       phase = 'result';
       app.activitySettled = true;
@@ -944,9 +986,9 @@
     app.route = target;
   }
 
-  onMount(() => {
-    void load();
-    const timer = setInterval(() => {
+  // 暂停、挑选卡包、结算和载入期间无需保留练习时钟。
+  $effect(() =>
+    practiceTicks(interactive && !held, 50, () => {
       if (!run || !interactive || held) return;
       if (!canRunActivity(viewport)) {
         void pause();
@@ -962,7 +1004,11 @@
           if (!app.restAt(pause, resume)) void pause();
         } else if (!activity?.durationMs) void finish(run.payload);
       }
-    }, 50);
+    }),
+  );
+
+  onMount(() => {
+    void load();
     const hide = () => {
       if (phase === 'loading' || restoringId || restarting) pauseOnStart = true;
       if (phase === 'run' && !printing && !redirect) void pause();
@@ -982,7 +1028,6 @@
     const detachInactive = onActivityInterrupted(hide);
     return () => {
       restartEpoch++;
-      clearInterval(timer);
       window.removeEventListener('beforeprint', beforePrint);
       window.removeEventListener('afterprint', afterPrint);
       detachInactive();
@@ -1008,12 +1053,14 @@
       ranked
         ? Promise.all(members.map((member) => repo.listScoredActivities(member, activity.id)))
         : [],
-      repo.runSyncStatus(id),
+      repo.runSyncInfo(id, profile.id),
       repo.listCoinRecords(profile.id),
     ])
-      .then(([groups, status, records]) => {
+      .then(([groups, sync, records]) => {
         if (!live) return;
-        pending = status;
+        pending = sync?.status;
+        rejection =
+          sync?.status === 'rejected' ? routeBookGradeRejectionText(sync.reason) : undefined;
         if (summary) summary = { ...summary, coins: coinsForRun(records, profile.id, id) };
         if (!ranked) return;
         const scores = groups.map((group) =>
@@ -1113,6 +1160,9 @@
     class="pagecol stage"
     class:centered={phase !== 'run' && phase !== 'result' && !islandSaving}
   >
+    {#if recoverableItemTypes.length && (phase === 'ready' || phase === 'run')}
+      <RejectedFamilyDrafts types={recoverableItemTypes} />
+    {/if}
     {#if phase === 'loading'}
       <div class="launch loading" role="status">
         <div class="launch-art" aria-hidden="true">
@@ -1277,7 +1327,9 @@
         {/if}
         {#if pending === 'pending'}<p class="muted">
             本局待同步
-          </p>{:else if pending === 'rejected'}<p class="muted">本局成绩未获确认</p>{/if}
+          </p>{:else if pending === 'rejected'}<p class="muted" role="status">
+            {rejection ?? '本局成绩未获确认'}
+          </p>{/if}
         {#if summary?.newBadgeIds?.length}
           {@const firstNewId = summary.newBadgeIds[0]!}
           {@const alreadyPinned = (app.profile?.showcase ?? []).includes(firstNewId)}
@@ -1416,7 +1468,10 @@
       </ModalSheet>
       {#if phase === 'saving' && !islandSaving}<p role="status">正在保存成绩…</p>{/if}
     {/if}
-    {#if phase === 'result' && run && result && activity && suspiciousActivity(activity.id, run, result)}
+    {#if phase === 'result' && resultConflict}
+      <p role="status">这局已从另一个窗口交付，显示的是先保存的成绩。</p>
+    {/if}
+    {#if phase === 'result' && resultSuspicious}
       <p role="status">本局速度异常，成绩和奖励暂不计入。</p>
     {/if}
     {#if app.familyItemNotice}<p role="status">{app.familyItemNotice}</p>{/if}

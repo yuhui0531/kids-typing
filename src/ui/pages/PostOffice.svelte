@@ -23,6 +23,7 @@
     totals,
     resetMailSegment,
     type MailDraft,
+    type MailDraftVersion,
     type Part,
     typeMail,
   } from '../../engine/postcard';
@@ -30,6 +31,7 @@
   import { ActiveSample } from '../../engine/rest';
   import { coinsForRun } from '../../engine/combo';
   import { app, isMac } from '../state.svelte';
+  import { MailDraftConflict } from '../../store/repo';
   import Stars from '../components/Stars.svelte';
   import SyncChip from '../components/SyncChip.svelte';
   import RestartDialog from '../components/RestartDialog.svelte';
@@ -82,8 +84,13 @@
   let composing = $state(false);
   let last = 0;
   const repo = app.repo!;
-  const key = `postcard:${app.profile!.id}` as const;
-  const tabKey = `postoffice.pending.${app.family!.id}.${app.profile!.id}`;
+  const profileId = app.profile!.id;
+  const key = `postcard:${profileId}` as const;
+  const tabKey = `postoffice.pending.${app.family!.id}.${profileId}`;
+  const writer = crypto.randomUUID();
+  let confirmed: MailDraft | undefined;
+  let conflicts = $state.raw<MailDraft[]>([]);
+  let writeEpoch = 0;
   let unflushed = false;
   let pendingWrite: Promise<void> = Promise.resolve();
   const keyHint = $derived(
@@ -96,24 +103,50 @@
   function checkpoint() {
     if (!unflushed || !draft) return;
     try {
-      sessionStorage.setItem(tabKey, JSON.stringify(draft));
+      const base = confirmed && {
+        run: confirmed.run,
+        revision: confirmed.revision,
+        savedAt: confirmed.savedAt,
+      };
+      sessionStorage.setItem(tabKey, JSON.stringify({ draft, base }));
     } catch {
       /* IndexedDB remains primary. */
     }
   }
   function persist() {
     if (!draft) return Promise.resolve();
-    draft.savedAt = Date.now();
     const snapshot = $state.snapshot(draft);
+    const epoch = writeEpoch;
     unflushed = true;
-    pendingWrite = repo.setMeta(key, snapshot);
-    const write = pendingWrite;
+    const write = pendingWrite
+      .catch(() => {})
+      .then(async () => {
+        if (epoch !== writeEpoch) throw new MailDraftConflict();
+        const base = confirmed;
+        const saved = await repo.saveMailDraft(key, snapshot, base, writer);
+        if (!saved) {
+          writeEpoch++;
+          if (draft && draft.run.runId === snapshot.run.runId) {
+            // 已进入队列的后续按键可能比触发冲突的那次更多，保留最后一份完整输入。
+            const latest = $state.snapshot(draft);
+            await repo.saveMailDraft(key, latest, base, writer);
+          }
+          unflushed = false;
+          await reopenMail();
+          throw new MailDraftConflict();
+        }
+        confirmed = saved;
+      });
+    pendingWrite = write;
     void write
       .then(() => {
         if (pendingWrite === write) unflushed = false;
       })
-      .catch(() => {
-        error = '邮袋暂时没存好，请重试保存。';
+      .catch((cause) => {
+        error =
+          cause instanceof MailDraftConflict
+            ? '邮袋已在另一个窗口更新。冲突时的输入留在下方。'
+            : '邮袋暂时没存好，请重试保存。';
       });
     return write;
   }
@@ -137,25 +170,46 @@
     void persist();
     focusTask();
   }
+  async function reopenMail() {
+    const [current, savedConflicts] = await Promise.all([
+      repo.loadMailDraft(key),
+      repo.mailConflicts(profileId),
+    ]);
+    confirmed = current;
+    draft = current;
+    conflicts = savedConflicts;
+    earned =
+      current?.step === 'delivered'
+        ? coinsForRun(
+            await repo.listCoinRecords(current.run.profileId),
+            current.run.profileId,
+            current.run.runId,
+          )
+        : 0;
+    focusTask();
+  }
   async function load() {
     error = '';
     try {
-      draft = await repo.getMeta(key);
+      await reopenMail();
       // A hard reload can cancel outstanding IndexedDB transactions.
-      let saved: MailDraft | null = null;
+      let saved: MailDraft | undefined;
+      let expected: MailDraftVersion | undefined;
       try {
-        saved = JSON.parse(sessionStorage.getItem(tabKey) ?? 'null');
+        const serialized = JSON.parse(sessionStorage.getItem(tabKey) ?? 'null') as
+          MailDraft | { draft: MailDraft; base?: MailDraftVersion } | null;
+        if (serialized && 'draft' in serialized) ({ draft: saved, base: expected } = serialized);
+        else saved = serialized ?? undefined;
       } catch {
         /* No usable checkpoint. */
       }
-      if (
-        saved?.run.profileId === app.profile?.id &&
-        saved &&
-        (!draft || (saved.savedAt ?? 0) >= (draft.savedAt ?? 0))
-      ) {
-        draft = saved;
-        persist();
-        await pendingWrite;
+      if (saved?.run.profileId === profileId && saved.step !== 'delivered') {
+        const restored = await repo.saveMailDraft(key, saved, expected, writer);
+        if (restored) draft = confirmed = restored;
+        else {
+          await reopenMail();
+          error = '邮袋已在另一个窗口更新。冲突时的输入留在下方。';
+        }
       }
       try {
         sessionStorage.removeItem(tabKey);
@@ -163,13 +217,7 @@
         /* Storage may be disabled. */
       }
       if (!draft) another();
-      else {
-        if (draft.step === 'delivered') {
-          const records = await repo.listCoinRecords(draft.run.profileId);
-          earned = coinsForRun(records, draft.run.profileId, draft.run.runId);
-        }
-        focusTask();
-      }
+      else focusTask();
     } catch {
       error = '暂时打不开邮袋，请再试一次。';
     }
@@ -187,7 +235,6 @@
     const hide = () => {
       last = 0;
       active.sample(performance.now(), false);
-      if (part && draft) void persist();
       checkpoint();
     };
     const onVis = () => {
@@ -297,11 +344,16 @@
     busy = true;
     error = '';
     try {
-      earned = await app.deliverMail($state.snapshot(draft));
-      draft.inputs = undefined;
-      step('delivered');
-    } catch {
-      error = '成绩还没有存好，请再点一次投递。';
+      if (unflushed) await persist();
+      else await pendingWrite;
+      if (confirmed?.step !== 'seal') throw new MailDraftConflict();
+      earned = await app.deliverMail(confirmed);
+      await reopenMail();
+    } catch (cause) {
+      if (cause instanceof MailDraftConflict) {
+        await reopenMail().catch(() => {});
+        error = '邮袋已在另一个窗口更新，请查看当前进度。';
+      } else error = '成绩还没有存好，请再点一次投递。';
     } finally {
       busy = false;
     }
@@ -364,7 +416,11 @@
       unflushed = false;
       segmentRestartOpen = false;
       focusTask();
-    } catch {
+    } catch (cause) {
+      if (cause instanceof MailDraftConflict) {
+        segmentRestartOpen = false;
+        return;
+      }
       draft = prevDraft;
       hintedSyllable = prevHinted;
       showSound = prevShowSound;
@@ -825,7 +881,7 @@
           class="cap btn small"
           onclick={async () => {
             error = '';
-            if (!draft) await load();
+            if (!draft || draft.step === 'delivered') await load();
             else if (draft.step === 'seal') await deliver();
             else persist();
           }}
@@ -833,6 +889,20 @@
           重试
         </button>
       </p>{/if}
+    {#if conflicts.length}
+      <details>
+        <summary>查看其他窗口更新前保留的输入</summary>
+        {#each conflicts as copy (copy.revision)}
+          {#each PARTS as segment (segment)}
+            {@const inputs = copy.inputs?.[segment]}
+            {#if inputs?.length}
+              <p>{PART_NAMES[segment]}</p>
+              <p>{inputs.map((entry) => entry[2]).join('')}</p>
+            {/if}
+          {/each}
+        {/each}
+      </details>
+    {/if}
   </main>
 </section>
 

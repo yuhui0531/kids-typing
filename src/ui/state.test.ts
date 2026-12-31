@@ -1,5 +1,6 @@
 // 验证练习中的只上传如何衔接离开练习后的完整同步。by AI.Coding
 import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
 import { expect, it, vi } from 'vitest';
 import { makeBottle } from '../content/bottle';
 import { LESSONS } from '../content/lessons';
@@ -7,7 +8,7 @@ import { newMail, POSTCARD } from '../engine/postcard';
 import { emptyProgress } from '../engine/progress';
 import { dayStart } from '../engine/time';
 import { familyDbName, openDb } from '../store/db';
-import { ApiError, pullFamily, pushOutbox, setToken } from '../store/family';
+import { ApiError, pullFamily, pushOutbox, setToken, setFamilyHeader } from '../store/family';
 import { Repo } from '../store/repo';
 import { app, AppState } from './state.svelte';
 
@@ -84,6 +85,661 @@ it('地图上传未结束时开始练习，暂缓下载直到离开练习，完�
     push.mockClear();
     pull.mockClear();
     repo.db.close();
+  }
+});
+
+it('下载发出后才进入练习，响应不写档案、不推进游标，离开练习后补拉', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'enter-practice-during-pull'));
+  const local = {
+    id: 'learner',
+    avatar: 'bear',
+    name: '本机资料',
+    createdAt: 1,
+    settings: { sound: true, voice: false, animations: true },
+  };
+  const family = { id: 'sample', name: '样例', account: 'sample' };
+  state.repo = repo;
+  state.family = family;
+  state.route = { name: 'map' };
+  await repo.updateProfile(local);
+  const apply = vi.spyOn(repo, 'applyPull');
+  const pending = Promise.withResolvers<Response>();
+  const payload = () =>
+    Response.json({
+      cursor: 42,
+      members: [{ ...local, memberVersion: 42, name: '云端资料' }],
+      progress: [],
+      keyStats: [],
+      records: [],
+      deleted: [],
+    });
+  const fetcher = vi
+    .fn()
+    .mockReturnValueOnce(pending.promise)
+    .mockImplementation(async () => payload());
+  vi.stubGlobal('fetch', fetcher);
+  const real = await vi.importActual<typeof import('../store/family')>('../store/family');
+  const mockedPull = vi.mocked(pullFamily).mockImplementation(real.pullFamily);
+  const mockedPush = vi.mocked(pushOutbox).mockResolvedValue({ gone: [] });
+  try {
+    const sync = state.syncNow();
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    state.route = { name: 'lesson', lessonId: '1-1' };
+    pending.resolve(payload());
+    await sync;
+    expect(apply).not.toHaveBeenCalled();
+    expect(await repo.getMeta('pullCursor')).toBeUndefined();
+    expect(state.lastSyncAt).toBeUndefined();
+    state.route = { name: 'map' };
+    state.onRouteChange('map');
+    await vi.waitFor(() => expect(state.lastSyncAt).toBeGreaterThan(0));
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(await repo.getMeta('pullCursor')).toBe(42);
+  } finally {
+    mockedPull.mockReset();
+    mockedPush.mockClear();
+    vi.unstubAllGlobals();
+    repo.db.close();
+  }
+});
+
+it('本机显式退出先遮蔽资料和 PIN，慢注销回执不能覆盖随后登录', async () => {
+  const state = new AppState();
+  const family = { id: 'out-old', name: '旧家庭', account: 'out-old' };
+  const next = { id: 'out-new', name: '新家庭', account: 'out-new' };
+  const logout = Promise.withResolvers<Response>();
+  const fetcher = vi.fn().mockReturnValueOnce(logout.promise);
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('BroadcastChannel', undefined);
+  state.localRepo = new Repo(await openDb({}, 'session-epoch-local'));
+  vi.spyOn(state, 'checkSession').mockResolvedValue();
+  try {
+    await state.enterFamily(family, 0, 'old-fixture');
+    state.pinUntil = Date.now() + 60_000;
+    state.route = { name: 'progress' };
+    const signout = state.logout();
+    expect(state.family).toBeNull();
+    expect(state.pinOk).toBe(false);
+    expect(state.route.name).toBe('profiles');
+    await state.enterFamily(next, 0, 'new-fixture');
+    logout.resolve(new Response(null, { status: 204 }));
+    await signout;
+    expect(await state.localRepo.getMeta('currentFamily')).toEqual(next);
+    expect(await state.localRepo.getMeta('familyToken')).toBe('new-fixture');
+    expect(state.family).toEqual(next);
+  } finally {
+    vi.unstubAllGlobals();
+    state.repo?.db.close();
+    state.localRepo.db.close();
+    setToken(undefined);
+  }
+});
+
+it('没有广播通道时，离线退出仍经共享版本锁住另一个标签并保留待传', async () => {
+  const family = { id: 'offline-signout', name: '离线家庭', account: 'offline-signout' };
+  const sentinel = 'kids-typing:family-session-version';
+  const memory = new Map<string, string>();
+  const tabEvents = new EventTarget();
+  vi.stubGlobal('window', tabEvents);
+  vi.stubGlobal('document', new EventTarget());
+  vi.stubGlobal('BroadcastChannel', undefined);
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => memory.set(key, value),
+  });
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+  const first = new AppState();
+  const second = new AppState();
+  vi.spyOn(first, 'checkSession').mockResolvedValue();
+  vi.spyOn(second, 'checkSession').mockResolvedValue();
+  try {
+    await first.init();
+    await first.enterFamily(family, 0, 'offline-fixture');
+    await first.repo?.db.put('outbox', {
+      clientId: 'saved-run',
+      memberId: 'child',
+      ver: 1,
+      rec: {},
+    });
+    await second.init();
+    second.pinUntil = Date.now() + 60000;
+    second.route = { name: 'progress' };
+    expect(second.family).toEqual(family);
+    const oldVersion = memory.get(sentinel);
+    const signingOut = first.logout();
+    expect(memory.get(sentinel)).not.toBe(oldVersion);
+    tabEvents.dispatchEvent(Object.assign(new Event('storage'), { key: sentinel }));
+    expect(second.family).toBeNull();
+    expect(second.pinOk).toBe(false);
+    expect(second.route.name).toBe('profiles');
+    await signingOut;
+    const repo = new Repo(await openDb({}, familyDbName(family.id)));
+    expect(await repo.countOutbox()).toBe(1);
+    repo.db.close();
+  } finally {
+    first.repo?.db.close();
+    second.repo?.db.close();
+    first.localRepo?.db.close();
+    second.localRepo?.db.close();
+    setToken(undefined);
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([false, true])(
+  '全新标签的慢登录不能覆盖另一页已写入的会话（随后退出 %s）',
+  async (logout) => {
+    const first = new AppState();
+    const second = new AppState();
+    const late = { id: 'slow-a', name: '迟到家庭', account: 'slow-a' };
+    const current = { id: 'first-b', name: '先登录家庭', account: 'first-b' };
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.stubGlobal('localStorage', undefined);
+    vi.stubGlobal('BroadcastChannel', undefined);
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal('document', new EventTarget());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 204 })),
+    );
+    vi.spyOn(first, 'checkSession').mockResolvedValue();
+    vi.spyOn(second, 'checkSession').mockResolvedValue();
+    try {
+      await first.init();
+      await second.init();
+      const request = first.accountRequest;
+      await second.enterFamily(current, 0, 'current-token');
+      if (logout) await second.logout();
+      const before = await second.localRepo!.getMeta('familySessionVersion');
+      await first.enterFamily(late, 0, 'late-token', false, request);
+      expect(first.family).toBeNull();
+      expect(first.repo).toBeNull();
+      expect(await second.localRepo!.getMeta('familySessionVersion')).toBe(before);
+      expect(await second.localRepo!.getMeta('currentFamily')).toEqual(
+        logout ? undefined : current,
+      );
+      expect(await second.localRepo!.getMeta('familyToken')).toBe(
+        logout ? undefined : 'current-token',
+      );
+      expect(request.signal.aborted).toBe(true);
+    } finally {
+      first.repo?.db.close();
+      second.repo?.db.close();
+      first.localRepo?.db.close();
+      second.localRepo?.db.close();
+      setToken(undefined);
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it('新标签尚无版本也会响应另一页的登录存储通知', async () => {
+  const first = new AppState();
+  const second = new AppState();
+  const events = new EventTarget();
+  const markers = new Map<string, string>();
+  const family = { id: 'announced', name: '先登录家庭', account: 'announced' };
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  vi.stubGlobal('BroadcastChannel', undefined);
+  vi.stubGlobal('window', events);
+  vi.stubGlobal('document', new EventTarget());
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => markers.get(key) ?? null,
+    setItem: (key: string, value: string) => markers.set(key, value),
+  });
+  vi.spyOn(first, 'checkSession').mockResolvedValue();
+  vi.spyOn(second, 'checkSession').mockResolvedValue();
+  try {
+    await first.init();
+    await second.init();
+    const waiting = first.accountSignal;
+    expect(waiting.aborted).toBe(false);
+    await second.enterFamily(family, 0, 'announced-token');
+    events.dispatchEvent(
+      Object.assign(new Event('storage'), { key: 'kids-typing:family-session-version' }),
+    );
+    expect(waiting.aborted).toBe(true);
+    expect(first.family).toBeNull();
+  } finally {
+    first.localRepo?.db.close();
+    second.repo?.db.close();
+    second.localRepo?.db.close();
+    setToken(undefined);
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['none', 'announced', 'unannounced'])(
+  '退出落盘中断后可重新登录并保护更晚会话（%s）',
+  async (later) => {
+    const sentinel = 'kids-typing:family-session-version';
+    const markers = new Map<string, string>([[sentinel, 'announced-logout']]);
+    const old = { id: 'old-session', name: '已退出家庭', account: 'old-session' };
+    const next = { id: 'new-session', name: '重新登录', account: 'new-session' };
+    const other = { id: 'other-session', name: '更晚登录', account: 'other-session' };
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.stubGlobal('BroadcastChannel', undefined);
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal('document', new EventTarget());
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => markers.get(key) ?? null,
+      setItem: (key: string, value: string) => markers.set(key, value),
+    });
+    const repo = new Repo(await openDb());
+    const reopened = new AppState();
+    const otherTab = new AppState();
+    const checkSession = vi.spyOn(reopened, 'checkSession').mockResolvedValue();
+    vi.spyOn(otherTab, 'checkSession').mockResolvedValue();
+    try {
+      await repo.setMeta('currentFamily', old);
+      await repo.setMeta('familyToken', 'old-token');
+      await repo.setMeta('familySessionVersion', 'old-version');
+      await reopened.init();
+      expect(reopened.family).toBeNull();
+      expect(reopened.repo).toBeNull();
+      expect(checkSession).not.toHaveBeenCalled();
+
+      const waiting = await reopened.beginAccountRequest();
+      if (later !== 'none') {
+        await otherTab.init();
+        const current = await otherTab.beginAccountRequest();
+        await otherTab.enterFamily(other, 0, 'other-token', false, current);
+        if (later === 'unannounced') markers.set(sentinel, 'announced-logout');
+      }
+      const previousVersion = await repo.getMeta('familySessionVersion');
+      await reopened.enterFamily(next, 0, 'new-token', false, waiting);
+      expect(reopened.family).toEqual(later === 'none' ? next : null);
+      expect(await repo.getMeta('currentFamily')).toEqual(later === 'none' ? next : other);
+      expect(await repo.getMeta('familyToken')).toBe(
+        later === 'none' ? 'new-token' : 'other-token',
+      );
+      expect(await repo.getMeta('familySessionVersion')).toBe(
+        later === 'none' ? markers.get(sentinel) : previousVersion,
+      );
+    } finally {
+      reopened.repo?.db.close();
+      reopened.localRepo?.db.close();
+      otherTab.repo?.db.close();
+      otherTab.localRepo?.db.close();
+      repo.db.close();
+      setToken(undefined);
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it('慢档案首次超时后可按更长预算完成同步', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'sync-slower-retry'));
+  state.repo = repo;
+  state.family = { id: 'slow', name: '测试家庭', account: 'slow' };
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
+  const push = vi.mocked(pushOutbox).mockReset().mockResolvedValue({ gone: [] });
+  const delayed = Promise.withResolvers<{ gone: string[] }>();
+  push.mockReturnValueOnce(delayed.promise);
+  const pull = vi.mocked(pullFamily).mockResolvedValue(undefined);
+  try {
+    const pending = state.syncNow();
+    deadline.abort(new DOMException('test deadline', 'TimeoutError'));
+    delayed.resolve({ gone: [] });
+    await pending;
+    expect(state.syncState).toBe('error');
+    expect(state.lastSyncAt).toBeUndefined();
+    await state.syncNow();
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([15000, 30000]);
+    expect(state.syncState).toBe('ok');
+    expect(pull).toHaveBeenCalled();
+  } finally {
+    timeout.mockRestore();
+    push.mockClear();
+    pull.mockClear();
+    repo.db.close();
+  }
+});
+
+it('被动刷新同在途同步合并，续页失败退避期间只允许手动重试抢先', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'passive-sync-backoff'));
+  state.repo = repo;
+  state.family = { id: 'fresh', name: '测试家庭', account: 'fresh' };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const held = Promise.withResolvers<undefined>();
+  const push = vi.mocked(pushOutbox).mockReset().mockResolvedValue({ gone: [] });
+  const pull = vi
+    .mocked(pullFamily)
+    .mockReset()
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValue({});
+  try {
+    const first = state.syncNow('full', 'passive');
+    await vi.waitFor(() => expect(pull).toHaveBeenCalledTimes(1));
+    state.syncIfStale();
+    await vi.advanceTimersByTimeAsync(1);
+    held.reject(new ApiError(503, 'temporarily unavailable'));
+    await first;
+    expect(state.syncState).toBe('error');
+    expect(push).toHaveBeenCalledTimes(1);
+    state.syncIfStale();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(push).toHaveBeenCalledTimes(1);
+    state.retrySync();
+    await vi.waitFor(() => expect(state.syncState).toBe('ok'));
+    expect(push).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(push).toHaveBeenCalledTimes(2);
+  } finally {
+    state.route = { name: 'account' };
+    vi.useRealTimers();
+    push.mockClear();
+    pull.mockClear();
+    repo.db.close();
+  }
+});
+
+it('启动与选人页的被动请求加入同一轮，首轮成功后没有追加空拉', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'passive-sync-join'));
+  state.repo = repo;
+  state.family = { id: 'active', name: '测试家庭', account: 'active' };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const held = Promise.withResolvers<undefined>();
+  const push = vi.mocked(pushOutbox).mockReset().mockResolvedValue({ gone: [] });
+  const pull = vi
+    .mocked(pullFamily)
+    .mockReset()
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValue({});
+  try {
+    const first = state.syncNow('full', 'passive');
+    await vi.waitFor(() => expect(pull).toHaveBeenCalledTimes(1));
+    const joined = state.syncNow('full', 'passive');
+    state.syncIfStale();
+    await vi.advanceTimersByTimeAsync(1);
+    held.resolve(undefined);
+    await Promise.all([first, joined]);
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(pull).toHaveBeenCalledTimes(1);
+  } finally {
+    state.route = { name: 'account' };
+    vi.useRealTimers();
+    push.mockClear();
+    pull.mockClear();
+    repo.db.close();
+  }
+});
+
+it('拉取期间新增的真实待传练习会在成功后接续上传', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'changed-sync-followup'));
+  state.repo = repo;
+  state.family = { id: 'changed', name: '测试家庭', account: 'changed' };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const held = Promise.withResolvers<undefined>();
+  const push = vi
+    .mocked(pushOutbox)
+    .mockReset()
+    .mockResolvedValue({ gone: [] })
+    .mockImplementationOnce(async () => ({ gone: [] }))
+    .mockImplementationOnce(async () => {
+      await repo.ackOutbox([{ clientId: 'new-practice', ver: 1 }]);
+      return { gone: [] };
+    });
+  const pull = vi
+    .mocked(pullFamily)
+    .mockReset()
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValue({});
+  try {
+    const first = state.syncNow();
+    await vi.waitFor(() => expect(pull).toHaveBeenCalledTimes(1));
+    await repo.db.put('outbox', {
+      clientId: 'new-practice',
+      ver: 1,
+      memberId: 'child',
+      rec: {},
+    });
+    state.requestSync(0);
+    await vi.advanceTimersByTimeAsync(1);
+    held.resolve(undefined);
+    await first;
+    await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(state.syncState).toBe('ok'));
+    expect(await repo.countOutbox()).toBe(0);
+  } finally {
+    state.route = { name: 'account' };
+    vi.useRealTimers();
+    push.mockClear();
+    pull.mockClear();
+    repo.db.close();
+  }
+});
+
+it('503 自动重试按五秒到期，回到选人页不会提前或推迟重试', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'passive-retry-deadline'));
+  state.repo = repo;
+  state.family = { id: 'deadline', name: '测试家庭', account: 'deadline' };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const push = vi.mocked(pushOutbox).mockReset().mockResolvedValue({ gone: [] });
+  const pull = vi
+    .mocked(pullFamily)
+    .mockReset()
+    .mockRejectedValueOnce(new ApiError(503, 'temporarily unavailable'))
+    .mockResolvedValue({});
+  try {
+    await state.syncNow('full', 'passive');
+    await vi.advanceTimersByTimeAsync(4900);
+    state.syncIfStale();
+    await vi.advanceTimersByTimeAsync(99);
+    expect(push).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(push).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(state.syncState).toBe('ok'));
+    expect(pull).toHaveBeenCalledTimes(2);
+  } finally {
+    state.route = { name: 'account' };
+    vi.useRealTimers();
+    push.mockClear();
+    pull.mockClear();
+    repo.db.close();
+  }
+});
+
+it('在途拉取已因开课中止，快速回地图仍立即补拉一次', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'rapid-practice-return'));
+  state.repo = repo;
+  state.family = { id: 'rapid', name: '测试家庭', account: 'rapid' };
+  state.route = { name: 'map' };
+  const held = Promise.withResolvers<void>();
+  const push = vi.mocked(pushOutbox).mockReset().mockResolvedValue({ gone: [] });
+  const pull = vi
+    .mocked(pullFamily)
+    .mockReset()
+    .mockImplementationOnce(async (_, signal) => {
+      await held.promise;
+      signal.throwIfAborted();
+      return undefined;
+    })
+    .mockResolvedValue({});
+  try {
+    const first = state.syncNow('full', 'passive');
+    await vi.waitFor(() => expect(pull).toHaveBeenCalledTimes(1));
+    state.route = { name: 'lesson', lessonId: '1-1' };
+    state.route = { name: 'map' };
+    state.onRouteChange('map');
+    held.resolve();
+    await first;
+    await vi.waitFor(() => expect(state.syncState).toBe('ok'));
+    expect(pull).toHaveBeenCalledTimes(2);
+  } finally {
+    state.route = { name: 'account' };
+    push.mockClear();
+    pull.mockClear();
+    repo.db.close();
+  }
+});
+
+it('离线时取消旧请求，恢复联网即开启一轮新的补拉', async () => {
+  vi.useFakeTimers({
+    toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+  });
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  vi.stubGlobal('BroadcastChannel', undefined);
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
+  const windowEvents = new EventTarget();
+  vi.stubGlobal('window', windowEvents);
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+  const state = new AppState();
+  vi.spyOn(state, 'checkSession').mockResolvedValue();
+  const lift = Promise.withResolvers<void>();
+  let firstSignal: AbortSignal | undefined;
+  let restartedAt = 0;
+  const push = vi.mocked(pushOutbox).mockReset().mockResolvedValue({ gone: [] });
+  const pull = vi
+    .mocked(pullFamily)
+    .mockReset()
+    .mockImplementationOnce(async (_, signal) => {
+      firstSignal = signal;
+      await Promise.race([
+        lift.promise,
+        new Promise<never>((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+        ),
+      ]);
+      return undefined;
+    })
+    .mockImplementationOnce(async () => {
+      restartedAt = Date.now();
+      return {};
+    });
+  try {
+    await state.init();
+    await state.enterFamily({ id: 'reconnect', name: '网络恢复测试家庭', account: 'test' });
+    state.route = { name: 'map' };
+    const initial = state.syncNow('full', 'passive');
+    await vi.waitFor(() => expect(firstSignal).toBeDefined());
+    windowEvents.dispatchEvent(new Event('offline'));
+    const onlineAt = Date.now();
+    windowEvents.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(firstSignal?.aborted).toBe(true);
+    await initial;
+    await vi.waitFor(() => expect(state.syncState).toBe('ok'));
+    expect(pull).toHaveBeenCalledTimes(2);
+    expect(restartedAt - onlineAt).toBeLessThanOrEqual(2000);
+  } finally {
+    lift.resolve();
+    state.route = { name: 'account' };
+    state.repo?.db.close();
+    state.localRepo?.db.close();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    push.mockClear();
+    pull.mockClear();
+  }
+});
+
+it('前台空闲的 100 个模拟提交相位均在一分钟内等到下一次拉取', async () => {
+  vi.useFakeTimers({
+    toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+  });
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  vi.stubGlobal('BroadcastChannel', undefined);
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+  const state = new AppState();
+  vi.spyOn(state, 'checkSession').mockResolvedValue();
+  const push = vi.mocked(pushOutbox).mockReset().mockResolvedValue({ gone: [] });
+  const pull = vi.mocked(pullFamily).mockReset().mockResolvedValueOnce({});
+  try {
+    await state.init();
+    await state.enterFamily({ id: 'schedule-phases', name: '轮询测试家庭', account: 'test' });
+    state.route = { name: 'map' };
+    const roundStart = Date.now();
+    await state.syncNow('full', 'passive');
+    const firstFinish = state.lastSyncAt;
+    let received = 0;
+    pull.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      received = Date.now();
+      return {};
+    });
+    await vi.advanceTimersByTimeAsync(39999);
+    expect(pull).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1001);
+    await vi.waitFor(() => expect(state.lastSyncAt).toBeGreaterThan(firstFinish ?? 0));
+    // 相位确定、可复现。此处测轮询和模拟响应，不代表真实联网渲染时延。
+    const waits = Array.from(
+      { length: 100 },
+      (_, i) => received - (roundStart + 1 + ((i * 10427) % 39998)),
+    ).sort((a, b) => a - b);
+    expect(waits[0]).toBeGreaterThanOrEqual(0);
+    expect(waits[94]).toBeLessThanOrEqual(45000);
+    expect(waits[99]).toBeLessThanOrEqual(60000);
+  } finally {
+    state.route = { name: 'account' };
+    state.repo?.db.close();
+    state.localRepo?.db.close();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    push.mockClear();
+    pull.mockClear();
+  }
+});
+
+it('慢页等待超过三十秒仍有反馈，手动重试取消当前请求再启动一轮', async () => {
+  const state = new AppState();
+  const repo = new Repo(await openDb({}, 'slow-pull-retry'));
+  state.repo = repo;
+  state.family = { id: 'slow', name: '测试家庭', account: 'slow' };
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const deadline = vi
+    .spyOn(AbortSignal, 'timeout')
+    .mockImplementation(() => new AbortController().signal);
+  const lift = Promise.withResolvers<void>();
+  let firstSignal: AbortSignal | undefined;
+  const push = vi.mocked(pushOutbox).mockReset().mockResolvedValue({ gone: [] });
+  const pull = vi
+    .mocked(pullFamily)
+    .mockReset()
+    .mockImplementationOnce(async (_, signal) => {
+      firstSignal = signal;
+      await Promise.race([
+        lift.promise,
+        new Promise<never>((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+        ),
+      ]);
+      return undefined;
+    })
+    .mockResolvedValueOnce({});
+  try {
+    const first = state.syncNow('full', 'passive');
+    await vi.waitFor(() => expect(firstSignal).toBeDefined());
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(state.syncWaiting).toBe(true);
+    expect(pull).toHaveBeenCalledTimes(1);
+    state.retrySync();
+    await first;
+    await vi.waitFor(() => expect(state.syncState).toBe('ok'));
+    expect(firstSignal?.aborted).toBe(true);
+    expect(pull).toHaveBeenCalledTimes(2);
+    expect(state.syncWaiting).toBe(false);
+  } finally {
+    lift.resolve();
+    state.route = { name: 'account' };
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    deadline.mockRestore();
+    repo.db.close();
+    push.mockClear();
+    pull.mockClear();
   }
 });
 
@@ -320,9 +976,55 @@ it.each([
   repo.db.close();
 });
 
+it.each([204, 410, 503])('家庭注销迟到回执 %s 不清掉已经换入的家庭及离线数据', async (status) => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const req = Promise.withResolvers<Response>();
+  vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(req.promise));
+  const state = new AppState();
+  const old = { id: 'delete-start', name: '已注销家庭', account: 'former' };
+  const next = { id: 'delete-end', name: '在用家庭', account: 'current' };
+  state.localRepo = new Repo(await openDb());
+  const current = new Repo(await openDb({}, familyDbName(next.id)));
+  try {
+    state.family = old;
+    const previous = new Repo(await openDb({}, familyDbName(old.id)));
+    state.repo = previous;
+    await previous.updateProfile(child);
+    const pending = state.deleteFamily(old.name, 'test-only');
+    previous.db.close();
+    state.repo = current;
+    state.family = next;
+    await current.updateProfile(child);
+    await current.patchSettings(child.id, { sound: false });
+    await state.localRepo.setMeta('currentFamily', next);
+    req.resolve(
+      status === 204
+        ? new Response(null, { status })
+        : Response.json(
+            { error: status === 410 ? 'family deleted' : 'deletion pending' },
+            { status },
+          ),
+    );
+    await pending;
+    expect(state.family?.id).toBe(next.id);
+    expect(await state.localRepo.getMeta('currentFamily')).toEqual(next);
+    expect(await current.listDirtyMembers()).toHaveLength(1);
+    expect((await indexedDB.databases()).some((db) => db.name === familyDbName(old.id))).toBe(
+      status === 503,
+    );
+    expect(await state.onApiError(new ApiError(410, 'family deleted', {}, old.id))).toBe(true);
+    expect(state.family?.id).toBe(next.id);
+  } finally {
+    current.db.close();
+    state.localRepo.db.close();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('切换家庭先中止旧库上传，临时密码登进新家庭后可刷新恢复改密', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const fetcher = vi.fn<typeof fetch>();
+  vi.stubGlobal('indexedDB', new IDBFactory());
   vi.stubGlobal('fetch', fetcher);
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('document', new EventTarget());
@@ -377,6 +1079,8 @@ it('切换家庭先中止旧库上传，临时密码登进新家庭后可刷新�
 
 it('家长设置接口拒绝时保留本机值，PIN 过期要求重新验证', async () => {
   const state = new AppState();
+  state.family = { id: 'settings', name: '设置家庭', account: 'settings' };
+  setFamilyHeader(state.family.id);
   const repo = new Repo(await openDb({}, 'settings-test'));
   state.repo = repo;
   state.pinUntil = Date.now() + 60000;
@@ -393,6 +1097,7 @@ it('家长设置接口拒绝时保留本机值，PIN 过期要求重新验证', 
     await expect(state.setSettings(child.id, { alwaysHint: true })).rejects.toThrow('offline');
     expect((await repo.listProfiles())[0]?.settings).toEqual(child.settings);
   } finally {
+    setFamilyHeader(undefined);
     repo.db.close();
     vi.unstubAllGlobals();
   }

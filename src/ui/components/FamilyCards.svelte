@@ -60,11 +60,7 @@
       password = newPin = '';
       msg = 'PIN 改好了';
     });
-  const deleteFamily = () =>
-    run(async () => {
-      await api('DELETE', '/api/family', { confirmName, password });
-      await app.wipeFamily();
-    });
+  const deleteFamily = () => run(() => app.deleteFamily(confirmName, password));
 </script>
 
 <section class="cap pcard2">

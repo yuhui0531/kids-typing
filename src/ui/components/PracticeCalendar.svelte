@@ -116,10 +116,14 @@
         ' 周' +
         labels[weekday(cell.day)] +
         ' · ' +
-        (cell.minutes === null ? '尚未到来' : formatPracticeTime(cell.minutes))}
+        (cell.minutes === null
+          ? '尚未到来'
+          : cell.practiced && !cell.minutes
+            ? '完成练习，未记录时长'
+            : formatPracticeTime(cell.minutes))}
       <button
         type="button"
-        class={tone(cell.minutes)}
+        class={cell.practiced && !cell.minutes ? 'l1' : tone(cell.minutes)}
         data-day={cell.day}
         disabled={cell.minutes === null}
         tabindex={cell.day === date ? 0 : -1}
@@ -136,7 +140,11 @@
     {/each}
   </div>
   <div class="day-summary" aria-live="polite" aria-atomic="true">
-    <strong>{ymd(date)} · 有效练习 {formatPracticeTime(selected.minutes)}</strong>
+    <strong>
+      {ymd(date)} · {selected.minutes === 0 && selected.rows.some(isEffective)
+        ? '完成练习，未记录时长'
+        : `有效练习 ${formatPracticeTime(selected.minutes)}`}
+    </strong>
     <div class="legend">
       {#each kindKeys as kind (kind)}
         <span>

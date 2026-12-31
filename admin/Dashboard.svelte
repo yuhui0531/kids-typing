@@ -44,12 +44,12 @@
     custom = false;
     location.hash = href('dashboard', { preset: 'custom', from: start, to: end });
   }
-  function drill(metric: string, field: string, value: number | null, asOf: number) {
+  /** 下钻凭证由服务端绑定本次查询的会话、修订和日期。 */
+  function drill(metric: string, field: string, dashboard: Dashboard) {
     return href('drill', {
       metric,
       field,
-      expected: String(value),
-      asOf: String(asOf),
+      snapshot: dashboard.snapshot,
       preset,
       ...range,
     });
@@ -89,7 +89,7 @@
     wau: '本周 ' + ymd(weekStart(last)).slice(5) + ' 至 ' + ymd(last).slice(5),
     mau: '本月 ' + ymd(monthStart(last)).slice(5) + ' 至 ' + ymd(last).slice(5),
   }}
-  <p class="as-of">数据截至 <time>{stamp(d.asOf)}</time>（UTC+8）</p>
+  <p class="as-of">查询时间 <time>{stamp(d.queriedAt)}</time>（UTC+8）</p>
   <!-- 沿用后台既有的统计范围，单列同一时段的活动记录。 -->
   <p class="muted">
     有效练习和活跃度只统计正式课程及加练。游戏与活动另列。
@@ -114,7 +114,7 @@
                   · 禁用 {d.cards.families.disabled}{/if}
               </small>
             {/snippet}
-            {#if metric}<a class="metric" href={drill(metric, field, value, d.asOf)}>
+            {#if metric}<a class="metric" href={drill(metric, field, d)}>
                 {@render body()}<span class="arrow" aria-hidden="true">↗</span>
               </a>
             {:else}<div class="metric">{@render body()}</div>{/if}

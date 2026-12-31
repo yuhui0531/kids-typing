@@ -2,7 +2,8 @@
      上面 6 个大数字；然后 键盘热力图 | 本周练习；速度和准确率 | 十根手指；小岛进度 | 练习日历和时间分配 -->
 <script lang="ts">
   import { keyFor, type FingerId } from '../../engine/fingers';
-  import { daysPracticed, GOAL_MINUTES, today, weekMinutes } from '../../engine/goal';
+  import { GOAL_MINUTES, today, weekMinutes, weekPracticeDays } from '../../engine/goal';
+  import { rows } from '../../engine/layout';
   import { isCleared, type LessonProgress } from '../../engine/progress';
   import { accuracy, inRange } from '../../engine/metrics';
   import { monthDay, weekday, weekStart, ymd } from '../../engine/time';
@@ -10,6 +11,7 @@
   import { fingeringLearned } from '../../content/fingering';
   import { unlockAudio } from '../../audio/sound';
   import type { SessionRec } from '../../store/db';
+  import type { ProgressOverview } from '../../store/history';
   import { ISLES, LESSONS } from '../../content/lessons';
   import {
     formatPracticeTime,
@@ -35,7 +37,7 @@
     totals,
     mailAccuracyLabel,
   } from '../../engine/postcard';
-  import Keyboard from './Keyboard.svelte';
+  import Keyboard, { heatLabel } from './Keyboard.svelte';
   import PracticeCalendar from './PracticeCalendar.svelte';
   import FingerDrillButton from './FingerDrillButton.svelte';
   import Icon from './Icon.svelte';
@@ -46,7 +48,11 @@
   let {
     progress,
     keyStats,
-    sessions,
+    sessions = [],
+    snapshot,
+    growthSessions,
+    growthFailed = false,
+    retryGrowth,
     variantExposure = {},
     familyItems = [],
     alwaysHint = false,
@@ -56,7 +62,11 @@
     progress: Record<string, LessonProgress>;
     keyStats: Record<string, KeyStat>;
     /** 来自 byProfile，按开始时间升序排列 */
-    sessions: readonly SessionRec[];
+    sessions?: readonly SessionRec[];
+    snapshot?: ProgressOverview;
+    growthSessions?: readonly SessionRec[];
+    growthFailed?: boolean;
+    retryGrowth?: () => void;
     variantExposure?: Readonly<Record<string, VariantExposure | undefined>>;
     familyItems?: readonly FamilyItem[];
     alwaysHint?: boolean;
@@ -67,6 +77,10 @@
   const DAYS = ['一', '二', '三', '四', '五', '六', '日'];
   const stats = $derived(Object.entries(keyStats).filter(([k]) => k !== ' '));
   const heat = $derived(keyHeat(keyStats));
+  // 与热图共用物理键位和聚合值，大小写与 Shift 组合在清单里只占一项。
+  const heatKeys = rows('win')
+    .flat()
+    .filter((key) => !key.mod && key.code !== 'Space');
   const shifted = $derived(
     stats
       .filter(([k, s]) => s.n > 0 && keyFor(k)?.shift)
@@ -75,8 +89,9 @@
   const chips = $derived.by(() => {
     const out: { key: string; text: string; bg: string }[] = [];
     const byErr = [...stats].sort((a, b) => b[1].emaErr - a[1].emaErr || a[0].localeCompare(b[0]));
-    const worst = byErr.find(([, s]) => s.n >= 10);
-    if (worst && worst[1].emaErr > 0.05) {
+    const [worst, nextWorst] = byErr.filter(([, s]) => s.n >= 10);
+    const showWorst = worst && worst[1].emaErr > 0.05 && worst[1].emaErr !== nextWorst?.[1].emaErr;
+    if (showWorst) {
       const conf = Object.entries(worst[1].confusions).sort(
         (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
       )[0];
@@ -92,10 +107,12 @@
     const slow = byErr
       .filter(([, s]) => s.n >= 10 && s.emaMs > 0)
       .sort((a, b) => b[1].emaMs - a[1].emaMs)[0];
-    if (slow && slow[1].emaMs > 900 && slow[0] !== worst?.[0])
+    if (slow && slow[1].emaMs > 900 && (!showWorst || slow[0] !== worst?.[0]))
       out.push({ key: slow[0], text: '有点慢', bg: '#FFE9B8' });
-    const best = byErr.filter(([, s]) => s.n >= 20 && s.emaErr <= 0.05).at(-1);
-    if (best) out.push({ key: best[0], text: '最熟练 👍', bg: '#D6F2E2' });
+    const bestKeys = byErr.filter(([, s]) => s.n >= 20 && s.emaErr <= 0.05);
+    const best = bestKeys.at(-1);
+    if (best && best[1].emaErr !== bestKeys.at(-2)?.[1].emaErr)
+      out.push({ key: best[0], text: '最熟练 👍', bg: '#D6F2E2' });
     return out;
   });
   // 页面一直开着跨过 0 点时，"今天"和各个时间窗口跟着更新
@@ -105,9 +122,11 @@
     return () => clearInterval(t);
   });
   const monday = $derived(weekStart(now));
-  const summary = $derived(progressHistory(sessions, monday));
+  const fromSessions = $derived(progressHistory(sessions, monday));
+  const summary = $derived(snapshot ?? fromSessions);
   const recent = $derived(summary.recent);
   const week = $derived(weekMinutes(recent, now));
+  const practiced = $derived(weekPracticeDays(recent, now));
   const todayIdx = $derived(weekday(now));
   const maxMin = $derived(Math.max(1, ...week));
   /** 学习效果样本：完成的有效练习（不算引导课） */
@@ -118,7 +137,8 @@
     avgAcc !== null && prevAcc !== null ? Math.round((avgAcc - prevAcc) * 100) : null,
   );
   const mail = $derived(
-    sessions.filter((s) => s.postcard && s.complete).sort((a, b) => b.startedAt - a.startedAt),
+    snapshot?.mail ??
+      sessions.filter((s) => s.postcard && s.complete).sort((a, b) => b.startedAt - a.startedAt),
   );
   const real = LESSONS.filter((l) => l.kind !== 'guide');
   const cleared = $derived(real.filter((l) => isCleared(progress[l.id])).length);
@@ -129,7 +149,7 @@
     Math.max(0, ...real.filter((l) => !l.ime).map((l) => progress[l.id]?.bestWpm ?? 0)),
   );
   const weekTotal = $derived(week.reduce((a, m) => a + m, 0));
-  const weekDays = $derived(daysPracticed(week));
+  const weekDays = $derived(practiced.filter(Boolean).length);
   const todayGoal = $derived(today(recent, now));
   const kinds = $derived(summary.kinds);
   /** 一共练了多久：有效练习（游戏另算，见时间分配） */
@@ -137,7 +157,7 @@
   const days = $derived(countStreak(summary.days, now));
   const growth = $derived(
     buildGrowthSummary({
-      sessions: summary.activities,
+      sessions: snapshot ? (growthSessions ?? []) : fromSessions.activities,
       familyItems,
       variantExposure,
       ctx: activityContext(progress),
@@ -153,7 +173,7 @@
   const confusion = $derived(weeklyConfusion(recent, now, learned));
   // 有本周专项练习时只保留进步亮点，避免历史累计数据在同屏推荐另一组键。
   const highlights = $derived(
-    progressHighlights(keyStats, sessions, { alwaysHint }).filter(
+    progressHighlights(keyStats, snapshot?.feedback ?? sessions, { alwaysHint }).filter(
       (item) => !confusion || item.icon !== 'target',
     ),
   );
@@ -259,7 +279,7 @@
       <details class="cap mail-report">
         <summary>
           <span class="mail-ico"><Icon name="mail" size={18} /></span>
-          <span>漂流瓶邮局 · 已送达 {mail.length} 封</span>
+          <span>漂流瓶邮局 · 已送达 {snapshot?.mailCount ?? mail.length} 封</span>
         </summary>
         <div class="mail-entries">
           {#each mail.slice(0, 5) as entry (entry.clientId ?? entry.id)}
@@ -346,7 +366,22 @@
       </section>
     {/if}
 
-    {#if triedNewActivities.length}
+    {#if snapshot?.growthCount && !growthSessions}
+      <section class="cap pcard2 growth-notes">
+        <header>
+          <span class="pbadge c-sea"><Icon name="sparkle" /></span>
+          <div class="ttl">出海本领成长</div>
+        </header>
+        {#if growthFailed}
+          <p role="alert">暂时读不出出海学习记录。</p>
+          {#if retryGrowth}<button class="cap btn small" onclick={retryGrowth}>
+              重试读取
+            </button>{/if}
+        {:else}
+          <p role="status">正在读取出海学习记录…</p>
+        {/if}
+      </section>
+    {:else if triedNewActivities.length}
       {@const nudge = growth.gentleRecommendation}
       <section class="cap pcard2 growth-notes">
         <header>
@@ -435,7 +470,9 @@
         <div class="ttl">哪些键还要多练？</div>
         <div class="heatlegend">很熟<span></span>要加油</div>
       </header>
-      {#if finger && !readonly}<div><FingerDrillButton {finger} {sessions} /></div>{/if}
+      {#if finger && !readonly}<div>
+          <FingerDrillButton {finger} sessions={snapshot?.latest ?? sessions} />
+        </div>{/if}
       <div class="heat-scroll"><Keyboard platform={isMac ? 'mac' : 'win'} {heat} /></div>
       <div class="chips">
         {#each chips as c (c.key + c.text)}
@@ -443,9 +480,25 @@
             <b>{practiceKeyLabel(c.key, keyStats)}</b>{c.text}
           </div>
         {:else}
-          <div class="ptip">多练几节课，这里就会告诉你哪些键要加油</div>
+          {#if Object.keys(heat).length}
+            <div class="ptip">多练几节课，这里就会告诉你哪些键要加油</div>
+          {/if}
         {/each}
       </div>
+      {#if Object.keys(heat).length}
+        <details class="key-mastery">
+          <summary>查看逐键熟练度</summary>
+          <ul role="list" aria-label="字母、数字和标点键熟练度">
+            {#each heatKeys as key (key.code)}
+              <li data-key={key.code}>
+                <b>{key.label}</b><span>{heatLabel(heat[key.code])}</span>
+              </li>
+            {/each}
+          </ul>
+        </details>
+      {:else}
+        <p class="ptip">暂无逐键练习样本</p>
+      {/if}
       {#if shifted.length}
         <details class="shift-stats">
           <summary>Shift 组合练习 · 查看各字符的近期错误率</summary>
@@ -492,13 +545,25 @@
         <div class="bars">
           {#each week as m, i (i)}
             <div class:today={i === todayIdx}>
-              <span>{m >= 1 ? `${Math.round(m)}分` : m > 0 ? `${Math.ceil(m * 60)}秒` : ''}</span>
-              <i class:empty={m === 0} style:height="{(m / maxMin) * 100}%"></i>{i === todayIdx
+              <span title={practiced[i] && !m ? '完成练习，未记录时长' : undefined}>
+                {m >= 1
+                  ? `${Math.round(m)}分`
+                  : m > 0
+                    ? `${Math.ceil(m * 60)}秒`
+                    : practiced[i]
+                      ? '完成'
+                      : ''}
+              </span>
+              <i class:empty={!practiced[i]} style:height="{(m / maxMin) * 100}%"></i>{i ===
+              todayIdx
                 ? '今天'
                 : DAYS[i]}
             </div>
           {/each}
         </div>
+        {#if practiced.some((day, i) => day && !week[i])}
+          <p class="ptip">标注「完成」的日期有有效练习，未记录时长。</p>
+        {/if}
       {/if}
       <div class="weeksum">
         <div>
@@ -662,10 +727,30 @@
     font-size: 15px;
     color: var(--ink-soft);
   }
-  .shift-stats summary {
+  .key-mastery {
+    font-size: 15px;
+    color: var(--ink-soft);
+  }
+  :is(.shift-stats, .key-mastery) summary {
     color: var(--ink);
     font-weight: 700;
     cursor: pointer;
+  }
+  .key-mastery ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(7em, 1fr));
+    gap: 6px;
+    margin-top: 10px;
+    padding: 0;
+    list-style: none;
+  }
+  .key-mastery li {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 4px 8px;
+    border-radius: 8px;
+    background: var(--paper);
   }
   .shift-stats div {
     display: flex;

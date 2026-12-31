@@ -15,6 +15,8 @@ ADMIN_USER=root ADMIN_INITIAL_PASSWORD=initial-pass-1 npm run server
 
 另开终端运行 `npm run dev:admin`。在全新的临时库上，`ADMIN_E2E=1 npx playwright test -c admin/playwright.config.ts` 会执行首次改密，创建家庭并验证禁用、启用、重置和删除，截图写到 Playwright 测试输出目录。下次从新的临时库开始。
 
+文件库的概览和列表查询在同一个只读工作线程运行。概览卡片的下钻链接保留该次查询的结果，翻页和排序使用相同数据。新练习上传后可在概览重新查询最新数字。删除、脱敏、家庭状态改变、会话退出、跨日或 60 秒后，旧链接要求返回概览重新查询。服务端最多保留四个只读快照，达到上限或 WAL 扩张时会提前释放快照。
+
 ## 修复分支在 50 万条记录下的测量
 
 以下为 family-admin 合并前的基准。正式站家庭账户使用 /api/sync。

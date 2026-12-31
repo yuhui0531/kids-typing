@@ -13,13 +13,16 @@
   import { coinsForRun, type ScoreBreakdown } from '../../engine/combo';
   import { CORAL_PASS, CORAL_QUESTIONS } from '../../engine/coral';
   import type { CoinRow, SessionRec } from '../../store/db';
+  import type { RunSyncInfo } from '../../store/repo';
   import { detectWeakHand } from '../../engine/stats';
   import { buildDrill } from '../../engine/adaptive';
   import { CHALLENGE_ID, CHALLENGE_UNIT, LESSONS, materialFor } from '../../content/lessons';
   import { accuracyPercent, passLine } from '../../engine/scoring';
+  import { prerequisite } from '../../engine/progress';
   import { displayedSpeed, lessonAdvice } from '../../engine/lesson-feedback';
   import { canUseShortcut, focusControl } from '../../input/keyboard';
   import { app, type LessonResult, type Route } from '../state.svelte';
+  import { resultRunFeedback } from '../result-feedback';
   import Mascot from '../components/Mascot.svelte';
   import Stars from '../components/Stars.svelte';
   import NewBadges from '../components/NewBadges.svelte';
@@ -35,12 +38,25 @@
   const challengePass = Math.round(passLine(CHALLENGE_UNIT) * 100);
   const from = challenge ? dayStart(res.challengeAt!) : 0;
   const boardRef = challenge ? CHALLENGE_ID : res.lessonId;
-  const nextLessonId = challenge ? undefined : res.nextLessonId;
-  const lesson = LESSONS.find((l) => l.id === (res.lessonId ?? res.rescueFor));
+  const nextCandidate = challenge ? undefined : res.nextLessonId;
+  const nextPrerequisite = nextCandidate && prerequisite(nextCandidate, LESSONS);
+  const attemptedLesson = res.lessonId ?? res.rescueFor;
+  const lesson = LESSONS.find((l) => l.id === attemptedLesson);
   const review = res.quickReview;
   // 短练和救援都有明确下一步，不插入另一条练习推荐。
   const hasReview = Boolean(review || res.reviewFor || res.needRescue);
   const advice = lesson && res.kind === 'lesson' ? lessonAdvice(lesson, res.summary) : undefined;
+  let runSync = $state.raw<RunSyncInfo>();
+  const feedback = $derived(resultRunFeedback(runSync, challenge, app.online, res.needRescue));
+  const won = $derived(res.passed && feedback.credited);
+  const canUseLessonProgress = $derived(feedback.credited || feedback.lessonCleared);
+  const nextLessonId = $derived(
+    nextCandidate &&
+      app.isUnlocked(nextCandidate) &&
+      (!nextPrerequisite || nextPrerequisite.id !== attemptedLesson || canUseLessonProgress)
+      ? nextCandidate
+      : undefined,
+  );
   const reviewTargets = review?.ime
     ? [...new Set(review.ime.map((word) => word.hanzi))]
     : review?.weak.map((key) => (key === ' ' ? '空格' : key));
@@ -56,8 +72,7 @@
 
   $effect(() => {
     // 只有里程碑课可能用到终身体验记录。普通结算即使收到同步也不用扫描历史。
-    if (hasReview || !res.passed || !milestoneErrand(res.lessonId, app.activityContext, new Set()))
-      return;
+    if (hasReview || !won || !milestoneErrand(res.lessonId, app.activityContext, new Set())) return;
     const repo = app.repo;
     const id = app.profile?.id;
     const history = res.inviteHistory;
@@ -97,7 +112,7 @@
   const invite = $derived.by(() => {
     if (dismissedHere || hasReview) return undefined;
     return resolveResultInvite({
-      result: res,
+      result: { ...res, passed: won },
       ctx: app.activityContext,
       stats: app.keyStats,
       profile: app.profile,
@@ -162,7 +177,6 @@
   let familyRecords = $state.raw<SessionRec[]>([]);
   let coinRecords = $state.raw<readonly CoinRow[]>([]);
   let ownChallenges = $state.raw<SessionRec[]>([]);
-  let runSync = $state<'pending' | 'rejected' | 'synced'>();
   let reading = $state(true);
   let readFailed = $state(false);
 
@@ -207,13 +221,14 @@
   $effect(() => {
     if (res.reviewFor) return;
     const repo = app.repo;
+    const memberId = app.profile?.id;
     const runId = res.runId;
     void app.pending;
     void app.dataRev;
-    if (!repo) return;
+    if (!repo || !memberId) return;
     let live = true;
     void repo
-      .runSyncStatus(runId)
+      .runSyncInfo(runId, memberId)
       .then((status) => {
         if (live) runSync = status;
       })
@@ -221,9 +236,13 @@
     return () => (live = false);
   });
 
-  const own = $derived(challenge ? inRange(ownChallenges, from, from + DAY) : app.scoredLessons);
+  const excludeCurrentRun = (row: SessionRec) => row.clientId !== res.runId || row.profileId !== me;
+  const own = $derived.by(() => {
+    const records = challenge ? inRange(ownChallenges, from, from + DAY) : app.scoredLessons;
+    return feedback.credited ? records : records.filter(excludeCurrentRun);
+  });
   const best = $derived.by(() => {
-    if (!boardRef || !res.passed || (challenge && (reading || readFailed))) return;
+    if (!boardRef || !won || (challenge && (reading || readFailed))) return;
     const current = own.filter((r) => r.clientId === res.runId);
     const score = lessonBests(current, boardRef).get(me)?.score;
     const previous = lessonBests(
@@ -240,7 +259,8 @@
     if (!boardRef || personal) return [];
     // 本局落盘后即可参榜，下载回来的可疑记录由 lessonBoard 排除。
     const records = challenge ? inRange(familyRecords, from, from + DAY) : familyRecords;
-    return lessonBoard(participants, records, boardRef).filter((r) => r.rank !== null);
+    const candidates = feedback.credited ? records : records.filter(excludeCurrentRun);
+    return lessonBoard(participants, candidates, boardRef).filter((r) => r.rank !== null);
   });
   const myRow = $derived(ranks.find((r) => r.memberId === me));
   const visibleRanks = $derived(ranks.filter((r, i) => i < 3 || r.memberId === me));
@@ -254,11 +274,12 @@
   /** 分清正课、短练和救援，引导孩子回到各自的下一步。 */
   function resultHeadline() {
     if (res.reviewFor) return '短练完成，回到原课吧！';
-    if (challenge) return res.passed ? '挑战过关啦！' : '挑战完成！';
+    if (challenge) return won ? '挑战过关啦！' : '挑战完成！';
+    if (feedback.retry) return '这一轮练完啦！';
     if (res.coralCorrect !== undefined)
       return res.passed ? '珊瑚修好啦！' : '再试一次，就能修好珊瑚';
     if (res.kind === 'drill') return '加练完成！';
-    if (res.needRescue) return lesson?.ime ? '先练练刚才选错的字词' : '这课有点难，先练练弱键';
+    if (feedback.rescue) return lesson?.ime ? '先练练刚才选错的字词' : '这课有点难，先练练弱键';
     if (res.stars === 3 && s.accuracy >= 1) return '太棒了，满分！';
     return ['这一轮练完啦！', '过关啦！', '真厉害！', '太棒了，三颗星！'][res.stars]!;
   }
@@ -290,15 +311,34 @@
   }
 
   const repairAgain = !res.passed && res.coralCorrect !== undefined ? res.coralDrill : undefined;
+  const retry = $derived<Route | undefined>(
+    challenge
+      ? { name: 'drill', challenge: true }
+      : lesson && ((res.kind === 'lesson' && res.passed) || (feedback.retry && res.rescueFor))
+        ? { name: 'lesson', lessonId: lesson.id }
+        : undefined,
+  );
+  const primaryRetry = $derived(
+    feedback.retry && (challenge || (!canUseLessonProgress && !nextLessonId)) ? retry : undefined,
+  );
   /** 单击和键盘入口共用同一操作，短练优先回原课，不受主线进度影响。 */
   function primaryAction(): { label: string; go: () => Route } {
     const id = res.reviewFor;
     if (id) return { label: `回到 ${id} 再试`, go: () => ({ name: 'lesson', lessonId: id }) };
     if (repairAgain) return { label: '↻ 再试一次', go: () => repairAgain };
-    if (res.needRescue) return { label: '去加练 →', go: rescueDrill };
+    if (feedback.retry) {
+      const again = primaryRetry;
+      if (again) return { label: '↻ 再练一次', go: () => again };
+      if (res.kind === 'drill' && res.coralDrill) {
+        const drill = res.coralDrill;
+        return { label: '↻ 再试一次', go: () => drill };
+      }
+    }
+    if (feedback.rescue) return { label: '去加练 →', go: rescueDrill };
     if (res.kind === 'lesson' && !res.passed)
       return { label: '↻ 再来一次', go: () => ({ name: 'lesson', lessonId: lesson!.id }) };
-    if (app.graduated) return { label: '出海码头', go: () => ({ name: 'harbor' }) };
+    if (app.graduated && (attemptedLesson !== LESSONS.at(-1)?.id || canUseLessonProgress))
+      return { label: '出海码头', go: () => ({ name: 'harbor' }) };
     if (nextLessonId)
       return {
         label: `下一课 ${nextLessonId} →`,
@@ -307,12 +347,7 @@
     return { label: '回地图', go: () => ({ name: 'map' }) };
   }
   const primary = $derived(primaryAction());
-  const retry: Route | undefined = challenge
-    ? { name: 'drill', challenge: true }
-    : res.kind === 'lesson' && res.passed
-      ? { name: 'lesson', lessonId: lesson!.id }
-      : undefined;
-  const hasDetails = $derived(Boolean(s.breakdown || boardRef));
+  const hasDetails = $derived(Boolean((feedback.credited && s.breakdown) || boardRef));
   const animated = $derived(
     app.profile?.settings.animations !== false && !prefersReducedMotion.current,
   );
@@ -343,11 +378,30 @@
   const coralTopic =
     s.firstTryCorrect === s.targetChars ? '练重点' : lesson?.ime ? '练错词' : '练错键';
 
+  /** 展开后把明细移进可见内容区，标题和按钮留在原位。 */
+  function revealDetails(event: ToggleEvent) {
+    const details = event.currentTarget as HTMLDetailsElement;
+    const scroller = details.closest<HTMLElement>('.result-scroll');
+    if (!scroller || !details.open) return;
+    const hint = details.querySelector<HTMLElement>('.continue-reading');
+    if (hint) hint.hidden = true;
+    const panel = details.getBoundingClientRect();
+    const viewport = scroller.getBoundingClientRect();
+    const gap = 8;
+    if (hint) hint.hidden = panel.height <= viewport.height - 2 * gap;
+    if (panel.bottom <= viewport.bottom - gap && panel.top >= viewport.top + gap) return;
+    // 放不下整段时先露出标题与第一行，让滚轮和键盘继续阅读。
+    const top = panel.top - viewport.top - gap;
+    const bottom = panel.bottom - viewport.bottom + gap;
+    scroller.scrollBy({ top: top < 0 ? top : Math.min(top, bottom), behavior: 'instant' });
+  }
+
   /** 修饰键和弹层优先，保留按钮、折叠栏原生的空格和回车。 */
   function onkeydown(e: KeyboardEvent) {
     if (app.rest || !canUseShortcut(e)) return;
     if (e.key === ' ' || e.key === 'Enter') {
-      if (e.target instanceof Element && e.target.closest('button, a, summary')) return;
+      if (e.target instanceof Element && e.target.closest('button, a, summary, .result-scroll'))
+        return;
       e.preventDefault();
       app.route = primary.go();
     } else if ((e.key === 'r' || e.key === 'R') && (repairAgain ?? retry)) {
@@ -360,42 +414,34 @@
 <svelte:window {onkeydown} />
 
 {#snippet syncStatus()}
-  {#if app.family && runSync}
-    <div role="status" class="cloud" class:ok={runSync === 'synced'}>
-      <Icon name={runSync === 'synced' ? 'check' : 'cloud'} size={16} />
-      <span>
-        {runSync === 'pending'
-          ? app.online
-            ? '待同步 · 成绩已保存在本机'
-            : '待同步 · 联网后自动上传'
-          : runSync === 'rejected'
-            ? '云端未接受这条成绩 · 记录已保存在本机'
-            : '成绩已存到云端'}
-      </span>
+  {#if app.family && feedback.message && !feedback.retry}
+    <div role="status" class="cloud" class:ok={feedback.saved}>
+      <Icon name={feedback.saved ? 'check' : 'cloud'} size={16} />
+      <span>{feedback.message}</span>
     </div>
   {/if}
 {/snippet}
 
+{#snippet continueReading()}
+  <p class="continue-reading" hidden>向下滚动查看全部明细。</p>
+{/snippet}
+
 <section class="screen on" id="result">
-  <div
-    class="cap rcard"
-    class:has-details={hasDetails}
-    class:with-badges={hasDetails && res.badges?.length}
-    class:won={res.passed}
-  >
+  <div class="cap rcard" class:has-details={hasDetails} class:won>
     <header class="result-hero">
-      {#if res.passed && animated}
+      {#if won && animated}
         <div class="confetti" aria-hidden="true">
           {#each { length: 16 } as _, i (i)}<i></i>{/each}
         </div>
       {/if}
       <div class="rmascot">
-        <Mascot cheer={res.passed ? 1 : 0} {animated} size={96} />
+        <Mascot cheer={won ? 1 : 0} {animated} size={96} />
       </div>
       <div class="result-title">
         {#if kicker}<span class="hero-kicker">{kicker}</span>{/if}
         <h1 class="h1" tabindex="-1" use:focusControl>{resultHeadline()}</h1>
-        {#if res.kind === 'lesson' && res.passed}<Stars n={res.stars} size={48} />{/if}
+        {#if res.kind === 'lesson' && won}<Stars n={res.stars} size={48} />{/if}
+        {#if feedback.retry}<p class="advice" role="status">{feedback.message}</p>{/if}
         {#if advice}<p class="advice">{advice}</p>{/if}
         {#if reviewTargets?.length}
           <p class="practice-targets">先练稳 <b>{reviewTargets.join('、')}</b> · 短练不计分</p>
@@ -407,209 +453,225 @@
       </div>
     </header>
 
-    <div class="tiles">
-      {#each statTiles as t (t.l)}
-        <div class="stat">
-          <span class="pbadge {t.tone}"><Icon name={t.icon} size={22} /></span>
-          <div>
-            <div class="v">{t.v}</div>
-            <div class="l">{t.l}</div>
-          </div>
-        </div>
-      {/each}
-    </div>
-
-    <div class="result-main">
-      {#if res.coralCorrect !== undefined}
-        <p class="result-note">
-          首次答对了 {res.coralCorrect}/{CORAL_QUESTIONS} 题 · 答对 {CORAL_PASS} 题就能修好
-        </p>
-      {/if}
-      {#if res.unlocked}
-        <div class="unlock">
-          <div class="unlock-id">{res.unlocked.id}</div>
-          <div class="unlock-text">
-            <b>新关卡解锁！</b>
-            <span>{res.unlocked.title}</span>
-          </div>
-          <Icon name="sparkles" size={26} />
-        </div>
-      {/if}
-      {#if res.postureTip}
-        <div class="posture-tip">
-          <Mascot cheer={0} size={44} dressed={false} />
-          <p>
-            <b>小八说</b>
-            {res.postureTip === 'hunt'
-              ? '小手指们也想上场！下一局先摸摸 F 和 J 的小凸点。'
-              : '眼睛看屏幕，小手自己找键～'}
-          </p>
-        </div>
-      {/if}
-      {#if invite}
-        <div
-          class="cap practice-invite"
-          style={invite.activityId ? lookStyle(invite.activityId) : undefined}
-        >
-          <div class="invite-icon">
-            {#if invite.activityId}
-              <ActivityEmblem id={invite.activityId} size={44} />
-            {:else}
-              <span class="pbadge c-sea"><Icon name="target" size={20} /></span>
-            {/if}
-          </div>
-          <div class="invite-body">
-            <span class="invite-kicker">{invite.kicker}</span>
-            <p>{invite.text}</p>
-          </div>
-          <div class="invite-actions">
-            <button
-              type="button"
-              class="cap btn small invite-dismiss"
-              onclick={() => void dismissInvite(invite.errandKey)}
-            >
-              今天到这儿
-            </button>
-            <button class="cap btn small invite-go" onclick={() => goInvite(invite.route)}>
-              {invite.label} →
-            </button>
-          </div>
-        </div>
-      {/if}
-      {#if res.badges?.length}
-        <details class="badge-group">
-          <summary>新章 × {res.badges.length}</summary>
-          <NewBadges badges={res.badges} />
-        </details>
-      {/if}
-      {#if res.rescueFor}
-        <p class="result-note">可以往后走了，以后记得回来重练 {res.rescueFor}</p>
-      {/if}
-      {#if res.saveNotice}<p class="result-note" role="status">{res.saveNotice}</p>{/if}
-      {#if res.backup}
-        {#await res.backup then ok}
-          {#if !ok}<p class="result-note" role="status">成绩已保存在本机，自动备份未完成。</p>{/if}
-        {/await}
-      {/if}
-      {#if !s.breakdown}{@render syncStatus()}{/if}
-    </div>
-
-    {#if hasDetails}
-      <div class="result-details">
-        {#if s.breakdown}
-          <section class="result-panel" aria-label="分数明细">
-            <div class="score-total">
-              <span>本局总分</span>
-              <strong>{s.breakdown.total}</strong>
-              {#if best}
-                <b class="record">
-                  <Icon name="trophy" size={16} />
-                  新纪录！{best.gain === undefined ? '' : `比上次多 ${best.gain} 分`}
-                </b>
-              {/if}
-              {@render syncStatus()}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (独立滚动区需要接收键盘焦点才能翻阅末行) -->
+    <div
+      class="result-scroll"
+      class:with-badges={hasDetails && feedback.credited && res.badges?.length}
+      role="region"
+      aria-label="结算内容"
+      tabindex="0"
+    >
+      <div class="tiles">
+        {#each statTiles as t (t.l)}
+          <div class="stat">
+            <span class="pbadge {t.tone}"><Icon name={t.icon} size={22} /></span>
+            <div>
+              <div class="v">{t.v}</div>
+              <div class="l">{t.l}</div>
             </div>
-            {#if res.passed && !reading && !readFailed && coins > 0}
-              <div class="coins">
-                <ShellCoin size={22} />
-                <b>本局获得 {coins} 枚贝壳币</b>
-              </div>
-            {/if}
-            {#if challenge && !res.passed}
-              <p class="muted">准确率到 {challengePass}% 就能过关拿贝壳币！</p>
-            {:else if boardRef && !res.passed}
-              <p class="muted">{personal ? '过关后可计入个人前三局' : '过关后可参加本关家庭榜'}</p>
-            {/if}
-            <details>
-              <summary>分数明细</summary>
-              <dl class="score-parts">
-                {#each scoreParts as [key, label] (key)}
-                  {@const value = s.breakdown[key]}
-                  {#if value !== 0 || key === 'chars' || key === 'accuracy'}
-                    <div>
-                      <dt>{label}</dt>
-                      <dd>{value > 0 ? '+' : ''}{value}</dd>
-                    </div>
-                  {/if}
-                {/each}
-              </dl>
-            </details>
-          </section>
+          </div>
+        {/each}
+      </div>
+
+      <div class="result-main">
+        {#if res.coralCorrect !== undefined}
+          <p class="result-note">
+            首次答对了 {res.coralCorrect}/{CORAL_QUESTIONS} 题 · 答对 {CORAL_PASS} 题就能修好
+          </p>
         {/if}
-        {#if boardRef}
-          <section class="result-panel ranks">
-            {#if personal && !challenge}
-              <details>
-                <summary>个人前三局</summary>
-                {@render rankList()}
-              </details>
-            {:else}
-              <h2>
-                <Icon name="trophy" size={18} />
-                {challenge
-                  ? personal
-                    ? '今日挑战 · 个人前三局'
-                    : '今日家庭挑战榜 · 各人最佳'
-                  : '本关家庭榜 · 各人最佳'}
-              </h2>
-              {@render rankList()}
-            {/if}
-            {#snippet rankList()}
-              {#if challenge && !personal}
-                <p class="muted">各练各的弱键</p>
-              {/if}
-              {#if personal && challenge && (reading || readFailed)}
-                <p class="muted">{reading ? '正在读取成绩…' : '暂时读不出成绩'}</p>
-              {:else if personal && mine.length}
-                <ol>
-                  {#each mine as entry, index (entry.clientId ?? entry.id ?? index)}
-                    {@const { month, day } = monthDay(entry.startedAt)}
-                    <li class:current={entry.clientId === res.runId}>
-                      <b class="rank-no">{index + 1}</b>
-                      <span>
-                        {entry.clientId === res.runId ? '这一局' : `${month}月${day}日`}
-                      </span>
-                      <b class="rank-score">{entry.score} 分</b>
-                    </li>
-                  {/each}
-                </ol>
-              {:else if !personal && ranks.length}
-                <ol>
-                  {#each visibleRanks as row (row.memberId)}
-                    <li class:current={row.memberId === me}>
-                      <b class="rank-no">{row.rank}</b>
-                      <Avatar name={row.avatar} size={28} />
-                      <span>
-                        {row.nickname ?? '小伙伴'}{row.memberId === me ? '（我）' : ''}
-                      </span>
-                      <b class="rank-score">{row.value} 分</b>
-                    </li>
-                  {/each}
-                </ol>
-                {#if gap !== undefined}<p class="muted">离上一名还差 {gap} 分</p>{/if}
+        {#if feedback.credited && res.unlocked && app.isUnlocked(res.unlocked.id)}
+          <div class="unlock">
+            <div class="unlock-id">{res.unlocked.id}</div>
+            <div class="unlock-text">
+              <b>新关卡解锁！</b>
+              <span>{res.unlocked.title}</span>
+            </div>
+            <Icon name="sparkles" size={26} />
+          </div>
+        {/if}
+        {#if res.postureTip}
+          <div class="posture-tip">
+            <Mascot cheer={0} size={44} dressed={false} />
+            <p>
+              <b>小八说</b>
+              {res.postureTip === 'hunt'
+                ? '小手指们也想上场！下一局先摸摸 F 和 J 的小凸点。'
+                : '眼睛看屏幕，小手自己找键～'}
+            </p>
+          </div>
+        {/if}
+        {#if invite}
+          <div
+            class="cap practice-invite"
+            style={invite.activityId ? lookStyle(invite.activityId) : undefined}
+          >
+            <div class="invite-icon">
+              {#if invite.activityId}
+                <ActivityEmblem id={invite.activityId} size={44} />
               {:else}
+                <span class="pbadge c-sea"><Icon name="target" size={20} /></span>
+              {/if}
+            </div>
+            <div class="invite-body">
+              <span class="invite-kicker">{invite.kicker}</span>
+              <p>{invite.text}</p>
+            </div>
+            <div class="invite-actions">
+              <button
+                type="button"
+                class="cap btn small invite-dismiss"
+                onclick={() => void dismissInvite(invite.errandKey)}
+              >
+                今天到这儿
+              </button>
+              <button class="cap btn small invite-go" onclick={() => goInvite(invite.route)}>
+                {invite.label} →
+              </button>
+            </div>
+          </div>
+        {/if}
+        {#if feedback.credited && res.badges?.length}
+          <details class="badge-group" ontoggle={revealDetails}>
+            <summary>新章 × {res.badges.length}</summary>
+            {@render continueReading()}
+            <NewBadges badges={res.badges} />
+          </details>
+        {/if}
+        {#if feedback.credited && res.rescueFor}
+          <p class="result-note">可以往后走了，以后记得回来重练 {res.rescueFor}</p>
+        {/if}
+        {#if res.saveNotice}<p class="result-note" role="status">{res.saveNotice}</p>{/if}
+        {#if res.backup}
+          {#await res.backup then ok}
+            {#if !ok}<p class="result-note" role="status">
+                成绩已保存在本机，自动备份未完成。
+              </p>{/if}
+          {/await}
+        {/if}
+        {#if !s.breakdown}{@render syncStatus()}{/if}
+      </div>
+
+      {#if hasDetails}
+        <div class="result-details">
+          {#if feedback.credited && s.breakdown}
+            <section class="result-panel" aria-label="分数明细">
+              <div class="score-total">
+                <span>本局总分</span>
+                <strong>{s.breakdown.total}</strong>
+                {#if best}
+                  <b class="record">
+                    <Icon name="trophy" size={16} />
+                    新纪录！{best.gain === undefined ? '' : `比上次多 ${best.gain} 分`}
+                  </b>
+                {/if}
+                {@render syncStatus()}
+              </div>
+              {#if won && !reading && !readFailed && coins > 0}
+                <div class="coins">
+                  <ShellCoin size={22} />
+                  <b>本局获得 {coins} 枚贝壳币</b>
+                </div>
+              {/if}
+              {#if feedback.credited && challenge && !won}
+                <p class="muted">准确率到 {challengePass}% 就能过关拿贝壳币！</p>
+              {:else if feedback.credited && boardRef && !won}
                 <p class="muted">
-                  {personal
-                    ? '还没有过关成绩'
-                    : reading
-                      ? '正在读取成绩…'
-                      : readFailed
-                        ? '暂时读不出成绩'
-                        : '还没有上榜成绩'}
+                  {personal ? '过关后可计入个人前三局' : '过关后可参加本关家庭榜'}
                 </p>
               {/if}
-            {/snippet}
-          </section>
-        {/if}
-      </div>
-    {/if}
+              <details ontoggle={revealDetails}>
+                <summary>分数明细</summary>
+                {@render continueReading()}
+                <dl class="score-parts">
+                  {#each scoreParts as [key, label] (key)}
+                    {@const value = s.breakdown[key]}
+                    {#if value !== 0 || key === 'chars' || key === 'accuracy'}
+                      <div>
+                        <dt>{label}</dt>
+                        <dd>{value > 0 ? '+' : ''}{value}</dd>
+                      </div>
+                    {/if}
+                  {/each}
+                </dl>
+              </details>
+            </section>
+          {/if}
+          {#if boardRef}
+            <section class="result-panel ranks">
+              {#if personal && !challenge}
+                <details ontoggle={revealDetails}>
+                  <summary>个人前三局</summary>
+                  {@render continueReading()}
+                  {@render rankList()}
+                </details>
+              {:else}
+                <h2>
+                  <Icon name="trophy" size={18} />
+                  {challenge
+                    ? personal
+                      ? '今日挑战 · 个人前三局'
+                      : '今日家庭挑战榜 · 各人最佳'
+                    : '本关家庭榜 · 各人最佳'}
+                </h2>
+                {@render rankList()}
+              {/if}
+              {#snippet rankList()}
+                {#if challenge && !personal}
+                  <p class="muted">各练各的弱键</p>
+                {/if}
+                {#if personal && challenge && (reading || readFailed)}
+                  <p class="muted">{reading ? '正在读取成绩…' : '暂时读不出成绩'}</p>
+                {:else if personal && mine.length}
+                  <ol>
+                    {#each mine as entry, index (entry.clientId ?? entry.id ?? index)}
+                      {@const { month, day } = monthDay(entry.startedAt)}
+                      <li class:current={entry.clientId === res.runId}>
+                        <b class="rank-no">{index + 1}</b>
+                        <span>
+                          {entry.clientId === res.runId ? '这一局' : `${month}月${day}日`}
+                        </span>
+                        <b class="rank-score">{entry.score} 分</b>
+                      </li>
+                    {/each}
+                  </ol>
+                {:else if !personal && ranks.length}
+                  <ol>
+                    {#each visibleRanks as row (row.memberId)}
+                      <li class:current={row.memberId === me}>
+                        <b class="rank-no">{row.rank}</b>
+                        <Avatar name={row.avatar} size={28} />
+                        <span>
+                          {row.nickname ?? '小伙伴'}{row.memberId === me ? '（我）' : ''}
+                        </span>
+                        <b class="rank-score">{row.value} 分</b>
+                      </li>
+                    {/each}
+                  </ol>
+                  {#if gap !== undefined}<p class="muted">离上一名还差 {gap} 分</p>{/if}
+                {:else}
+                  <p class="muted">
+                    {personal
+                      ? '还没有过关成绩'
+                      : reading
+                        ? '正在读取成绩…'
+                        : readFailed
+                          ? '暂时读不出成绩'
+                          : '还没有上榜成绩'}
+                  </p>
+                {/if}
+              {/snippet}
+            </section>
+          {/if}
+        </div>
+      {/if}
+    </div>
 
     <footer class="actions">
       <div class="secondary">
         {#if res.fingerDrill && !hasReview}
           <FingerDrillButton finger={res.fingerDrill} sessions={app.sessions} />
         {/if}
-        {#if canRepair && res.coralDrill}
+        {#if feedback.credited && canRepair && res.coralDrill}
           {@const drill = res.coralDrill}
           <button class="cap btn" onclick={() => (app.route = drill)}>
             修补珊瑚 · {coralTopic}
@@ -626,7 +688,7 @@
             {review.ime ? '先练错词' : review.slow ? '先练慢键' : '先练错键'}
           </button>
         {/if}
-        {#if retry}
+        {#if retry && !primaryRetry}
           <button class="cap btn" onclick={() => (app.route = retry)}>
             ↻ 再练一次 <kbd class="shortcut">R</kbd>
           </button>
@@ -648,23 +710,35 @@
     flex: none;
     position: relative;
     width: min(720px, 100%);
-    padding: 0 0 22px;
+    max-height: max(380px, 100%);
     overflow: clip;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-    align-items: start;
+    display: flex;
+    flex-direction: column;
+    --result-gap: 16px;
+    --result-inline: 28px;
     background: var(--card);
   }
   .rcard.has-details {
     width: min(1080px, 100%);
   }
-  .rcard > :not(.result-hero) {
-    margin-inline: 28px;
+  .result-scroll {
+    min-height: 0;
+    overflow-y: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--result-gap);
+    align-items: start;
+    padding: var(--result-gap) var(--result-inline);
+    scroll-padding-block: 8px;
+  }
+  .result-scroll:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: -3px;
   }
 
   /* —— 头图：海天渐变 + 小八 + 标题与星星 —— */
   .result-hero {
+    flex: none;
     position: relative;
     display: flex;
     align-items: center;
@@ -1077,6 +1151,10 @@
   details[open] summary {
     margin-bottom: 8px;
   }
+  .continue-reading {
+    font-size: 13px;
+    color: var(--ink-soft);
+  }
   .badge-group[open] {
     padding-bottom: 14px;
   }
@@ -1191,15 +1269,13 @@
 
   /* —— 底部操作栏 —— */
   .actions {
-    position: sticky;
-    bottom: 0;
-    z-index: 2;
+    flex: none;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin-bottom: -22px;
+    margin-inline: var(--result-inline);
     padding: 14px 0 18px;
     border-top: 2px dashed color-mix(in srgb, var(--ink) 18%, transparent);
     background: var(--card);
@@ -1226,16 +1302,10 @@
     outline: none;
   }
 
-  @media (min-width: 701px) {
-    .actions {
-      /* 吸底时遮住屏幕底部内边距里滚动的内容。 */
-      box-shadow: 0 20px 0 var(--card);
-    }
-  }
   /* 矮窗口优先展示下一步和本局原因，明细展开时保留底栏。 */
   @media (min-width: 701px) and (max-height: 760px) {
     .rcard {
-      gap: 12px;
+      --result-gap: 12px;
     }
     .result-hero {
       padding-block: 12px 16px;
@@ -1253,19 +1323,17 @@
   }
   /* 新章可放到展示板，宽屏给它和练习建议单独留一栏。 */
   @media (min-width: 900px) {
-    .rcard.with-badges {
+    .result-scroll.with-badges {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       column-gap: 0;
     }
-    .result-hero,
-    .tiles,
-    .actions {
+    .tiles {
       grid-column: 1 / -1;
     }
-    .rcard.with-badges > .result-main {
+    .result-scroll.with-badges > .result-main {
       margin-right: 6px;
     }
-    .rcard.with-badges > .result-details {
+    .result-scroll.with-badges > .result-details {
       margin-left: 6px;
     }
   }
@@ -1280,11 +1348,8 @@
   }
   @media (max-width: 700px) {
     .rcard {
-      gap: 10px;
-      padding-bottom: 16px;
-    }
-    .rcard > :not(.result-hero) {
-      margin-inline: 16px;
+      --result-gap: 10px;
+      --result-inline: 16px;
     }
     .result-hero {
       gap: 10px;
@@ -1314,11 +1379,9 @@
       gap: 8px;
     }
     .actions {
-      position: static;
       flex-direction: column-reverse;
       align-items: stretch;
-      margin-bottom: 0;
-      padding: 10px 0 0;
+      padding: 10px 0 16px;
       gap: 10px;
     }
     .secondary :global(.btn) {
@@ -1379,14 +1442,20 @@
   }
 
   @media (min-width: 900px) {
-    .rcard.with-badges:has(.result-details details[open]):not(:has(.result-main details[open])) {
+    .result-scroll.with-badges:has(.result-details details[open]):not(
+        :has(.result-main details[open])
+      ) {
       grid-template-columns: minmax(0, 1fr);
     }
-    .rcard.with-badges:has(.result-details details[open]):not(:has(.result-main details[open]))
+    .result-scroll.with-badges:has(.result-details details[open]):not(
+        :has(.result-main details[open])
+      )
       > :is(.result-main, .result-details) {
-      margin-inline: 28px;
+      margin-inline: 0;
     }
-    .rcard.with-badges:has(.result-details details[open]):not(:has(.result-main details[open]))
+    .result-scroll.with-badges:has(.result-details details[open]):not(
+        :has(.result-main details[open])
+      )
       .result-main {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));

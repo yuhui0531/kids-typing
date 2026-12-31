@@ -1,50 +1,192 @@
 #!/bin/sh
-# 部署接口服务器（需要 Docker）。用法：deploy/deploy.sh root@8.137.110.203 8.137.110.203
+# 部署接口服务器（需要 Docker）。by AI.Coding
+# 用法：deploy/deploy.sh <SSH 目标> <公开主机> [异机挂载目录 | --local-replica]
 # 孩子端照旧由 GitHub Pages 发布（push 到 main 自动部署），这里只部署接口和管理后台。
 # 服务器目录沿用 /opt/kids-typing-sync：
 #   db/      新的 SQLite 库
-#   admin/   管理后台静态文件（https://<IP>/admin/）
+#   releases/ 分版本保存服务、后台静态文件和运维命令
 #   backups/ 每天的备份，保留 14 天
+#   journal/ 独立于数据库卷的删除日志和水位
 set -eu
 TARGET=${1:?ssh 目标，如 root@8.137.110.203}
 HOST=${2:?对外的 IP 或域名}
+case "$HOST" in
+  *[!a-zA-Z0-9.-]*) echo '公开主机须为 IPv4 地址或域名' >&2; exit 1 ;;
+esac
 DIR=/opt/kids-typing-sync
+MODE=offsite
+REPLICA_DIR=${3:-${KIDS_TYPING_REPLICA_DIR:-}}
+if [ "${3:-}" = --local-replica ]; then
+  MODE=local
+  REPLICA_DIR=$DIR/journal-local-replica
+fi
+case "$REPLICA_DIR" in
+  *[!a-zA-Z0-9_./-]*) echo '副本目录包含不允许的字符' >&2; exit 1 ;;
+esac
 # 不用 alpine：CentOS 7（内核 3.10）+ Docker 默认 seccomp 下，alpine 版 node:sqlite 打开库就报 disk I/O error
 NODE_IMAGE=node:24.22.0-slim
+CADDY_IMAGE=caddy:2.10-alpine
 cd "$(dirname "$0")/.."
+
+# 构建前、切换前共用真实挂载检查。不把 inspect 或 Docker 守护进程失败当成首次安装。
+mount_check_script() {
+  cat <<'CHECK'
+dir=$1
+mode=$2
+replica=$3
+local_replica=$dir/journal-local-replica
+fail() { echo "$1" >&2; exit 1; }
+sync_mount() {
+  docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$1\"}}{{.Source}}{{end}}{{end}}" kt-sync
+}
+expect_live=
+active_replica=
+containers=$(docker ps -a --format '{{.Names}}')
+if printf '%s\n' "$containers" | grep -qx kt-sync; then
+  active_data=$(sync_mount /data)
+  active_primary=$(sync_mount /journal)
+  active_replica=$(sync_mount /journal-replica)
+  [ "$active_data" = "$dir/db" ] || fail '现役家庭库挂载与部署目录不符，请核对数据卷后再部署'
+  [ -z "$active_primary" ] || [ "$active_primary" = "$dir/journal" ] ||
+    fail '现役主删除日志挂载与部署目录不符，停止部署'
+  [ -z "$active_replica" ] || [ -n "$active_primary" ] || fail '现役副本没有对应的主删除日志挂载'
+  expect_live=live
+fi
+
+if [ "$mode" = local ]; then
+  [ -z "$active_replica" ] || [ "$active_replica" = "$local_replica" ] ||
+    fail '已有独立副本挂载，不能切换到同机副本'
+  # 路径固定且只允许显式选择。上次部署使用异机副本时不会自动降级。
+  [ ! -L "$local_replica" ] || fail '同机副本目录不能是符号链接'
+  (umask 077; mkdir -p "$local_replica")
+else
+  replica=${replica:-${active_replica:-/mnt/kids-typing-disaster}}
+  case "$replica" in
+    *[!a-zA-Z0-9_./-]*) fail '副本目录包含不允许的字符' ;;
+    /|[!/]*) fail '请使用专用的异机灾备绝对路径' ;;
+  esac
+  [ "$replica" != "$local_replica" ] || fail '同机副本必须通过 --local-replica 显式启用'
+  [ -z "$active_replica" ] || [ "$active_replica" = "$replica" ] ||
+    fail '现役删除日志副本挂载与本次指定目录不符，停止部署'
+  mountpoint -q "$replica" || fail '异机灾备目录未挂载，停止部署'
+fi
+
+[ -w "$replica" ] || fail '副本目录不可写'
+# 验证早期显式选中的空目录及实际被挂入容器的目录都彼此独立。
+mkdir -p "$dir/app" "$dir/db" "$dir/journal" "$dir/backups" "$dir/caddy"
+resolved_replica=$(readlink -f "$replica")
+[ "$resolved_replica" != / ] || fail '请使用专用的异机灾备绝对路径'
+# 首次异机部署没有同机目录；只有现存目录才能与异机路径指向同一位置。
+if [ "$mode" = offsite ] && [ -e "$local_replica" ]; then
+  resolved_local=$(readlink -f "$local_replica")
+  [ "$resolved_replica" != "$resolved_local" ] || fail '同机副本必须通过 --local-replica 显式启用'
+fi
+[ ! -L "$replica/backups" ] || fail '镜像备份目录不能是符号链接'
+(umask 077; mkdir -p "$replica/backups")
+for primary in "$dir/db" "$dir/journal" "$dir/backups"; do
+  primary_id=$(stat -c '%d:%i' "$primary")
+  for copy in "$replica" "$replica/backups"; do
+    copy_id=$(stat -c '%d:%i' "$copy")
+    [ "$primary_id" != "$copy_id" ] ||
+      fail '待使用的副本与主数据目录指向同一位置'
+    if [ "$mode" = offsite ]; then
+      [ "${primary_id%%:*}" != "${copy_id%%:*}" ] ||
+        fail '异机副本与主数据位于同一文件系统'
+    fi
+  done
+done
+CHECK
+}
+CHECK_MOUNTS=$(mount_check_script)
+
+REPLICA_DIR=$(ssh "$TARGET" "sh -s -- '$DIR' '$MODE' '$REPLICA_DIR'" <<REMOTE
+set -eu
+$CHECK_MOUNTS
+# 已有镜像可以离线升级，缺少时才在停机前拉取。
+docker image inspect '$NODE_IMAGE' >/dev/null 2>&1 || docker pull '$NODE_IMAGE' >/dev/null
+docker image inspect '$CADDY_IMAGE' >/dev/null 2>&1 || docker pull '$CADDY_IMAGE' >/dev/null
+printf '%s\n' "\$replica"
+REMOTE
+)
 
 npm run build:admin
 npm run build:server
 
-# 先把新镜像拉好、旧 Caddyfile 留一份（回滚用），再动正在跑的服务
-ssh "$TARGET" "set -e; docker pull -q $NODE_IMAGE >/dev/null; mkdir -p $DIR/app $DIR/data $DIR/db $DIR/caddy $DIR/backups; [ -f $DIR/app/Caddyfile.old ] || cp $DIR/app/Caddyfile $DIR/app/Caddyfile.old; rm -rf $DIR/admin.new; mkdir -p $DIR/admin.new"
-scp -qr dist-admin/. "$TARGET:$DIR/admin.new/"
-scp -q dist-server/server.mjs deploy/backup.mjs deploy/Caddyfile "$TARGET:$DIR/app/"
-ssh "$TARGET" sh -s <<REMOTE
+# 每次部署使用独立产物目录，保留上次的容器和产物用于人工核对回退。
+RELEASE=$(node -e 'const {createHash,randomUUID}=require("node:crypto"); const {readFileSync}=require("node:fs"); console.log(createHash("sha256").update(readFileSync("dist-server/server.mjs")).digest("hex").slice(0,12)+"-"+randomUUID());')
+ARTIFACTS=$DIR/releases/$RELEASE
+ssh "$TARGET" "set -eu; mkdir -p '$DIR/releases'; mkdir '$ARTIFACTS'; mkdir '$ARTIFACTS/admin'"
+scp -qr dist-admin/. "$TARGET:$ARTIFACTS/admin/"
+scp -q dist-server/server.mjs deploy/backup.mjs deploy/deletion-journal.mjs deploy/sqlite-meta.mjs deploy/probe.mjs deploy/Caddyfile "$TARGET:$ARTIFACTS/"
+ssh "$TARGET" "sh -s -- '$DIR' '$MODE' '$REPLICA_DIR'" <<REMOTE
 set -eu
-rm -rf $DIR/admin.old
-[ -d $DIR/admin ] && mv $DIR/admin $DIR/admin.old
-mv $DIR/admin.new $DIR/admin
+# 临近切换再检查挂载，构建期间掉线时仍保留原服务。
+$CHECK_MOUNTS
+docker run --rm --network none --mount type=bind,source=$ARTIFACTS,target=/app,readonly \
+  --mount type=bind,source=$DIR/db,target=/data --mount type=bind,source=$DIR/journal,target=/journal,readonly \
+  --mount type=bind,source=$REPLICA_DIR,target=/journal-replica,readonly \
+  $NODE_IMAGE node /app/backup.mjs preflight /data/kids-typing.db /journal/tombstones.log /journal-replica/tombstones.log \$expect_live
+# 旧服务仍运行时先保存独立命名的恢复点。每日备份不会覆盖或清理这些目录。
+old_backup=/backups/predeploy/$RELEASE
+replica_backup=/journal-replica/backups/predeploy/$RELEASE
+(umask 077; mkdir -p '$DIR/backups/predeploy' '$REPLICA_DIR/backups/predeploy';
+  mkdir '$DIR/backups/predeploy/$RELEASE' '$REPLICA_DIR/backups/predeploy/$RELEASE')
+if [ -f '$DIR/db/kids-typing.db' ] || [ -n "\$expect_live" ]; then
+  docker run --rm --network none --mount type=bind,source=$ARTIFACTS,target=/app,readonly \
+    --mount type=bind,source=$DIR/db,target=/data --mount type=bind,source=$DIR/journal,target=/journal,readonly \
+    --mount type=bind,source=$REPLICA_DIR,target=/journal-replica --mount type=bind,source=$DIR/backups,target=/backups \
+    $NODE_IMAGE node /app/backup.mjs preupgrade /data/kids-typing.db "\$old_backup" \
+    /journal/tombstones.log /journal-replica/tombstones.log "\$replica_backup"
+  echo '升级前的备份已保存至 $DIR/backups/predeploy/$RELEASE 及副本目录'
+fi
+# 备份期间如变更挂载，原服务仍未停止。副本中本次唯一的发布目录也用于限制容器直启。
+$CHECK_MOUNTS
+[ -d '$REPLICA_DIR/backups/predeploy/$RELEASE' ] || fail '副本挂载已改变，停止部署'
 docker network inspect kt-sync >/dev/null 2>&1 || docker network create kt-sync >/dev/null
-docker rm -f kt-sync kt-caddy >/dev/null 2>&1 || true
+echo '上一版容器如存在，将保留为 kt-sync-before-$RELEASE 和 kt-caddy-before-$RELEASE'
+for service in kt-caddy kt-sync; do
+  if printf '%s\n' "\$containers" | grep -qx "\$service"; then
+    docker stop "\$service" >/dev/null
+    docker rename "\$service" "\$service-before-$RELEASE"
+  fi
+done
 # 管理员账号只在第一次启动时创建：把 ADMIN_USER / ADMIN_INITIAL_PASSWORD 写在 $DIR/app/admin.env（不进仓库）
 ENVFILE=""
 [ -f $DIR/app/admin.env ] && ENVFILE="--env-file $DIR/app/admin.env"
 docker run -d --name kt-sync --network kt-sync --network-alias sync --restart unless-stopped \
-  -v $DIR/app:/app:ro -v $DIR/db:/data -v $DIR/backups:/backups \
-  -e DATA_DIR=/data \$ENVFILE \
-  --memory 384m $NODE_IMAGE node /app/server.mjs >/dev/null
+  --mount type=bind,source=$ARTIFACTS,target=/app,readonly --mount type=bind,source=$DIR/db,target=/data \
+  --mount type=bind,source=$DIR/backups,target=/backups --mount type=bind,source=$DIR/journal,target=/journal \
+  --mount type=bind,source=$REPLICA_DIR,target=/journal-replica \
+  -e DATA_DIR=/data -e DELETION_JOURNAL=/journal/tombstones.log \
+  -e DELETION_JOURNAL_REPLICA=/journal-replica/tombstones.log -e DEPLOY_RELEASE=$RELEASE \$ENVFILE \
+  --memory 384m $NODE_IMAGE sh -ec 'test -d "\$1"; exec node /app/server.mjs' sh "\$replica_backup" >/dev/null
+# 验证新容器的库和删除日志后，才把新实例接入公网。
+i=0
+until docker exec kt-sync node /app/probe.mjs http://127.0.0.1:8787 '' '$RELEASE'; do
+  i=\$((i + 1))
+  [ "\$i" -lt 10 ] || exit 1
+  sleep 2
+done
+docker exec kt-sync node /app/backup.mjs verify /journal/tombstones.log /journal-replica/tombstones.log
+docker exec kt-sync node --input-type=module -e "import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync('/data/kids-typing.db'); db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE; UPDATE metrics_revision SET revision=revision+1; ROLLBACK'); db.close();"
+# 公网入口启用前完成定时任务切换与首份备份，外部证书或探针故障不能阻断每日备份。
+CRON_FILE=/etc/cron.d/kids-typing-sync
+CRON_TEMP=\$(mktemp "\$CRON_FILE.tmp.XXXXXX")
+trap 'rm -f "\$CRON_TEMP"' 0
+cat > "\$CRON_TEMP" <<'CRON'
+30 3 * * * root docker exec kt-sync node /app/backup.mjs backup /data/kids-typing.db /backups /journal/tombstones.log /journal-replica/tombstones.log /journal-replica/backups >/dev/null
+CRON
+mv "\$CRON_TEMP" "\$CRON_FILE"
+# 新库首次快照与每日备份隔离，升级不覆盖当天旧快照，也不触发日常过期清理。
+(umask 077; mkdir '$DIR/backups/predeploy/$RELEASE/activated' '$REPLICA_DIR/backups/predeploy/$RELEASE/activated')
+docker exec kt-sync node /app/backup.mjs backup /data/kids-typing.db "\$old_backup/activated" /journal/tombstones.log /journal-replica/tombstones.log "\$replica_backup/activated"
 docker run -d --name kt-caddy --network kt-sync --restart unless-stopped \
   -p 80:80 -p 443:443 -e SYNC_HOST=$HOST \
-  -v $DIR/app/Caddyfile:/etc/caddy/Caddyfile:ro -v $DIR/admin:/srv/admin:ro -v $DIR/caddy:/data \
-  --memory 128m caddy:2.10-alpine >/dev/null
-# 每天 3:30：SQLite 一致性备份，保留 14 天
-cat > /etc/cron.d/kids-typing-sync <<'CRON'
-30 3 * * * root docker exec kt-sync node /app/backup.mjs /data/kids-typing.db /backups >/dev/null
-CRON
-# 健康检查：接口起来了
-sleep 3
-docker exec kt-sync node -e 'fetch("http://localhost:8787/api/health").then(r => r.text()).then(console.log)'
+  -v $ARTIFACTS/Caddyfile:/etc/caddy/Caddyfile:ro -v $ARTIFACTS/admin:/srv/admin:ro -v $DIR/caddy:/data \
+  --memory 128m $CADDY_IMAGE >/dev/null
 docker logs kt-sync 2>&1 | tail -5
-echo deployed
 REMOTE
+
+# 从公网验证 Caddy、两个鉴权入口、后台静态入口及所有构建分片。
+node deploy/probe.mjs "https://$HOST" dist-admin "$RELEASE"
+echo "deployed $RELEASE"
