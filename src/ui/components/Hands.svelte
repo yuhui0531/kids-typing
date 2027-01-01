@@ -146,7 +146,10 @@
         if (reach && !s.returning) strokes[hand].set(kind, { ...s, to: reach.offset });
       }
     // 立刻按新几何重画当前帧，不等下一帧。
-    if (strokes.L.size || strokes.R.size) kick(performance.now());
+    if (strokes.L.size || strokes.R.size) {
+      cancelAnimationFrame(frame);
+      advance(performance.now());
+    }
   }
 
   onMount(() => {
@@ -191,10 +194,9 @@
   const hasStroke = (test: (s: FingerStroke) => boolean) =>
     hands.some((h) => Array.from(strokes[h].values()).some(test));
 
-  /** 立刻画出当前帧，并保证只有一个 rAF 循环；静止后循环自行停止。 */
+  /** 静止时立即起步。已有下一帧时只更新动作队列，同一帧内连打不重复计算、绘制双手。 */
   function kick(now: number) {
-    cancelAnimationFrame(frame);
-    advance(now);
+    if (!frame) advance(now);
   }
 
   function schedule(

@@ -60,11 +60,23 @@
   const reviewTargets = review?.ime
     ? [...new Set(review.ime.map((word) => word.hanzi))]
     : review?.weak.map((key) => (key === ' ' ? '空格' : key));
+  // 每局只订阅自己的备份回执，离开结算页后不再写入旧页面的状态。
+  let backupFailed = $state(false);
   onMount(() => {
+    let live = true;
+    void res.backup?.then(
+      (ok) => {
+        if (live) backupFailed = !ok;
+      },
+      () => {
+        if (live) backupFailed = true;
+      },
+    );
     app.restAt(
       () => true,
       () => {},
     );
+    return () => (live = false);
   });
   let playedActivityIds = $state.raw<readonly string[]>([]);
   let historyReady = $state(false);
@@ -184,8 +196,9 @@
   $effect(() => {
     if (res.reviewFor) return;
     const repo = app.repo;
-    const members = personal || !boardRef ? [] : participants;
     const id = me;
+    // 自己的成绩已随提交和同步更新，挑战也只读取一次。
+    const members = personal || !boardRef ? [] : participants.filter((p) => p.id !== id);
     void app.dataRev;
     if (!repo) {
       reading = false;
@@ -259,8 +272,7 @@
     if (!boardRef || personal) return [];
     // 本局落盘后即可参榜，下载回来的可疑记录由 lessonBoard 排除。
     const records = challenge ? inRange(familyRecords, from, from + DAY) : familyRecords;
-    const candidates = feedback.credited ? records : records.filter(excludeCurrentRun);
-    return lessonBoard(participants, candidates, boardRef).filter((r) => r.rank !== null);
+    return lessonBoard(participants, [...records, ...own], boardRef).filter((r) => r.rank !== null);
   });
   const myRow = $derived(ranks.find((r) => r.memberId === me));
   const visibleRanks = $derived(ranks.filter((r, i) => i < 3 || r.memberId === me));
@@ -541,12 +553,8 @@
           <p class="result-note">可以往后走了，以后记得回来重练 {res.rescueFor}</p>
         {/if}
         {#if res.saveNotice}<p class="result-note" role="status">{res.saveNotice}</p>{/if}
-        {#if res.backup}
-          {#await res.backup then ok}
-            {#if !ok}<p class="result-note" role="status">
-                成绩已保存在本机，自动备份未完成。
-              </p>{/if}
-          {/await}
+        {#if backupFailed}
+          <p class="result-note" role="status">成绩已保存在本机，自动备份未完成。</p>
         {/if}
         {#if !s.breakdown}{@render syncStatus()}{/if}
       </div>

@@ -371,6 +371,37 @@ export function lessonBoard(
   return rankRows(rows, (v) => v);
 }
 
+type RankedRun = RecLite & { score: number };
+const compareRuns = (a: RankedRun, b: RankedRun) => b.score - a.score || a.startedAt - b.startedAt;
+
+/** 单个成员每课只保留前三、排除本局后的候补、最佳用时和最大连击。完全同分时保留来源顺序。 */
+export function lessonHighlights<T extends LessonRecord>(records: readonly T[]): T[] {
+  type Run = T & { score: number };
+  const groups = new Map<string, { top: Run[]; best: Run; combo: Run }>();
+  for (const r of records) {
+    if (!rankedLesson(r)) continue;
+    let group = groups.get(r.refId);
+    if (!group) {
+      group = { top: [], best: r, combo: r };
+      groups.set(r.refId, group);
+    }
+    const order = compareRuns(r, group.best);
+    if (order < 0 || (order === 0 && r.durationMs < group.best.durationMs)) group.best = r;
+    if ((r.maxCombo ?? 0) > (group.combo.maxCombo ?? 0)) group.combo = r;
+    const index = group.top.findIndex((old) => compareRuns(r, old) < 0);
+    if (index >= 0) group.top.splice(index, 0, r);
+    else group.top.push(r);
+    if (group.top.length > 4) group.top.pop();
+  }
+  const keep = new Set<T>();
+  for (const { top, best, combo } of groups.values()) {
+    for (const r of top) keep.add(r);
+    keep.add(best);
+    keep.add(combo);
+  }
+  return records.filter((r) => keep.has(r));
+}
+
 /** 单人按局排，同一成员的多次通关可以同时上榜。 */
 export function lessonTopRuns<T extends LessonRecord>(
   records: readonly T[],
@@ -381,6 +412,6 @@ export function lessonTopRuns<T extends LessonRecord>(
     .filter(
       (r): r is T & { score: number } => recordMember(r) === memberId && rankedFor(r, lessonId),
     )
-    .sort((a, b) => b.score - a.score || a.startedAt - b.startedAt)
+    .sort(compareRuns)
     .slice(0, 3);
 }

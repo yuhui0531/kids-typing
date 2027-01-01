@@ -431,3 +431,139 @@ it('旧档预读后另一窗口等量改写，分批补建及跨周概览不沿�
   repo.db.close();
   other.db.close();
 });
+
+it('长练在已提交的版本上增量结算，保持同毫秒顺序并能识别另一连接的覆盖', async () => {
+  const repo = new Repo(await openDb());
+  const other = new Repo(await openDb());
+  await repo.updateProfile(profile);
+  const records = repo.db.transaction('sessions', 'readwrite');
+  for (let i = 0; i < 300; i++) await records.store.add(sample(now + i));
+  await records.done;
+  const old = await repo.settlementSessions(profile.id);
+  expect(old).toHaveLength(300);
+  const scans = vi.spyOn(IDBIndex.prototype, 'getAll');
+  const reads = () =>
+    scans.mock.contexts.filter(
+      (index) =>
+        index instanceof IDBIndex &&
+        index.objectStore.name === 'historyRows' &&
+        index.name === 'byProfile',
+    ).length;
+  try {
+    const session = sample(now + 1, { runId: 'practice-mid' });
+    const submit = (complete: boolean) =>
+      repo.commitPractice({ session: { ...session, complete }, observations: [] });
+    await submit(false);
+    const draft = await repo.settlementSessions(profile.id);
+    expect(draft[2]).toMatchObject({ complete: false, startedAt: now + 1 });
+    await submit(true);
+    const after = await repo.settlementSessions(profile.id);
+    expect(after).toHaveLength(301);
+    expect(old).toHaveLength(300);
+    expect(after[2]).toMatchObject({ complete: true, startedAt: now + 1 });
+    expect(draft[2]?.complete).toBe(false);
+    expect(reads()).toBe(0);
+    await other.saveResult(profile.id, { session: sample(now, { id: old[0]!.id, wpm: 42 }) });
+    await repo.commitPractice({
+      session: sample(now + 500, { runId: 'after-change' }),
+      observations: [],
+    });
+    const fresh = await repo.settlementSessions(profile.id);
+    expect(fresh).toHaveLength(302);
+    expect(fresh[0]?.wpm).toBe(42);
+    expect(reads()).toBe(1);
+  } finally {
+    scans.mockRestore();
+    other.db.close();
+    repo.db.close();
+  }
+});
+
+it('同一份历史摘要按当前授章需要补读活动，结算后不保留大重放', async () => {
+  const repo = new Repo(await openDb());
+  await repo.updateProfile(profile);
+  const activity = { activityVer: 1, seed: 5, params: {}, payload: { large: 'a'.repeat(8192) } };
+  await repo.saveResult(profile.id, {
+    session: sample(now, { kind: 'activity', refId: 'shadow-lab', activity }),
+  });
+  const awarded = { 'island-light-observer': 1, 'island-shadow-transfer': 1 };
+  const first = await repo.settlementSessions(profile.id, awarded);
+  expect((await repo.settlementSessions(profile.id, {}))[0]?.activity).toEqual(activity);
+  expect(first[0]?.activity).toBeUndefined();
+  expect((await repo.settlementSessions(profile.id, awarded))[0]?.activity).toBeUndefined();
+  repo.db.close();
+});
+
+it('联网单局回传使用服务端重算结果，刷新地图与下局结算都不重复扫表', async () => {
+  const repo = new Repo(await openDb());
+  await repo.updateProfile(profile);
+  const local = sample(now, { score: 990, ver: 1, perKey: { f: { n: 8, err: 2, medianMs: 234 } } });
+  const sessionId = await repo.saveResult(profile.id, { session: local });
+  const previous = await repo.settlementSessions(profile.id);
+  const scans = vi.spyOn(IDBIndex.prototype, 'getAll');
+  const historyReads = () =>
+    scans.mock.contexts.filter(
+      (index) =>
+        index instanceof IDBIndex &&
+        ['sessions', 'historyRows'].includes(index.objectStore.name) &&
+        index.name !== 'byClient',
+    ).length;
+  try {
+    await repo.applyPull({
+      members: [],
+      progress: [],
+      keyStats: [],
+      deleted: [],
+      cursor: 1,
+      records: [{ ...local, memberId: profile.id, score: 888, perKey: { f: { n: 8, err: 2 } } }],
+    });
+    repo.invalidateProgressSessions(false, 'refresh');
+    const { sessions, scoredLessons } = await repo.practiceHistory(profile.id, now - DAY);
+    expect(sessions).toMatchObject([
+      { id: sessionId, score: 888, perKey: { f: { n: 8, err: 2 } } },
+    ]);
+    expect(scoredLessons).toMatchObject([{ id: sessionId, score: 888 }]);
+    expect(previous[0]?.score).toBe(990);
+    expect((await repo.settlementSessions(profile.id))[0]?.score).toBe(888);
+    expect(historyReads()).toBe(0);
+    repo.invalidateProgressSessions();
+    expect(
+      (await repo.practiceHistory(profile.id, now - DAY)).sessions[0]?.perKey.f?.medianMs,
+    ).toBe(234);
+    expect(historyReads()).toBe(2);
+    await repo.settlementSessions(profile.id);
+    repo.invalidateProgressSessions(true, 'refresh');
+    await repo.practiceHistory(profile.id, now - DAY);
+    expect(historyReads()).toBe(5);
+  } finally {
+    scans.mockRestore();
+    repo.db.close();
+  }
+});
+
+it('逐键明细超出缓存预算时完整读取投影，界面仍可读到原件', async () => {
+  const repo = new Repo(await openDb());
+  await repo.updateProfile(profile);
+  const perKey = Object.fromEntries(
+    Array.from({ length: 128 }, (_, i) => [String.fromCodePoint(0x4e00 + i), { n: 1, err: 0 }]),
+  );
+  const records = repo.db.transaction('sessions', 'readwrite');
+  for (let i = 0; i < 256; i++) await records.store.add(sample(now + i, { perKey }));
+  await records.done;
+  expect(await repo.settlementSessions(profile.id)).toHaveLength(256);
+  const source = vi.spyOn(repo, 'listSessions');
+  try {
+    expect((await repo.practiceHistory(profile.id, now)).sessions).toHaveLength(256);
+    expect(source).not.toHaveBeenCalled();
+    await repo.commitPractice({
+      session: sample(now + 300, { runId: 'over-limit', perKey: { f: { n: 1, err: 0 } } }),
+      observations: [],
+    });
+    expect(await repo.settlementSessions(profile.id)).toHaveLength(257);
+    expect((await repo.practiceHistory(profile.id, now)).sessions).toHaveLength(257);
+    expect(source).toHaveBeenCalledTimes(1);
+  } finally {
+    source.mockRestore();
+    repo.db.close();
+  }
+});

@@ -44,7 +44,8 @@ import {
   type MailEvidence,
 } from '../engine/postcard';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { imeDrillRef } from '../engine/metrics';
+import { imeDrillRef, lessonHighlights } from '../engine/metrics';
+import { appendPractice, practiceRow, practiceSince, recentPractice } from './practice-history';
 import { isGamificationPass, SCORE_VERSION, type SHOP } from '../engine/combo';
 import { buildCoral, coralCorrect, CORAL_PASS } from '../engine/coral';
 import { buildQuickReview, type QuickReview } from '../engine/lesson-feedback';
@@ -89,7 +90,7 @@ import { SHOWCASE_LIMIT, type MemberAppearancePatch } from '../engine/member-app
 import { reconcilePendingMemberDeletions } from '../store/member-archive';
 import { setSound } from '../audio/sound';
 import { earnedBadges, type Badge } from '../content/badges';
-import { CLOCK_TOO_FAR_AHEAD, dayStart, weekStart, ymd } from '../engine/time';
+import { CLOCK_TOO_FAR_AHEAD, dayStart, ymd } from '../engine/time';
 
 /** 普通加练、回练和每日挑战共用练习页。 */
 export type DrillRoute =
@@ -333,7 +334,7 @@ export class AppState {
   keyStats = $state<Record<string, KeyStat>>({});
   // 练习记录只整体替换，局末筛选和地图汇总无需给每个历史按键创建响应式代理。
   sessions = $state.raw<SessionRec[]>([]);
-  /** 当前成员完整历史中的课程分数，含上周之前的个人最佳。 */
+  /** 当前成员历次成绩中的榜单和个人最佳，每课最多六条。 */
   scoredLessons = $state.raw<SessionRec[]>([]);
   private activeRoute = $state<Route>({ name: 'profiles' });
   private lastOpenedUnit?: number;
@@ -1413,7 +1414,7 @@ export class AppState {
   async afterDataReplaced(legacy = true) {
     const repo = this.repo;
     if (!repo) return;
-    repo.invalidateProgressSessions(legacy);
+    repo.invalidateProgressSessions(legacy, 'refresh');
     const [{ profiles, lastSyncAt }] = await Promise.all([
       repo.profileRoster(),
       this.refreshSyncItems(repo),
@@ -1540,19 +1541,18 @@ export class AppState {
     const id = this.profile?.id;
     if (!id || !repo) return false;
     const sequence = ++this.reloadSequence;
-    const since = weekStart(Date.now()) - 7 * 86400000;
-    const [progress, keyStats, sessions, scoredLessons] = await Promise.all([
+    const since = practiceSince(Date.now());
+    const [progress, keyStats, { sessions, scoredLessons }] = await Promise.all([
       repo.getProgress(id),
       repo.getKeyStats(id),
-      repo.listSessions(id, since),
-      repo.listScoredLessons(id),
+      repo.practiceHistory(id, since),
     ]);
     if (sequence !== this.reloadSequence || repo !== this.repo || this.profile?.id !== id)
       return false;
     this.progress = progress;
     this.keyStats = keyStats;
-    this.sessions = sessions;
-    this.scoredLessons = scoredLessons;
+    this.sessions = recentPractice(sessions);
+    this.scoredLessons = lessonHighlights(scoredLessons).map((row) => practiceRow(row));
     return true;
   }
 
@@ -1907,12 +1907,12 @@ export class AppState {
       this.keyStats = { ...this.keyStats, ...saved.stats };
       if (saved.progress)
         this.progress = { ...this.progress, [saved.progress.lessonId]: saved.progress };
-      this.sessions = [...this.sessions.filter((s) => s.id !== saved.session.id), saved.session];
+      this.sessions = appendPractice(this.sessions, saved.session, Date.now());
       if (saved.session.kind === 'lesson' && saved.session.score != null)
-        this.scoredLessons = [
+        this.scoredLessons = lessonHighlights([
           ...this.scoredLessons.filter((s) => s.id !== saved.session.id),
-          saved.session,
-        ];
+          practiceRow(saved.session),
+        ]);
       this.showProfile(saved.profile);
     }
     if (this.repo === repo) {

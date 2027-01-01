@@ -144,7 +144,7 @@ function countDay(days: Map<string, HistoryDay>, row: SessionRec, delta: 1 | -1)
 
 type RowChange = { previous?: HistoryRow; next?: HistoryRow };
 
-async function applyRowChanges(tx: WriteTx, changes: readonly RowChange[]) {
+async function applyRowChanges(tx: WriteTx, changes: readonly RowChange[], revision?: string) {
   const rows = tx.objectStore('historyRows');
   const days = tx.objectStore('historyDays');
   const meta = tx.objectStore('meta');
@@ -185,7 +185,7 @@ async function applyRowChanges(tx: WriteTx, changes: readonly RowChange[]) {
           {
             ...(saved as HistoryMember),
             count: ((saved as HistoryMember)?.count ?? 0) + delta,
-            revision: crypto.randomUUID(),
+            revision: revision ?? crypto.randomUUID(),
           },
           key,
         ),
@@ -212,7 +212,10 @@ export async function replaceHistory(tx: WriteTx, record: SessionRec, id: number
     await meta.put(touchDeferred(member, previous !== undefined), memberKey(record.profileId));
     return;
   }
-  await applyRowChanges(tx, [{ previous, next: projectHistory(record, id) }]);
+  const next = projectHistory(record, id);
+  const revision = crypto.randomUUID();
+  await applyRowChanges(tx, [{ previous, next }], revision);
+  return { next, revision, before: member?.revision, previous };
 }
 
 /** 下载页可能有数千局；同日增量合并后只更新一次日桶与成员计数。 */
@@ -455,18 +458,23 @@ async function withEvidence(
   rows: HistoryRow[],
   match: (id: string) => boolean = () => true,
 ) {
-  const relevant = rows.filter(
-    (row) => match(row.refId) && row.uses.some(([, use]) => use === 'award'),
-  );
+  // 读取勋章证据时只改副本。缓存中不能常驻活动重放，或把上次查询的证据带给下次。
+  const relevant: number[] = [];
+  rows.forEach((row, i) => {
+    if (match(row.refId) && row.uses.some(([, use]) => use === 'award')) relevant.push(i);
+  });
+  if (!relevant.length) return rows;
+  const result = rows.slice();
   for (let start = 0; start < relevant.length; start += REBUILD_BATCH) {
     await Promise.all(
-      relevant.slice(start, start + REBUILD_BATCH).map(async (row) => {
+      relevant.slice(start, start + REBUILD_BATCH).map(async (i) => {
+        const row = rows[i]!;
         const source = await tx.objectStore('sessions').get(row.id);
-        if (source?.activity) row.activity = source.activity;
+        if (source?.activity) result[i] = { ...row, activity: source.activity };
       }),
     );
   }
-  return rows;
+  return result;
 }
 
 function requiredAwards(badges?: Readonly<Record<string, number>>) {
@@ -601,6 +609,11 @@ async function matchesSource(tx: ReadTx | WriteTx, saved: SourceVersion) {
   return current.last === saved.last && current.revision === saved.revision;
 }
 
+// 只留最近一个成员，限制条数与逐键明细量。超出预算仍从投影读取完整结果。
+const MAX_CACHED_ROWS = 4096;
+const MAX_CACHED_KEYS = 32768;
+const keyCount = (row: HistoryRow) => Object.keys(row.perKey ?? {}).length;
+
 /** 每个 Repo 的读取合并同一成员的补建，跨标签由 IndexedDB 写事务串行核对。 */
 export class PracticeHistory {
   private migrating?: SourceVersion & {
@@ -614,14 +627,14 @@ export class PracticeHistory {
   private legacyEpoch = 0;
   private memberLegacyEpoch = new Map<string, number>();
   private epoch = 0;
-  private lastSmall?: { id: string; revision?: string; count: number; rows: readonly SessionRec[] };
+  private cachedHistory?: { id: string; revision?: string; keys: number; rows: HistoryRow[] };
   private growthSource?: SourceVersion & { id: string; ids: readonly number[] };
 
   constructor(private db: DB) {}
 
-  invalidate(legacy = false) {
+  invalidate(legacy = false, reason: 'release' | 'refresh' = 'release') {
     this.epoch++;
-    this.lastSmall = undefined;
+    if (legacy || reason === 'release') this.cachedHistory = undefined;
     this.growthSource = undefined;
     if (legacy) {
       countsByConnection.delete(this.db);
@@ -750,6 +763,48 @@ export class PracticeHistory {
     return value;
   }
 
+  /** 仅在本次写事务成功后推进已读版本。其他写入改变版本时，下一次读取自动回到索引。 */
+  committed(change: Awaited<ReturnType<typeof replaceHistory>>) {
+    const cache = this.cachedHistory;
+    if (!cache || !change || !change.before || change.before !== cache.revision) return;
+    const { next, previous, revision } = change;
+    if (cache.id !== next.profileId || next.startedAt < 0) return;
+    const keys = cache.keys + keyCount(next) - (previous ? keyCount(previous) : 0);
+    if (keys > MAX_CACHED_KEYS || (!previous && cache.rows.length >= MAX_CACHED_ROWS)) {
+      this.cachedHistory = undefined;
+      return;
+    }
+    const rows = previous ? cache.rows.filter((row) => row.id !== next.id) : cache.rows.slice();
+    if (previous && rows.length === cache.rows.length) return;
+    // 旧结果可能仍被进步页持有，不能原地修改；同一毫秒按主键升序。
+    const at = rows.findLastIndex((row) => newestFirst(next, row) <= 0);
+    // 旧浏览器不支持克隆时放弃复用，不能让已提交的成绩显示保存失败。
+    try {
+      rows.splice(at + 1, 0, structuredClone(next));
+    } catch {
+      this.cachedHistory = undefined;
+      return;
+    }
+    this.cachedHistory = { id: cache.id, keys, rows, revision };
+  }
+
+  /** 同步回到地图时复用已校验的投影，未补齐或版本不符仍读原件。 */
+  async cachedRows(profileId: string): Promise<readonly HistoryRow[] | undefined> {
+    const cache = this.cachedHistory;
+    if (!cache?.revision || cache.id !== profileId || this.needsLegacyRepair(profileId)) return;
+    const tx = this.db.transaction(sourceStores);
+    const { source, projected, revision, deferred } = await sizes(tx, profileId);
+    await tx.done;
+    if (
+      cache === this.cachedHistory &&
+      !deferred &&
+      revision === cache.revision &&
+      source === projected &&
+      projected === cache.rows.length
+    )
+      return cache.rows;
+  }
+
   all(
     profileId: string,
     badges?: Readonly<Record<string, number>>,
@@ -759,26 +814,29 @@ export class PracticeHistory {
     return this.read(
       profileId,
       async (tx, count, revision) => {
-        const cached = this.lastSmall;
+        const cached = this.cachedHistory;
         if (
           cached &&
           cached.id === profileId &&
           cached.revision === revision &&
-          cached.count === count
+          cached.rows.length === count
         )
-          return cached.rows;
+          return withEvidence(tx, cached.rows, evidence);
         const rows = await tx
           .objectStore('historyRows')
           .index('byProfile')
           .getAll(profileRange(profileId));
-        await withEvidence(tx, rows, evidence);
         if (epoch === this.epoch) {
-          this.lastSmall =
-            rows.length <= 256 && rows.every((row) => !row.uses.some(([, use]) => use === 'award'))
-              ? { id: profileId, revision, count, rows }
+          const keys =
+            rows.length <= MAX_CACHED_ROWS
+              ? rows.reduce((n, row) => n + keyCount(row), 0)
+              : Infinity;
+          this.cachedHistory =
+            keys <= MAX_CACHED_KEYS && rows.length === count
+              ? { id: profileId, revision, keys, rows }
               : undefined;
         }
-        return rows;
+        return withEvidence(tx, rows, evidence);
       },
       (tx) => rowsFromSource(tx, profileId, () => true, evidence),
     );

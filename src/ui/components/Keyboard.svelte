@@ -130,14 +130,58 @@
       ? targetTones[preference?.tone ?? 0]
       : undefined,
   );
-  let shown = $state<{ code: string; ok: boolean } | null>(null);
-  $effect(() => {
-    if (!flash || heat) {
-      shown = null;
-      return;
+  // 每个键只订阅自己的状态。连打时无需逐键重算整副键盘的高亮、火花和变换提示。
+  class KeyFeedback {
+    target = $state(false);
+    prepared = $state(false);
+    hit = $state<'hit' | 'wrong'>();
+    spark = $state<number>();
+  }
+  const keys = $derived(new Map(layout.flat().map((key) => [key.code, new KeyFeedback()])));
+  // 在下一次更新时撤销上一次的标记。销毁回调里写信号会让运行时一直持有旧键位。
+  const active: {
+    main?: KeyFeedback;
+    shift?: KeyFeedback;
+    spark?: KeyFeedback;
+    hit?: KeyFeedback;
+    prepared: Map<string, KeyFeedback>;
+  } = { prepared: new Map() };
+  $effect.pre(() => {
+    if (active.main) active.main.target = false;
+    if (active.shift) active.shift.target = false;
+    active.main = target && !heat ? keys.get(target) : undefined;
+    active.shift = shift && !heat ? keys.get(shift) : undefined;
+    if (active.main) active.main.target = true;
+    if (active.shift) active.shift.target = true;
+  });
+  $effect.pre(() => {
+    const key = moving && flash?.spark ? keys.get(flash.code) : undefined;
+    if (active.spark && active.spark !== key) active.spark.spark = undefined;
+    if (key) key.spark = flash?.n;
+    active.spark = key;
+  });
+  $effect.pre(() => {
+    const codes = hintPress ? pressCodes : undefined;
+    for (const [code, key] of active.prepared) {
+      if (codes?.has(code) && keys.get(code) === key) continue;
+      key.prepared = false;
+      active.prepared.delete(code);
     }
+    if (!codes) return;
+    for (const code of codes) {
+      const key = keys.get(code);
+      if (!key || active.prepared.has(code)) continue;
+      key.prepared = true;
+      active.prepared.set(code, key);
+    }
+  });
+  $effect(() => {
+    const key = flash && !heat ? keys.get(flash.code) : undefined;
+    if (active.hit && active.hit !== key) active.hit.hit = undefined;
+    active.hit = key;
+    if (!flash || heat) return;
     const { code, ok } = flash;
-    shown = { code, ok };
+    if (key) key.hit = ok ? 'hit' : 'wrong';
     // 由练习页判定有效击键。切换皮肤、开关声音或关掉弹窗都不重播上一次按键。
     untrack(() => {
       if (!silent && app.profile?.settings.sound && !app.rest) {
@@ -145,7 +189,8 @@
         playSwitch(keyboardSound(sound, preference?.sound).tone, code);
       }
     });
-    const t = setTimeout(() => (shown = null), ok ? 90 : 300);
+    if (!key) return;
+    const t = setTimeout(() => (key.hit = undefined), ok ? 90 : 300);
     return () => clearTimeout(t);
   });
   let shownShift = $state<string>();
@@ -198,6 +243,7 @@
         : undefined}
     >
       {#each row as k (k.code)}
+        {@const feedback = keys.get(k.code)!}
         {@const design = individual?.[k.code]?.design}
         {@const art = design && individualKeycapArt[design]}
         <div
@@ -205,9 +251,9 @@
           class:custom={!!art}
           class:mod={k.mod}
           class:bump={k.code === 'KeyF' || k.code === 'KeyJ'}
-          class:target={!heat && (k.code === target || k.code === shift)}
-          class:hit={shown?.ok && shown.code === k.code}
-          class:wrong={shown && !shown.ok && shown.code === k.code}
+          class:target={feedback.target}
+          class:hit={feedback.hit === 'hit'}
+          class:wrong={feedback.hit === 'wrong'}
           data-code={k.code}
           title={heat && !k.mod && k.code !== 'Space'
             ? `${k.label} · ${heatLabel(heat[k.code])}`
@@ -215,7 +261,7 @@
           data-f={fingerAttr(k.code)}
           data-individual-keycap={art ? design : undefined}
           style:--w={k.w}
-          style:will-change={hintPress && pressCodes?.has(k.code) ? 'transform' : undefined}
+          style:will-change={feedback.prepared ? 'transform' : undefined}
           style:--custom-top={art ? art.top : undefined}
           style:--custom-side={art ? art.side : undefined}
           style:--custom-ink={art ? art.ink : undefined}
@@ -234,7 +280,7 @@
             <span class="individual-motif" aria-hidden="true">
               <IndividualKeycapArt {design} />
             </span>
-          {:else if emblem && k.code === 'Space' && k.code !== target && shown?.code !== k.code}
+          {:else if emblem && k.code === 'Space' && k.code !== target && !feedback.hit}
             <svg
               class="key-motif"
               viewBox="0 0 52 24"
@@ -248,8 +294,8 @@
           {#if shownShift === k.code && shiftCue}
             {#key shiftCue.n}<span class="shift-cue" aria-hidden="true"></span>{/key}
           {/if}
-          {#if moving && flash?.spark && flash.code === k.code}
-            {#key flash.n}
+          {#if feedback.spark !== undefined}
+            {#key feedback.spark}
               <span class="sparks" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
             {/key}
           {/if}

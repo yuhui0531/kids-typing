@@ -865,8 +865,23 @@ export class Repo {
     );
   }
 
-  invalidateProgressSessions(legacy = false) {
-    this.history.invalidate(legacy);
+  invalidateProgressSessions(legacy = false, reason: 'release' | 'refresh' = 'release') {
+    this.history.invalidate(legacy, reason);
+  }
+
+  /** 界面只需要近期练习和课程榜。缓存命中时无需反序列化大重放或两次加载同一局。 */
+  async practiceHistory(profileId: string, since: number) {
+    const rows = await this.history.cachedRows(profileId);
+    if (rows)
+      return {
+        sessions: rows.filter((row) => row.startedAt >= since),
+        scoredLessons: rows.filter((row) => row.kind === 'lesson' && row.score != null),
+      };
+    const [sessions, scoredLessons] = await Promise.all([
+      this.listSessions(profileId, since),
+      this.listScoredLessons(profileId),
+    ]);
+    return { sessions, scoredLessons };
   }
 
   progressSessions(profileId: string) {
@@ -1997,7 +2012,10 @@ export class Repo {
       await updateCoinRecord(tx.objectStore('coinRecords'), tx.objectStore('meta'), session, id);
       changed = true;
     }
-    if (projected.length) await replaceHistoryBatch(tx, projected);
+    // 正常联网连练常拉回刚上传的一局，必须使用服务端重算结果，也要保留增量读取。
+    const single = projected.length === 1 ? projected[0] : undefined;
+    const historyChange = single ? await replaceHistory(tx, single.session, single.id) : undefined;
+    if (projected.length > 1) await replaceHistoryBatch(tx, projected);
     for (const id of deleted) restoring.delete(id);
     if (originalRoster && restoring.size !== originalRoster.length) {
       if (restoring.size) await meta.put([...restoring], 'restoreRoster');
@@ -2093,6 +2111,7 @@ export class Repo {
       if (incomplete !== undefined) await meta.delete('pendingPullCursor');
     }
     await tx.done;
+    this.history.committed(historyChange);
     return { accepted: true, ...(finalPage && changed && { fresh }) };
   }
 
@@ -2603,8 +2622,9 @@ export class Repo {
           session.complete && { coralCorrect: coralCorrect(observations, isIme(session)) }),
       };
       updated.id = await sessions.put(updated);
+      let historyChange;
       try {
-        await replaceHistory(tx, updated, updated.id);
+        historyChange = await replaceHistory(tx, updated, updated.id);
       } catch (error) {
         if (error instanceof Error && error.name === 'QuotaExceededError')
           throw new HistoryProjectionQuotaError(error);
@@ -2712,6 +2732,7 @@ export class Repo {
         );
       if (updated.complete && earlier) await meta.delete(pendingKey);
       await tx.done;
+      this.history.committed(historyChange);
 
       return {
         session: updated,
@@ -3082,18 +3103,10 @@ export class Repo {
     return data;
   }
 
-  /** 大档案自动备份由独立线程读写同一家庭库，不把历史和快照传回界面。 */
+  /** 局数无法反映重放证据和旧快照的大小。自动备份只向线程传库名和版本。 */
   async snapshot(onlyIfPending = false): Promise<void> {
-    // 约五千条时，整家历史及三份旧快照的编解码已接近一帧。小档案省去启动线程的开销。
-    if (
-      onlyIfPending &&
-      typeof Worker !== 'undefined' &&
-      // 投影已过门槛就无需再扫原件。迁移中投影不齐时，仍按原件数决定是否使用线程。
-      (((await this.getMeta('historyCount')) ?? 0) >= 4000 ||
-        (await this.db.count('sessions')) >= 4000)
-    ) {
-      if (await backgroundSnapshot(this.db)) return;
-    }
+    if (onlyIfPending && typeof Worker !== 'undefined' && (await backgroundSnapshot(this.db)))
+      return;
     await writeSnapshot(this.db, onlyIfPending);
   }
 }
