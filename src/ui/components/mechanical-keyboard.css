@@ -193,10 +193,11 @@
       color-mix(in srgb, var(--key) 60%, var(--c)) 78%,
       color-mix(in srgb, color-mix(in srgb, var(--key) 56%, var(--c)) 70%, #1c1d32)
     );
+  /* 每键的裙边和顶面用无模糊的内沿，避免重进练习时整盘重复绘制多层模糊。 */
   box-shadow:
-    inset 0 1px 1px #fff9,
-    inset -1px -2px 1px #18152e40,
-    inset 1px 0 1px #fff7,
+    inset 0 1px 0 #fff9,
+    inset -1px -2px 0 #18152e40,
+    inset 1px 0 0 #fff7,
     0 1.5px 1px #080f29c2,
     0 2px 5px #0209187a;
 }
@@ -213,9 +214,9 @@
     radial-gradient(ellipse at 53% 5%, #45405b12, transparent 70%),
     linear-gradient(100deg, #ffffff12, transparent 70%, #ffffff19);
   box-shadow:
-    inset 0 1.3px 1px #fffc,
-    inset 1px 0 1px #ffffff61,
-    inset 0 -1.5px 1.5px #ffffff52,
+    inset 0 1.3px 0 #fffc,
+    inset 1px 0 0 #ffffff61,
+    inset 0 -1.5px 0 #ffffff52,
     0 1px 1.5px #192a402f,
     0 0 0 0.6px #20203326;
   text-shadow: 0 0.6px 0 #ffffff2b;
